@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MarketPlayer · 交易工作台</title>
+  <link rel="stylesheet" href="/dashboard/trade.css">
+  <script defer src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <script defer src="/js/auth.js"></script>
+  <script defer src="/js/utils.js"></script>
+  <script defer src="/js/trade-chart.js"></script>
+  <script defer src="/js/trade-app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div><a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a><span class="muted"> / 交易工作台</span></div>
+    <div class="header-actions">
+      <label class="checkbox"><input id="desktop-notifications" type="checkbox" aria-describedby="desktop-notifications-status">桌面弹窗</label>
+      <span id="desktop-notifications-status" class="muted hint" role="status"></span>
+      <button id="notification-settings-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🔔 通知设置</button>
+      <a href="/dashboard/dashboard.html">后台监控 ↗</a>
+    </div>
+  </header>
+  <section class="benchmarks" aria-labelledby="benchmarks-title">
+    <div class="panel-heading"><h2 id="benchmarks-title">🌍 全球大盘 &amp; 大宗商品</h2><span id="benchmarks-status" class="muted hint" role="status" aria-live="polite">登录后加载基准行情</span></div>
+    <div id="benchmark-strip" class="benchmark-strip" role="group" aria-label="基准行情，点击查看图表"></div>
+  </section>
+  <form id="auth-form" class="authbar">
+    <label for="discord-user-id">Discord ID</label>
+    <input id="discord-user-id" name="discordUserId" inputmode="numeric" pattern="[0-9]+" maxlength="32" placeholder="你的 Discord User ID" autocomplete="username" required>
+    <button type="submit">登录账户</button>
+    <button id="logout" data-auth-logout type="button" class="secondary">退出</button>
+    <span id="auth-status" data-auth-status role="status">尚未连接</span>
+  </form>
+  <section class="account" aria-label="账户概览">
+    <div><span>净资产</span><strong id="net-assets">—</strong></div>
+    <div><span>可用现金</span><strong id="available-cash">—</strong></div>
+    <div><span>总仓位</span><strong id="position-pct">—</strong></div>
+    <div><span>行情连接</span><strong id="ws-status">未连接</strong></div>
+    <div class="account-meta"><span id="account-source">等待账户快照</span><button id="refresh" class="secondary" type="button">刷新</button></div>
+  </section>
+  <p id="notice" class="notice" role="status" aria-live="polite">连接账户后加载信号、行情和订单。</p>
+  <main class="workbench">
+    <aside class="panel feed-panel">
+      <div class="panel-heading"><h1>资讯与 AI 信号</h1><span class="badge">LIVE</span></div>
+      <p class="muted hint">最近信号、推送与资讯；登录后持续接收实时更新。</p>
+      <div id="signal-feed" class="feed"><p class="empty">暂无信号</p></div>
+      <h2 class="section-title">实时资讯</h2>
+      <div id="news-feed" class="feed"><p class="empty">等待实时资讯推送</p></div>
+    </aside>
+    <section class="panel chart-panel" aria-label="行情图表">
+      <form id="symbol-form" class="chart-toolbar">
+        <label>市场<select id="market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A 股</option><option value="btc">BTC</option><option value="index">大盘指数</option><option value="commodity">大宗商品</option></select></label>
+        <label>代码<input id="symbol" value="AAPL" maxlength="32" required spellcheck="false"></label>
+        <button type="submit">查看</button>
+        <strong id="quote-price">—</strong><span id="quote-change" class="muted">—</span>
+      </form>
+      <div class="chart-controls">
+        <div id="timeframes" role="group" aria-label="K线周期"><button type="button" data-timeframe="1d" aria-pressed="true">日线</button><button type="button" data-timeframe="1w" aria-pressed="false">周线</button><button type="button" data-timeframe="1m" aria-pressed="false">月线</button></div>
+        <label>图上取价<select id="chart-price-target"><option value="entry-price">入场价</option><option value="stop-loss">止损价</option><option value="take-profit">止盈价</option></select></label>
+      </div>
+      <p id="chart-status" class="muted hint" role="status">等待行情 · 点击图表可填入价格</p>
+      <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
+      <div class="macd-wrap"><div id="macd-chart"></div><span class="chart-label"><span class="dif">DIF</span> / <span class="dea">DEA</span> / MACD</span></div>
+      <div id="chip-metrics" class="chip-metrics" aria-label="筹码分布指标"></div>
+      <p class="muted hint">筹码为换手衰减估算；K线与指标每分钟刷新，实时报价以价格线显示。<a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">Charts by TradingView</a></p>
+    </section>
+    <aside class="panel ticket-panel">
+      <div class="panel-heading"><h2>委托单</h2><button id="new-order" type="button" class="secondary">新委托</button></div>
+      <p id="ticket-context" class="hint">直接下单 · AAPL / US</p>
+      <p id="ticket-readonly" class="ticket-readonly hint" role="status" hidden>此标的为只读基准（大盘指数 / 大宗商品），不支持下单。可正常查看日 / 周 / 月 K 线、MACD 与筹码分布。</p>
+      <form id="order-form">
+        <fieldset id="ticket-fields" disabled>
+          <label>方向<select id="direction"><option value="buy">买入 / 做多</option><option value="sell">卖出 / 做空</option></select></label>
+          <div class="field-row"><label>数量方式<select id="size-mode"><option value="positionPct">资产比例 %</option><option value="quantity">股数 / 数量</option></select></label><label>委托规模<input id="order-size" type="number" min="0.01" max="100" step="0.01" value="5" required></label></div>
+          <label>入场价<input id="entry-price" type="number" min="0.000001" step="any" placeholder="留空按实时参考价"></label>
+          <div class="field-row"><label>止损价 SL<input id="stop-loss" type="number" min="0.000001" step="any"></label><label>止盈价 TP<input id="take-profit" type="number" min="0.000001" step="any"></label></div>
+          <label>移动止损 %<input id="trailing-stop" type="number" min="0.000001" max="99.999999" step="any" placeholder="可选"></label>
+          <p id="rr-preview" class="rr" aria-live="polite">R:R —</p>
+          <label class="checkbox"><input id="override-warning" type="checkbox">确认覆盖风控警告（无法覆盖拦截）</label>
+          <button id="place-order" type="submit" class="primary">提交委托</button>
+          <button id="confirm-delivery" type="button" class="secondary" hidden>确认推送并下单</button>
+        </fieldset>
+      </form>
+      <p class="muted hint">Confirm 与 Adjust 均会立即下单。自动 SL/TP 保护需长桥 Mode A 且关闭冷启动；入场限价与保护价由后端按实际成交处理。</p>
+      <div id="order-tabs" class="actions section-title" role="group" aria-label="委托视图"><button type="button" data-order-view="active" aria-pressed="true">活动委托</button><button type="button" data-order-view="history" aria-pressed="false">Order History · 全部订单</button></div><div id="active-orders"><p class="empty">暂无活动委托</p></div>
+      <h2 class="section-title">OCO 持仓保护</h2><div id="active-protections"><p class="empty">暂无活动保护</p></div>
+    </aside>
+  </main>
+  <dialog id="notification-settings" aria-labelledby="notification-settings-title" aria-describedby="notification-settings-hint">
+    <div class="panel-heading"><h2 id="notification-settings-title">🔔 通知设置</h2><button id="notification-settings-close" type="button" class="secondary" aria-label="关闭通知设置">关闭 ✕</button></div>
+    <p id="notification-settings-hint" class="muted hint">选择通知渠道与事件。已保存的地址已隐藏；留空保留原值，填写新值后保存即可替换。</p>
+    <form id="notification-settings-form">
+      <fieldset id="notification-settings-fields" disabled>
+        <fieldset class="notification-section"><legend>通知渠道</legend>
+          <div class="notification-channels">
+            <label class="checkbox"><input id="notification-channel-discord" type="checkbox">Discord <span id="notification-status-discord" class="channel-badge"></span></label>
+            <label class="checkbox"><input id="notification-channel-feishu" type="checkbox">飞书 <span id="notification-status-feishu" class="channel-badge"></span></label>
+            <label class="checkbox"><input id="notification-channel-email" type="checkbox">Email <span id="notification-status-email" class="channel-badge"></span></label>
+            <label class="checkbox"><input id="notification-channel-telegram" type="checkbox">Telegram <span id="notification-status-telegram" class="channel-badge"></span></label>
+            <label class="checkbox"><input id="notification-channel-bark" type="checkbox">Bark <span id="notification-status-bark" class="channel-badge"></span></label>
+            <label class="checkbox"><input id="notification-channel-ntfy" type="checkbox">ntfy <span id="notification-status-ntfy" class="channel-badge"></span></label>
+            <label class="checkbox"><input id="notification-channel-webhook" type="checkbox">Webhook <span id="notification-status-webhook" class="channel-badge"></span></label>
+          </div>
+          <p class="muted hint">“已配置”表示具备渠道配置，实际送达情况请发送测试通知查看。</p>
+        </fieldset>
+        <fieldset class="notification-section"><legend>接收地址</legend>
+          <div class="notification-addresses">
+            <label>Bark URL / 设备 Key<input id="notification-barkUrl" type="text" autocomplete="off" spellcheck="false" maxlength="2048"></label>
+            <label>ntfy Topic<input id="notification-ntfyTopic" type="text" autocomplete="off" spellcheck="false" maxlength="128"></label>
+            <label>Telegram Chat ID<input id="notification-telegramChatId" type="text" autocomplete="off" spellcheck="false" maxlength="64"></label>
+            <label>Email<input id="notification-email" type="email" autocomplete="off" maxlength="254"></label>
+            <label>飞书 Open ID<input id="notification-feishuOpenId" type="text" autocomplete="off" spellcheck="false" maxlength="64"></label>
+            <label>Webhook URL<input id="notification-webhookUrl" type="url" autocomplete="off" spellcheck="false" maxlength="2048"></label>
+          </div>
+        </fieldset>
+        <fieldset id="notification-events" class="notification-section" hidden><legend>事件偏好</legend>
+          <div class="notification-channels">
+            <label class="checkbox"><input id="notification-event-news" type="checkbox">资讯</label>
+            <label class="checkbox"><input id="notification-event-signal" type="checkbox">AI 信号</label>
+            <label class="checkbox"><input id="notification-event-order" type="checkbox">订单回报</label>
+            <label class="checkbox"><input id="notification-event-protection" type="checkbox">持仓保护</label>
+          </div>
+        </fieldset>
+      </fieldset>
+      <p id="notification-settings-status" class="hint" role="status" aria-live="polite"></p>
+      <div class="actions notification-actions"><button id="notification-settings-save" type="submit" disabled>保存设置</button><button id="notification-test" type="button" class="secondary" disabled>发送测试通知</button></div>
+      <p class="muted hint">请先保存修改；测试使用已保存的渠道和地址。桌面弹窗仅在此工作台保持打开并连接时接收信号、订单和保护事件。</p>
+      <div id="notification-test-results" role="status" aria-live="polite"></div>
+    </form>
+  </dialog>
+  <noscript>请启用 JavaScript 以使用交易工作台。</noscript>
+</body>
+</html>

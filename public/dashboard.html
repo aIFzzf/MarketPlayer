@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MarketPlayer Dashboard</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/js/auth.js"></script>
   <script src="/js/utils.js"></script>
   <script src="/js/refresh-scheduler.js"></script>
   <script src="/js/circuit-breaker.js"></script>
@@ -19,7 +20,7 @@
 
   <!-- Header -->
   <header class="bg-white border-b border-gray-200 sticky top-0 z-10">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-14 py-2 flex flex-wrap items-center justify-between gap-4">
       <!-- Left: logo + title -->
       <div class="flex items-center gap-3 min-w-0">
         <span class="text-xl">📈</span>
@@ -28,62 +29,20 @@
           <span class="hidden sm:inline text-xs text-gray-400 ml-2">后台监控</span>
         </div>
       </div>
-      <!-- Right: admin token input -->
-      <div class="flex items-center gap-2 shrink-0">
-        <label for="admin-token-input" class="text-xs text-gray-500 whitespace-nowrap hidden sm:block">Admin Token:</label>
-        <input
-          type="password"
-          id="admin-token-input"
-          placeholder="输入 Admin Token"
-          class="w-40 sm:w-56 text-xs border border-gray-300 rounded-md px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400"
-        />
-        <button
-          id="save-token-btn"
-          class="px-3 py-1.5 bg-indigo-600 text-white text-xs font-medium rounded-md hover:bg-indigo-700 transition-colors whitespace-nowrap"
-        >保存</button>
-        <span id="token-saved-hint" class="text-xs text-green-600 font-medium hidden">已保存</span>
-        <button
-          onclick="openTokenModal()"
-          class="px-3 py-1.5 bg-gray-100 text-gray-600 text-xs font-medium rounded-md hover:bg-gray-200 transition-colors whitespace-nowrap"
-        >获取 Token</button>
-      </div>
+      <form id="auth-form" class="flex items-center gap-2 flex-wrap text-xs">
+        <label>Discord ID <input name="discordUserId" inputmode="numeric" pattern="[0-9]+" maxlength="32" required class="border rounded px-2 py-1" autocomplete="username"></label>
+        <button type="submit" class="bg-indigo-600 text-white rounded px-3 py-1">登录</button>
+        <button type="button" data-auth-logout class="border rounded px-3 py-1">退出</button>
+        <span data-auth-status role="status"></span>
+      </form>
     </div>
   </header>
-
-  <!-- Token Generation Modal -->
-  <div id="token-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 hidden">
-    <div class="bg-white rounded-xl shadow-xl w-full max-w-sm mx-4 p-6">
-      <div class="flex items-center justify-between mb-4">
-        <h3 class="text-base font-semibold text-gray-800">获取 Admin Token</h3>
-        <button onclick="closeTokenModal()" class="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
-      </div>
-      <p class="text-xs text-gray-500 mb-4">输入你的 Discord User ID，系统将为其生成 7 天有效的管理员 Token。</p>
-      <label class="block text-xs font-medium text-gray-600 mb-1">Discord User ID</label>
-      <input
-        type="text"
-        id="token-modal-user-id"
-        placeholder="例如：123456789012345678"
-        class="w-full text-sm border border-gray-300 rounded-md px-3 py-2 mb-3 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-indigo-400"
-      />
-      <div id="token-modal-error" class="hidden text-xs text-red-600 mb-3 p-2 bg-red-50 rounded"></div>
-      <div class="flex gap-2">
-        <button
-          onclick="closeTokenModal()"
-          class="flex-1 px-4 py-2 text-sm font-medium text-gray-600 bg-gray-100 rounded-md hover:bg-gray-200 transition-colors"
-        >取消</button>
-        <button
-          id="token-modal-submit"
-          onclick="submitTokenModal()"
-          class="flex-1 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 transition-colors"
-        >获取</button>
-      </div>
-    </div>
-  </div>
 
   <!-- Tab navigation -->
   <div class="bg-white border-b border-gray-200">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
       <nav class="flex items-center gap-1 overflow-x-auto">
+        <a href="/dashboard/trade.html" class="px-4 py-2 font-medium text-sm text-indigo-600 whitespace-nowrap">交易工作台 ↗</a>
         <button id="tabnav-overview" onclick="switchTab('overview')" class="tab-active px-4 py-2 font-medium text-sm border-b-2 cursor-pointer whitespace-nowrap">📊 概览</button>
         <button id="tabnav-news"     onclick="switchTab('news')"     class="tab-inactive px-4 py-2 font-medium text-sm cursor-pointer whitespace-nowrap">📰 资讯</button>
         <button id="tabnav-signals"  onclick="switchTab('signals')"  class="tab-inactive px-4 py-2 font-medium text-sm cursor-pointer whitespace-nowrap">🎯 信号</button>
@@ -92,6 +51,7 @@
         <button id="tabnav-deliveries" onclick="switchTab('deliveries')" class="tab-inactive px-4 py-2 font-medium text-sm cursor-pointer whitespace-nowrap">📨 推送</button>
         <button id="tabnav-users"      onclick="switchTab('users')"      class="tab-inactive px-4 py-2 font-medium text-sm cursor-pointer whitespace-nowrap">👥 用户</button>
         <button id="tabnav-macro"      onclick="switchTab('macro')"      class="tab-inactive px-4 py-2 font-medium text-sm cursor-pointer whitespace-nowrap">🌐 宏观</button>
+        <button id="tabnav-protections" onclick="switchTab('protections')" class="tab-inactive px-4 py-2 font-medium text-sm cursor-pointer whitespace-nowrap">🛡 Protections</button>
       </nav>
     </div>
   </div>
@@ -365,7 +325,7 @@
                   <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">User</th>
                   <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Symbol</th>
                   <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Direction</th>
-                  <th class="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Qty</th>
+                  <th class="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Filled / Qty · Role / Broker</th>
                   <th class="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Ref Price</th>
                   <th class="text-right px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Exec Price</th>
                   <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide whitespace-nowrap">Status</th>
@@ -501,6 +461,8 @@
         <!-- Filter Bar -->
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-sm font-medium text-gray-600">过滤：</span>
+          <button id="dlv-filter-sent" onclick="dlvSetFilter('sent')" class="px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-600">已推送</button>
+          <button id="dlv-filter-completed" onclick="dlvSetFilter('completed')" class="px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-600">已完成</button>
           <button id="dlv-filter-all"          onclick="dlvSetFilter('all')"          class="px-3 py-1 rounded-full text-sm font-medium bg-indigo-600 text-white transition-colors">全部</button>
           <button id="dlv-filter-pending"      onclick="dlvSetFilter('pending')"      class="px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors">待确认</button>
           <button id="dlv-filter-confirmed"    onclick="dlvSetFilter('confirmed')"    class="px-3 py-1 rounded-full text-sm font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 transition-colors">已确认</button>
@@ -653,6 +615,12 @@
       </div>
     </div>
 
+    <div id="tab-protections" style="display:none">
+      <div class="flex justify-between"><h2 class="text-lg font-bold">Protections · 持仓保护</h2><button onclick="loadProtectionsPanel()">刷新</button></div>
+      <label>状态 <select id="protection-status" onchange="loadProtectionsPanel()"><option value="">全部</option><option value="pending_entry">pending_entry</option><option value="active">active</option><option value="triggered">triggered</option><option value="cancelled">cancelled</option><option value="completed">completed</option></select></label>
+      <p id="protections-error" role="status" class="text-red-600"></p>
+      <div class="overflow-x-auto bg-white rounded border mt-4"><table class="w-full text-sm"><thead><tr><th>用户</th><th>标的</th><th>方向 / 数量</th><th>入场价</th><th>SL / TP / Trailing</th><th>状态</th><th>更新时间</th></tr></thead><tbody id="protections-body"></tbody></table></div>
+    </div>
   </main>
 
   <script>
@@ -673,7 +641,7 @@
 
       function sourceBadge(src) {
         var s = SOURCE_LABELS[src] || { label: src || '?', bg: 'bg-gray-100', text: 'text-gray-600' };
-        return '<span class="inline-block px-2 py-0.5 rounded text-xs font-semibold ' + s.bg + ' ' + s.text + '">' + s.label + '</span>';
+        return '<span class="inline-block px-2 py-0.5 rounded text-xs font-semibold ' + s.bg + ' ' + s.text + '">' + escHtml(s.label) + '</span>';
       }
 
       var fmtTime = DashUtils.fmtTime;
@@ -694,8 +662,9 @@
           return;
         }
         list.innerHTML = filtered.slice(0, 60).map(function(item) {
-          var url = item.url ? ' href="' + escHtml(item.url) + '" target="_blank" rel="noopener"' : '';
-          var titleEl = item.url
+          var sourceUrl = DashUtils.safeUrl(item.url);
+          var url = sourceUrl ? ' href="' + escHtml(sourceUrl) + '" target="_blank" rel="noopener"' : '';
+          var titleEl = sourceUrl
             ? '<a' + url + ' class="text-sm font-medium text-gray-800 hover:text-indigo-600 hover:underline leading-snug">' + escHtml(item.title) + '</a>'
             : '<span class="text-sm font-medium text-gray-800 leading-snug">' + escHtml(item.title) + '</span>';
           var symbols = Array.isArray(item.symbols) && item.symbols.length
@@ -707,7 +676,7 @@
             + '<div class="flex items-center gap-2 mb-1 flex-wrap">'
             + sourceBadge(item.source)
             + (symbols ? symbols : '')
-            + '<span class="text-xs text-gray-400 ml-auto">' + fmtTime(item.published_at || item.created_at) + '</span>'
+            + '<span class="text-xs text-gray-400 ml-auto">' + fmtTime(item.publishedAt || item.createdAt) + '</span>'
             + '</div>'
             + titleEl
             + (item.content ? '<p class="text-xs text-gray-500 mt-1 line-clamp-2">' + escHtml(item.content.slice(0, 200)) + '</p>' : '')
@@ -756,117 +725,17 @@
   </script>
 
   <script>
-    // ══════════════════════════════════════════════════════════════════
-    // Admin Token Management
-    // ══════════════════════════════════════════════════════════════════
-    function getAdminToken() {
-      // 优先从 sessionStorage 读取，如果没有则从 localStorage 读取
-      var token = sessionStorage.getItem('mp_admin_token') || localStorage.getItem('mp_admin_token') || '';
-      if (token && !sessionStorage.getItem('mp_admin_token')) {
-        // 如果从 localStorage 读取到了，同步到 sessionStorage
-        sessionStorage.setItem('mp_admin_token', token);
-      }
+    MarketAuth.mount(document.getElementById('auth-form'));
+    MarketAuth.subscribe(function () { location.reload(); });
 
-      // 开发环境备用 token（如果前面都没有）
-      if (!token) {
-        var devToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiIxMDI4NTA5MTQyMTEwOTc4MDg5Iiwicm9sZSI6ImFkbWluIiwiaWF0IjoxNzcyODEzNDg5LCJleHAiOjE3NzM0MTgyODl9.-YLGs2xXBZhaNhYSsWoxjGaVpAq2sh8Gw7DZUHTCexs';
-        console.warn('[getAdminToken] Using fallback dev token');
-        // 保存到 storage 以便下次使用
-        sessionStorage.setItem('mp_admin_token', devToken);
-        localStorage.setItem('mp_admin_token', devToken);
-        token = devToken;
-      }
-
-      return token;
-    }
-
-    document.getElementById('save-token-btn').addEventListener('click', function () {
-      var val = document.getElementById('admin-token-input').value.trim();
-      sessionStorage.setItem('mp_admin_token', val);
-      var hint = document.getElementById('token-saved-hint');
-      hint.classList.remove('hidden');
-      setTimeout(function () { hint.classList.add('hidden'); }, 1000);
-    });
-
-    // Fill input from sessionStorage on page load
-    document.getElementById('admin-token-input').value = getAdminToken();
-
-    // Token generation modal
-    function openTokenModal() {
-      document.getElementById('token-modal').classList.remove('hidden');
-      document.getElementById('token-modal-user-id').value = '';
-      document.getElementById('token-modal-error').classList.add('hidden');
-      var btn = document.getElementById('token-modal-submit');
-      btn.disabled = false;
-      btn.textContent = '获取';
-      setTimeout(function () { document.getElementById('token-modal-user-id').focus(); }, 50);
-    }
-
-    function closeTokenModal() {
-      document.getElementById('token-modal').classList.add('hidden');
-    }
-
-    async function submitTokenModal() {
-      var userId = document.getElementById('token-modal-user-id').value.trim();
-      var errorEl = document.getElementById('token-modal-error');
-      var submitBtn = document.getElementById('token-modal-submit');
-
-      if (!userId) {
-        errorEl.textContent = '请输入 Discord User ID';
-        errorEl.classList.remove('hidden');
-        return;
-      }
-
-      errorEl.classList.add('hidden');
-      submitBtn.disabled = true;
-      submitBtn.textContent = '获取中...';
-
-      try {
-        var res = await fetch('/api/admin/token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ discordUserId: userId })
-        });
-        var data = await res.json();
-        if (!res.ok) {
-          errorEl.textContent = data.error || ('HTTP ' + res.status);
-          errorEl.classList.remove('hidden');
-          return;
-        }
-        document.getElementById('admin-token-input').value = data.token;
-        sessionStorage.setItem('mp_admin_token', data.token);
-        closeTokenModal();
-        var hint = document.getElementById('token-saved-hint');
-        hint.textContent = '已获取并保存';
-        hint.classList.remove('hidden');
-        setTimeout(function () { hint.textContent = '已保存'; hint.classList.add('hidden'); }, 2000);
-      } catch (err) {
-        errorEl.textContent = '请求失败：' + (err.message || '未知错误');
-        errorEl.classList.remove('hidden');
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = '获取';
-      }
-    }
-
-    document.getElementById('token-modal').addEventListener('click', function (e) {
-      if (e.target === this) closeTokenModal();
-    });
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && !document.getElementById('token-modal').classList.contains('hidden')) {
-        closeTokenModal();
-      }
-    });
-
-    // ══════════════════════════════════════════════════════════════════
-    // 1b. AppContext — centralised panel state (replaces scattered globals)
-    // ══════════════════════════════════════════════════════════════════
+    // Central state shared by the admin panels.
     window.ctx = {
       news: [],
       signals: [],
       orders: [],
       deliveries: [],
       users: [],
+      protections: [],
       stats: {},
       filters: {},
       expanded: {},
@@ -886,31 +755,16 @@
     // 2. window.dashboardFetch — used by all panels
     // ══════════════════════════════════════════════════════════════════
     window.dashboardFetch = async function (url) {
-      var token = getAdminToken();
-      console.log('[dashboardFetch] URL:', url);
-      console.log('[dashboardFetch] Token:', token ? token.substring(0, 50) + '...' : 'NO TOKEN');
-
-      var headers = {};
-      if (token) {
-        headers['Authorization'] = 'Bearer ' + token;
-      }
-      console.log('[dashboardFetch] Headers:', JSON.stringify(headers));
-
-      var res = await fetch(url, { headers: headers });
-      console.log('[dashboardFetch] Response status:', res.status);
-
-      if (!res.ok) {
-        var errorText = await res.text();
-        console.error('[dashboardFetch] Error:', errorText);
-        throw new Error('HTTP ' + res.status + ': ' + errorText);
-      }
+      if (!MarketAuth.getToken()) throw new Error('请先登录管理员账户。');
+      var res = await MarketAuth.fetch(url);
+      if (!res.ok) throw new Error(res.status === 401 ? '登录已过期，请重新登录。' : 'HTTP ' + res.status);
       return res.json();
     };
 
     // ══════════════════════════════════════════════════════════════════
     // 3. Tab switching
     // ══════════════════════════════════════════════════════════════════
-    var TABS = ['overview', 'news', 'signals', 'orders', 'system', 'deliveries', 'users', 'macro'];
+    var TABS = ['overview', 'news', 'signals', 'orders', 'system', 'deliveries', 'users', 'macro', 'protections'];
 
     function switchTab(tabId) {
       TABS.forEach(function (t) {
@@ -931,6 +785,7 @@
         system:     window.loadSystemPanel,
         deliveries: window.loadDeliveriesPanel,
         users:      window.loadUsersPanel,
+        protections: window.loadProtectionsPanel,
         overview:   loadOverview,
         macro:      function() { if (window.loadMacroPanel) window.loadMacroPanel(); },
       };
@@ -1039,9 +894,9 @@
     function renderStats(data) {
       var today = new Date();
       today.setHours(0, 0, 0, 0);
-      var todayItems     = data.filter(function (n) { return new Date(n.created_at) >= today; });
-      var processedItems = data.filter(function (n) { return n.ai_processed; });
-      var pendingItems   = data.filter(function (n) { return !n.ai_processed; });
+      var todayItems     = data.filter(function (n) { return new Date(n.createdAt) >= today; });
+      var processedItems = data.filter(function (n) { return n.aiProcessed; });
+      var pendingItems   = data.filter(function (n) { return !n.aiProcessed; });
 
       document.getElementById('news-stat-today').textContent     = todayItems.length;
       document.getElementById('news-stat-processed').textContent = processedItems.length;
@@ -1114,7 +969,7 @@
     function renderTable(data) {
       var filtered = data;
       if (_newsMarket !== 'all') filtered = filtered.filter(function (n) { return n.market === _newsMarket; });
-      if (_newsFilter === 'pending') filtered = filtered.filter(function (n) { return !n.ai_processed; });
+      if (_newsFilter === 'pending') filtered = filtered.filter(function (n) { return !n.aiProcessed; });
 
       var tbody = document.getElementById('news-table-body');
 
@@ -1130,15 +985,15 @@
           : '<span class="text-gray-300">-</span>';
 
         var mainRow = '<tr'
-          + ' onclick="window._newsToggleRow(\'' + escHtml(item.id) + '\')"'
+          + ' data-news-id="' + escHtml(item.id) + '"'
           + ' class="border-b border-gray-100 cursor-pointer hover:bg-indigo-50 transition-colors' + (isExpanded ? ' bg-indigo-50' : '') + '"'
           + '>'
-          + '<td class="px-4 py-3 text-gray-500 whitespace-nowrap">' + fmtTime(item.published_at || item.created_at) + '</td>'
+          + '<td class="px-4 py-3 text-gray-500 whitespace-nowrap">' + fmtTime(item.publishedAt || item.createdAt) + '</td>'
           + '<td class="px-4 py-3">' + marketBadge(item.market) + '</td>'
           + '<td class="px-4 py-3 text-gray-700 text-xs">' + symbols + '</td>'
           + '<td class="px-4 py-3 text-gray-800 font-medium">' + escHtml(truncate(item.title, 60)) + '</td>'
-          + '<td class="px-4 py-3">' + aiStatusBadge(item.ai_processed) + '</td>'
-          + '<td class="px-4 py-3 text-gray-500 text-xs">' + sourceTierBadge(item.source) + ' ' + escHtml(truncate(item.ai_summary, 50)) + '</td>'
+          + '<td class="px-4 py-3">' + aiStatusBadge(item.aiProcessed) + '</td>'
+          + '<td class="px-4 py-3 text-gray-500 text-xs">' + sourceTierBadge(item.source) + ' ' + escHtml(truncate(item.aiSummary, 50)) + '</td>'
           + '</tr>';
 
         var expandRow = isExpanded
@@ -1147,17 +1002,17 @@
             + '<div>'
             + '<div class="text-xs font-semibold text-gray-500 mb-1">AI 摘要</div>'
             + '<p class="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">'
-            + (item.ai_summary ? escHtml(item.ai_summary) : '<span class="text-gray-400 italic">暂无摘要</span>')
+            + (item.aiSummary ? escHtml(item.aiSummary) : '<span class="text-gray-400 italic">暂无摘要</span>')
             + '</p>'
             + '</div>'
-            + (item.ai_impact_analysis
+            + (item.aiImpactAnalysis
                 ? '<div><div class="text-xs font-semibold text-gray-500 mb-1">影响分析</div>'
-                  + '<p class="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">' + escHtml(item.ai_impact_analysis) + '</p></div>'
+                  + '<p class="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">' + escHtml(item.aiImpactAnalysis) + '</p></div>'
                 : '')
             + '<div class="text-xs text-gray-400 flex items-center gap-3 flex-wrap">'
             + '<span>来源：' + escHtml(item.source || '--') + '</span>'
-            + '<span>入库：' + fmtTime(item.created_at) + '</span>'
-            + (item.url ? '<a href="' + escHtml(item.url) + '" target="_blank" rel="noopener noreferrer" class="text-indigo-500 hover:underline" onclick="event.stopPropagation()">查看原文 ↗</a>' : '')
+            + '<span>入库：' + fmtTime(item.createdAt) + '</span>'
+            + (DashUtils.safeUrl(item.url) ? '<a href="' + escHtml(DashUtils.safeUrl(item.url)) + '" target="_blank" rel="noopener noreferrer" class="text-indigo-500 hover:underline" onclick="event.stopPropagation()">查看原文 ↗</a>' : '')
             + '</div>'
             + '</td>'
             + '</tr>'
@@ -1210,6 +1065,7 @@
     var _signalsBreaker = new CircuitBreaker('signals', { failureThreshold: 3 });
 
     var fmtDate = DashUtils.fmtTime;
+    var escHtml = DashUtils.escHtml;
 
     function isExpired(expiresAt) {
       if (!expiresAt) return false;
@@ -1228,8 +1084,8 @@
     function filterSignals(data) {
       var result = data;
       if (_signalsMarket !== 'all') result = result.filter(function (s) { return s.market === _signalsMarket; });
-      if (_signalsFilter === 'active')  result = result.filter(function (s) { return !isExpired(s.expires_at); });
-      if (_signalsFilter === 'expired') result = result.filter(function (s) { return isExpired(s.expires_at); });
+      if (_signalsFilter === 'active')  result = result.filter(function (s) { return !isExpired(s.expiresAt); });
+      if (_signalsFilter === 'expired') result = result.filter(function (s) { return isExpired(s.expiresAt); });
       return result;
     }
 
@@ -1250,7 +1106,7 @@
       var total = data.length;
       var now = new Date();
       var today = data.filter(function (s) {
-        var d = new Date(s.created_at);
+        var d = new Date(s.createdAt);
         return d.getFullYear() === now.getFullYear() &&
                d.getMonth() === now.getMonth() &&
                d.getDate() === now.getDate();
@@ -1274,7 +1130,7 @@
       }
 
       list.innerHTML = filtered.map(function (s) {
-        var expired       = isExpired(s.expires_at);
+        var expired       = isExpired(s.expiresAt);
         var expanded      = _expandedIds.has(s.id);
         var borderColor   = s.direction === 'long' ? 'border-l-green-500' : 'border-l-red-500';
         var dimClass      = expired ? 'opacity-50 grayscale' : '';
@@ -1285,22 +1141,22 @@
         var expandedSection = expanded
           ? '<div class="px-4 pb-4 border-t border-gray-100 pt-3">'
             + '<p class="text-xs font-semibold text-gray-400 uppercase tracking-wide mb-1.5">Reasoning</p>'
-            + '<p class="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">' + (s.reasoning || 'No reasoning provided.') + '</p>'
-            + '<div class="mt-2 text-xs text-gray-400">Expires: ' + fmtDate(s.expires_at) + '</div>'
+            + '<p class="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">' + escHtml((s.reasoning || 'No reasoning provided.')) + '</p>'
+            + '<div class="mt-2 text-xs text-gray-400">Expires: ' + fmtDate(s.expiresAt) + '</div>'
             + '</div>'
           : '';
 
         return '<div class="bg-white rounded-xl border border-gray-200 border-l-4 ' + borderColor + ' shadow-sm ' + dimClass + ' transition-all">'
-          + '<div class="p-4 cursor-pointer select-none" onclick="signalsToggleCard(\'' + s.id + '\')" role="button" tabindex="0" onkeydown="if(event.key===\'Enter\'||event.key===\' \')signalsToggleCard(\'' + s.id + '\')">'
+          + '<div class="p-4 cursor-pointer select-none" data-signal-id="' + escHtml(s.id) + '" role="button" tabindex="0">'
           + '<div class="flex items-start justify-between gap-3">'
           + '<div class="flex items-center gap-2 flex-wrap min-w-0">'
-          + '<span class="text-base font-bold text-gray-800 truncate">' + (s.symbol || '--') + '</span>'
+          + '<span class="text-base font-bold text-gray-800 truncate">' + escHtml((s.symbol || '--')) + '</span>'
           + marketBadge(s.market)
           + directionBadge(s.direction)
           + (expired ? '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-gray-100 text-gray-400">Expired</span>' : '')
           + '</div>'
           + '<div class="flex items-center gap-2 shrink-0">'
-          + '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ' + confCls + '">' + (s.confidence !== undefined && s.confidence !== null ? s.confidence : '--') + '%</span>'
+          + '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ' + confCls + '">' + escHtml((s.confidence !== undefined && s.confidence !== null ? s.confidence : '--')) + '%</span>'
           + '<svg class="w-4 h-4 text-gray-400 transition-transform ' + (expanded ? 'rotate-180' : '') + '" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>'
           + '</div></div>'
           + '<div class="mt-3 flex items-center gap-3">'
@@ -1308,11 +1164,14 @@
           + '<span class="text-xs text-gray-500 shrink-0 w-8 text-right">' + confPct + '%</span>'
           + '</div>'
           + '<div class="mt-2 flex items-center gap-4 text-xs text-gray-400 flex-wrap">'
-          + '<span>Position: <span class="text-gray-600 font-medium">' + (s.suggested_position_pct !== undefined && s.suggested_position_pct !== null ? s.suggested_position_pct : '--') + '%</span></span>'
-          + '<span>Delivered: <span class="text-gray-600 font-medium">' + (s.delivery_count || 0) + '</span></span>'
-          + '<span>Completed: <span class="text-gray-600 font-medium">' + (s.completed_count || 0) + '</span></span>'
-          + '<span>Pending: <span class="text-gray-600 font-medium">' + (s.pending_count || 0) + '</span></span>'
-          + '<span class="ml-auto">' + fmtDate(s.created_at) + '</span>'
+          + '<span>Position: <span class="text-gray-600 font-medium">' + escHtml((s.suggestedPositionPct !== undefined && s.suggestedPositionPct !== null ? s.suggestedPositionPct : '--')) + '%</span></span>'
+          + '<span>SL ' + escHtml(s.stopLossPct ?? '--') + '% / TP ' + escHtml(s.takeProfitPct ?? '--') + '% / Trailing ' + escHtml(s.trailingStopPct ?? '--') + '%</span>'
+          + '<span>Status: ' + escHtml(s.status || '--') + '</span>'
+          + '<a class="text-indigo-600 underline" onclick="event.stopPropagation()" href="/dashboard/trade.html?' + escHtml(new URLSearchParams({ market: s.market, symbol: s.symbol, signalId: s.id }).toString()) + '">交易 ↗</a>'
+          + '<span>Delivered: <span class="text-gray-600 font-medium">' + escHtml((s.deliveryCount || 0)) + '</span></span>'
+          + '<span>Completed: <span class="text-gray-600 font-medium">' + escHtml((s.completedCount || 0)) + '</span></span>'
+          + '<span>Pending: <span class="text-gray-600 font-medium">' + escHtml((s.pendingCount || 0)) + '</span></span>'
+          + '<span class="ml-auto">' + fmtDate(s.createdAt) + '</span>'
           + '</div>'
           + '</div>'
           + expandedSection
@@ -1385,6 +1244,7 @@
     var _ordersBreaker = new CircuitBreaker('orders', { failureThreshold: 3 });
 
     var fmtDate = DashUtils.fmtTime;
+    var escHtml = DashUtils.escHtml;
 
     function fmtPrice(val) {
       if (val === null || val === undefined || val === '') return '-';
@@ -1402,7 +1262,7 @@
         partial_filled: 'bg-yellow-100 text-yellow-700',
       };
       var cls = map[status] || 'bg-gray-100 text-gray-500';
-      return '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ' + cls + '">' + (status || '--') + '</span>';
+      return '<span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ' + cls + '">' + escHtml((status || '--')) + '</span>';
     }
 
     var directionBadge = DashUtils.directionBadge;
@@ -1410,7 +1270,7 @@
 
     function retryBadge(count) {
       if (!count || count === 0) return '<span class="text-gray-300">0</span>';
-      return '<span class="text-orange-500 font-semibold">' + count + '</span>';
+      return '<span class="text-orange-500 font-semibold">' + escHtml(count) + '</span>';
     }
 
     function filterOrders(data) {
@@ -1440,32 +1300,30 @@
       }
 
       tbody.innerHTML = filtered.map(function (o) {
-        var hasError      = !!(o.failure_message || o.failure_type);
+        var hasError      = !!(o.failureMessage || o.failureType);
         var expanded      = _expandedOrderIds.has(o.id);
         var rowHoverClass = hasError ? 'cursor-pointer hover:bg-red-50' : 'hover:bg-gray-50';
-        var expandAttr    = hasError
-          ? 'onclick="ordersToggleRow(\'' + o.id + '\')" role="button" tabindex="0" onkeydown="if(event.key===\'Enter\')ordersToggleRow(\'' + o.id + '\')"'
-          : '';
+        var expandAttr = hasError ? 'data-order-id="' + escHtml(o.id) + '" role="button" tabindex="0"' : '';
 
         var mainRow = '<tr class="border-b border-gray-100 transition-colors ' + rowHoverClass + '" ' + expandAttr + '>'
-          + '<td class="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">' + fmtDate(o.created_at) + '</td>'
-          + '<td class="px-4 py-3 text-gray-700 whitespace-nowrap max-w-[120px] truncate" title="' + (o.discord_username || '') + '">' + (o.discord_username || '--') + '</td>'
-          + '<td class="px-4 py-3 whitespace-nowrap"><div class="flex items-center gap-1.5"><span class="font-semibold text-gray-800">' + (o.symbol || '--') + '</span>' + marketBadge(o.market) + '</div></td>'
+          + '<td class="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">' + fmtDate(o.createdAt) + '</td>'
+          + '<td class="px-4 py-3 text-gray-700 whitespace-nowrap max-w-[120px] truncate" title="' + escHtml((o.discordUsername || '')) + '">' + escHtml((o.discordUsername || '--')) + '</td>'
+          + '<td class="px-4 py-3 whitespace-nowrap"><div class="flex items-center gap-1.5"><span class="font-semibold text-gray-800">' + escHtml((o.symbol || '--')) + '</span>' + marketBadge(o.market) + '</div></td>'
           + '<td class="px-4 py-3 whitespace-nowrap">' + directionBadge(o.direction) + '</td>'
-          + '<td class="px-4 py-3 text-right text-gray-700 whitespace-nowrap font-medium">' + (o.quantity !== undefined && o.quantity !== null ? o.quantity : '--') + '</td>'
-          + '<td class="px-4 py-3 text-right text-gray-500 whitespace-nowrap">' + fmtPrice(o.reference_price) + '</td>'
-          + '<td class="px-4 py-3 text-right whitespace-nowrap font-medium ' + (o.executed_price ? 'text-gray-800' : 'text-gray-300') + '">' + fmtPrice(o.executed_price) + '</td>'
+          + '<td class="px-4 py-3 text-right text-gray-700 whitespace-nowrap font-medium">' + escHtml(o.filledQuantity ?? 0) + ' / ' + escHtml(o.quantity ?? '--') + '<div>' + escHtml(o.orderRole || 'entry') + '</div>' + DashUtils.brokerLink(o.deepLink) + '</td>'
+          + '<td class="px-4 py-3 text-right text-gray-500 whitespace-nowrap">' + fmtPrice(o.referencePrice) + '</td>'
+          + '<td class="px-4 py-3 text-right whitespace-nowrap font-medium ' + (o.executedPrice ? 'text-gray-800' : 'text-gray-300') + '">' + fmtPrice(o.executedPrice) + '</td>'
           + '<td class="px-4 py-3 whitespace-nowrap"><div class="flex items-center gap-1.5">'
           + statusBadge(o.status)
           + (hasError ? '<svg class="w-3 h-3 text-red-400 shrink-0" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/></svg>' : '')
           + '</div></td>'
-          + '<td class="px-4 py-3 text-center whitespace-nowrap">' + retryBadge(o.retry_count) + '</td>'
+          + '<td class="px-4 py-3 text-center whitespace-nowrap">' + retryBadge(o.retryCount) + '</td>'
           + '</tr>';
 
         var errorRow = (hasError && expanded)
           ? '<tr class="bg-red-50 border-b border-red-100"><td colspan="9" class="px-4 py-3"><div class="text-xs">'
-            + (o.failure_type ? '<span class="inline-flex items-center px-2 py-0.5 rounded bg-red-100 text-red-600 font-semibold mr-2">' + o.failure_type + '</span>' : '')
-            + '<span class="text-red-700">' + (o.failure_message || 'No error details available.') + '</span>'
+            + (o.failureType ? '<span class="inline-flex items-center px-2 py-0.5 rounded bg-red-100 text-red-600 font-semibold mr-2">' + escHtml(o.failureType) + '</span>' : '')
+            + '<span class="text-red-700">' + escHtml((o.failureMessage || 'No error details available.')) + '</span>'
             + '</div></td></tr>'
           : '';
 
@@ -1535,25 +1393,10 @@
     var fmtTime = DashUtils.fmtTime;
     var escHtml = DashUtils.escHtml;
     var _sysBreaker = new CircuitBreaker('system', { failureThreshold: 3, cooldownMs: 3 * 60 * 1000 });
-    var SYS_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours for cost data
 
     function fmtCost(val) {
       var n = parseFloat(val) || 0;
       return '$' + n.toFixed(4);
-    }
-
-    function withCache(key, ttlMs, fetchFn) {
-      var cached = localStorage.getItem(key);
-      if (cached) {
-        try {
-          var obj = JSON.parse(cached);
-          if (Date.now() - obj.at < ttlMs) return Promise.resolve(obj.data);
-        } catch (e) {}
-      }
-      return Promise.resolve(fetchFn()).then(function (data) {
-        try { localStorage.setItem(key, JSON.stringify({ data: data, at: Date.now() })); } catch (e) {}
-        return data;
-      });
     }
 
     function todayCostClass(usd) {
@@ -1568,10 +1411,10 @@
       var month  = data.thisMonth  || {};
       var byType = Array.isArray(data.byCallType) ? data.byCallType : [];
 
-      var todayCost  = today.total_cost_usd || '0';
-      var todayCalls = today.call_count      || 0;
-      var monthCost  = month.total_cost_usd || '0';
-      var monthCalls = month.call_count      || 0;
+      var todayCost  = today.totalCostUsd || '0';
+      var todayCalls = today.callCount      || 0;
+      var monthCost  = month.totalCostUsd || '0';
+      var monthCalls = month.callCount      || 0;
 
       document.getElementById('sys-val-today-cost').textContent  = fmtCost(todayCost);
       document.getElementById('sys-val-today-calls').textContent = todayCalls;
@@ -1589,11 +1432,11 @@
       }
 
       var rows = byType.map(function (row) {
-        var typeLabel = { analysis: '资讯分析', signal: '信号生成' }[row.call_type] || escHtml(row.call_type);
+        var typeLabel = { analysis: '资讯分析', signal: '信号生成' }[row.callType] || escHtml(row.callType);
         return '<tr class="border-b border-gray-50 hover:bg-gray-50 transition-colors">'
           + '<td class="px-5 py-3 text-gray-700 font-medium">' + typeLabel + '</td>'
-          + '<td class="px-5 py-3 text-right text-gray-600">' + (row.call_count || 0) + '</td>'
-          + '<td class="px-5 py-3 text-right font-mono text-gray-700">' + fmtCost(row.total_cost_usd) + '</td>'
+          + '<td class="px-5 py-3 text-right text-gray-600">' + escHtml((row.callCount || 0)) + '</td>'
+          + '<td class="px-5 py-3 text-right font-mono text-gray-700">' + fmtCost(row.totalCostUsd) + '</td>'
           + '</tr>';
       });
       tbody.innerHTML = rows.join('');
@@ -1631,12 +1474,7 @@
 
     window.loadSystemPanel = async function () {
       var results = await Promise.allSettled([
-        // 成本数据：走 localStorage 缓存（6小时）+ 熔断器
-        withCache('mp_sys_costs', SYS_CACHE_TTL, function () {
-          return _sysBreaker.execute(function () {
-            return window.dashboardFetch('/api/admin/costs');
-          });
-        }),
+        _sysBreaker.execute(function () { return window.dashboardFetch('/api/admin/costs'); }),
         // 健康检查：不缓存，直接请求
         (function () {
           return fetch('/api/health').then(function (resp) {
@@ -1693,7 +1531,7 @@
       var map = { pass: 'bg-green-100 text-green-700', warning: 'bg-yellow-100 text-yellow-700', blocked: 'bg-red-100 text-red-700' };
       var cls = map[status] || 'bg-gray-100 text-gray-600';
       var label = { pass: '通过', warning: '警告', blocked: '拦截' }[status] || (status || '--');
-      return '<span class="inline-flex px-2 py-0.5 rounded text-xs font-semibold ' + cls + '">' + label + '</span>';
+      return '<span class="inline-flex px-2 py-0.5 rounded text-xs font-semibold ' + cls + '">' + escHtml(label) + '</span>';
     }
 
     function statusBadge(status) {
@@ -1712,7 +1550,7 @@
         expired:'已过期', order_placed:'已下单', order_failed:'下单失败', completed:'已完成'
       };
       var cls = map[status] || 'bg-gray-100 text-gray-500';
-      return '<span class="inline-flex px-2 py-0.5 rounded text-xs font-semibold ' + cls + '">' + (labelMap[status] || status || '--') + '</span>';
+      return '<span class="inline-flex px-2 py-0.5 rounded text-xs font-semibold ' + cls + '">' + escHtml((labelMap[status] || status || '--')) + '</span>';
     }
 
     function renderStats(data) {
@@ -1725,7 +1563,7 @@
 
     window.dlvSetFilter = function (filter) {
       _dlvFilter = filter;
-      ['all','pending','confirmed','ignored','expired','order_placed','order_failed'].forEach(function(f) {
+      ['all','pending','sent','confirmed','ignored','expired','order_placed','order_failed','completed'].forEach(function(f) {
         var btn = document.getElementById('dlv-filter-' + f);
         if (!btn) return;
         btn.className = f === filter
@@ -1751,17 +1589,17 @@
 
       tbody.innerHTML = filtered.map(function(item) {
         var expanded = _dlvExpandedId === item.id;
-        var riskResult = item.risk_check_result;
+        var riskResult = item.riskCheckResult;
 
         var mainRow = '<tr'
-          + ' onclick="dlvToggleRow(\'' + escHtml(item.id) + '\')"'
+          + ' data-delivery-id="' + escHtml(item.id) + '"'
           + ' class="border-b border-gray-100 cursor-pointer hover:bg-indigo-50 transition-colors' + (expanded ? ' bg-indigo-50' : '') + '">'
-          + '<td class="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">' + fmtTime(item.sent_at) + '</td>'
-          + '<td class="px-4 py-3 text-gray-700 whitespace-nowrap text-xs">' + escHtml(item.discord_username || '--') + '</td>'
+          + '<td class="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">' + fmtTime(item.sentAt) + '</td>'
+          + '<td class="px-4 py-3 text-gray-700 whitespace-nowrap text-xs">' + escHtml(item.discordUsername || '--') + '</td>'
           + '<td class="px-4 py-3 whitespace-nowrap"><div class="flex items-center gap-1.5"><span class="font-semibold text-gray-800">' + escHtml(item.symbol || '--') + '</span>' + marketBadge(item.market) + '</div></td>'
           + '<td class="px-4 py-3 whitespace-nowrap">' + directionBadge(item.direction) + '</td>'
-          + '<td class="px-4 py-3 text-right whitespace-nowrap"><span class="font-medium text-gray-700">' + (item.confidence !== null && item.confidence !== undefined ? item.confidence + '%' : '--') + '</span></td>'
-          + '<td class="px-4 py-3 text-right whitespace-nowrap text-gray-700">' + (item.adjusted_position_pct !== null && item.adjusted_position_pct !== undefined ? item.adjusted_position_pct + '%' : '--') + '</td>'
+          + '<td class="px-4 py-3 text-right whitespace-nowrap"><span class="font-medium text-gray-700">' + escHtml((item.confidence !== null && item.confidence !== undefined ? item.confidence + '%' : '--')) + '</span></td>'
+          + '<td class="px-4 py-3 text-right whitespace-nowrap text-gray-700">' + escHtml((item.adjustedPositionPct !== null && item.adjustedPositionPct !== undefined ? item.adjustedPositionPct + '%' : '--')) + '</td>'
           + '<td class="px-4 py-3 whitespace-nowrap">' + riskBadge(riskResult) + '</td>'
           + '<td class="px-4 py-3 whitespace-nowrap">' + statusBadge(item.status) + '</td>'
           + '</tr>';
@@ -1828,24 +1666,9 @@
   (function () {
     var _usrFilter = 'all';
     var _usrBreaker = new CircuitBreaker('users', { failureThreshold: 3 });
-    var USR_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 hours
 
     var fmtTime = DashUtils.fmtTime;
     var escHtml = DashUtils.escHtml;
-
-    function withCache(key, ttlMs, fetchFn) {
-      var cached = localStorage.getItem(key);
-      if (cached) {
-        try {
-          var obj = JSON.parse(cached);
-          if (Date.now() - obj.at < ttlMs) return Promise.resolve(obj.data);
-        } catch (e) {}
-      }
-      return Promise.resolve(fetchFn()).then(function (data) {
-        try { localStorage.setItem(key, JSON.stringify({ data: data, at: Date.now() })); } catch (e) {}
-        return data;
-      });
-    }
 
     function riskPrefBadge(pref) {
       var map = {
@@ -1854,7 +1677,7 @@
         aggressive:   { cls: 'bg-red-100 text-red-700',     label: '激进' },
       };
       var m = map[pref] || { cls: 'bg-gray-100 text-gray-600', label: pref || '--' };
-      return '<span class="inline-flex px-2 py-0.5 rounded text-xs font-semibold ' + m.cls + '">' + m.label + '</span>';
+      return '<span class="inline-flex px-2 py-0.5 rounded text-xs font-semibold ' + m.cls + '">' + escHtml(m.label) + '</span>';
     }
 
     function activeBadge(isActive) {
@@ -1865,8 +1688,8 @@
 
     function renderStats(data) {
       document.getElementById('usr-stat-total').textContent   = data.length;
-      document.getElementById('usr-stat-active').textContent  = data.filter(function(u){ return u.is_active; }).length;
-      document.getElementById('usr-stat-balanced').textContent = data.filter(function(u){ return u.risk_preference === 'balanced'; }).length;
+      document.getElementById('usr-stat-active').textContent  = data.filter(function(u){ return u.isActive; }).length;
+      document.getElementById('usr-stat-balanced').textContent = data.filter(function(u){ return u.riskPreference === 'balanced'; }).length;
     }
 
     window.usrSetFilter = function (filter) {
@@ -1883,7 +1706,7 @@
 
     function renderTable(data) {
       var tbody    = document.getElementById('usr-table-body');
-      var filtered = _usrFilter === 'active' ? data.filter(function(u){ return u.is_active; }) : data;
+      var filtered = _usrFilter === 'active' ? data.filter(function(u){ return u.isActive; }) : data;
 
       if (!filtered.length) {
         tbody.innerHTML = '<tr><td colspan="6" class="px-4 py-8 text-center text-gray-400 text-sm">暂无数据</td></tr>';
@@ -1892,12 +1715,12 @@
 
       tbody.innerHTML = filtered.map(function(u) {
         return '<tr class="border-b border-gray-100 hover:bg-gray-50 transition-colors">'
-          + '<td class="px-4 py-3 text-gray-800 font-medium">' + escHtml(u.discord_username || '--') + '</td>'
-          + '<td class="px-4 py-3">' + riskPrefBadge(u.risk_preference) + '</td>'
-          + '<td class="px-4 py-3 text-right text-gray-700 font-medium">' + (u.signal_count || 0) + '</td>'
-          + '<td class="px-4 py-3 text-right text-gray-700 font-medium">' + (u.order_count || 0) + '</td>'
-          + '<td class="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">' + fmtTime(u.created_at) + '</td>'
-          + '<td class="px-4 py-3">' + activeBadge(u.is_active) + '</td>'
+          + '<td class="px-4 py-3 text-gray-800 font-medium">' + escHtml(u.discordUsername || '--') + '</td>'
+          + '<td class="px-4 py-3">' + riskPrefBadge(u.riskPreference) + '</td>'
+          + '<td class="px-4 py-3 text-right text-gray-700 font-medium">' + escHtml((u.signalCount || 0)) + '</td>'
+          + '<td class="px-4 py-3 text-right text-gray-700 font-medium">' + escHtml((u.orderCount || 0)) + '</td>'
+          + '<td class="px-4 py-3 text-gray-500 whitespace-nowrap text-xs">' + fmtTime(u.createdAt) + '</td>'
+          + '<td class="px-4 py-3">' + activeBadge(u.isActive) + '</td>'
           + '</tr>';
       }).join('');
     }
@@ -1907,11 +1730,7 @@
       if (errorEl) errorEl.classList.add('hidden');
 
       try {
-        var data = await withCache('mp_usr_list', USR_CACHE_TTL, function () {
-          return _usrBreaker.execute(function () {
-            return window.dashboardFetch('/api/admin/users?limit=100');
-          });
-        });
+        var data = await _usrBreaker.execute(function () { return window.dashboardFetch('/api/admin/users?limit=100'); });
         ctx.users = Array.isArray(data) ? data : [];
         renderStats(ctx.users);
         renderTable(ctx.users);
@@ -1930,5 +1749,35 @@
   })();
   </script>
 
+  <script>
+    (function () {
+      function toggle(event) {
+        if (event.type === 'keydown' && !['Enter', ' '].includes(event.key)) return;
+        var target = event.target.closest('[data-news-id], [data-signal-id], [data-order-id], [data-delivery-id]');
+        if (!target || event.target.closest('a')) return;
+        if (event.type === 'keydown') event.preventDefault();
+        if (target.dataset.newsId) window._newsToggleRow(target.dataset.newsId);
+        if (target.dataset.signalId) window.signalsToggleCard(target.dataset.signalId);
+        if (target.dataset.orderId) window.ordersToggleRow(target.dataset.orderId);
+        if (target.dataset.deliveryId) window.dlvToggleRow(target.dataset.deliveryId);
+      }
+      document.addEventListener('click', toggle);
+      document.addEventListener('keydown', toggle);
+      window.loadProtectionsPanel = async function () {
+        var error = document.getElementById('protections-error');
+        var body = document.getElementById('protections-body');
+        error.textContent = '';
+        try {
+          var status = document.getElementById('protection-status').value;
+          ctx.protections = await dashboardFetch('/api/admin/protections?' + new URLSearchParams({ limit: '100', ...(status ? { status: status } : {}) }));
+          var esc = DashUtils.escHtml;
+          body.innerHTML = ctx.protections.map(function (p) {
+            return '<tr class="border-b">' + [p.discordUsername, p.symbol + ' / ' + p.market, p.direction + ' / ' + p.quantity, p.entryPrice ?? '--', 'SL ' + (p.stopLossPrice ?? '--') + ' / TP ' + (p.takeProfitPrice ?? '--') + ' / Trailing ' + (p.trailingStopPct ?? '--') + '%', p.status, DashUtils.fmtTime(p.updatedAt)].map(function (value) { return '<td class="px-4 py-3">' + esc(value) + '</td>'; }).join('') + '</tr>';
+          }).join('') || '<tr><td colspan="7" class="p-4 text-center">暂无持仓保护</td></tr>';
+        } catch (err) { body.replaceChildren(); error.textContent = '加载失败：' + err.message; }
+      };
+      refreshScheduler.schedule('protections', function () { window.guardedLoad('protections', window.loadProtectionsPanel); }, 30000);
+    })();
+  </script>
 </body>
 </html>

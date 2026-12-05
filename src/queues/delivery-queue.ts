@@ -19,7 +19,7 @@ import {
 } from '../db/queries';
 import { pushSignalToUser, pushNewsOnlyToUser } from '../services/notification/pusher';
 import { checkRisk } from '../services/risk/engine';
-import { getAccountSnapshot } from '../services/futu/position';
+import { getAccountSnapshot } from '../services/broker';
 import { AnalysisResult } from '../services/ai/analyzer';
 import { getNewsItem } from '../db/queries';
 import { logger } from '../utils/logger';

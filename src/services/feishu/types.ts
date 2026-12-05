@@ -24,7 +24,8 @@ export interface FeishuCardAction {
     content: string;
   };
   type?: 'default' | 'primary' | 'danger';
-  value: Record<string, any>;
+  value?: Record<string, any>;
+  url?: string;
 }
 
 export interface FeishuCardElement {
@@ -61,6 +62,7 @@ export interface FeishuCardActionEvent {
   action: {
     value: Record<string, any>;
     tag: string;
+    option?: string;
   };
 }
 

@@ -1,6 +1,7 @@
 import { redisClient } from '../../db/redis';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
+import { createHash } from 'crypto';
 
 export interface FilterResult {
   pass: boolean;
@@ -8,10 +9,25 @@ export interface FilterResult {
 }
 
 export interface RawNewsItem {
-  symbol: string;
+  symbol?: string;
   market: string;
+  source?: string;
+  externalId?: string;
+  url?: string;
+  title?: string;
   triggerType?: string;
   changePercent?: number;
+}
+
+function itemDedupKey(item: RawNewsItem): string | undefined {
+  const externalId = item.externalId?.trim();
+  const url = item.url?.trim();
+  const title = item.title?.trim().replace(/\s+/g, ' ').toLowerCase();
+  const identity = externalId
+    ? `id:${item.source ?? ''}:${externalId}`
+    : url ? `url:${url}` : title ? `title:${title}` : undefined;
+  if (!identity) return undefined;
+  return `news:item:${item.market}:${createHash('sha256').update(identity).digest('hex')}`;
 }
 
 function getToday(): string {
@@ -33,10 +49,14 @@ export async function preFilter(newsItem: RawNewsItem): Promise<FilterResult> {
     }
   }
 
-  // 规则2：重复去重（同一标的1小时内已处理）
-  const recentKey = `news:recent:${newsItem.symbol}:${newsItem.market}`;
-  const isRecent = await redisClient.get(recentKey);
-  if (isRecent) {
+  const itemKey = itemDedupKey(newsItem);
+  if (itemKey && await redisClient.get(itemKey)) {
+    return { pass: false, reason: 'duplicate_item' };
+  }
+
+  // Symbol cooldowns must never share an empty-symbol key.
+  const symbol = newsItem.symbol?.trim();
+  if (symbol && await redisClient.get(`news:recent:${symbol}:${newsItem.market}`)) {
     return { pass: false, reason: 'duplicate_within_1h' };
   }
 
@@ -59,11 +79,19 @@ export async function preFilter(newsItem: RawNewsItem): Promise<FilterResult> {
 }
 
 // 通过后设置去重标记
-export async function markAsProcessed(symbol: string, market: string): Promise<void> {
-  const key = `news:recent:${symbol}:${market}`;
-  await redisClient.setEx(key, 3600, '1'); // 1小时去重
-  
-  logger.info(`Marked ${symbol} (${market}) as processed`);
+export function markAsProcessed(item: RawNewsItem): Promise<void>;
+export function markAsProcessed(symbol: string, market: string): Promise<void>;
+export async function markAsProcessed(itemOrSymbol: RawNewsItem | string, market?: string): Promise<void> {
+  const item = typeof itemOrSymbol === 'string'
+    ? { symbol: itemOrSymbol, market: market! }
+    : itemOrSymbol;
+  const itemKey = itemDedupKey(item);
+  if (itemKey) await redisClient.setEx(itemKey, 86400, '1');
+  const symbol = item.symbol?.trim();
+  if (symbol) {
+    await redisClient.setEx(`news:recent:${symbol}:${item.market}`, 3600, '1');
+  }
+  logger.debug(`Marked news item (${item.market}) as processed`);
 }
 
 // BTC 计数增加

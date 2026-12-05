@@ -13,11 +13,12 @@
   }
 
   function escHtml(s) {
-    return String(s || '')
+    return String(s ?? '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function marketBadge(market) {
@@ -29,7 +30,7 @@
     };
     var cls = map[market] || 'bg-gray-100 text-gray-600';
     return '<span class="inline-flex px-1.5 py-0.5 rounded text-xs font-semibold ' + cls + '">'
-      + (market || '--').toUpperCase() + '</span>';
+      + escHtml(String(market || '--').toUpperCase()) + '</span>';
   }
 
   function directionBadge(direction) {
@@ -39,7 +40,21 @@
       + '">' + (isLong ? 'LONG' : 'SHORT') + '</span>';
   }
 
+  function safeUrl(value, broker = false) {
+    try {
+      var url = new URL(value);
+      return (broker ? ['longbridge:', 'futunn:', 'https:', 'http:'] : ['https:', 'http:']).includes(url.protocol) ? url.href : '';
+    } catch { return ''; }
+  }
+
+  function brokerLink(value) {
+    var url = safeUrl(value, true);
+    return url ? '<a href="' + escHtml(url) + '" target="_blank" rel="noopener noreferrer" class="text-indigo-600 underline" onclick="event.stopPropagation()">打开券商 ↗</a>' : '';
+  }
+
   window.DashUtils = {
+    safeUrl: safeUrl,
+    brokerLink: brokerLink,
     fmtTime: fmtTime,
     escHtml: escHtml,
     marketBadge: marketBadge,

@@ -1,0 +1,484 @@
+import { AddressInfo } from 'net';
+import { once } from 'events';
+import { createServer } from 'http';
+import jwt from 'jsonwebtoken';
+import WebSocket from 'ws';
+import { httpServer, webSocketHub } from '../src/api/server';
+import * as db from '../src/db/queries';
+import { query, queryOne } from '../src/db/postgres';
+import * as marketData from '../src/services/market-data';
+import { getBrokerAdapter } from '../src/services/broker';
+import { checkRisk } from '../src/services/risk/engine';
+import { slTpEngine } from '../src/services/sl-tp/engine';
+import { publishTradingEvent } from '../src/services/notification/events';
+import { Order, PositionProtection } from '../src/models/order';
+import { User } from '../src/models/user';
+import { Signal, SignalDelivery, RiskCheckResult } from '../src/models/signal';
+import { acquireDistributedLock, releaseDistributedLock } from '../src/utils/idempotency';
+import { getMarketAnalysis } from '../src/services/market-data/analysis';
+import { attachWebSocketHub } from '../src/api/ws';
+
+jest.mock('../src/config', () => ({ config: {
+  JWT_SECRET: 'test-secret-with-at-least-32-characters', JWT_EXPIRES_IN: '1h', ADMIN_DISCORD_USER_ID: '123456789012345678', PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false,
+} }));
+jest.mock('../src/db/queries', () => ({ getUserById: jest.fn(), getUserByDiscordId: jest.fn(), getManualPositions: jest.fn(),
+  getDelivery: jest.fn(), getSignal: jest.fn(), createSignal: jest.fn(), createSignalDelivery: jest.fn(), createOrder: jest.fn(),
+  getOrder: jest.fn(), updateOrderStatus: jest.fn(), updateDeliveryStatus: jest.fn(),
+  getPositionProtections: jest.fn(), getPositionProtection: jest.fn(), createUser: jest.fn(),
+}));
+jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(),
+  transaction: jest.fn(async (fn: (client: { query: jest.Mock }) => Promise<unknown>) => fn({ query: jest.fn() })),
+}));
+jest.mock('../src/services/market-data', () => ({ getQuote: jest.fn(), getCandlesticks: jest.fn(), getSecurityInfo: jest.fn(),
+  getLatestPrice: jest.fn(), subscribeQuotes: jest.fn(),
+}));
+jest.mock('../src/utils/idempotency', () => ({ acquireDistributedLock: jest.fn(), releaseDistributedLock: jest.fn() }));
+jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
+jest.mock('../src/services/risk/engine', () => ({ checkRisk: jest.fn() }));
+jest.mock('../src/services/sl-tp/engine', () => ({ slTpEngine: { createProtection: jest.fn(), poll: jest.fn(), handleOrderUpdate: jest.fn(), closePositionNow: jest.fn() } }));
+jest.mock('../src/services/feishu/handler', () => ({ handleFeishuEvent: jest.fn() }));
+jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+
+const secret = 'test-secret-with-at-least-32-characters';
+const owner = '00000000-0000-4000-8000-000000000001';
+const other = '00000000-0000-4000-8000-000000000002';
+const resourceId = '00000000-0000-4000-8000-000000000003';
+const adminDiscordId = '123456789012345678';
+const ownerDiscordId = '223456789012345678';
+const activeUser = { id: owner, discordUserId: ownerDiscordId, discordUsername: 'Trader', isActive: true } as User;
+const adminToken = jwt.sign({ userId: owner, role: 'admin' }, secret);
+const token = jwt.sign({ userId: owner }, secret, { expiresIn: '1h' });
+const signal = { id: 'signal', symbol: 'AAPL', market: 'us', direction: 'long', suggestedPositionPct: 5, stopLossPct: 5,
+  takeProfitPct: 12, status: 'sent', expiresAt: new Date(Date.now() + 3600_000) } as Signal;
+const delivery = { id: resourceId, userId: owner, signalId: signal.id, status: 'pending', orderToken: 'token' } as SignalDelivery;
+const order = { id: resourceId, userId: owner, deliveryId: resourceId, broker: 'longbridge', symbol: 'AAPL', market: 'us',
+  direction: 'buy', quantity: 10, referencePrice: 100, orderRole: 'entry', brokerOrderId: 'broker-order', status: 'submitted' } as Order;
+const snapshot = { broker: 'longbridge', totalAssets: 100_000, availableCash: 50_000, positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' as const };
+const risk = { status: 'pass', blockReasons: [], warningMessages: [] } as unknown as RiskCheckResult;
+const adapter = { broker: 'longbridge' as const, getAccountSnapshot: jest.fn(), getAccountSnapshotForOrder: jest.fn(),
+  invalidatePositionCache: jest.fn(), executeOrder: jest.fn(), cancelOrder: jest.fn(), orderDetail: jest.fn() };
+let base: string;
+let wsBase: string;
+const clients = new Set<WebSocket>();
+
+async function api<T = Record<string, unknown>>(path: string, body?: unknown, auth: string | null = token) {
+  const response = await fetch(`${base}/api${path}`, { method: body === undefined ? 'GET' : 'POST',
+    headers: { ...(auth === null ? {} : { Authorization: `Bearer ${auth}` }), 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: response.status, body: await response.json() as T };
+}
+function message(socket: WebSocket): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    socket.once('message', data => { resolve(JSON.parse(data.toString()) as Record<string, unknown>); });
+    socket.once('error', reject);
+  });
+}
+async function connect(auth = token, mode: boolean | 'protocol' | 'raw-protocol' = false) {
+  const url = mode ? `${wsBase}/ws` : `${wsBase}/ws?token=${auth}`;
+  const socket = mode === 'protocol' ? new WebSocket(url, ['bearer', auth])
+    : mode === 'raw-protocol' ? new WebSocket(url, auth)
+    : new WebSocket(url, mode ? { headers: { Authorization: `Bearer ${auth}` } } : undefined);
+  clients.add(socket);
+  const ready = await message(socket);
+  expect(ready.type).toBe('ready');
+  return socket;
+}
+
+beforeAll(async () => {
+  httpServer.listen(0, '127.0.0.1');
+  await once(httpServer, 'listening');
+  base = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;
+  wsBase = base.replace('http:', 'ws:');
+});
+afterAll(async () => {
+  for (const socket of clients) socket.terminate();
+  await new Promise<void>(resolve => webSocketHub.close(() => resolve()));
+  await new Promise<void>(resolve => httpServer.close(() => resolve()));
+});
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.mocked(acquireDistributedLock).mockResolvedValue(true);
+  jest.mocked(releaseDistributedLock).mockResolvedValue(undefined);
+  jest.mocked(db.getUserById).mockImplementation(async id => ({ ...activeUser, id }));
+  jest.mocked(db.getUserByDiscordId).mockResolvedValue(activeUser);
+  jest.mocked(db.getDelivery).mockResolvedValue({ ...delivery });
+  jest.mocked(db.getSignal).mockResolvedValue({ ...signal });
+  jest.mocked(db.getManualPositions).mockResolvedValue([]);
+  jest.mocked(db.createSignal).mockResolvedValue(signal);
+  jest.mocked(db.createSignalDelivery).mockResolvedValue(delivery);
+  jest.mocked(db.createOrder).mockImplementation(async data => ({ ...order, ...data }));
+  jest.mocked(db.getOrder).mockResolvedValue({ ...order });
+  jest.mocked(db.getPositionProtections).mockResolvedValue([]);
+  jest.mocked(db.getPositionProtection).mockResolvedValue({ id: resourceId, userId: owner, status: 'active' } as PositionProtection);
+  jest.mocked(query).mockResolvedValue([]);
+  jest.mocked(queryOne).mockImplementation(async sql => sql.startsWith('UPDATE') ? { ...delivery, status: 'confirmed' } : null);
+  // resetAllMocks also clears the transaction implementation.
+  const { transaction } = jest.requireMock('../src/db/postgres') as { transaction: jest.Mock };
+  transaction.mockImplementation(async (fn: (client: { query: jest.Mock }) => Promise<unknown>) => fn({ query: jest.fn() }));
+  jest.mocked(getBrokerAdapter).mockReturnValue(adapter);
+  adapter.getAccountSnapshotForOrder.mockResolvedValue(snapshot);
+  adapter.invalidatePositionCache.mockResolvedValue(undefined);
+  adapter.executeOrder.mockResolvedValue({ success: true, mode: 'A', brokerOrderId: 'broker-order', orderStatus: 'submitted' });
+  adapter.cancelOrder.mockResolvedValue({ success: true });
+  adapter.orderDetail.mockResolvedValue({ orderId: 'broker-order', status: 'cancelled', filledQuantity: 0 });
+  jest.mocked(checkRisk).mockResolvedValue(risk);
+  jest.mocked(slTpEngine.poll).mockResolvedValue(undefined);
+  jest.mocked(marketData.getLatestPrice).mockResolvedValue(100);
+  jest.mocked(marketData.getSecurityInfo).mockResolvedValue(null);
+  jest.mocked(marketData.getQuote).mockResolvedValue({ symbol: 'AAPL.US', market: 'us', price: 105, prevClose: 100, timestamp: 1, open: 100, high: 106, low: 99, volume: 100 });
+  jest.mocked(marketData.getCandlesticks).mockResolvedValue([{ timestamp: 1, open: 100, low: 99, high: 106, close: 105, volume: 100 }]);
+});
+afterEach(async () => {
+  for (const socket of clients) {
+    if (socket.readyState !== WebSocket.CLOSED) { const closed = once(socket, 'close'); socket.terminate(); await closed; }
+  }
+  clients.clear();
+});
+
+it('keeps health public and requires valid JWTs for every market/trade endpoint', async () => {
+  expect((await api('/health', undefined, null)).status).toBe(200);
+  expect((await api('/market/quote?symbol=AAPL&market=us', undefined, null)).status).toBe(401);
+  expect((await api('/trade/overview', undefined, 'invalid')).status).toBe(401);
+  expect((await api('/trade/overview', undefined, jwt.sign({}, secret))).status).toBe(401);
+});
+
+it.each(['1d', '1w', '1m'] as const)('returns candlesticks, MACD and chip distribution for %s', async timeframe => {
+  const result = await api<Awaited<ReturnType<typeof getMarketAnalysis>>>(`/market/candlesticks?symbol=AAPL&market=us&timeframe=${timeframe}`);
+  expect(result.status).toBe(200);
+  expect(result.body.candlesticks).toHaveLength(1);
+  expect(result.body.macd.latest).toMatchObject({ dif: 0, dea: 0, histogram: 0 });
+  expect(result.body.chipDistribution.avgCost).toBeGreaterThan(0);
+  expect(result.body.chipDistribution.profitRatio).toBeGreaterThanOrEqual(0);
+  expect(result.body.chipDistribution.profitRatio).toBeLessThanOrEqual(1);
+  expect(Array.isArray(result.body.chipDistribution.bins)).toBe(true);
+  expect(marketData.getCandlesticks).toHaveBeenCalledWith('AAPL', 'us', timeframe);
+});
+
+it('validates chart queries, returns quote changes, and handles unavailable optional metadata', async () => {
+  expect((await api('/market/candlesticks?symbol=AAPL&market=us&timeframe=1h')).status).toBe(400);
+  expect((await api('/market/quote?market=us')).status).toBe(400);
+  expect((await api('/market/quote?symbol=AAPL&market=us')).body.changePct).toBeCloseTo(5);
+  jest.mocked(marketData.getSecurityInfo).mockRejectedValue(new Error('unavailable'));
+  jest.mocked(marketData.getQuote).mockResolvedValue(null);
+  expect((await api('/market/quote?symbol=AAPL&market=us')).status).toBe(503);
+  expect((await api('/market/candlesticks?symbol=AAPL&market=us')).status).toBe(200);
+});
+
+it('returns the live account and owner-scoped recent activity', async () => {
+  expect((await api('/trade/overview')).body).toMatchObject({ accountSnapshot: { source: 'live' }, signals: [], deliveries: [], orders: [], protections: [], recentNews: [] });
+  expect(adapter.getAccountSnapshotForOrder).toHaveBeenCalledWith(owner);
+  for (const [sql, params] of jest.mocked(query).mock.calls) {
+    if (sql.includes('FROM news_items')) expect(sql).toContain('ORDER BY created_at DESC LIMIT 30');
+    else expect(params).toEqual([owner]);
+  }
+  expect(db.getPositionProtections).toHaveBeenCalledWith(owner, 'active');
+});
+
+it('places a direct order with a custom entry and SL/TP prices and trailing stop', async () => {
+  const result = await api('/trade/orders', { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10,
+    entryPrice: 100, stopLossPrice: 95, takeProfitPrice: 120, trailingStopPct: 3 });
+  expect(result.status).toBe(201);
+  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 10, referencePrice: 100, limitPrice: 100 }));
+  const protectionSignal = jest.mocked(slTpEngine.createProtection).mock.calls[0][1];
+  expect(Number(protectionSignal.stopLossPct)).toBeCloseTo(5);
+  expect(Number(protectionSignal.takeProfitPct)).toBeCloseTo(20);
+  expect(protectionSignal.trailingStopPct).toBe(3);
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(db.createSignal).mock.calls[0][0].expiresAt!.getTime()).toBeLessThanOrEqual(Date.now());
+  expect(acquireDistributedLock).toHaveBeenCalledWith(`lock:order:${owner}`, 600);
+  expect(releaseDistributedLock).toHaveBeenCalledWith(`lock:order:${owner}`);
+});
+
+it('rounds percentage orders to board lots and blocks invalid protection values or risk', async () => {
+  jest.mocked(marketData.getSecurityInfo).mockResolvedValue({ lotSize: 100 } as marketData.SecurityInfo);
+  jest.mocked(marketData.getLatestPrice).mockResolvedValue(10);
+  expect((await api('/trade/orders', { symbol: '700', market: 'hk', direction: 'buy', positionPct: 5 })).status).toBe(201);
+  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 500 }));
+  jest.mocked(marketData.getLatestPrice).mockResolvedValue(100);
+  const input = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 100 };
+  expect((await api('/trade/orders', { ...input, stopLossPrice: 110 })).status).toBe(400);
+  expect((await api('/trade/orders', { ...input, stopLossPct: -1 })).status).toBe(400);
+  jest.mocked(checkRisk).mockResolvedValue({ ...risk, status: 'blocked' });
+  expect((await api('/trade/orders', input)).status).toBe(409);
+  adapter.getAccountSnapshotForOrder.mockResolvedValue({ ...snapshot, totalAssets: 0 });
+  expect((await api('/trade/orders', input)).status).toBe(409);
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+});
+
+it('confirms and adjusts owned deliveries without changing the shared signal', async () => {
+  expect((await api(`/trade/deliveries/${resourceId}/confirm`, { stopLossPct: 4 })).status).toBe(201);
+  expect(slTpEngine.createProtection).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ stopLossPct: 4, takeProfitPct: 12 }));
+  expect((await api(`/trade/deliveries/${resourceId}/adjust`, { positionPct: 2, entryPrice: 100 })).status).toBe(201);
+  expect(db.createOrder).toHaveBeenLastCalledWith(expect.objectContaining({ quantity: 20 }));
+  jest.mocked(db.getSignal).mockResolvedValue({ ...signal, expiresAt: new Date(0) });
+  expect((await api(`/trade/deliveries/${resourceId}/confirm`, {})).status).toBe(409);
+});
+
+it('rejects duplicate confirmations, ignores pending deliveries, and enforces ownership', async () => {
+  jest.mocked(queryOne).mockResolvedValueOnce(order);
+  expect((await api(`/trade/deliveries/${resourceId}/confirm`, {})).status).toBe(409);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+  expect((await api(`/trade/deliveries/${resourceId}/ignore`, {})).status).toBe(200);
+  jest.mocked(db.getDelivery).mockResolvedValue({ ...delivery, userId: other });
+  for (const action of ['ignore', 'confirm', 'adjust']) {
+    expect((await api(`/trade/deliveries/${resourceId}/${action}`, { positionPct: 2 })).status).toBe(404);
+  }
+  jest.mocked(db.getOrder).mockResolvedValue({ ...order, userId: other });
+  expect((await api(`/trade/orders/${resourceId}/cancel`, {})).status).toBe(404);
+  jest.mocked(db.getPositionProtection).mockResolvedValue({ id: resourceId, userId: other } as PositionProtection);
+  expect((await api(`/trade/protections/${resourceId}/close`, {})).status).toBe(404);
+});
+
+it('cancels entries using broker confirmation and delegates manual close to the OCO engine', async () => {
+  expect((await api(`/trade/orders/${resourceId}/cancel`, {})).status).toBe(202);
+  expect(adapter.cancelOrder).toHaveBeenCalledWith(expect.objectContaining({ id: owner }), 'broker-order');
+  expect(db.updateOrderStatus).toHaveBeenCalledWith(resourceId, 'cancelled', expect.anything());
+  expect((await api(`/trade/protections/${resourceId}/close`, {})).status).toBe(202);
+  expect(slTpEngine.closePositionNow).toHaveBeenCalledWith(resourceId);
+  jest.mocked(db.getOrder).mockResolvedValue({ ...order, orderRole: 'stop_loss' });
+  expect((await api(`/trade/orders/${resourceId}/cancel`, {})).status).toBe(409);
+});
+
+it('reports broker rejections and never marks accepted cancellation as final without detail', async () => {
+  adapter.executeOrder.mockResolvedValue({ success: false, mode: 'A', failureType: 'insufficient_funds', failureMessage: 'no cash' });
+  expect((await api('/trade/orders', { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10 })).status).toBe(502);
+  expect(db.updateDeliveryStatus).toHaveBeenCalledWith(resourceId, 'order_failed');
+  adapter.orderDetail.mockResolvedValue({ orderId: 'broker-order', status: 'submitted', filledQuantity: 0 });
+  const response = await api(`/trade/orders/${resourceId}/cancel`, {});
+  expect(response.status).toBe(202);
+  expect(response.body.status).toBe('submitted');
+});
+
+it('rejects missing, forged and expired WebSocket JWTs before upgrading', async () => {
+  for (const auth of ['', 'forged', jwt.sign({ userId: owner }, secret, { expiresIn: -1 })]) {
+    const socket = new WebSocket(`${wsBase}/ws?token=${auth}`);
+    clients.add(socket);
+    const response = await new Promise<number>((resolve, reject) => {
+      socket.once('unexpected-response', (_req, res) => { res.resume(); socket.terminate(); resolve(res.statusCode!); });
+      socket.on('error', () => { /* Expected termination of a rejected upgrade. */ });
+      socket.once('open', () => reject(new Error('Unauthenticated socket opened')));
+    });
+    expect(response).toBe(401);
+  }
+});
+
+it('authenticates WebSocket header/query JWTs and isolates private signal/order/protection events', async () => {
+  const socket = await connect();
+  const second = await connect(jwt.sign({ userId: other }, secret), true);
+  const otherEvents: unknown[] = [];
+  second.on('message', raw => { otherEvents.push(JSON.parse(raw.toString())); });
+  for (const type of ['signal', 'order', 'protection', 'news'] as const) {
+    const received = message(socket);
+    publishTradingEvent(type, { id: type }, owner);
+    expect(await received).toMatchObject({ type, userId: owner, data: { id: type } });
+  }
+  const received = message(second);
+  publishTradingEvent('quote', { price: 123 });
+  // If any owner event leaked, it would precede this public quote on the second socket.
+  expect(await received).toMatchObject({ type: 'quote', data: { price: 123 } });
+  expect(otherEvents).toEqual([expect.objectContaining({ type: 'quote' })]);
+});
+
+it('subscribes to real quote fanout and releases market subscriptions', async () => {
+  const unsubscribe = jest.fn(async () => {});
+  let tick: marketData.QuoteListener | undefined;
+  jest.mocked(marketData.subscribeQuotes).mockImplementation(async (_symbols, _market, callback) => { tick = callback; return unsubscribe; });
+  const socket = await connect();
+  let received = message(socket);
+  socket.send(JSON.stringify({ type: 'subscribe', market: 'us', symbols: ['AAPL'] }));
+  expect((await received).type).toBe('subscribed');
+  received = message(socket);
+  tick!({ symbol: 'AAPL.US', market: 'us', price: 106, timestamp: 2, open: 100, low: 99, high: 106, volume: 200 });
+  expect(await received).toMatchObject({ type: 'quote', data: { price: 106 } });
+  received = message(socket);
+  socket.send(JSON.stringify({ type: 'unsubscribe', market: 'us', symbols: ['AAPL'] }));
+  await received;
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+  received = message(socket);
+  socket.send('invalid-json');
+  expect((await received).type).toBe('error');
+});
+
+it('coordinates with queued orders and validates short-side protection prices', async () => {
+  jest.mocked(acquireDistributedLock).mockResolvedValueOnce(false);
+  const input = { symbol: 'AAPL', market: 'us', direction: 'sell', quantity: 10 };
+  expect((await api('/trade/orders', input)).status).toBe(409);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+  expect((await api('/trade/orders', { ...input, stopLossPrice: 105, takeProfitPrice: 90 })).status).toBe(201);
+  const protectionSignal = jest.mocked(slTpEngine.createProtection).mock.calls[0][1];
+  expect(Number(protectionSignal.stopLossPct)).toBeCloseTo(5);
+  expect(Number(protectionSignal.takeProfitPct)).toBeCloseTo(10);
+});
+
+
+it('issues user JWTs for active users and reports the resolved identity', async () => {
+  const result = await api<{ token: string; userId: string; role: string }>('/auth/token', { discordUserId: ownerDiscordId, role: 'admin' }, null);
+  expect(result.status).toBe(200);
+  expect(jwt.verify(result.body.token, secret)).toMatchObject({ userId: owner, role: 'user' });
+  expect((await api('/auth/me', undefined, result.body.token)).body).toEqual({ userId: owner, role: 'user' });
+  expect((await api('/auth/me', undefined, null)).status).toBe(401);
+  expect(queryOne).not.toHaveBeenCalled();
+});
+
+it.each(['/auth/token', '/admin/token'])('provisions an active admin UUID at %s usable by the trading API', async path => {
+  const admin = { ...activeUser, discordUserId: adminDiscordId };
+  jest.mocked(db.getUserByDiscordId).mockResolvedValue({ ...admin, isActive: false });
+  jest.mocked(queryOne).mockResolvedValue(admin);
+  const result = await api<{ token: string }>(path, { discordUserId: adminDiscordId }, null);
+  expect(result.status).toBe(200);
+  expect(jwt.verify(result.body.token, secret)).toMatchObject({ userId: owner, role: 'admin' });
+  expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('ON CONFLICT (discord_user_id)'), [adminDiscordId, 'Admin']);
+  expect(jest.mocked(queryOne).mock.calls[0][0]).toContain('is_active = true');
+  expect((await api('/auth/me', undefined, result.body.token)).body).toEqual({ userId: owner, role: 'admin' });
+  expect((await api('/trade/overview', undefined, result.body.token)).status).toBe(200);
+});
+
+it('rejects unknown/inactive users and malformed identity exchanges without provisioning', async () => {
+  jest.mocked(db.getUserByDiscordId).mockResolvedValue(null);
+  expect((await api('/auth/token', { discordUserId: ownerDiscordId }, null)).status).toBe(403);
+  jest.mocked(db.getUserByDiscordId).mockResolvedValue({ ...activeUser, isActive: false });
+  expect((await api('/auth/token', { discordUserId: ownerDiscordId }, null)).status).toBe(403);
+  expect((await api('/admin/token', { discordUserId: ownerDiscordId }, null)).status).toBe(403);
+  for (const body of [{}, { discordUserId: 123 }, { discordUserId: 'bad' }]) {
+    expect((await api('/auth/token', body, null)).status).toBe(400);
+  }
+  expect(queryOne).not.toHaveBeenCalled();
+  expect(db.createUser).not.toHaveBeenCalled();
+});
+
+it('resolves legacy Discord JWTs and rejects missing/inactive trading identities', async () => {
+  const legacy = jwt.sign({ userId: adminDiscordId, role: 'admin' }, secret);
+  expect((await api('/auth/me', undefined, legacy)).body).toEqual({ userId: owner, role: 'admin' });
+  jest.mocked(db.getUserByDiscordId).mockResolvedValue(null);
+  expect((await api('/trade/overview', undefined, legacy)).status).toBe(401);
+  jest.mocked(db.getUserById).mockResolvedValue({ ...activeUser, isActive: false });
+  expect((await api('/auth/me')).status).toBe(401);
+  jest.mocked(db.getUserById).mockResolvedValue(null);
+  expect((await api('/trade/overview')).status).toBe(401);
+});
+
+it('protects every legacy user resource and allows only its owner or an admin', async () => {
+  const paths = [`/users/${ownerDiscordId}`, ...['signals', 'orders', 'positions'].map(kind => `/users/${owner}/${kind}`)];
+  for (const path of paths) {
+    expect((await api(path, undefined, null)).status).toBe(401);
+    expect((await api(path)).status).toBe(200);
+    expect((await api(path, undefined, jwt.sign({ userId: other }, secret))).status).toBe(404);
+    expect((await api(path, undefined, jwt.sign({ userId: other, role: 'admin' }, secret))).status).toBe(200);
+  }
+  jest.mocked(db.getUserByDiscordId).mockResolvedValue(null);
+  expect((await api('/users/999999999999999999')).status).toBe(404);
+});
+
+it('returns recent news and full order details from the overview', async () => {
+  const fullOrder = { ...order, deepLink: 'longbridge://order', ocoGroupId: resourceId, executedPrice: 101, filledQuantity: 4 };
+  const news = { id: 'news', title: 'Recent headline' };
+  jest.mocked(query).mockImplementation(async sql => sql.includes('FROM news_items') ? [news] : sql.includes('FROM orders') ? [fullOrder] : []);
+  const response = await api('/trade/overview');
+  expect(response.body.orders).toEqual([fullOrder]);
+  expect(response.body.recentNews).toEqual([news]);
+});
+
+it('requires admin credentials for all dashboard and protection inventory endpoints', async () => {
+  for (const path of ['/admin/dashboard/stats', '/admin/dashboard/signals', '/admin/protections']) {
+    expect((await api(path, undefined, null)).status).toBe(401);
+    expect((await api(path)).status).toBe(403);
+    expect((await api(path, undefined, adminToken)).status).toBe(200);
+  }
+});
+
+it('reports all eight delivery statuses and all protection states with camelCase database results', async () => {
+  const deliveries = { total: 36, pending: 1, sent: 2, confirmed: 3, ignored: 4, expired: 5, orderPlaced: 6, orderFailed: 7, completed: 8 };
+  const protections = { total: 15, pendingEntry: 1, active: 2, triggered: 3, cancelled: 4, completed: 5 };
+  jest.mocked(queryOne).mockImplementation(async sql => {
+    if (sql.includes('FROM signal_deliveries')) return deliveries;
+    if (sql.includes('FROM position_protections')) return protections;
+    if (sql.includes('FROM news_items')) return { total: 10, aiProcessed: 9 };
+    if (sql.includes('FROM signals')) return { avgConfidence: '88.5' };
+    return null;
+  });
+  const result = await api('/admin/dashboard/stats', undefined, adminToken);
+  expect(result.body).toMatchObject({ deliveries, protections, news: { aiProcessed: 9 }, signals: { avgConfidence: 88.5 } });
+  const deliverySql = jest.mocked(queryOne).mock.calls.find(([sql]) => sql.includes('FROM signal_deliveries'))![0];
+  for (const status of ['pending', 'sent', 'confirmed', 'ignored', 'expired', 'order_placed', 'order_failed', 'completed']) {
+    expect(deliverySql).toContain(`status = '${status}'`);
+  }
+});
+
+it('includes signal protection parameters and supports filtered admin protection inventory', async () => {
+  const protectedSignal = { ...signal, stopLossPct: 5, takeProfitPct: 12, trailingStopPct: 2 };
+  const protection = { id: resourceId, userId: other, status: 'active', discordUsername: 'Other' };
+  jest.mocked(query).mockResolvedValueOnce([protectedSignal]).mockResolvedValueOnce([protection]);
+  expect((await api('/admin/dashboard/signals', undefined, adminToken)).body).toEqual([JSON.parse(JSON.stringify(protectedSignal))]);
+  expect(jest.mocked(query).mock.calls[0][0]).toContain('s.stop_loss_pct, s.take_profit_pct, s.trailing_stop_pct, s.status');
+  expect((await api('/admin/protections?status=active&limit=25', undefined, adminToken)).body).toEqual([protection]);
+  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('WHERE p.status = $2'), [25, 'active']);
+  expect((await api('/admin/protections?status=unknown', undefined, adminToken)).status).toBe(400);
+  expect((await api('/admin/protections?limit=NaN', undefined, adminToken)).status).toBe(400);
+});
+
+it.each(['protocol', 'raw-protocol'] as const)('supports WebSocket %s token authentication', async mode => {
+  const socket = await connect(token, mode);
+  expect(socket.protocol).toBe(mode === 'protocol' ? 'bearer' : token);
+  const received = message(socket);
+  publishTradingEvent('order', { id: resourceId }, owner);
+  expect(await received).toMatchObject({ type: 'order', userId: owner });
+});
+
+it('resolves legacy identities for protocol-authenticated WebSockets', async () => {
+  const socket = await connect(jwt.sign({ userId: adminDiscordId, role: 'admin' }, secret), 'protocol');
+  const received = message(socket);
+  publishTradingEvent('protection', { id: resourceId }, owner);
+  expect(await received).toMatchObject({ type: 'protection', userId: owner });
+});
+
+it('serves an escaped native-broker CTA without allowing arbitrary redirect schemes', async () => {
+  const deepLink = 'longbridge://trade/order?symbol=AAPL&note="<test>"';
+  const response = await fetch(`${base}/api/broker-link?url=${encodeURIComponent(deepLink)}`);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  const html = await response.text();
+  expect(html).toContain('前往券商下单');
+  expect(html).toContain('href="longbridge://trade/order?symbol=AAPL&amp;note=&quot;&lt;test&gt;&quot;"');
+  for (const url of ['javascript:alert(1)', 'https://untrusted.example', 'invalid']) {
+    expect((await fetch(`${base}/api/broker-link?url=${encodeURIComponent(url)}`)).status).toBe(400);
+  }
+});
+
+it('drains an in-flight WebSocket subscription before shutdown resolves', async () => {
+  const server = createServer();
+  const hub = attachWebSocketHub(server);
+  let release!: () => void;
+  let entered!: () => void;
+  const subscribing = new Promise<void>(resolve => { entered = resolve; });
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const unsubscribe = jest.fn(async () => {});
+  jest.mocked(marketData.subscribeQuotes).mockImplementation(async () => {
+    entered();
+    await blocked;
+    return unsubscribe;
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const socket = new WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/ws?token=${token}`);
+  clients.add(socket);
+  try {
+    await message(socket);
+    socket.send(JSON.stringify({ type: 'subscribe', market: 'us', symbols: ['AAPL'] }));
+    await subscribing;
+    const closing = hub.shutdown();
+    expect(hub.shutdown()).toBe(closing);
+    let finished = false;
+    void closing.then(() => { finished = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(finished).toBe(false);
+    release();
+    await closing;
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(server.listenerCount('upgrade')).toBe(0);
+  } finally {
+    release();
+    socket.terminate();
+    await hub.shutdown();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});

@@ -9,6 +9,10 @@ export async function runMigrations(): Promise<void> {
     '002_signals_orders.sql',
     '003_orders_logs.sql',
     '004_widen_external_id.sql',
+    '005_add_feishu_support.sql',
+    '006_add_email_support.sql',
+    '007_orders_sl_tp_and_oco.sql',
+    '008_omnichannel_notifications.sql',
   ];
 
   logger.info('Starting database migrations...');
@@ -23,9 +27,10 @@ export async function runMigrations(): Promise<void> {
 
       await client.query(sql);
       logger.info(`Migration ${file} applied successfully`);
-    } catch (err: any) {
-      if (err.code === '42P07') {
-        // 表已存在
+    } catch (err: unknown) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === '42P07' || code === '42701') {
+        // Existing tables/columns are safe when replaying legacy migrations.
         logger.info(`Migration ${file} already applied, skipping`);
       } else {
         logger.error(`Migration ${file} failed:`, err);

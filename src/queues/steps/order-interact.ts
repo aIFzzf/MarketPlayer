@@ -1,13 +1,10 @@
-import { v4 as uuidv4 } from 'uuid';
 import { SignalDelivery } from '../../models/signal';
 import {
   getDelivery,
   getSignal,
-  updateDeliveryStatus,
-  updateSignalDelivery,
-  updateAdjustedPositionPct,
 } from '../../db/queries';
 import { logger } from '../../utils/logger';
+import { confirmDeliveryOrder, ignoreDelivery, abandonDelivery, TradeError } from '../../services/trading/orders';
 
 // ==================== Result Types ====================
 
@@ -63,37 +60,22 @@ export async function stepConfirmOrder(
       return { kind: 'not_found' };
     }
 
-    if (!['pending', 'order_failed'].includes(delivery.status)) {
-      return { kind: 'wrong_status', currentStatus: delivery.status };
-    }
-
-    if (
-      delivery.status === 'pending' &&
-      delivery.orderToken &&
-      inputOrderToken !== delivery.orderToken
-    ) {
-      return { kind: 'token_mismatch' };
-    }
-
-    let orderToken = delivery.orderToken || inputOrderToken;
-    if (delivery.status === 'order_failed') {
-      orderToken = uuidv4();
-      await updateSignalDelivery(deliveryId, { orderToken });
-    }
-
-    await updateDeliveryStatus(deliveryId, 'confirmed', {
-      confirmedAt: new Date(),
-      overrideRiskWarning: overrideWarning,
-      overrideRiskWarningAt: overrideWarning ? new Date() : undefined,
-    });
-
-    // Dynamic import to avoid circular dependency:
-    // order-queue → order-worker → order-interact → order-queue
     const { orderQueue } = await import('../../queues/order-queue');
-    await orderQueue.add('place-order', { deliveryId, orderToken });
+    const claimed = await confirmDeliveryOrder(delivery.userId, deliveryId, { overrideWarning }, {
+      orderToken: inputOrderToken,
+      enqueue: async current => {
+        await orderQueue.add('place-order', { deliveryId, orderToken: current.orderToken }, { jobId: current.orderToken });
+      },
+    });
+    const orderToken = claimed.orderToken;
 
     return { kind: 'queued', orderToken };
   } catch (error: unknown) {
+    if (error instanceof TradeError) {
+      if (error.status === 404) return { kind: 'not_found' };
+      if (error.message === 'Order token mismatch') return { kind: 'token_mismatch' };
+      return { kind: 'wrong_status', currentStatus: error.message };
+    }
     logger.error(`stepConfirmOrder failed for deliveryId=${deliveryId}:`, error);
     throw error;
   }
@@ -111,7 +93,7 @@ export async function stepIgnoreDelivery(
       return { kind: 'not_found' };
     }
 
-    await updateDeliveryStatus(deliveryId, 'ignored', { ignoredAt: new Date() });
+    await ignoreDelivery(delivery.userId, deliveryId);
     return { kind: 'ok' };
   } catch (error: unknown) {
     logger.error(`stepIgnoreDelivery failed for deliveryId=${deliveryId}:`, error);
@@ -133,7 +115,7 @@ export async function stepAbandonDelivery(
       return { kind: 'not_found' };
     }
 
-    await updateDeliveryStatus(deliveryId, 'ignored', { ignoredAt: new Date() });
+    await abandonDelivery(delivery.userId, deliveryId);
     return { kind: 'ok' };
   } catch (error: unknown) {
     logger.error(`stepAbandonDelivery failed for deliveryId=${deliveryId}:`, error);
@@ -153,13 +135,11 @@ export async function stepAdjustAndConfirm(
   orderToken: string,
   positionPctInput: unknown,
 ): Promise<AdjustAndConfirmResult> {
-  const positionPct =
-    typeof positionPctInput === 'string'
-      ? parseFloat(positionPctInput)
-      : Number(positionPctInput);
+  const positionPct = typeof positionPctInput === 'string' || typeof positionPctInput === 'number'
+    ? Number(positionPctInput) : NaN;
 
-  if (isNaN(positionPct) || positionPct < 1 || positionPct > 20) {
-    return { kind: 'validation_error', message: '请输入 1-20 之间的数字' };
+  if (!Number.isFinite(positionPct) || positionPct <= 0 || positionPct > 100) {
+    return { kind: 'validation_error', message: '请输入大于 0 且不超过 100 的数字' };
   }
 
   try {
@@ -168,33 +148,21 @@ export async function stepAdjustAndConfirm(
       return { kind: 'not_found' };
     }
 
-    if (!['pending', 'order_failed'].includes(delivery.status)) {
-      return { kind: 'wrong_status', currentStatus: delivery.status };
-    }
-
-    if (
-      delivery.status === 'pending' &&
-      delivery.orderToken &&
-      orderToken !== delivery.orderToken
-    ) {
-      return { kind: 'token_mismatch' };
-    }
-
-    await updateAdjustedPositionPct(deliveryId, positionPct);
-
-    const confirmResult = await stepConfirmOrder(deliveryId, orderToken, false);
-
-    switch (confirmResult.kind) {
-      case 'queued':
-        return { kind: 'queued', orderToken: confirmResult.orderToken };
-      case 'not_found':
-        return { kind: 'not_found' };
-      case 'wrong_status':
-        return { kind: 'wrong_status', currentStatus: confirmResult.currentStatus };
-      case 'token_mismatch':
-        return { kind: 'token_mismatch' };
-    }
+    const { orderQueue } = await import('../../queues/order-queue');
+    const claimed = await confirmDeliveryOrder(delivery.userId, deliveryId, { positionPct }, {
+      orderToken,
+      enqueue: async current => {
+        await orderQueue.add('place-order', { deliveryId, orderToken: current.orderToken }, { jobId: current.orderToken });
+      },
+    });
+    return { kind: 'queued', orderToken: claimed.orderToken };
   } catch (error: unknown) {
+    if (error instanceof TradeError) {
+      if (error.status === 404) return { kind: 'not_found' };
+      if (error.message === 'Order token mismatch') return { kind: 'token_mismatch' };
+      if (error.status === 400) return { kind: 'validation_error', message: error.message };
+      return { kind: 'wrong_status', currentStatus: error.message };
+    }
     logger.error(`stepAdjustAndConfirm failed for deliveryId=${deliveryId}:`, error);
     throw error;
   }

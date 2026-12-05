@@ -15,6 +15,9 @@ const configSchema = z.object({
 
   // Telegram
   TELEGRAM_BOT_TOKEN: z.string().optional(),
+  BARK_SERVER_URL: z.string().url().default('https://api.day.app'),
+  NTFY_SERVER_URL: z.string().url().default('https://ntfy.sh'),
+  PUBLIC_BASE_URL: z.string().url().default('http://localhost:3000'),
 
   // 飞书 Feishu/Lark
   FEISHU_APP_ID: z.string().optional(),
@@ -113,7 +116,10 @@ const configSchema = z.object({
   PORT: z.coerce.number().default(3000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   ADMIN_DISCORD_USER_ID: z.string().optional(),
-  COLD_START_MODE: z.coerce.boolean().default(false),
+  COLD_START_MODE: z.preprocess(
+    v => v === 'true' ? true : v === 'false' ? false : v,
+    z.boolean()
+  ).default(false),
   SENTRY_DSN: z.string().optional(),
 });
 

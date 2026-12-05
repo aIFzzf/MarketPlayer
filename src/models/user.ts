@@ -1,13 +1,32 @@
 import { TradingMarket } from '../types/market';
+
+export const NOTIFICATION_CHANNELS = ['discord', 'feishu', 'email', 'telegram', 'bark', 'ntfy', 'webhook'] as const;
+export type NotificationChannelName = typeof NOTIFICATION_CHANNELS[number];
+export type NotificationEventType = 'news' | 'signal' | 'order' | 'protection';
+export type NotificationUrgency = 'low' | 'normal' | 'high' | 'critical';
+export interface NotificationPreferences {
+  events?: Partial<Record<NotificationEventType, boolean>>;
+  minUrgency?: NotificationUrgency;
+  bark?: { group?: string; sound?: string };
+  ntfy?: { tags?: string[] };
+  webhook?: { format?: 'json' | 'wecom' | 'dingtalk' | 'slack' };
+}
+export type NotificationSettings = Pick<User, 'notificationChannels' | 'email' | 'feishuOpenId' |
+  'telegramChatId' | 'barkUrl' | 'ntfyTopic' | 'webhookUrl' | 'notificationPreferences'>;
 export interface User {
   id: string;
   discordUserId: string;
   discordUsername: string;
-  feishuOpenId?: string;
+  feishuOpenId?: string | null;
   feishuUserId?: string;
   feishuUsername?: string;
-  email?: string;
-  notificationChannels: ('discord' | 'feishu' | 'email')[];
+  email?: string | null;
+  telegramChatId?: string | null;
+  barkUrl?: string | null;
+  ntfyTopic?: string | null;
+  webhookUrl?: string | null;
+  notificationPreferences?: NotificationPreferences;
+  notificationChannels: NotificationChannelName[];
   riskPreference: 'conservative' | 'balanced' | 'aggressive';
   customSinglePositionLimit?: number;
   customTotalPositionLimit?: number;
@@ -33,14 +52,12 @@ export const RISK_LIMITS_BY_PREFERENCE: Record<string, RiskLimits> = {
 };
 
 export function getRiskLimits(user: User): RiskLimits {
-  if (user.customSinglePositionLimit) {
-    return {
-      singlePositionLimit: user.customSinglePositionLimit,
-      totalPositionLimit: user.customTotalPositionLimit!,
-      singleOrderLimit: user.customSingleOrderLimit!,
-    };
-  }
-  return RISK_LIMITS_BY_PREFERENCE[user.riskPreference];
+  const defaults = RISK_LIMITS_BY_PREFERENCE[user.riskPreference];
+  return {
+    singlePositionLimit: user.customSinglePositionLimit ?? defaults.singlePositionLimit,
+    totalPositionLimit: user.customTotalPositionLimit ?? defaults.totalPositionLimit,
+    singleOrderLimit: user.customSingleOrderLimit ?? defaults.singleOrderLimit,
+  };
 }
 
 export interface BrokerAccount {

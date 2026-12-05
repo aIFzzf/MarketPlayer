@@ -157,13 +157,7 @@ Test Suites: 3 passed, 3 total
 Tests:       8 passed, 8 total
 ```
 
-### 2. 运行演示模式
-
-```bash
-node demo.js
-```
-
-### 3. 检查配置
+### 2. 检查配置
 
 ```bash
 # 生成新的加密密钥（如果需要）
@@ -187,7 +181,6 @@ npm run lint             # 代码检查
 # 工具
 npm run generate-keys    # 生成加密密钥
 npm run cost-report      # AI成本报告
-node demo.js             # 演示模式
 
 # Docker
 docker compose up -d     # 启动所有服务

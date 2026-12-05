@@ -39,6 +39,12 @@ const DEFAULTS: Record<string, string> = {
 - **情绪**：{sentiment}
 - **标的**：{symbols}
 
+## 行情与指标上下文
+
+{market_context}
+
+行情可能缺失；不得编造报价或指标。结合日/周 MACD、平均成本、获利比例及支撑/压力位制定入场与保护水平。profitRatio 为 0–1，changePct 与保护比例为百分数。
+
 ## 输出要求
 
 请返回以下 JSON（不要包含其他文字）：
@@ -49,6 +55,9 @@ const DEFAULTS: Record<string, string> = {
   "direction": "long | short",
   "confidence": 0,
   "suggested_position_pct": 5,
+  "entry_price": null,
+  "stop_loss_pct": null,
+  "take_profit_pct": null,
   "reasoning": "简短的决策依据（50字以内）",
   "key_risk": "主要风险提示"
 }

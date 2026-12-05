@@ -13,7 +13,10 @@
  */
 
 import express from 'express';
+import { Server } from 'http';
+import { z } from 'zod';
 import { logger } from '../utils/logger';
+import { TradeError } from '../services/trading';
 
 import { fetch_news, process_pipeline } from './tools/news';
 import { analyze_news, generate_signal } from './tools/analysis';
@@ -21,6 +24,8 @@ import { check_risk } from './tools/risk';
 import { get_positions, get_account, get_broker_balance } from './tools/position';
 import { get_deliveries, get_delivery, confirm_order } from './tools/order';
 import { execute_longbridge_order, cancel_longbridge_order } from './tools/execute-order';
+import { get_quote, get_market_analysis } from './tools/market';
+import { get_protections, close_protection } from './tools/protection';
 
 // ─── 工具注册表 ───────────────────────────────────────────────────────────────
 
@@ -44,11 +49,15 @@ const tools: Record<string, (body: any) => Promise<any>> = {
   // 长桥下单
   execute_longbridge_order,
   cancel_longbridge_order,
+  get_quote,
+  get_market_analysis,
+  get_protections,
+  close_protection,
 };
 
 // ─── Express 路由 ─────────────────────────────────────────────────────────────
 
-const app = express();
+export const app = express();
 app.use(express.json());
 
 /** 列出所有已注册工具 */
@@ -62,7 +71,7 @@ app.get('/tools', (_req, res) => {
 /** 调用工具 */
 app.post('/tools/:name', async (req, res) => {
   const { name } = req.params;
-  const handler = tools[name];
+  const handler = Object.hasOwn(tools, name) ? tools[name] : undefined;
   if (!handler) {
     res.status(404).json({ error: `Unknown tool: ${name}` });
     return;
@@ -70,9 +79,11 @@ app.post('/tools/:name', async (req, res) => {
   try {
     const result = await handler(req.body ?? {});
     res.json(result);
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (err instanceof z.ZodError) { res.status(400).json({ error: 'Invalid request', details: err.issues }); return; }
+    if (err instanceof TradeError) { res.status(err.status).json({ error: err.message, details: err.details }); return; }
     logger.error(`[MCP] tool error [${name}]:`, err);
-    res.status(500).json({ error: err?.message ?? 'Internal error' });
+    res.status(500).json({ error: 'Internal error' });
   }
 });
 
@@ -83,24 +94,67 @@ app.get('/health', (_req, res) => {
 
 // ─── 启动函数（被 index.ts 调用，或独立运行）─────────────────────────────────
 
-export function startMCPServer(port: number): void {
-  app.listen(port, () => {
-    logger.info(`MCP tool server listening on :${port}`);
-    logger.info(`Tools: ${Object.keys(tools).join(', ')}`);
+export function startMCPServer(port: number): Promise<Server> {
+  return new Promise((resolve, reject) => {
+    const server = app.listen(port, () => {
+      server.off('error', reject);
+      logger.info(`MCP tool server listening on :${port}`);
+      logger.info(`Tools: ${Object.keys(tools).join(', ')}`);
+      resolve(server);
+    });
+    server.once('error', reject);
   });
 }
 
 // 独立进程入口（初始化 DB/Redis 后再启动）
 if (require.main === module) {
   const port = parseInt(process.env.MCP_SERVER_PORT ?? '3001', 10);
+  let server: Server | undefined;
+  let closing: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => {
+    if (closing) return closing;
+    closing = (async () => {
+      const failures: unknown[] = [];
+      const close = async (name: string, work: () => Promise<unknown> | void): Promise<void> => {
+        try { await work(); }
+        catch (error) { failures.push(error); logger.error(`Failed to close ${name}`, error); }
+      };
+      const { closePostgres } = await import('../db/postgres');
+      const { closeRedis } = await import('../db/redis');
+      const { closeTradingEventBus } = await import('../services/notification/events');
+      const { slTpEngine } = await import('../services/sl-tp/engine');
+      const { discordClient } = await import('../services/discord/bot');
+      const { newsWorker, newsQueue } = await import('../queues/news-queue');
+      const { orderWorker, orderQueue } = await import('../queues/order-queue');
+      const { remindWorker, remindQueue } = await import('../queues/remind-queue');
+      const { deliveryWorker, deliveryQueue } = await import('../queues/delivery-queue');
+      await close('MCP server', () => new Promise<void>((resolve, reject) => {
+        if (!server?.listening) { resolve(); return; }
+        server.close(error => error ? reject(error) : resolve());
+        server.closeIdleConnections();
+      }));
+      await Promise.all([newsWorker, orderWorker, remindWorker, deliveryWorker].map(worker => close('worker', () => worker.close())));
+      await close('SL/TP engine', () => slTpEngine.stop());
+      await close('Discord client', () => discordClient.destroy());
+      await Promise.all([newsQueue, orderQueue, remindQueue, deliveryQueue].map(queue => close('queue', () => queue.close())));
+      await close('trading events', () => closeTradingEventBus());
+      await close('Postgres', () => closePostgres());
+      await close('Redis', () => closeRedis());
+      if (failures.length) process.exitCode = 1;
+    })();
+    return closing;
+  };
   (async () => {
     const { initPostgres } = await import('../db/postgres');
     const { initRedis } = await import('../db/redis');
     await initPostgres();
     await initRedis();
-    startMCPServer(port);
-  })().catch(err => {
+    server = await startMCPServer(port);
+    process.once('SIGTERM', () => { void shutdown(); });
+    process.once('SIGINT', () => { void shutdown(); });
+  })().catch(async err => {
     logger.error('Failed to start MCP server:', err);
-    process.exit(1);
+    process.exitCode = 1;
+    await shutdown();
   });
 }

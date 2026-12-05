@@ -1,0 +1,99 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
+import { requireTradingAuth, AuthPayload } from '../auth';
+import * as db from '../../db/queries';
+import { query } from '../../db/postgres';
+import { getMarketAnalysis } from '../../services/market-data/analysis';
+import { getBenchmarks, getQuote } from '../../services/market-data';
+import { getBrokerAdapter } from '../../services/broker';
+import { config } from '../../config';
+import { notificationChannelsSchema, notificationSettingsSchema, safeNotificationSettings } from '../../services/notification/settings';
+import { notificationRegistry } from '../../services/notification/registry';
+import { createNotificationPayload } from '../../services/notification/payload';
+import { directOrderSchema, orderOptionsSchema, placeDirectOrder, confirmDeliveryOrder, ignoreDelivery,
+  cancelEntryOrder, closeProtection, TradeError } from '../../services/trading';
+
+const router = Router();
+router.use(['/market', '/trade'], requireTradingAuth);
+const marketQuery = z.object({ symbol: z.string().trim().min(1).max(32), market: z.enum(['us', 'hk', 'a', 'btc', 'index', 'commodity']) });
+const idSchema = z.string().uuid();
+const userId = (res: Response): string => (res.locals.auth as AuthPayload).userId;
+const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
+  (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
+
+router.get('/trade/notifications/settings', endpoint(async (_req, res) => {
+  const user = await db.getUserById(userId(res));
+  if (!user) throw new TradeError(404, 'User not found');
+  res.set('Cache-Control', 'no-store').json(safeNotificationSettings(user));
+}));
+router.put('/trade/notifications/settings', endpoint(async (req, res) => {
+  const settings = notificationSettingsSchema.parse(req.body);
+  const user = await db.updateNotificationSettings(userId(res), settings);
+  if (!user) throw new TradeError(404, 'User not found');
+  res.set('Cache-Control', 'no-store').json(safeNotificationSettings(user));
+}));
+router.post('/trade/notifications/test', endpoint(async (req, res) => {
+  const { channels } = z.object({ channels: notificationChannelsSchema.refine(value => value.length > 0, 'Select at least one channel').optional() }).strict().parse(req.body ?? {});
+  const user = await db.getUserById(userId(res));
+  if (!user) throw new TradeError(404, 'User not found');
+  if (channels?.some(channel => !(user.notificationChannels ?? ['discord']).includes(channel))) {
+    throw new TradeError(400, 'Selected channels must be enabled');
+  }
+  const payload = createNotificationPayload('news', 'MarketPlayer 测试通知', '通知渠道已连接。点击打开交易工作台。', { test: true });
+  const results = await notificationRegistry.dispatch(user, payload, { channels, test: true });
+  res.set('Cache-Control', 'no-store').json({ results });
+}));
+
+router.get('/market/candlesticks', endpoint(async (req, res) => {
+  const { symbol, market, timeframe } = marketQuery.extend({ timeframe: z.enum(['1d', '1w', '1m']).default('1d') }).parse(req.query);
+  res.json(await getMarketAnalysis(symbol, market, timeframe));
+}));
+router.get('/market/quote', endpoint(async (req, res) => {
+  const { symbol, market } = marketQuery.parse(req.query);
+  const quote = await getQuote(symbol, market);
+  if (!quote) throw new TradeError(503, 'Quote unavailable');
+  res.json({ ...quote, changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
+}));
+router.get('/market/benchmarks', endpoint(async (_req, res) => {
+  res.json(await getBenchmarks());
+}));
+router.get('/trade/overview', endpoint(async (_req, res) => {
+  const id = userId(res);
+  const [accountSnapshot, signals, deliveries, orders, protections, recentNews] = await Promise.all([
+    getBrokerAdapter(config.PREFERRED_BROKER).getAccountSnapshotForOrder(id),
+    query('SELECT s.* FROM signals s WHERE EXISTS (SELECT 1 FROM signal_deliveries d WHERE d.signal_id = s.id AND d.user_id = $1) ORDER BY s.created_at DESC LIMIT 50', [id]),
+    query('SELECT * FROM signal_deliveries WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 50', [id]),
+    query('SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),
+    db.getPositionProtections(id, 'active'),
+    query('SELECT * FROM news_items ORDER BY created_at DESC LIMIT 30'),
+  ]);
+  res.json({ accountSnapshot, signals, deliveries, orders, protections, recentNews });
+}));
+router.post('/trade/orders', endpoint(async (req, res) => {
+  res.status(201).json(await placeDirectOrder(userId(res), directOrderSchema.parse(req.body)));
+}));
+for (const action of ['confirm', 'adjust'] as const) {
+  router.post(`/trade/deliveries/:id/${action}`, endpoint(async (req, res) => {
+    const id = idSchema.parse(req.params.id);
+    const options = orderOptionsSchema.parse(req.body ?? {});
+    if (action === 'adjust' && Object.keys(options).length === 0) throw new TradeError(400, 'Adjustment required');
+    res.status(201).json(await confirmDeliveryOrder(userId(res), id, options));
+  }));
+}
+router.post('/trade/deliveries/:id/ignore', endpoint(async (req, res) => {
+  const id = idSchema.parse(req.params.id);
+  res.json(await ignoreDelivery(userId(res), id));
+}));
+router.post('/trade/orders/:id/cancel', endpoint(async (req, res) => {
+  res.status(202).json(await cancelEntryOrder(userId(res), idSchema.parse(req.params.id)));
+}));
+router.post('/trade/protections/:id/close', endpoint(async (req, res) => {
+  res.status(202).json(await closeProtection(userId(res), idSchema.parse(req.params.id)));
+}));
+// Return a stable validation/conflict contract without exposing broker internals on unexpected failures.
+router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (err instanceof z.ZodError) { res.status(400).json({ error: 'Invalid request', details: err.issues }); return; }
+  if (err instanceof TradeError) { res.status(err.status).json({ error: err.message, details: err.details }); return; }
+  next(err);
+});
+export default router;

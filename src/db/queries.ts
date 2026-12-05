@@ -1,7 +1,7 @@
 import { query, queryOne } from '../db/postgres';
-import { User, BrokerAccount, ManualPosition } from '../models/user';
+import { User, BrokerAccount, ManualPosition, NotificationSettings } from '../models/user';
 import { Signal, SignalDelivery, NewsItem } from '../models/signal';
-import { Order } from '../models/order';
+import { Order, PositionProtection, PositionProtectionStatus } from '../models/order';
 
 // ==================== 用户相关 ====================
 
@@ -15,6 +15,25 @@ export async function getUserById(userId: string): Promise<User | null> {
   return queryOne<User>(`
     SELECT * FROM users WHERE id = $1
   `, [userId]);
+}
+
+/** Only notification fields are writable; omitted fields retain their existing values. */
+export async function updateNotificationSettings(userId: string, data: Partial<NotificationSettings>): Promise<User | null> {
+  const columns: Record<keyof NotificationSettings, string> = {
+    notificationChannels: 'notification_channels', email: 'email', feishuOpenId: 'feishu_open_id',
+    telegramChatId: 'telegram_chat_id', barkUrl: 'bark_url', ntfyTopic: 'ntfy_topic',
+    webhookUrl: 'webhook_url', notificationPreferences: 'notification_preferences',
+  };
+  const values: unknown[] = [];
+  const fields: string[] = [];
+  for (const key of Object.keys(columns) as (keyof NotificationSettings)[]) {
+    if (data[key] === undefined) continue;
+    values.push(key === 'notificationPreferences' ? JSON.stringify(data[key]) : data[key]);
+    fields.push(`${columns[key]} = $${values.length}${key === 'notificationPreferences' ? '::jsonb' : ''}`);
+  }
+  if (!fields.length) return getUserById(userId);
+  values.push(userId);
+  return queryOne<User>(`UPDATE users SET ${fields.join(', ')}, updated_at = NOW() WHERE id = $${values.length} RETURNING *`, values);
 }
 
 export async function createUser(data: {
@@ -136,8 +155,9 @@ export async function createSignal(data: Partial<Signal>): Promise<Signal> {
   const result = await queryOne<Signal>(`
     INSERT INTO signals (
       news_item_id, symbol, market, direction,
-      confidence, suggested_position_pct, reasoning, expires_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      confidence, suggested_position_pct, reasoning, expires_at,
+      stop_loss_pct, take_profit_pct, trailing_stop_pct
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     RETURNING *
   `, [
     data.newsItemId,
@@ -148,6 +168,9 @@ export async function createSignal(data: Partial<Signal>): Promise<Signal> {
     data.suggestedPositionPct,
     data.reasoning,
     data.expiresAt,
+    data.stopLossPct,
+    data.takeProfitPct,
+    data.trailingStopPct,
   ]);
   if (!result) throw new Error('Failed to create signal');
   return result;
@@ -165,6 +188,14 @@ export async function updateSignalStatus(signalId: string, status: string): Prom
   `, [status, signalId]);
 }
 
+export async function updateSignal(signalId: string, data: Partial<Signal>): Promise<void> {
+  await updateMappedFields('signals', signalId, data, {
+    stopLossPct: 'stop_loss_pct',
+    takeProfitPct: 'take_profit_pct',
+    trailingStopPct: 'trailing_stop_pct',
+  });
+}
+
 export async function getActiveSignalForSymbol(
   symbol: string,
   market: string,
@@ -174,6 +205,7 @@ export async function getActiveSignalForSymbol(
      WHERE symbol = $1
        AND market = $2
        AND expires_at > NOW()
+       AND status IN ('generated', 'sent')
      ORDER BY created_at DESC
      LIMIT 1`,
     [symbol, market],
@@ -309,8 +341,11 @@ export async function createOrder(data: Partial<Order>): Promise<Order> {
   const result = await queryOne<Order>(`
     INSERT INTO orders (
       delivery_id, user_id, broker, symbol, market, direction,
-      quantity, reference_price, pre_order_risk_check
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      quantity, reference_price, pre_order_risk_check,
+      order_role, parent_order_id, oco_group_id, order_type, time_in_force,
+      trigger_price, limit_price, filled_quantity, deep_link
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+              $10, $11, $12, $13, $14, $15, $16, $17, $18)
     RETURNING *
   `, [
     data.deliveryId,
@@ -322,6 +357,15 @@ export async function createOrder(data: Partial<Order>): Promise<Order> {
     data.quantity,
     data.referencePrice,
     data.preOrderRiskCheck ? JSON.stringify(data.preOrderRiskCheck) : null,
+    data.orderRole ?? 'entry',
+    data.parentOrderId,
+    data.ocoGroupId,
+    data.orderType ?? 'MO',
+    data.timeInForce ?? 'Day',
+    data.triggerPrice,
+    data.limitPrice,
+    data.filledQuantity ?? 0,
+    data.deepLink,
   ]);
   if (!result) throw new Error('Failed to create order');
   return result;
@@ -353,6 +397,13 @@ export async function updateOrderStatus(
     values.push(extra.failureMessage);
   }
 
+  for (const [key, column] of Object.entries(orderExtensionColumns)) {
+    if (extra?.[key] !== undefined) {
+      fields.push(`${column} = $${paramIndex++}`);
+      values.push(extra[key]);
+    }
+  }
+
   values.push(orderId);
   await query(`
     UPDATE orders SET ${fields.join(', ')} WHERE id = $${paramIndex}
@@ -363,6 +414,113 @@ export async function updateOrderRetryCount(orderId: string, retryCount: number)
   await query(`
     UPDATE orders SET retry_count = $1, updated_at = NOW() WHERE id = $2
   `, [retryCount, orderId]);
+}
+
+const orderExtensionColumns = {
+  orderRole: 'order_role',
+  parentOrderId: 'parent_order_id',
+  ocoGroupId: 'oco_group_id',
+  orderType: 'order_type',
+  timeInForce: 'time_in_force',
+  triggerPrice: 'trigger_price',
+  limitPrice: 'limit_price',
+  filledQuantity: 'filled_quantity',
+  deepLink: 'deep_link',
+} as const;
+
+export async function getOrder(orderId: string): Promise<Order | null> {
+  return queryOne<Order>('SELECT * FROM orders WHERE id = $1', [orderId]);
+}
+
+export async function updateOrder(orderId: string, data: Partial<Order>): Promise<void> {
+  await updateMappedFields('orders', orderId, data, orderExtensionColumns, true);
+}
+
+// Column names and table names come only from internal allowlists; values stay parameterized.
+async function updateMappedFields<T extends object>(
+  table: string,
+  id: string,
+  data: T,
+  columns: Partial<Record<keyof T, string>>,
+  touchUpdatedAt = false,
+): Promise<void> {
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  for (const key of Object.keys(columns) as Array<keyof T>) {
+    if (data[key] !== undefined) {
+      values.push(data[key]);
+      fields.push(`${columns[key]} = $${values.length}`);
+    }
+  }
+  if (fields.length === 0) return;
+  if (touchUpdatedAt) fields.push('updated_at = NOW()');
+  values.push(id);
+  await query(`UPDATE ${table} SET ${fields.join(', ')} WHERE id = $${values.length}`, values);
+}
+
+// ==================== 持仓保护相关 ====================
+
+type CreatePositionProtection = Pick<PositionProtection,
+  'userId' | 'entryOrderId' | 'symbol' | 'market' | 'direction' | 'quantity'
+> & Partial<Omit<PositionProtection, 'id' | 'createdAt' | 'updatedAt'>>;
+
+export async function createPositionProtection(data: CreatePositionProtection): Promise<PositionProtection> {
+  const result = await queryOne<PositionProtection>(`
+    INSERT INTO position_protections (
+      user_id, entry_order_id, symbol, market, direction, quantity,
+      entry_price, stop_loss_price, take_profit_price, trailing_stop_pct,
+      high_water_mark, stop_loss_order_id, take_profit_order_id, oco_group_id, status
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+              COALESCE($14::uuid, gen_random_uuid()), $15)
+    RETURNING *
+  `, [
+    data.userId, data.entryOrderId, data.symbol, data.market, data.direction, data.quantity,
+    data.entryPrice, data.stopLossPrice, data.takeProfitPrice, data.trailingStopPct,
+    data.highWaterMark, data.stopLossOrderId, data.takeProfitOrderId, data.ocoGroupId,
+    data.status ?? 'pending_entry',
+  ]);
+  if (!result) throw new Error('Failed to create position protection');
+  return result;
+}
+
+export async function getPositionProtection(id: string): Promise<PositionProtection | null> {
+  return queryOne<PositionProtection>('SELECT * FROM position_protections WHERE id = $1', [id]);
+}
+
+export async function getPositionProtectionByEntryOrder(entryOrderId: string): Promise<PositionProtection | null> {
+  return queryOne<PositionProtection>(
+    'SELECT * FROM position_protections WHERE entry_order_id = $1', [entryOrderId],
+  );
+}
+
+export async function getPositionProtections(
+  userId: string,
+  status?: PositionProtectionStatus,
+): Promise<PositionProtection[]> {
+  return query<PositionProtection>(`
+    SELECT * FROM position_protections WHERE user_id = $1
+    ${status === undefined ? '' : 'AND status = $2'}
+    ORDER BY created_at DESC
+  `, status === undefined ? [userId] : [userId, status]);
+}
+
+export async function updatePositionProtection(id: string, data: Partial<PositionProtection>): Promise<void> {
+  await updateMappedFields('position_protections', id, data, {
+    quantity: 'quantity',
+    entryPrice: 'entry_price',
+    stopLossPrice: 'stop_loss_price',
+    takeProfitPrice: 'take_profit_price',
+    trailingStopPct: 'trailing_stop_pct',
+    highWaterMark: 'high_water_mark',
+    stopLossOrderId: 'stop_loss_order_id',
+    takeProfitOrderId: 'take_profit_order_id',
+    ocoGroupId: 'oco_group_id',
+    status: 'status',
+  }, true);
+}
+
+export async function deletePositionProtection(id: string): Promise<void> {
+  await query('DELETE FROM position_protections WHERE id = $1', [id]);
 }
 
 // ==================== 风控日志相关 ====================

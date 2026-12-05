@@ -1,9 +1,13 @@
+import { createServer } from 'http';
+import { attachWebSocketHub } from './ws';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import path from 'path';
 import { config } from '../config';
 import { logger } from '../utils/logger';
 import routes from './routes';
+import { escapeHtml } from '../services/notification/formatting';
+import { isBrokerDeepLink } from '../services/notification/broker-link';
 
 const app = express();
 
@@ -38,21 +42,37 @@ app.use('/dashboard', express.static(path.join(__dirname, '../../public')));
 // 共享前端 JS 模块（dashboard.html 中绝对路径 /js/ 引用）
 app.use('/js', express.static(path.join(__dirname, '../../public/js')));
 
+// Native broker schemes cannot be used directly in Discord link buttons.
+app.get('/api/broker-link', (req, res) => {
+  const url = req.query.url;
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  if (typeof url !== 'string' || !isBrokerDeepLink(url)) {
+    res.status(400).send('Invalid broker link');
+    return;
+  }
+  res.type('html').send(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>前往券商下单</title><body><p>请在券商应用中核对订单后确认。</p><a href="${escapeHtml(url)}">前往券商下单</a></body></html>`);
+});
+
 // 路由
 app.use('/api', routes);
 
 // 全局错误处理中间件（必须在路由之后）
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   logger.error('Unhandled API error:', err);
   res.status(500).json({ error: 'Internal server error' });
 });
 
-export async function startAPIServer(): Promise<void> {
-  return new Promise((resolve) => {
-    app.listen(config.PORT, () => {
+export const httpServer = createServer(app);
+export const webSocketHub = attachWebSocketHub(httpServer);
+
+export async function startAPIServer(): Promise<{ httpServer: typeof httpServer; webSocketHub: typeof webSocketHub }> {
+  return new Promise((resolve, reject) => {
+    httpServer.once('error', reject);
+    httpServer.listen(config.PORT, () => {
+      httpServer.off('error', reject);
       logger.info(`API server listening on port ${config.PORT}`);
-      resolve();
+      resolve({ httpServer, webSocketHub });
     });
   });
 }

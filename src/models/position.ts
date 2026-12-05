@@ -5,6 +5,10 @@ export interface Position {
   quantity: number;
   marketValue: number;      // 当前市值
   positionPct: number;      // 占总资产百分比
+  costPrice?: number;
+  currentPrice?: number;
+  unrealizedPnl?: number;
+  currency?: string;        // Prices and marketValue use this currency
 }
 
 export interface AccountSnapshot {
@@ -15,5 +19,7 @@ export interface AccountSnapshot {
   totalPositionPct: number;
   fetchedAt: Date;
   source: 'live' | 'cache';
+  currency?: string;        // Account totals use this currency
+  unrealizedPnl?: number;
 }
 

@@ -1,19 +1,28 @@
 import { initPostgres, closePostgres } from './db/postgres';
 import { initRedis, closeRedis } from './db/redis';
 import { runMigrations } from './db/migrations/runner';
-import { startDiscordBot } from './services/discord/bot';
-import { newsWorker } from './queues/news-queue';
-import { orderWorker } from './queues/order-queue';
-import { remindWorker } from './queues/remind-queue';
-import { deliveryWorker } from './queues/delivery-queue';
-import { startAPIServer } from './api/server';
+import { Server } from 'http';
+import { ScheduledTask } from 'node-cron';
+import { startDiscordBot, discordClient } from './services/discord/bot';
+import { newsWorker, newsQueue } from './queues/news-queue';
+import { orderWorker, orderQueue } from './queues/order-queue';
+import { remindWorker, remindQueue } from './queues/remind-queue';
+import { deliveryWorker, deliveryQueue } from './queues/delivery-queue';
+import { startAPIServer, httpServer, webSocketHub } from './api/server';
 import { initAllFutuConnections } from './services/futu/connection';
 import { startAllFetchers } from './services/scheduler/news-fetcher';
 import { startExpiryChecker } from './services/scheduler/expiry-checker';
 import { logger } from './utils/logger';
 import { config } from './config';
+import { slTpEngine } from './services/sl-tp/engine';
+import { closeTradingEventBus } from './services/notification/events';
 
-async function bootstrap() {
+let apiServer: Awaited<ReturnType<typeof startAPIServer>> = { httpServer, webSocketHub };
+let mcpServer: Server | undefined;
+const scheduledTasks: ScheduledTask[] = [];
+let shutdownPromise: Promise<void> | undefined;
+
+export async function bootstrap() {
   try {
     logger.info('Starting MarketPlayer...');
     logger.info(`Environment: ${config.NODE_ENV}`);
@@ -27,6 +36,7 @@ async function bootstrap() {
     // 2. 运行数据库迁移
     logger.info('Running database migrations...');
     await runMigrations();
+    await slTpEngine.start();
     
     // 3. 启动 Discord Bot
     logger.info('Starting Discord Bot...');
@@ -47,22 +57,23 @@ async function bootstrap() {
 
     // 5. 启动定时任务
     logger.info('Starting scheduled tasks...');
-    startAllFetchers();
-    startExpiryChecker();
+    scheduledTasks.push(...startAllFetchers(), startExpiryChecker());
 
     // 6. 启动富途连接
-    logger.info('Initializing Futu connections...');
-    await initAllFutuConnections();
+    if (config.PREFERRED_BROKER === 'futu' && !config.COLD_START_MODE) {
+      logger.info('Initializing Futu connections...');
+      await initAllFutuConnections();
+    }
 
     // 7. 启动 Express API
     logger.info('Starting API server...');
-    await startAPIServer();
+    apiServer = await startAPIServer();
 
     // 8. 启动 MCP 工具服务器（Agent 调用层，可选）
     const mcpPort = process.env.MCP_SERVER_PORT ? parseInt(process.env.MCP_SERVER_PORT, 10) : null;
     if (mcpPort) {
       const { startMCPServer } = await import('./mcp/server');
-      startMCPServer(mcpPort);
+      mcpServer = await startMCPServer(mcpPort);
     }
 
     logger.info('MarketPlayer started successfully');
@@ -70,42 +81,64 @@ async function bootstrap() {
     // 优雅关闭
     process.on('SIGTERM', async () => {
       logger.info('SIGTERM received, shutting down gracefully...');
-      await shutdown();
+      await shutdown().catch(error => { logger.error('Shutdown failed', error); process.exitCode = 1; });
     });
     
     process.on('SIGINT', async () => {
       logger.info('SIGINT received, shutting down gracefully...');
-      await shutdown();
+      await shutdown().catch(error => { logger.error('Shutdown failed', error); process.exitCode = 1; });
     });
     
   } catch (error) {
     logger.error('Failed to start MarketPlayer:', error);
-    process.exit(1);
+    process.exitCode = 1;
+    await shutdown();
   }
 }
 
-async function shutdown() {
-  try {
+function closeServer(server?: Server): Promise<void> {
+  if (!server?.listening) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    server.close(error => error ? reject(error) : resolve());
+    server.closeIdleConnections();
+  });
+}
+
+/** Idempotent shutdown drains producers/consumers while their dependencies remain available. */
+export function shutdown(): Promise<void> {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    const failures: unknown[] = [];
+    const close = async (name: string, work: () => Promise<unknown> | void): Promise<void> => {
+      try { await work(); }
+      catch (error) { failures.push(error); logger.error(`Failed to close ${name}`, error); }
+    };
+    for (const task of scheduledTasks.splice(0)) await close('scheduled task', () => task.stop());
+    const closingHttp = close('HTTP server', () => closeServer(apiServer.httpServer));
+    const closingMcp = close('MCP server', () => closeServer(mcpServer));
+    await close('WebSocket hub', () => apiServer.webSocketHub.shutdown());
+    await Promise.all([closingHttp, closingMcp]);
     logger.info('Closing workers...');
-    await newsWorker.close();
-    await orderWorker.close();
-    await remindWorker.close();
-    await deliveryWorker.close();
-    
+    await Promise.all([newsWorker, orderWorker, remindWorker, deliveryWorker]
+      .map(worker => close('worker', () => worker.close())));
+    await close('SL/TP engine', () => slTpEngine.stop());
+    await close('Discord client', () => discordClient.destroy());
+    await Promise.all([newsQueue, orderQueue, remindQueue, deliveryQueue]
+      .map(queue => close('queue', () => queue.close())));
+    await close('trading events', () => closeTradingEventBus());
     logger.info('Closing database connections...');
-    await closePostgres();
-    await closeRedis();
-    
+    await close('Postgres', () => closePostgres());
+    await close('Redis', () => closeRedis());
+    if (failures.length) throw new AggregateError(failures, 'Shutdown completed with errors');
     logger.info('Shutdown complete');
-    process.exit(0);
-  } catch (error) {
-    logger.error('Error during shutdown:', error);
-    process.exit(1);
-  }
+  })();
+  return shutdownPromise;
 }
 
-bootstrap().catch((error) => {
-  logger.error('Unhandled error in bootstrap:', error);
-  process.exit(1);
-});
+if (require.main === module) {
+  bootstrap().catch((error) => {
+    logger.error('Unhandled error in bootstrap:', error);
+    process.exitCode = 1;
+  });
+}
 

@@ -1,5 +1,9 @@
-import { AccountSnapshot } from '../../models/position';
+import { AccountSnapshot, Position } from '../../models/position';
+import { config } from '../../config';
 import { logger } from '../../utils/logger';
+import { getLongbridgeContext } from './connection';
+import { hasLongbridgeCredentials, quote } from './quote';
+import { marketFromSymbol } from '../market-data/symbol';
 
 const POSITION_CACHE_TTL = 60;
 
@@ -7,6 +11,8 @@ export async function getLongbridgeSnapshot(
   userId: string,
   forceRefresh = false
 ): Promise<AccountSnapshot> {
+  // A disabled account must never reuse or populate a live cache entry.
+  if (config.COLD_START_MODE || !hasLongbridgeCredentials()) return emptySnapshot();
   // 尝试 Redis 缓存（与 futu/position.ts 保持一致）
   if (!forceRefresh) {
     try {
@@ -15,6 +21,8 @@ export async function getLongbridgeSnapshot(
       const cached = await redisClient.get(cacheKey);
       if (cached) {
         const snapshot = JSON.parse(cached) as AccountSnapshot;
+        snapshot.fetchedAt = new Date(snapshot.fetchedAt);
+        if (!Number.isFinite(snapshot.fetchedAt.getTime())) throw new Error('Invalid snapshot timestamp');
         snapshot.source = 'cache';
         logger.info(`Using cached LongBridge position for user ${userId}`);
         return snapshot;
@@ -52,9 +60,7 @@ export async function invalidateLongbridgeCache(userId: string): Promise<void> {
   }
 }
 
-// TODO: 已临时屏蔽 LongBridge API 调用，直接返回空快照
-async function fetchLiveLongbridgeSnapshot(userId: string): Promise<AccountSnapshot> {
-  logger.info(`fetchLiveLongbridgeSnapshot: broker API disabled, returning empty snapshot for user ${userId}`);
+function emptySnapshot(): AccountSnapshot {
   return {
     broker: 'longbridge',
     totalAssets: 0,
@@ -63,5 +69,62 @@ async function fetchLiveLongbridgeSnapshot(userId: string): Promise<AccountSnaps
     totalPositionPct: 0,
     fetchedAt: new Date(),
     source: 'live',
+  };
+}
+
+export async function fetchLiveLongbridgeSnapshot(userId: string): Promise<AccountSnapshot> {
+  if (config.COLD_START_MODE || !hasLongbridgeCredentials()) return emptySnapshot();
+  const context = await getLongbridgeContext();
+  const [balances, holdings] = await Promise.all([context.accountBalance(), context.stockPositions()]);
+  const balance = balances[0];
+  if (!balance || balance.netAssets == null) throw new Error('Longbridge returned no account net assets');
+  const totalAssets = balance.netAssets;
+  const currency = balance.currency;
+  const quotes = holdings.some(item => item.currentPrice == null && item.marketValue == null)
+    ? await quote(holdings.map(item => item.symbol)) : [];
+  const prices = new Map(quotes.map(item => [item.symbol, item.price]));
+
+  // NAV requested in another currency supplies a consistent conversion basis without
+  // adding native-currency position values or cash balances directly to base totals.
+  const currencies = new Set([
+    ...holdings.map(item => item.currency ?? currency),
+    ...(balance.cashInfos ?? []).map(item => item.currency),
+  ].filter((value): value is string => Boolean(value)));
+  const navByCurrency = new Map<string, number>();
+  if (currency) navByCurrency.set(currency, totalAssets);
+  await Promise.all([...currencies].filter(value => value !== currency).map(async value => {
+    const converted = (await context.accountBalance(value)).find(item => item.currency === value);
+    if (converted?.netAssets == null || converted.netAssets <= 0 || totalAssets <= 0) {
+      throw new Error(`Cannot value Longbridge positions in ${value}`);
+    }
+    navByCurrency.set(value, converted.netAssets);
+  }));
+  const conversionRate = (value?: string) => value && value !== currency
+    ? totalAssets / navByCurrency.get(value)! : 1;
+
+  const positions: Position[] = holdings.map(item => {
+    const currentPrice = item.currentPrice ?? prices.get(item.symbol)
+      ?? (item.quantity !== 0 && item.marketValue != null ? item.marketValue / item.quantity : undefined);
+    if (item.quantity !== 0 && currentPrice == null) throw new Error(`No Longbridge valuation for ${item.symbol}`);
+    const marketValue = item.marketValue ?? item.quantity * (currentPrice ?? 0);
+    const positionCurrency = item.currency ?? currency;
+    return {
+      symbol: item.symbol, market: marketFromSymbol(item.symbol), quantity: item.quantity,
+      marketValue, costPrice: item.costPrice, currentPrice, currency: positionCurrency,
+      unrealizedPnl: item.unrealizedPnl ?? (currentPrice != null && item.costPrice != null
+        ? (currentPrice - item.costPrice) * item.quantity : undefined),
+      positionPct: totalAssets > 0 ? marketValue * conversionRate(positionCurrency) / totalAssets * 100 : 0,
+    };
+  });
+  const availableCash = balance.cashInfos?.length
+    ? balance.cashInfos.reduce((total, item) => total + item.availableCash * conversionRate(item.currency), 0)
+    : balance.totalCash ?? 0;
+  logger.info(`Fetched live Longbridge position for user ${userId}`);
+  return {
+    broker: 'longbridge', totalAssets, availableCash, positions, currency,
+    totalPositionPct: positions.reduce((sum, item) => sum + item.positionPct, 0),
+    unrealizedPnl: positions.every(item => item.unrealizedPnl != null)
+      ? positions.reduce((sum, item) => sum + item.unrealizedPnl! * conversionRate(item.currency), 0) : undefined,
+    fetchedAt: new Date(), source: 'live',
   };
 }

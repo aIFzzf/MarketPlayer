@@ -1,12 +1,25 @@
-import { User } from '../../models/user';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
+import { getUserById, getOrder, getSignal } from '../../db/queries';
+import { Order, PositionProtection } from '../../models/order';
+import { NotificationChannelName, User } from '../../models/user';
 import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import { AnalysisResult } from '../ai/analyzer';
 import { logger } from '../../utils/logger';
-import { config } from '../../config';
+import { getLatestPrice } from '../market-data';
+import { escapeHtml, protectionSummary } from './formatting';
+import { discordBrokerLink } from './broker-link';
+import { FeishuCard, FeishuCardAction } from '../feishu/types';
+
+import { publishTradingEvent } from './events';
+import { notificationRegistry } from './registry';
+import { createNotificationPayload } from './payload';
+import { DeliveryResults, NotificationPayload, NotificationReceipt, ChannelOverrides } from './types';
+export type { NotificationPayload, NotificationChannel } from './types';
+export { notificationRegistry } from './registry';
 
 // Discord
-import { sendSignalToUser as sendDiscordMessage } from '../discord/bot';
+import { editMessage, sendSignalToUser as sendDiscordMessage } from '../discord/bot';
 import {
   buildNormalSignalMessage,
   buildWarningSignalMessage,
@@ -14,7 +27,7 @@ import {
 } from '../discord/formatter';
 
 // Feishu
-import { sendMessageToUser as sendFeishuMessage } from '../feishu/bot';
+import { sendMessageToUser as sendFeishuMessage, updateMessage } from '../feishu/bot';
 import {
   buildNormalSignalCard,
   buildWarningSignalCard,
@@ -22,153 +35,244 @@ import {
 } from '../feishu/formatter';
 
 // Email
-import { sendEmail, isEmailConfigured } from '../email/mailer';
+import { sendEmail } from '../email/mailer';
 import {
   buildSignalEmailHtml,
   buildWarningSignalEmailHtml,
   buildNewsOnlyEmailHtml,
 } from '../email/formatter';
 
-export interface PushResult {
-  discord?: { messageId: string; channelId: string } | null;
-  feishu?: { messageId: string } | null;
-  email?: { messageId: string } | null;
+async function publishOrderUpdate(id: string, userId: string): Promise<Order | null> {
+  try {
+    const order = id ? await getOrder(id) : null;
+    if (order) publishTradingEvent('order', order, userId);
+    return order;
+  } catch (error) { logger.warn('Order notification event deferred', error); }
+  return null;
 }
 
-/**
- * 推送信号给用户（支持多渠道）
- */
+export type PushResult = Partial<Record<NotificationChannelName, NotificationReceipt | null>>;
+
+/** Public dispatcher used by both trading events and the settings test API. */
+export async function pushNotification(user: User, payload: NotificationPayload, options: {
+  channels?: NotificationChannelName[]; overrides?: ChannelOverrides; test?: boolean;
+} = {}): Promise<DeliveryResults> {
+  return notificationRegistry.dispatch(user, payload, options);
+}
+
+async function pushLegacyCompatible(user: User, payload: NotificationPayload, overrides: ChannelOverrides = {}): Promise<PushResult> {
+  const deliveries = await pushNotification(user, payload, { overrides });
+  const result: PushResult = {};
+  for (const name of Object.keys(deliveries) as NotificationChannelName[]) {
+    const delivery = deliveries[name]!;
+    if (delivery.status === 'skipped') continue;
+    const receipt: NotificationReceipt = {};
+    if (delivery.messageId !== undefined) receipt.messageId = delivery.messageId;
+    if (delivery.channelId !== undefined) receipt.channelId = delivery.channelId;
+    result[name] = delivery.status === 'sent' ? receipt : null;
+  }
+  return result;
+}
+
 export async function pushSignalToUser(
-  user: User,
-  signal: Signal,
+  user: User, signal: Signal, delivery: SignalDelivery, riskCheck: RiskCheckResult, accountSnapshot: AccountSnapshot,
+): Promise<PushResult> {
+  publishTradingEvent('signal', { signal, delivery, riskCheck }, user.id);
+  let referencePrice: number | null = null;
+  try { referencePrice = await getLatestPrice(signal.symbol, signal.market); }
+  catch (error) { logger.warn(`Signal reference quote unavailable for ${signal.symbol}`, error); }
+  const payload = createNotificationPayload('signal', `MarketPlayer 信号 ${signal.symbol}`, [
+    `${signal.symbol} ${signal.direction} | 仓位: ${signal.suggestedPositionPct}%`, signal.reasoning,
+    protectionSummary(signal), ...riskCheck.warningMessages,
+    ...(referencePrice == null ? [] : [`参考价格: ${referencePrice}`]),
+  ].join('\n'), { market: signal.market, symbol: signal.symbol, signalId: signal.id, deliveryId: delivery.id });
+  return pushLegacyCompatible(user, payload, {
+    discord: () => sendDiscordMessage(user.discordUserId, riskCheck.status === 'warning'
+      ? buildWarningSignalMessage(signal, delivery, riskCheck, referencePrice)
+      : buildNormalSignalMessage(signal, delivery, riskCheck, accountSnapshot, referencePrice)),
+    feishu: () => sendFeishuMessage(user.feishuOpenId!, { card: riskCheck.status === 'warning'
+      ? buildWarningSignalCard(signal, delivery, riskCheck, referencePrice)
+      : buildNormalSignalCard(signal, delivery, riskCheck, accountSnapshot, referencePrice) }),
+    email: () => sendEmail({ to: user.email!, ...(riskCheck.status === 'warning'
+      ? buildWarningSignalEmailHtml(signal, delivery, riskCheck, referencePrice)
+      : buildSignalEmailHtml(signal, delivery, riskCheck, accountSnapshot, referencePrice)) }),
+  });
+}
+
+export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysis: AnalysisResult): Promise<PushResult> {
+  publishTradingEvent('news', { newsItem, analysis }, user.id);
+  const payload = createNotificationPayload('news', newsItem.title, `${analysis.summary}\n${analysis.impact}`, {
+    market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id,
+  });
+  return pushLegacyCompatible(user, payload, {
+    discord: () => sendDiscordMessage(user.discordUserId, buildNewsOnlyMessage(newsItem, analysis)),
+    feishu: () => sendFeishuMessage(user.feishuOpenId!, { card: buildNewsOnlyCard(newsItem, analysis) }),
+    email: () => sendEmail({ to: user.email!, ...buildNewsOnlyEmailHtml(newsItem, analysis) }),
+  });
+}
+
+export async function sendTextToUser(user: User, text: string, payload = createNotificationPayload('order', 'MarketPlayer 通知', text)): Promise<PushResult> {
+  return pushLegacyCompatible(user, payload);
+}
+
+/** Existing interactive cards remain channel-specific; every delivery uses the registry. */
+export async function pushOrderNotification(
+  delivery: SignalDelivery, content: string, components: ActionRowBuilder<ButtonBuilder>[] = [],
+  cta?: { label: string; url: string },
+): Promise<void> {
+  const user = await getUserById(delivery.userId);
+  if (!user) return;
+  const signal = await getSignal(delivery.signalId).catch(() => null);
+  const payload = createNotificationPayload('order', 'MarketPlayer 订单状态', content, {
+    signalId: delivery.signalId, market: signal?.market, symbol: signal?.symbol, deliveryId: delivery.id,
+  });
+  if (cta) components = [...components, new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setLabel(cta.label).setURL(discordBrokerLink(cta.url)).setStyle(ButtonStyle.Link),
+  )];
+  await pushNotification(user, payload, { overrides: {
+    discord: async () => {
+      if (delivery.discordChannelId && delivery.discordMessageId) {
+        await editMessage(delivery.discordChannelId, delivery.discordMessageId, { content, components });
+        return { messageId: delivery.discordMessageId, channelId: delivery.discordChannelId };
+      }
+      return sendDiscordMessage(user.discordUserId, { content, components });
+    },
+    feishu: async () => {
+      const actions: FeishuCardAction[] = components.flatMap(row => row.components.map(button => {
+        const data = button.toJSON();
+        const base: FeishuCardAction = { tag: 'button', text: { tag: 'plain_text', content: 'label' in data ? data.label ?? '操作' : '操作' } };
+        if ('url' in data) return { ...base, type: 'primary' as const, url: cta?.url ?? data.url };
+        const [action, deliveryId, orderToken] = ('custom_id' in data ? data.custom_id : '').split(':');
+        return { ...base, value: { action, deliveryId, orderToken } };
+      }));
+      const card: FeishuCard = { elements: [
+        { tag: 'div', text: { tag: 'plain_text', content } },
+        ...(actions.length ? [{ tag: 'action', actions }] : []),
+      ] };
+      if (delivery.feishuMessageId) { await updateMessage(delivery.feishuMessageId, card); return { messageId: delivery.feishuMessageId }; }
+      return sendFeishuMessage(user.feishuOpenId!, { card });
+    },
+    email: () => sendEmail({ to: user.email!, subject: payload.title,
+      html: escapeHtml(content).replaceAll('\n', '<br>')
+        + (cta ? `<p><a href="${escapeHtml(cta.url)}">${escapeHtml(cta.label)}</a></p>` : ''),
+    }),
+  } });
+}
+
+export async function notifyOrderRetry(
   delivery: SignalDelivery,
-  riskCheck: RiskCheckResult,
-  accountSnapshot: AccountSnapshot
-): Promise<PushResult> {
-  const result: PushResult = {};
-  const channels = user.notificationChannels || ['discord'];
-
-  // Discord 推送
-  if (channels.includes('discord') && user.discordUserId) {
-    try {
-      let message: any;
-      if (riskCheck.status === 'warning') {
-        message = buildWarningSignalMessage(signal, delivery, riskCheck);
-      } else {
-        message = buildNormalSignalMessage(signal, delivery, riskCheck, accountSnapshot);
-      }
-      result.discord = await sendDiscordMessage(user.discordUserId, message);
-    } catch (error) {
-      logger.error(`Failed to push signal to Discord for user ${user.id}:`, error);
-      result.discord = null;
-    }
+  orderId: string,
+  retryCount: number,
+  maxRetries: number,
+  reason?: string
+): Promise<void> {
+  try {
+    await publishOrderUpdate(orderId, delivery.userId);
+    await pushOrderNotification(delivery, `⏳ 订单正在自动重试（${retryCount}/${maxRetries}）\n订单ID: ${orderId}\n原因: ${reason ?? '网络或服务暂时不可用'}`);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.error(`notifyOrderRetry failed for order ${orderId}: ${msg}`);
   }
-
-  // 飞书推送
-  if (channels.includes('feishu') && user.feishuOpenId && config.FEISHU_APP_ID) {
-    try {
-      let card: any;
-      if (riskCheck.status === 'warning') {
-        card = buildWarningSignalCard(signal, delivery, riskCheck);
-      } else {
-        card = buildNormalSignalCard(signal, delivery, riskCheck, accountSnapshot);
-      }
-      result.feishu = await sendFeishuMessage(user.feishuOpenId, { card });
-    } catch (error) {
-      logger.error(`Failed to push signal to Feishu for user ${user.id}:`, error);
-      result.feishu = null;
-    }
-  }
-
-  // 邮件推送
-  if (channels.includes('email') && user.email && isEmailConfigured()) {
-    try {
-      const { subject, html } = riskCheck.status === 'warning'
-        ? buildWarningSignalEmailHtml(signal, delivery, riskCheck)
-        : buildSignalEmailHtml(signal, delivery, riskCheck, accountSnapshot);
-      result.email = await sendEmail({ to: user.email, subject, html });
-    } catch (error) {
-      logger.error(`Failed to push signal to Email for user ${user.id}:`, error);
-      result.email = null;
-    }
-  }
-
-  return result;
 }
 
-/**
- * 推送纯资讯解读给用户（支持多渠道）
- */
-export async function pushNewsOnlyToUser(
-  user: User,
-  newsItem: NewsItem,
-  analysis: AnalysisResult
-): Promise<PushResult> {
-  const result: PushResult = {};
-  const channels = user.notificationChannels || ['discord'];
+export async function notifyOrderSucceeded(
+  delivery: SignalDelivery,
+  orderId: string,
+  status: string,
+  executedPrice?: number,
+  deepLink?: string
+): Promise<void> {
+  try {
+    const order = await publishOrderUpdate(orderId, delivery.userId);
+    const signal = await getSignal(delivery.signalId).catch(error => {
+      logger.warn('Order signal summary unavailable', error);
+      return null;
+    });
+    const link = deepLink ?? order?.deepLink;
+    const summary = [
+      `标的: ${order?.symbol ?? signal?.symbol ?? '未知'}`,
+      `方向: ${order ? (order.direction === 'buy' ? '买入' : '卖出') : (signal?.direction === 'long' ? '买入' : '卖出')}`,
+      `数量: ${order?.quantity ?? '待确认'}`,
+      protectionSummary(signal ?? {}),
+    ].join('\n');
+    const detail = link
+      ? '请点击下方按钮前往券商完成下单。'
+      : `状态: ${status}${executedPrice !== undefined ? `\n成交均价: ${executedPrice}` : ''}`;
 
-  // Discord 推送
-  if (channels.includes('discord') && user.discordUserId) {
-    try {
-      const message = buildNewsOnlyMessage(newsItem, analysis);
-      result.discord = await sendDiscordMessage(user.discordUserId, message);
-    } catch (error) {
-      logger.error(`Failed to push news to Discord for user ${user.id}:`, error);
-      result.discord = null;
-    }
+    await pushOrderNotification(delivery, `✅ 订单处理成功\n订单ID: ${orderId}\n${summary}\n${detail}`, [],
+      link ? { label: '前往券商下单', url: link } : undefined);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.error(`notifyOrderSucceeded failed for order ${orderId}: ${msg}`);
   }
-
-  // 飞书推送
-  if (channels.includes('feishu') && user.feishuOpenId && config.FEISHU_APP_ID) {
-    try {
-      const card = buildNewsOnlyCard(newsItem, analysis);
-      result.feishu = await sendFeishuMessage(user.feishuOpenId, { card });
-    } catch (error) {
-      logger.error(`Failed to push news to Feishu for user ${user.id}:`, error);
-      result.feishu = null;
-    }
-  }
-
-  // 邮件推送
-  if (channels.includes('email') && user.email && isEmailConfigured()) {
-    try {
-      const { subject, html } = buildNewsOnlyEmailHtml(newsItem, analysis);
-      result.email = await sendEmail({ to: user.email, subject, html });
-    } catch (error) {
-      logger.error(`Failed to push news to Email for user ${user.id}:`, error);
-      result.email = null;
-    }
-  }
-
-  return result;
 }
 
-/**
- * 发送文本消息给用户（支持多渠道）
- */
-export async function sendTextToUser(user: User, text: string): Promise<PushResult> {
-  const result: PushResult = {};
-  const channels = user.notificationChannels || ['discord'];
+export type ProtectionNotificationEvent = 'activated' | 'stop_loss' | 'take_profit' | 'trailing_stop' | 'closed';
 
-  // Discord 推送
-  if (channels.includes('discord') && user.discordUserId) {
-    try {
-      result.discord = await sendDiscordMessage(user.discordUserId, text);
-    } catch (error) {
-      logger.error(`Failed to send text to Discord for user ${user.id}:`, error);
-      result.discord = null;
+/** Protection alerts are new messages so activation/trigger events remain visible. */
+export async function notifyProtectionUpdate(
+  protection: PositionProtection, event: ProtectionNotificationEvent, price?: number,
+): Promise<void> {
+  try {
+    const user = await getUserById(protection.userId);
+    if (!user) return;
+    const labels: Record<ProtectionNotificationEvent, string> = {
+      activated: '🛡️ 止损止盈保护已激活', stop_loss: '🛑 止损已触发',
+      take_profit: '🎯 止盈已触发', trailing_stop: '🛑 移动止损已触发', closed: '平仓订单已提交',
+    };
+    const content = [labels[event], `标的: ${protection.symbol}`,
+      `方向: ${protection.direction === 'long' ? '做多' : '做空'}`, `数量: ${protection.quantity}`,
+      `止损价: ${protection.stopLossPrice ?? '未设置'} | 止盈价: ${protection.takeProfitPrice ?? '未设置'}`,
+      `移动止损: ${protection.trailingStopPct == null ? '未设置' : `${protection.trailingStopPct}%`}`,
+      ...(price == null ? [] : [`触发/成交价格: ${price}`]),
+    ].join('\n');
+    await sendTextToUser(user, content, createNotificationPayload('protection', `MarketPlayer ${labels[event]} ${protection.symbol}`, content, {
+      event, market: protection.market, symbol: protection.symbol, protectionId: protection.id,
+    }));
+  } catch (error) { logger.error(`Protection notification failed for ${protection.id}`, error); }
+}
+
+export async function notifyOrderFailed(
+  delivery: SignalDelivery,
+  orderId: string,
+  failureType?: string,
+  reason?: string
+): Promise<void> {
+  try {
+    await publishOrderUpdate(orderId, delivery.userId);
+    const row = new ActionRowBuilder<ButtonBuilder>();
+    row.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`retry_order:${delivery.id}:${delivery.orderToken}`)
+        .setLabel('🔁 重试下单')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId(`abandon:${delivery.id}:${delivery.orderToken}`)
+        .setLabel('❌ 放弃')
+        .setStyle(ButtonStyle.Secondary),
+    );
+
+    if (failureType === 'price_deviation') {
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`confirm:${delivery.id}:${delivery.orderToken}`)
+          .setLabel('✅ 按市价再试')
+          .setStyle(ButtonStyle.Success),
+      );
     }
-  }
 
-  // 飞书推送
-  if (channels.includes('feishu') && user.feishuOpenId && config.FEISHU_APP_ID) {
-    try {
-      result.feishu = await sendFeishuMessage(user.feishuOpenId, { text });
-    } catch (error) {
-      logger.error(`Failed to send text to Feishu for user ${user.id}:`, error);
-      result.feishu = null;
+    if (failureType === 'insufficient_funds') {
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`adjust:${delivery.id}:${delivery.orderToken}`)
+          .setLabel('✏️ 调整仓位后确认')
+          .setStyle(ButtonStyle.Secondary),
+      );
     }
-  }
 
-  return result;
+    await pushOrderNotification(delivery, `❌ 订单处理失败\n订单ID: ${orderId}\n类型: ${failureType ?? 'system_error'}\n原因: ${reason ?? '未知错误'}\n请选择补救操作：`, [row]);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.error(`notifyOrderFailed failed for order ${orderId}: ${msg}`);
+  }
 }

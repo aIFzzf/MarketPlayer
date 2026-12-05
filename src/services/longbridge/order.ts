@@ -22,7 +22,7 @@ export async function executeLongbridgeOrder(
   user: User,
   order: Order
 ): Promise<LongbridgeOrderResult> {
-  const mode = config.LONGBRIDGE_ORDER_MODE;
+  const mode = config.COLD_START_MODE ? 'B' : config.LONGBRIDGE_ORDER_MODE;
 
   switch (mode) {
     case 'A':
@@ -43,7 +43,7 @@ async function executePlanA(user: User, order: Order): Promise<LongbridgeOrderRe
     const res = await ctx.submitOrder(req);
 
     logger.info(`LongBridge order placed: orderId=${res.orderId} user=${user.id}`);
-    await invalidateLongbridgeCache(user.id);
+    await invalidateLongbridgeCache(user.id).catch(error => logger.warn('Longbridge cache invalidation failed', error));
 
     return {
       success: true,
@@ -95,7 +95,7 @@ export async function cancelLongbridgeOrder(
   try {
     const ctx = await getLongbridgeContext();
     await ctx.cancelOrder(brokerOrderId);
-    await invalidateLongbridgeCache(user.id);
+    await invalidateLongbridgeCache(user.id).catch(error => logger.warn('Longbridge cache invalidation failed', error));
     return { success: true, mode: 'A', brokerOrderId, orderStatus: 'cancelled' };
   } catch (err: unknown) {
     return classifyError(err);
@@ -104,7 +104,7 @@ export async function cancelLongbridgeOrder(
 
 // ─── 工具函数 ─────────────────────────────────────────────────────────────────
 
-function buildPlaceOrderRequest(order: Order): LongbridgePlaceOrderRequest {
+export function buildPlaceOrderRequest(order: Order): LongbridgePlaceOrderRequest {
   const slipPct = config.LONGBRIDGE_PRICE_SLIPPAGE_PCT;
   const ref = order.referencePrice ?? 0;
   const price = ref > 0
@@ -114,10 +114,14 @@ function buildPlaceOrderRequest(order: Order): LongbridgePlaceOrderRequest {
   return {
     symbol: normalizeLongbridgeSymbol(order.symbol, order.market),
     side: order.direction === 'buy' ? 'Buy' : 'Sell',
-    orderType: price != null ? 'LO' : 'MO',
-    quantity: Math.max(1, Math.floor(order.quantity)),
-    price: price != null ? parseFloat(price.toFixed(order.market === 'us' ? 4 : 3)) : undefined,
-    timeInForce: 'Day',
+    orderType: (order.orderType ?? (price != null ? 'LO' : 'MO')) as LongbridgePlaceOrderRequest['orderType'],
+    quantity: order.quantity,
+    price: order.limitPrice ?? (order.orderType === 'MO' || order.orderType === 'MIT' || price == null
+      ? undefined : Number(price.toFixed(order.market === 'us' ? 4 : 3))),
+    triggerPrice: order.triggerPrice ?? undefined,
+    trailingAmount: order.trailingAmount, trailingPercent: order.trailingPercent, limitOffset: order.limitOffset,
+    outsideRth: order.outsideRth,
+    timeInForce: (order.timeInForce ?? 'Day') as LongbridgePlaceOrderRequest['timeInForce'],
     remark: `MarketPlayer order=${order.id}`,
   };
 }

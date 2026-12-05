@@ -4,6 +4,9 @@ import { redisClient } from '../../db/redis';
 import { query } from '../../db/postgres';
 import { AIProviderFactory, AIProvider } from './base';
 import { renderPrompt } from './prompts';
+import { NewsItem } from '../../models/signal';
+import { getMarketAnalysis } from '../market-data/analysis';
+import { getQuote } from '../market-data';
 
 // 初始化 AI 提供商
 let aiProvider: AIProvider;
@@ -36,6 +39,9 @@ export interface SignalResult {
   suggestedPositionPct: number;
   reasoning: string;
   keyRisk: string;
+  entryPrice?: number;
+  stopLossPct?: number;
+  takeProfitPct?: number;
 }
 
 // 检查并增加成本计数器
@@ -90,7 +96,7 @@ async function logAICost(params: {
 }
 
 // 调用1：摘要 + 影响分析
-export async function analyzeNewsItem(newsItem: any): Promise<AnalysisResult> {
+export async function analyzeNewsItem(newsItem: Pick<NewsItem, 'id' | 'title' | 'content' | 'market' | 'symbols'>): Promise<AnalysisResult> {
   await checkAndIncrementCostCounter('analysis');
 
   const provider = getAIProvider();
@@ -125,12 +131,42 @@ export async function analyzeNewsItem(newsItem: any): Promise<AnalysisResult> {
   return result;
 }
 
+/** Keep each source optional: a failed weekly read must not discard a live quote. */
+async function signalMarketContext(newsItem: Pick<NewsItem, 'symbols' | 'market'>): Promise<string> {
+  const symbol = newsItem.symbols?.[0];
+  if (!symbol || newsItem.market === 'macro') return 'Market data unavailable';
+  const market = newsItem.market;
+  const [quote, daily, weekly] = await Promise.allSettled([
+    getQuote(symbol, market), getMarketAnalysis(symbol, market, '1d'), getMarketAnalysis(symbol, market, '1w'),
+  ]);
+  const liveQuote = quote.status === 'fulfilled' ? quote.value : null;
+  const day = daily.status === 'fulfilled' ? daily.value : null;
+  const week = weekly.status === 'fulfilled' ? weekly.value : null;
+  const live = liveQuote ?? day?.quote ?? week?.quote;
+  if (!live && !day && !week) return 'Market data unavailable';
+  const chips = day?.chipDistribution.bins.length ? day.chipDistribution : week?.chipDistribution;
+  return JSON.stringify({
+    symbol, market, quote: live,
+    changePct: live?.prevClose && live.prevClose > 0 ? (live.price / live.prevClose - 1) * 100 : null,
+    dailyMACD: day?.macd.latest ?? null, weeklyMACD: week?.macd.latest ?? null,
+    chipDistribution: chips?.bins.length ? {
+      avgCost: chips.avgCost, profitRatio: chips.profitRatio,
+      supportLevel: chips.supportLevel, resistanceLevel: chips.resistanceLevel,
+    } : null,
+  });
+}
+
+function optionalPositive(value: unknown, maximum = Infinity): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value < maximum ? value : undefined;
+}
+
 // 调用2：交易参考 + 置信度
 export async function generateSignal(
-  newsItem: any,
+  newsItem: Pick<NewsItem, 'id' | 'title' | 'content' | 'market' | 'symbols'>,
   analysis: AnalysisResult
 ): Promise<SignalResult | null> {
   await checkAndIncrementCostCounter('signal');
+  const marketContext = await signalMarketContext(newsItem);
 
   const provider = getAIProvider();
 
@@ -140,10 +176,11 @@ export async function generateSignal(
       summary: analysis.summary ?? '',
       impact: analysis.impact ?? '',
       sentiment: analysis.sentiment ?? '',
+      market_context: marketContext,
       symbols: newsItem.symbols?.join(', ') ?? '',
     }),
   }], {
-    maxTokens: 500,
+    maxTokens: 800,
     temperature: 0.7,
   });
 
@@ -171,6 +208,9 @@ export async function generateSignal(
     suggestedPositionPct: result.suggested_position_pct,
     reasoning: result.reasoning,
     keyRisk: result.key_risk,
+    entryPrice: optionalPositive(result.entry_price ?? result.entryPrice),
+    stopLossPct: optionalPositive(result.stop_loss_pct ?? result.stopLossPct, 100),
+    takeProfitPct: optionalPositive(result.take_profit_pct ?? result.takeProfitPct, 100),
   };
 }
 

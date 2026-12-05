@@ -250,7 +250,7 @@ async function handleRemind(
   _orderToken: string,
   interaction: any
 ): Promise<void> {
-  const jobId = `remind:${deliveryId}`;
+  const jobId = `remind-discord-${deliveryId}`;
   const existing = await remindQueue.getJob(jobId);
   if (existing) {
     await interaction.reply({ content: '⏰ 提醒已设置，请等待', ephemeral: true });
@@ -298,14 +298,14 @@ export async function sendSignalToUser(
       body: { recipient_id: userId },
     }) as any;
 
-    // 发送消息（仅支持 text content，不含按钮）
+    // REST 发送同样支持卡片和链接按钮。
     const body: Record<string, any> = {};
     if (typeof message === 'string') {
       body.content = message;
     } else {
       if (message.content) body.content = message.content;
       if (message.embeds)  body.embeds  = message.embeds;
-      // REST 模式不支持按钮交互，components 略去
+      if (message.components) body.components = message.components;
     }
 
     const sent = await rest.post(Routes.channelMessages(dmChannel.id), { body }) as any;

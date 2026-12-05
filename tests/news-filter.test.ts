@@ -1,0 +1,175 @@
+import { DateTime } from 'luxon';
+import { redisClient } from '../src/db/redis';
+import { markAsProcessed, preFilter, RawNewsItem } from '../src/services/news/filter';
+import { getMarketSession, getPreMarketWarning, isMarketOpen } from '../src/utils/market-hours';
+import { parseRSSItems } from '../src/services/news/utils/rss';
+import { newsService } from '../src/services/news/adapters/service';
+import {
+  fetchUSStockNewsRaw, fetchHKStockNewsRaw, fetchAStockNewsRaw, fetchMacroNewsRaw,
+} from '../src/services/scheduler/news-fetcher';
+
+jest.mock('../src/db/redis', () => ({
+  redisClient: { get: jest.fn(), setEx: jest.fn() },
+}));
+jest.mock('../src/config', () => ({
+  config: { AI_DAILY_CALL_LIMIT: 10, NEWS_SYMBOLS_US: ['AAPL'], NEWS_SYMBOLS_HK: ['0700.HK'] },
+}));
+jest.mock('../src/utils/logger', () => ({
+  logger: { info: jest.fn(), debug: jest.fn(), error: jest.fn() },
+}));
+jest.mock('../src/services/news/adapters/service', () => ({
+  newsService: { fetchNews: jest.fn() },
+}));
+jest.mock('../src/db/queries', () => ({ createNewsItem: jest.fn() }));
+jest.mock('../src/queues/news-queue', () => ({ enqueueNewsItem: jest.fn() }));
+
+const entries = new Map<string, string>();
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  entries.clear();
+  jest.mocked(redisClient.get).mockImplementation(async (...args: unknown[]) => entries.get(String(args[0])) ?? null);
+  jest.mocked(redisClient.setEx).mockImplementation(async (...args: unknown[]) => {
+    entries.set(String(args[0]), String(args[2]));
+    return 'OK';
+  });
+});
+
+describe('news filtering', () => {
+  const item: RawNewsItem = { market: 'us', symbol: '', source: 'wire', title: 'First report' };
+
+  it('allows unrelated untagged news even if a legacy empty-symbol cooldown exists', async () => {
+    entries.set('news:recent::us', '1');
+    expect(await preFilter(item)).toEqual({ pass: true });
+    await markAsProcessed(item);
+    expect(await preFilter({ ...item, title: 'Second report', symbol: '  ' })).toEqual({ pass: true });
+    expect(jest.mocked(redisClient.setEx).mock.calls.every(([key]) => !String(key).startsWith('news:recent:'))).toBe(true);
+  });
+
+  it.each([
+    { externalId: 'story-1' },
+    { url: 'https://example.com/story-1' },
+    { title: 'Title-only report' },
+  ])('deduplicates items using %j', async identity => {
+    const news = { ...item, ...identity };
+    await markAsProcessed(news);
+    expect(await preFilter(news)).toEqual({ pass: false, reason: 'duplicate_item' });
+    expect(redisClient.setEx).toHaveBeenCalledWith(expect.stringMatching(/^news:item:us:[a-f0-9]{64}$/), 86400, '1');
+  });
+
+  it('normalizes whitespace and case in title hashes', async () => {
+    await markAsProcessed({ ...item, title: '  Jobs   Report  ' });
+    expect((await preFilter({ ...item, title: 'jobs report' })).reason).toBe('duplicate_item');
+  });
+
+  it('scopes external IDs to their source', async () => {
+    await markAsProcessed({ ...item, externalId: '1' });
+    expect(await preFilter({ ...item, source: 'other-wire', externalId: '1' })).toEqual({ pass: true });
+  });
+
+  it('retains nonempty-symbol cooldowns and the legacy marking signature', async () => {
+    await markAsProcessed('AAPL', 'us');
+    expect((await preFilter({ ...item, symbol: 'AAPL' })).reason).toBe('duplicate_within_1h');
+    expect(await preFilter({ ...item, symbol: 'MSFT' })).toEqual({ pass: true });
+    await markAsProcessed('', 'hk');
+    expect(entries.has('news:recent::hk')).toBe(false);
+  });
+
+  it('retains anomaly, BTC and daily AI limits', async () => {
+    expect((await preFilter({ ...item, triggerType: 'anomaly', changePercent: 2 })).reason).toBe('change_below_threshold');
+    const hourBlock = Math.floor(new Date().getHours() / 4);
+    entries.set(`btc:signal:count:${new Date().toISOString().split('T')[0]}-${hourBlock}`, '1');
+    expect((await preFilter({ ...item, market: 'btc' })).reason).toBe('btc_rate_limit');
+    entries.set(`ai:daily:calls:${new Date().toISOString().split('T')[0]}`, '10');
+    expect((await preFilter(item)).reason).toBe('daily_call_limit_reached');
+  });
+});
+
+describe('news fetcher', () => {
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-05T05:00:00Z'));
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it.each([
+    ['us', fetchUSStockNewsRaw], ['hk', fetchHKStockNewsRaw], ['a', fetchAStockNewsRaw],
+  ] as const)('fetches %s news while closed and filters item duplicates without blocking untagged news', async (market, fetchNews) => {
+    expect(getMarketSession(market)).toBe('closed');
+    const first = { market, title: 'First', externalId: 'one', source: 'wire', symbols: [] };
+    const second = { ...first, title: 'Second', externalId: 'two' };
+    jest.mocked(newsService.fetchNews).mockResolvedValue({ items: [first, second, first], fetchedAt: new Date(), source: 'test' });
+    expect(await fetchNews()).toEqual([first, second]);
+    expect(await fetchNews()).toEqual([]);
+  });
+
+  it('deduplicates macro news without cooling down topic tags', async () => {
+    const first = { market: 'macro' as const, title: 'Fed report', symbols: ['USD'] };
+    const second = { ...first, title: 'Inflation report' };
+    jest.mocked(newsService.fetchNews).mockResolvedValue({ items: [first, second, first], fetchedAt: new Date(), source: 'test' });
+    expect(await fetchMacroNewsRaw()).toEqual([first, second]);
+  });
+});
+
+describe('market sessions', () => {
+  it.each([
+    ['us', '2026-01-05T14:29:00Z', 'pre_market'],
+    ['us', '2026-01-05T14:30:00Z', 'regular'],
+    ['us', '2026-07-06T13:30:00Z', 'regular'],
+    ['us', '2026-03-06T14:30:00Z', 'regular'],
+    ['us', '2026-03-09T13:30:00Z', 'regular'],
+    ['us', '2026-01-05T21:00:00Z', 'post_market'],
+    ['us', '2026-07-06T20:00:00Z', 'post_market'],
+    ['us', '2026-01-06T01:00:00Z', 'closed'],
+    ['us', '2026-01-10T15:00:00Z', 'closed'],
+    ['hk', '2026-01-05T01:15:00Z', 'pre_market'],
+    ['hk', '2026-01-05T01:30:00Z', 'regular'],
+    ['hk', '2026-01-05T04:00:00Z', 'closed'],
+    ['hk', '2026-01-05T05:00:00Z', 'regular'],
+    ['hk', '2026-01-05T08:00:00Z', 'closed'],
+    ['a', '2026-01-05T01:30:00Z', 'regular'],
+    ['a', '2026-01-05T03:30:00Z', 'closed'],
+    ['a', '2026-01-05T05:00:00Z', 'regular'],
+    ['a', '2026-01-05T07:00:00Z', 'closed'],
+    ['a', '2026-01-10T02:00:00Z', 'closed'],
+    ['btc', '2026-01-10T02:00:00Z', 'regular'],
+    ['macro', '2026-01-10T02:00:00Z', 'regular'],
+  ] as const)('%s at %s is %s', (market, timestamp, session) => {
+    expect(getMarketSession(market, DateTime.fromISO(timestamp))).toBe(session);
+  });
+
+  it('keeps existing market helpers aligned with exchange time', () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-07-06T13:15:00Z'));
+    try {
+      expect(getPreMarketWarning('us')).toContain('美股');
+      expect(isMarketOpen('us')).toBe(false);
+      jest.setSystemTime(new Date('2026-07-06T13:30:00Z'));
+      expect(isMarketOpen('us')).toBe(true);
+      expect(getPreMarketWarning('us')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('shared RSS parser', () => {
+  it('handles CDATA, entities, item attributes, guid fallback and invalid dates', () => {
+    const [item] = parseRSSItems(`<rss><channel><item id="1">
+      <title><![CDATA[Markets &amp; jobs &#x1F4C8;]]></title>
+      <guid>https://example.com/?a=1&amp;b=2</guid>
+      <description><![CDATA[<p>Details</p>]]></description><pubDate>invalid</pubDate>
+    </item></channel></rss>`);
+    expect(item.title).toBe('Markets & jobs 📈');
+    expect(item.link).toBe('https://example.com/?a=1&b=2');
+    expect(item.description).toBe('<p>Details</p>');
+    expect(Number.isNaN(item.publishedAt.getTime())).toBe(false);
+  });
+
+  it('skips incomplete entries and respects limits and the linkless CoinDesk fallback', () => {
+    const xml = '<item><title>No link</title></item><item><link>x</link></item>' +
+      '<item><title>Valid</title><link>https://example.com</link><pubDate>Mon, 05 Jan 2026 10:00:00 GMT</pubDate></item>';
+    expect(parseRSSItems(xml)).toHaveLength(1);
+    expect(parseRSSItems(xml)[0].publishedAt.toISOString()).toBe('2026-01-05T10:00:00.000Z');
+    expect(parseRSSItems(xml, 1, false)[0].title).toBe('No link');
+    expect(parseRSSItems(xml, 0)).toEqual([]);
+  });
+});

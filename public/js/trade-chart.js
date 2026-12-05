@@ -1,0 +1,179 @@
+/* global LightweightCharts */
+(function () {
+  'use strict';
+
+  // v4 uses separate charts for panes. Keep their logical time ranges in sync.
+  window.TradeChart = class TradeChart {
+    constructor(onPrice) {
+      if (!window.LightweightCharts) throw new Error('图表库加载失败，请刷新页面重试。');
+      this.host = document.getElementById('price-chart');
+      this.macdHost = document.getElementById('macd-chart');
+      this.canvas = document.getElementById('chip-overlay');
+      this.bars = [];
+      this.lines = [];
+      this.orders = [];
+      this.signals = [];
+      this.chips = null;
+      const options = {
+        layout: { background: { color: '#131d2b' }, textColor: '#94a6bd', fontSize: 11 },
+        grid: { vertLines: { color: '#1d2a3c' }, horzLines: { color: '#1d2a3c' } },
+        rightPriceScale: { borderColor: '#263548', minimumWidth: 72 },
+        timeScale: { borderColor: '#263548', rightOffset: 5 },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+      };
+      this.priceChart = LightweightCharts.createChart(this.host, options);
+      this.macdChart = LightweightCharts.createChart(this.macdHost, options);
+      this.candles = this.priceChart.addCandlestickSeries({ upColor: '#4bd9ac', downColor: '#ff7c8b', borderVisible: false, wickUpColor: '#4bd9ac', wickDownColor: '#ff7c8b' });
+      this.candles.priceScale().applyOptions({ scaleMargins: { top: .08, bottom: .25 } });
+      this.volume = this.priceChart.addHistogramSeries({ priceScaleId: 'volume', priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false });
+      this.volume.priceScale().applyOptions({ scaleMargins: { top: .8, bottom: 0 } });
+      this.dif = this.macdChart.addLineSeries({ color: '#82adff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+      this.dea = this.macdChart.addLineSeries({ color: '#edbb6b', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+      this.histogram = this.macdChart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
+      this.quoteLine = this.candles.createPriceLine({ price: 1, color: '#94a6bd', lineWidth: 1, lineStyle: 2, title: '实时', lineVisible: false, axisLabelVisible: false });
+      let syncing = false;
+      const sync = (source, target) => source.timeScale().subscribeVisibleLogicalRangeChange(range => {
+        if (!range || syncing) return;
+        syncing = true;
+        try { target.timeScale().setVisibleLogicalRange(range); } finally { syncing = false; }
+      });
+      sync(this.priceChart, this.macdChart);
+      sync(this.macdChart, this.priceChart);
+      this.priceChart.subscribeClick(param => {
+        if (!param.point) return;
+        const price = this.candles.coordinateToPrice(param.point.y);
+        if (price > 0) onPrice(Number(price.toFixed(6)));
+      });
+      this.resizeObserver = new ResizeObserver(() => {
+        this.priceChart.resize(this.host.clientWidth, this.host.clientHeight);
+        this.macdChart.resize(this.macdHost.clientWidth, this.macdHost.clientHeight);
+      });
+      this.resizeObserver.observe(this.host);
+      this.resizeObserver.observe(this.macdHost);
+      // There is no price-scale-change event in v4. Sample coordinates each frame,
+      // repainting only when scaling, scrolling, data or the container changes.
+      const frame = () => { this.drawChips(); this.frameId = requestAnimationFrame(frame); };
+      this.frameId = requestAnimationFrame(frame);
+    }
+
+    setData(data) {
+      this.bars = data.candlesticks || [];
+      this.candles.setData(this.bars.map(bar => ({ time: bar.timestamp, open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close) })));
+      this.volume.setData(this.bars.map(bar => ({ time: bar.timestamp, value: Number(bar.volume), color: bar.close >= bar.open ? '#4bd9ac55' : '#ff7c8b55' })));
+      const macd = data.macd?.series || [];
+      this.dif.setData(macd.map(point => ({ time: point.timestamp, value: point.dif })));
+      this.dea.setData(macd.map(point => ({ time: point.timestamp, value: point.dea })));
+      this.histogram.setData(macd.map(point => ({ time: point.timestamp, value: point.histogram, color: point.histogram >= 0 ? '#4bd9ac99' : '#ff7c8b99' })));
+      this.chips = data.chipDistribution;
+      this.chipSignature = '';
+      this.priceChart.timeScale().fitContent();
+      this.renderMarkers();
+    }
+
+    setQuote(quote) {
+      if (!(Number(quote?.price) > 0)) return;
+      this.lastPrice = Number(quote.price);
+      this.quoteLine.applyOptions({ price: this.lastPrice, lineVisible: true, axisLabelVisible: true });
+      this.chipSignature = '';
+    }
+
+    setLevels(levels, protections) {
+      this.lines.forEach(line => this.candles.removePriceLine(line));
+      this.lines = [];
+      const prices = [];
+      const add = (value, title, color, lineStyle) => {
+        if (!(Number(value) > 0)) return;
+        prices.push(Number(value));
+        this.lines.push(this.candles.createPriceLine({ price: Number(value), title, color, lineStyle, lineWidth: 1, axisLabelVisible: true }));
+      };
+      for (const p of protections) {
+        add(p.entryPrice, '持仓 Entry', '#9aabbe', 1);
+        add(p.stopLossPrice, '保护 SL', '#ff7c8b', 1);
+        add(p.takeProfitPrice, '保护 TP', '#4bd9ac', 1);
+      }
+      add(levels.entryPrice, 'Entry', '#82adff', 0);
+      add(levels.stopLossPrice, 'SL', '#ff7c8b', 2);
+      add(levels.takeProfitPrice, 'TP', '#4bd9ac', 2);
+      // PriceLines do not affect v4 autoscaling; keep ticket/protection levels visible.
+      this.candles.applyOptions({ autoscaleInfoProvider: original => {
+        const info = original();
+        if (!info || !prices.length) return info;
+        return { ...info, priceRange: { minValue: Math.min(info.priceRange.minValue, ...prices), maxValue: Math.max(info.priceRange.maxValue, ...prices) } };
+      } });
+    }
+
+    setActivity(orders, signals) {
+      this.orders = orders;
+      this.signals = signals;
+      this.renderMarkers();
+    }
+
+    renderMarkers() {
+      if (!this.bars.length) { this.candles.setMarkers([]); return; }
+      const last = this.bars[this.bars.length - 1].timestamp;
+      const markers = [];
+      const add = (item, isSignal) => {
+        const timestamp = new Date(item.createdAt).getTime() / 1000;
+        if (!Number.isFinite(timestamp) || timestamp < this.bars[0].timestamp) return;
+        // Events map to the bar containing them, including weekly/monthly bars.
+        let time = last;
+        for (let i = this.bars.length - 1; i >= 0; i--) {
+          if (this.bars[i].timestamp <= timestamp) { time = this.bars[i].timestamp; break; }
+        }
+        const buy = item.direction === 'buy' || item.direction === 'long';
+        const role = item.orderRole;
+        markers.push({ time, position: buy ? 'belowBar' : 'aboveBar', color: isSignal ? '#82adff' : buy ? '#4bd9ac' : '#ff7c8b', shape: buy ? 'arrowUp' : 'arrowDown', text: isSignal ? 'AI建议' : role === 'stop_loss' ? '止损' : role === 'take_profit' ? '止盈' : buy ? '买入' : '卖出' });
+      };
+      this.signals.slice(0, 30).forEach(item => add(item, true));
+      this.orders.filter(item => ['filled', 'partial_filled', 'submitted'].includes(item.status)).forEach(item => add(item, false));
+      this.candles.setMarkers(markers.sort((a, b) => a.time - b.time));
+    }
+
+    drawChips() {
+      const width = this.host.clientWidth;
+      const height = this.host.clientHeight;
+      const dpr = window.devicePixelRatio || 1;
+      const bins = this.chips?.bins || [];
+      const coordinates = bins.map(bin => this.candles.priceToCoordinate(Number(bin.price)));
+      const signature = JSON.stringify([width, height, dpr, coordinates, this.lastPrice]);
+      if (signature === this.chipSignature) return;
+      this.chipSignature = signature;
+      this.canvas.width = Math.round(width * dpr);
+      this.canvas.height = Math.round(height * dpr);
+      this.canvas.style.width = width + 'px';
+      this.canvas.style.height = height + 'px';
+      const ctx = this.canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.scale(dpr, dpr);
+      // Reserve the actual price axis width: bars share candle price coordinates.
+      const right = width - this.priceChart.priceScale('right').width();
+      const maxWidth = Math.max(0, Math.min(125, right * .25));
+      const peak = Math.max(0, ...bins.map(bin => Number(bin.weight)));
+      if (!peak) return;
+      bins.forEach((bin, index) => {
+        const y = coordinates[index];
+        if (y === null || y < 0 || y > height) return;
+        const neighbor = coordinates[index + 1] ?? coordinates[index - 1];
+        const barHeight = neighbor == null ? 3 : Math.max(1, Math.min(height, Math.abs(neighbor - y) * .9));
+        const barWidth = Number(bin.weight) / peak * maxWidth;
+        ctx.fillStyle = Number(bin.price) <= (this.lastPrice || this.bars[this.bars.length - 1]?.close) ? '#4bd9ac55' : '#ff7c8b55';
+        ctx.fillRect(right - barWidth, y - barHeight / 2, barWidth, barHeight);
+      });
+    }
+
+    clear() {
+      this.setData({ candlesticks: [] });
+      this.lastPrice = null;
+      this.quoteLine.applyOptions({ lineVisible: false, axisLabelVisible: false });
+      this.setActivity([], []);
+      this.setLevels({}, []);
+    }
+
+    destroy() {
+      cancelAnimationFrame(this.frameId);
+      this.resizeObserver.disconnect();
+      this.priceChart.remove();
+      this.macdChart.remove();
+    }
+  };
+})();

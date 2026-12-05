@@ -1,0 +1,90 @@
+import axios from 'axios';
+import { logger } from '../../utils/logger';
+import { normalizeSymbol } from './symbol';
+import { Candlestick, ChartMarket, Quote, Timeframe } from './types';
+
+const CHART_URL = 'https://query1.finance.yahoo.com/v8/finance/chart/';
+const HISTORY: Record<Timeframe, { interval: string; range: string }> = {
+  '1d': { interval: '1d', range: '1y' },
+  '1w': { interval: '1wk', range: '3y' },
+  '1m': { interval: '1mo', range: '10y' },
+};
+
+interface YahooChart {
+  meta?: Record<string, unknown>;
+  timestamp?: unknown[];
+  indicators?: { quote?: Record<string, unknown[]>[] };
+}
+interface YahooResponse {
+  chart?: { result?: YahooChart[] | null; error?: unknown };
+}
+
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+/** Keep the service/cache identity independent of Yahoo's exchange notation. */
+export function toYahooSymbol(symbol: string, market: ChartMarket): string {
+  const normalized = normalizeSymbol(symbol, market);
+  if (market === 'us') return normalized.replace(/\.US$/, '').replace(/\./g, '-');
+  if (market === 'hk') return `${normalized.slice(0, -3).padStart(4, '0')}.HK`;
+  if (market === 'a') return normalized.replace(/\.SH$/, '.SS');
+  return normalized;
+}
+
+async function fetchChart(symbol: string, interval: string, range: string): Promise<YahooChart | null> {
+  try {
+    const { data } = await axios.get<YahooResponse>(`${CHART_URL}${encodeURIComponent(symbol)}`, {
+      params: { interval, range },
+      timeout: 8000,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MarketPlayer/1.0)', Accept: 'application/json' },
+    });
+    if (data?.chart?.error || !Array.isArray(data?.chart?.result)) return null;
+    return data.chart.result[0] ?? null;
+  } catch (error) {
+    logger.warn(`Yahoo chart unavailable for ${symbol}: ${error instanceof Error ? error.message : 'Request failed'}`);
+    return null;
+  }
+}
+
+function parseBars(chart: YahooChart | null): Candlestick[] {
+  const values = chart?.indicators?.quote?.[0];
+  if (!values || !Array.isArray(chart?.timestamp)) return [];
+  const bars: Candlestick[] = [];
+  chart.timestamp.forEach((timestamp, i) => {
+    const open = values.open?.[i], high = values.high?.[i], low = values.low?.[i], close = values.close?.[i];
+    const volume = values.volume?.[i];
+    // Yahoo leaves null holes for suspended/non-trading sessions. Never turn them into prices.
+    if (!finite(timestamp) || timestamp <= 0 || !finite(open) || !finite(high) || !finite(low) || !finite(close)
+      || high < low || open < low || open > high || close < low || close > high) return;
+    if (volume != null && (!finite(volume) || volume < 0)) return;
+    bars.push({ timestamp, open, high, low, close, volume: volume ?? 0 });
+  });
+  return bars.sort((a, b) => a.timestamp - b.timestamp);
+}
+
+export async function candlesticks(symbol: string, market: ChartMarket, timeframe: Timeframe): Promise<Candlestick[]> {
+  if (!Object.hasOwn(HISTORY, timeframe)) throw new Error(`Unsupported timeframe: ${timeframe}`);
+  const { interval, range } = HISTORY[timeframe];
+  return parseBars(await fetchChart(toYahooSymbol(symbol, market), interval, range));
+}
+
+export async function quote(symbol: string, market: ChartMarket): Promise<Quote | null> {
+  const normalized = normalizeSymbol(symbol, market);
+  // A one-session chart supplies previous close relative to the current session, not a year ago.
+  const chart = await fetchChart(toYahooSymbol(normalized, market), '1d', '1d');
+  if (!chart) return null;
+  const meta = chart.meta ?? {};
+  const bars = parseBars(chart);
+  const latest = bars[bars.length - 1];
+  const price = finite(meta.regularMarketPrice) ? meta.regularMarketPrice : latest?.close;
+  const timestamp = finite(meta.regularMarketTime) ? meta.regularMarketTime : latest?.timestamp;
+  if (!finite(price) || !finite(timestamp) || timestamp <= 0) return null;
+  const prevClose = finite(meta.previousClose) ? meta.previousClose
+    : finite(meta.chartPreviousClose) ? meta.chartPreviousClose : undefined;
+  return {
+    symbol: normalized, market, price, timestamp, prevClose,
+    open: latest?.open ?? price,
+    high: finite(meta.regularMarketDayHigh) ? meta.regularMarketDayHigh : latest?.high ?? price,
+    low: finite(meta.regularMarketDayLow) ? meta.regularMarketDayLow : latest?.low ?? price,
+    volume: finite(meta.regularMarketVolume) && meta.regularMarketVolume >= 0 ? meta.regularMarketVolume : latest?.volume ?? 0,
+  };
+}

@@ -1,0 +1,173 @@
+# M4 trading API — R2 API, auth and MCP alignment
+
+## Authentication and legacy user routes
+
+- `POST /api/auth/token`: body `{discordUserId, discordUsername?}`. Existing active
+  users receive a user JWT; the configured `ADMIN_DISCORD_USER_ID` receives an admin
+  JWT. Only that admin is automatically provisioned/reactivated. An atomic upsert
+  prevents duplicate records on concurrent admin logins and preserves existing
+  usernames. Unknown/inactive non-admin users return 403; malformed input returns 400.
+- `POST /api/admin/token`: the same exchange, restricted to the configured admin.
+  Both endpoints return `{token, expiresIn, userId, role}`, using the database UUID
+  as `userId`. They retain the existing internal Discord-identity trust model;
+  they do not perform Discord OAuth identity verification.
+- `GET /api/auth/me`: requires trading auth and returns `{userId, role}` after
+  resolving the active database user.
+- `GET /api/users/:discordUserId` and `/api/users/:userId/signals|orders|positions`:
+  require trading auth. Owners and admins may read the resource; a different
+  non-admin user receives 404. `:userId` is the database UUID.
+
+All `/api/market/*` and `/api/trade/*` routes require `Authorization: Bearer <JWT>`.
+JWTs use the existing `JWT_SECRET` and carry a database `userId`. Legacy Discord
+snowflake IDs are resolved to the active user's database ID. UUID identities are
+also checked for an active user on every trading-authenticated request/connection.
+Trading resources
+are scoped to that user, including for admin tokens.
+
+- `GET /api/market/candlesticks?symbol=AAPL&market=us&timeframe=1d`: returns
+  `symbol`, `market`, `timeframe`, `candlesticks`, optional `quote`, `changePct`,
+  `macd: {series, latest}`, and `chipDistribution`. Timeframes: `1d`, `1w`, `1m`.
+- `GET /api/market/quote?symbol=AAPL&market=us`: quote fields plus `changePct`;
+  returns 503 when a quote is unavailable.
+- `GET /api/market/benchmarks`: returns an array of eight snapshots in stable order:
+  SPX (S&P 500), IXIC (NASDAQ), HSI (Hang Seng), SSE (SSE Composite), GOLD,
+  WTI (WTI Oil), SILVER, BTC. Each entry has `{id, name, symbol, market, quote,
+  changePct}`. `quote` uses the quote endpoint's fields; `changePct` is relative
+  to previous close. An unavailable member retains its metadata with `quote: null`
+  and `changePct: null`; other members remain available. Requires trading auth.
+- `GET /api/trade/overview`: `accountSnapshot` (forced refresh), recent `signals`,
+  `deliveries`, `orders` (up to 50 each), active `protections`, and `recentNews`
+  (the latest 30 `news_items`, newest `created_at` first). News is shared; trading
+  activity is owner-scoped. Orders include the full persisted record, including
+  `deepLink`, `orderRole`, `ocoGroupId`, `executedPrice`, and `filledQuantity`
+  (nullable/absent when not applicable).
+- `POST /api/trade/orders`: `symbol`, `market`, `direction: buy|sell`, and either
+  integer `quantity` or `positionPct`. Percentage quantities round down to board lots.
+- `POST /api/trade/deliveries/:id/confirm` and `/adjust`: confirm an unexpired
+  pending delivery; `/adjust` requires at least one option below. Both place the
+  order immediately and return 201. Adjustments affect this order, not the shared signal.
+- `POST /api/trade/deliveries/:id/ignore`: ignores a pending/failed delivery.
+- `POST /api/trade/orders/:id/cancel`: requests cancellation of an entry order;
+  returns 202 and the broker's current status. Protective legs use the OCO engine.
+- `POST /api/trade/protections/:id/close`: closes an active protection using the
+  engine's cancel-stop-before-exit barrier; returns 202.
+
+Market quote and candlestick endpoints accept `market=us|hk|a|btc|index|commodity`.
+Order placement remains restricted to `us|hk|a|btc`. Equity data tries Longbridge
+first, then Yahoo Finance v8 chart data when Longbridge is empty or unavailable
+(including cold start or missing credentials). BTC, indices and commodities use
+Yahoo directly. Redis caches successful quotes for 5 seconds and daily/weekly/monthly
+bars for 60/300/900 seconds; empty results are not cached. Cache failures still
+allow live reads. Provider timestamps are Unix seconds; Yahoo data may be delayed.
+
+Supported symbol examples:
+
+| Market | Symbols (Yahoo mapping where different) |
+| --- | --- |
+| `us` | `AAPL`, `AAPL.US`, `US.AAPL` → `AAPL` |
+| `hk` | `700.HK`, `HK.00700` → `0700.HK` |
+| `a` | `600519.SH` → `600519.SS`; `000001.SZ` → `000001.SZ` |
+| `btc` | `BTC`, `BTC-USD` → `BTC-USD` |
+| `index` | `^GSPC`, `^IXIC`, `^DJI`, `^HSI`, `000001.SS` |
+| `commodity` | `GC=F` (Gold), `SI=F` (Silver), `CL=F` (WTI), `BZ=F` (Brent), `HG=F` (Copper) |
+
+URL-encode symbols in query strings (for example `^GSPC` as `%5EGSPC`).
+Quote `symbol` uses the service's canonical identity (`AAPL.US`, `700.HK`,
+`600519.SH`, `BTC-USD`); Yahoo exchange mappings are internal. SSE index
+`000001.SS` remains distinct from Shenzhen stock `000001.SZ`.
+Public history requests map `1d` to Yahoo `interval=1d&range=1y`, `1w` to
+`interval=1wk&range=3y`, and `1m` to `interval=1mo&range=10y`.
+Index/commodity/BTC analysis uses volume weighting when circulating shares are
+unavailable. Histories containing non-positive prices (such as WTI in April 2020)
+retain their real bars and MACD, with an empty `chipDistribution` and
+`unavailableReason: "non_positive_prices"` inside that object: the stock chip-cost
+model requires positive prices. Yahoo HTTP requests have an 8-second timeout; provider errors return
+unavailable data rather than fabricated prices.
+
+Order/confirmation options: `entryPrice`, `positionPct`, `quantity`,
+`stopLossPrice`, `takeProfitPrice`, `stopLossPct`, `takeProfitPct`,
+`trailingStopPct`, `overrideWarning`. Prices must be positive; protection
+percentages are positive numbers below 100. Absolute protection prices take
+precedence over percentages and are converted relative to the entry reference;
+the existing engine rebases these levels to the actual fill. Automatic protection
+requires Longbridge Mode A with cold start disabled.
+
+Validation failures return 400; missing/invalid authentication 401; inaccessible
+resources 404; expired/already handled deliveries, risk blocks, and state conflicts
+409; broker rejection 502. A warning risk check requires `overrideWarning: true`;
+a blocked check cannot be overridden. Existing delivery orders are never blindly
+resubmitted, including ambiguous or failed broker submissions.
+
+## Admin API
+
+All admin inventory/dashboard routes require `requireAuth` plus the admin role.
+Missing/invalid JWTs return 401; a non-admin JWT returns 403.
+
+- `GET /api/admin/dashboard/stats`: existing news/signals/orders totals plus
+  `deliveries: {total, pending, sent, confirmed, ignored, expired, orderPlaced,
+  orderFailed, completed}` and `protections: {total, pendingEntry, active,
+  triggered, cancelled, completed}`. Counts default to zero. Database keys and
+  JSON response fields use camelCase.
+- `GET /api/admin/dashboard/signals?limit=50`: the latest signal per symbol/market,
+  with existing delivery counts and `stopLossPct`, `takeProfitPct`,
+  `trailingStopPct`, `status` (selected from their snake_case SQL columns).
+- `GET /api/admin/protections?status=active&limit=100`: full protection records
+  across users, with `discordUsername`, newest first. `status` is optional and
+  accepts `pending_entry|active|triggered|cancelled|completed`; `limit` is an
+  integer from 1 to 500. Invalid filters return 400.
+
+## MCP tools
+
+The internal MCP HTTP server exposes `POST /tools/:name` and lists tools at
+`GET /tools`. It is a trusted Agent interface; user IDs are explicit tool inputs.
+Trading errors retain the API's 400/404/409/502/503 status codes. Unexpected errors
+return 500 without broker internals.
+
+| Tool | Input and behavior |
+| --- | --- |
+| `execute_longbridge_order` | `userId`, `symbol`, `market: us|hk|a`, `direction: buy|sell`, and `quantity` or `positionPct`; accepts the order/protection options above. Legacy `referencePrice` maps to `entryPrice` when the latter is absent. Requires Longbridge as the preferred broker. Returns the persisted order, including Mode B `deepLink`. Uses `placeDirectOrder` for validation, risk, persistence, and protection setup. |
+| `cancel_longbridge_order` | `userId` and local `orderId` or legacy `brokerOrderId`. Resolves an owned Longbridge order, then calls `cancelEntryOrder`; untracked orders return 404 and protective legs cannot be cancelled directly. |
+| `confirm_order` | `deliveryId`, `orderToken`, optional `userId` and `overrideWarning`. Calls `confirmDeliveryOrder` with its queued callback, checks the token and optional ownership, then queues the claimed token. Returns `{kind: "queued", orderToken}`; no job is added when validation/risk/token checks fail. |
+| `generate_signal` | `newsItemId`; requires analyzed news and calls `createSignalFromAnalysis` for deduplication, expiry, and protection fields. Returns `{generated, signalId, ...signal}` or `{generated: false, reason}`. |
+| `get_positions`, `get_account`, `get_broker_balance`, `check_risk` | Refresh snapshots through `services/broker.getAccountSnapshotForOrder`. Existing position/account financial masking is retained. `forceRefresh` on `get_positions` remains accepted; snapshots always refresh. |
+| `get_quote` | `symbol`, `market: us|hk|a|btc|index|commodity`; returns the same quote/change-percentage fields as the REST quote endpoint, or 503 if unavailable. |
+| `get_market_analysis` | `symbol`, `market`, optional `timeframe: 1d|1w|1m` (default `1d`); returns candlesticks, quote, change percentage, MACD, and chip distribution through the shared market-analysis service. |
+| `get_protections` | `userId`, optional `status` from the protection states above; returns `{protections, total}` for that user. |
+| `close_protection` | `userId`, `protectionId`; calls shared `closeProtection`, including ownership/active-state checks and the OCO cancellation barrier. Returns `{protectionId, closeRequested: true}`. |
+
+MCP order tools never submit/cancel through raw Longbridge/Futu modules, and
+signal tools never create signals directly in the database.
+
+## WebSocket
+
+Connect to `/ws?token=<JWT>`, supply the same Bearer header, or send the JWT
+in `Sec-WebSocket-Protocol`. Browser examples:
+
+```js
+new WebSocket(wsUrl, ['bearer', token]); // negotiates "bearer"
+new WebSocket(wsUrl, token);             // negotiates the JWT protocol value
+```
+
+Authentication precedence is Bearer header, query token, then protocol token.
+Authentication and active-user resolution are checked before upgrading. Expired sessions close with code 1008.
+
+Subscribe/unsubscribe to live quotes:
+
+```json
+{"type":"subscribe","market":"us","symbols":["AAPL","MSFT"]}
+```
+
+Use `"type":"unsubscribe"` to remove symbols. Each connection supports up to
+50 subscriptions and cleans them up on disconnect. Quote subscriptions are
+optional; authenticated clients receive private signal/news/order/protection events
+without subscribing to symbols.
+
+Events have `{type, data, timestamp}` and optional `userId`. Types are `quote`,
+`signal`, `news`, `order`, `protection`, and `delivery`. Private events only reach
+the owning user. `signal` data contains `{signal, delivery, riskCheck}`; `news`
+contains `{newsItem, analysis}`; other trading events contain the updated resource.
+Control messages use `ready`, `subscribed`, or `error`.
+
+Fanout is in-process: the HTTP hub, notification producers, and SL/TP engine run
+in the application's existing single-process deployment. Multi-process fanout
+would require a shared event transport.

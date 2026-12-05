@@ -1,3 +1,4 @@
+import { parseRSSItems } from '../utils/rss';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
@@ -41,12 +42,6 @@ function buildTimeFrom(): string {
 
 // ─── Yahoo Finance RSS fallback（无需 API key）────────────────────────────────
 
-function extractTextRSS(xml: string, tag: string): string {
-  const re = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
-  const m = xml.match(re);
-  return m ? m[1].trim() : '';
-}
-
 async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
   const symbols = config.NEWS_SYMBOLS_US;
   const results: Partial<NewsItem>[] = [];
@@ -61,15 +56,8 @@ async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
       });
       if (!res.ok) return;
       const xml = await res.text();
-      const itemRe = /<item>([\s\S]*?)<\/item>/g;
-      let match: RegExpExecArray | null;
-      while ((match = itemRe.exec(xml)) !== null) {
-        const block = match[1];
-        const title = extractTextRSS(block, 'title');
-        const link = extractTextRSS(block, 'link') || extractTextRSS(block, 'guid');
-        const pubDate = extractTextRSS(block, 'pubDate');
-        const description = extractTextRSS(block, 'description');
-        if (!title || !link || seen.has(link)) continue;
+      for (const { title, link, description, publishedAt } of parseRSSItems(xml)) {
+        if (seen.has(link)) continue;
         seen.add(link);
         results.push({
           source: 'yahoo_finance_us',
@@ -81,7 +69,7 @@ async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
           symbols: [symbol],
           triggerType: 'news',
           aiProcessed: false,
-          publishedAt: pubDate ? new Date(pubDate) : new Date(),
+          publishedAt,
         });
       }
     } catch { /* 单个 symbol 失败不影响其他 */ }

@@ -1,3 +1,4 @@
+import { parseRSSItems } from '../utils/rss';
 /**
  * Google News RSS 数据源
  *
@@ -10,12 +11,6 @@
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
-
-function extractTextRSS(xml: string, tag: string): string {
-  const re = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
-  const m = xml.match(re);
-  return m ? m[1].trim() : '';
-}
 
 async function fetchGoogleNewsRSS(
   query: string,
@@ -37,18 +32,8 @@ async function fetchGoogleNewsRSS(
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const xml = await res.text();
-    const itemRe = /<item>([\s\S]*?)<\/item>/g;
     const results: Partial<NewsItem>[] = [];
-    let match: RegExpExecArray | null;
-
-    while ((match = itemRe.exec(xml)) !== null && results.length < limit) {
-      const block = match[1];
-      const title = extractTextRSS(block, 'title');
-      const link = extractTextRSS(block, 'link') || extractTextRSS(block, 'guid');
-      const pubDate = extractTextRSS(block, 'pubDate');
-      const description = extractTextRSS(block, 'description');
-      if (!title || !link) continue;
-
+    for (const { title, link, description, publishedAt } of parseRSSItems(xml, limit)) {
       results.push({
         source: 'google_news',
         externalId: link,
@@ -59,7 +44,7 @@ async function fetchGoogleNewsRSS(
         symbols,
         triggerType: 'news',
         aiProcessed: false,
-        publishedAt: pubDate ? new Date(pubDate) : new Date(),
+        publishedAt,
       });
     }
 

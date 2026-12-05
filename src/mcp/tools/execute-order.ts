@@ -1,60 +1,34 @@
-import { executeLongbridgeOrder, cancelLongbridgeOrder } from '../../services/longbridge/order';
-import { getUserById } from '../../db/queries';
-import { logger } from '../../utils/logger';
+import { z } from 'zod';
+import { placeDirectOrder, cancelEntryOrder, orderOptionsSchema, TradeError } from '../../services/trading';
+import { queryOne } from '../../db/postgres';
 import { Order } from '../../models/order';
+import { config } from '../../config';
 
-/**
- * execute_longbridge_order — 通过长桥执行下单（支持 A/B/C 模式）
- *
- * Mode B（默认）：返回 deepLink，用户点击跳转长桥 App 确认
- * Mode A：全自动下单（需交易权限）
- * Mode C：纯通知
- */
-export async function execute_longbridge_order(params: {
-  userId: string;
-  symbol: string;
-  market: 'us' | 'hk' | 'a';
-  direction: 'buy' | 'sell';
-  quantity: number;
-  referencePrice?: number;
-}) {
-  const { userId, symbol, market, direction, quantity, referencePrice } = params;
-  logger.info(`[MCP] execute_longbridge_order userId=${userId} symbol=${symbol} direction=${direction} qty=${quantity}`);
+const executeSchema = orderOptionsSchema.extend({
+  userId: z.string().uuid(), symbol: z.string().trim().min(1).max(32),
+  market: z.enum(['us', 'hk', 'a']), direction: z.enum(['buy', 'sell']),
+  referencePrice: z.number().finite().positive().optional(),
+});
 
-  const user = await getUserById(userId);
-  if (!user) throw new Error(`User not found: ${userId}`);
-
-  const order = {
-    id: `mcp-${Date.now()}`,
-    deliveryId: '',
-    userId,
-    broker: 'longbridge',
-    symbol,
-    market,
-    direction,
-    quantity,
-    referencePrice: referencePrice ?? 0,
-    status: 'pending' as const,
-    retryCount: 0,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  } satisfies Order;
-
-  return executeLongbridgeOrder(user, order);
+/** Legacy tool name; submission now persists and checks risk through the trading service. */
+export async function execute_longbridge_order(params: z.infer<typeof executeSchema>) {
+  const { userId, referencePrice, ...input } = executeSchema.parse(params);
+  if (config.PREFERRED_BROKER !== 'longbridge') throw new TradeError(409, 'Longbridge must be the preferred broker');
+  return placeDirectOrder(userId, { ...input, entryPrice: input.entryPrice ?? referencePrice });
 }
 
-/**
- * cancel_longbridge_order — 取消长桥订单（仅 Mode A 全自动模式下有效）
- */
-export async function cancel_longbridge_order(params: {
-  userId: string;
-  brokerOrderId: string;
-}) {
-  const { userId, brokerOrderId } = params;
-  logger.info(`[MCP] cancel_longbridge_order userId=${userId} brokerOrderId=${brokerOrderId}`);
+const cancelSchema = z.object({
+  userId: z.string().uuid(), orderId: z.string().uuid().optional(),
+  brokerOrderId: z.string().trim().min(1).optional(),
+}).strict().refine(input => input.orderId !== undefined || input.brokerOrderId !== undefined, {
+  message: 'orderId or brokerOrderId is required',
+});
 
-  const user = await getUserById(userId);
-  if (!user) throw new Error(`User not found: ${userId}`);
-
-  return cancelLongbridgeOrder(user, brokerOrderId);
+/** Resolve legacy broker IDs to owned local orders; never cancel an untracked broker order. */
+export async function cancel_longbridge_order(params: z.infer<typeof cancelSchema>) {
+  const { userId, orderId, brokerOrderId } = cancelSchema.parse(params);
+  const order = await queryOne<Order>(`SELECT * FROM orders WHERE user_id = $1 AND broker = 'longbridge'
+    AND ${orderId ? 'id' : 'broker_order_id'} = $2`, [userId, orderId ?? brokerOrderId]);
+  if (!order) throw new TradeError(404, 'Order not found');
+  return cancelEntryOrder(userId, order.id);
 }

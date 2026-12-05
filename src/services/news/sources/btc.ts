@@ -1,3 +1,4 @@
+import { parseRSSItems } from '../utils/rss';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
@@ -68,25 +69,8 @@ async function fetchBTCNewsFallback(): Promise<Partial<NewsItem>[]> {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const xml = await res.text();
-    const itemRe = /<item>([\s\S]*?)<\/item>/g;
     const results: Partial<NewsItem>[] = [];
-    let match: RegExpExecArray | null;
-
-    const extractText = (block: string, tag: string): string => {
-      const re = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
-      const m = block.match(re);
-      return m ? m[1].trim() : '';
-    };
-
-    while ((match = itemRe.exec(xml)) !== null && results.length < 10) {
-      const block = match[1];
-      const title = extractText(block, 'title');
-      const link = extractText(block, 'link') || extractText(block, 'guid');
-      const pubDate = extractText(block, 'pubDate');
-      const description = extractText(block, 'description');
-
-      if (!title) continue;
-
+    for (const { title, link, description, publishedAt } of parseRSSItems(xml, 10, false)) {
       results.push({
         source: 'coindesk_rss',
         externalId: link || title,
@@ -97,7 +81,7 @@ async function fetchBTCNewsFallback(): Promise<Partial<NewsItem>[]> {
         symbols: ['BTC'],
         triggerType: 'news',
         aiProcessed: false,
-        publishedAt: pubDate ? new Date(pubDate) : new Date(),
+        publishedAt,
       });
     }
 

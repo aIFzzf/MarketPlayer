@@ -17,7 +17,7 @@ function mergePositions(
   futuPositions: Position[],
   manualPositions: ManualPosition[]
 ): Position[] {
-  const merged = [...futuPositions];
+  const merged = futuPositions.map(position => ({ ...position }));
   
   for (const manual of manualPositions) {
     // 检查手动填写的持仓是否更新超过24小时
@@ -37,7 +37,7 @@ function mergePositions(
     } else {
       merged.push({
         symbol: manual.symbol,
-        market: manual.market as any,
+        market: manual.market,
         quantity: manual.quantity,
         marketValue: manual.quantity * (manual.avgCost ?? 0),
         positionPct: 0,
@@ -59,6 +59,19 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   const allPositions = mergePositions(accountSnapshot.positions, manualPositions);
   const totalAssets = accountSnapshot.totalAssets;
   
+  const brokerName = { longbridge: '长桥', futu: '富途' }[accountSnapshot.broker] ?? accountSnapshot.broker;
+  const coverageNote = `风控仅覆盖${brokerName}账户，如您在其他平台持有相同标的，请在确认前手动核查总仓位`;
+  if (!Number.isFinite(totalAssets) || totalAssets <= 0) {
+    return {
+      status: 'blocked', currentSinglePositionPct: 0, projectedSinglePositionPct: 0,
+      currentTotalPositionPct: 0, projectedTotalPositionPct: 0,
+      availableCash: accountSnapshot.availableCash,
+      singlePositionLimit: limits.singlePositionLimit, totalPositionLimit: limits.totalPositionLimit,
+      warningMessages: [], blockReasons: ['账户总资产无效或小于等于0，无法计算下单仓位'],
+      dataSource: accountSnapshot.source, checkedAt: new Date(), coverageNote,
+    };
+  }
+
   // 计算当前该标的持仓占比
   const currentSymbolPosition = allPositions.find(
     p => p.symbol === symbol && p.market === market
@@ -140,7 +153,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
     blockReasons,
     dataSource: accountSnapshot.source,
     checkedAt: new Date(),
-    coverageNote: '风控仅覆盖富途账户，如您在其他平台持有相同标的，请在确认前手动核查总仓位',
+    coverageNote,
   };
 }
 

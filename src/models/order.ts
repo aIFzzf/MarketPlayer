@@ -8,6 +8,19 @@ export interface Order {
   market: TradingMarket;
   direction: 'buy' | 'sell';
   quantity: number;
+  orderRole?: OrderRole;
+  parentOrderId?: string | null;
+  ocoGroupId?: string | null;
+  orderType?: string;
+  timeInForce?: string;
+  triggerPrice?: number | null;
+  outsideRth?: 'RTHOnly' | 'AnyTime' | 'Overnight';
+  trailingAmount?: number;
+  trailingPercent?: number;
+  limitOffset?: number;
+  limitPrice?: number | null;
+  filledQuantity?: number;
+  deepLink?: string | null;
   referencePrice?: number;
   executedPrice?: number;
   status: OrderStatus;
@@ -16,6 +29,37 @@ export interface Order {
   failureMessage?: string;
   retryCount: number;
   preOrderRiskCheck?: any;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type OrderRole = 'entry' | 'stop_loss' | 'take_profit' | 'exit';
+
+export type PositionProtectionStatus =
+  | 'pending_entry'
+  | 'active'
+  | 'triggered'
+  | 'cancelled'
+  | 'completed';
+
+export interface PositionProtection {
+  id: string;
+  userId: string;
+  entryOrderId: string;
+  symbol: string;
+  market: TradingMarket;
+  direction: 'long' | 'short';
+  quantity: number;
+  entryPrice?: number | null;
+  stopLossPrice?: number | null;
+  takeProfitPrice?: number | null;
+  trailingStopPct?: number | null;
+  highWaterMark?: number | null;
+  // Local order IDs; broker IDs are stored on the corresponding orders.
+  stopLossOrderId?: string | null;
+  takeProfitOrderId?: string | null;
+  ocoGroupId: string;
+  status: PositionProtectionStatus;
   createdAt: Date;
   updatedAt: Date;
 }

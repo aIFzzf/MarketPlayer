@@ -1,5 +1,6 @@
 import { createClient, RedisClientType } from 'redis';
 import { config } from '../config';
+import { startTradingEventBus, closeTradingEventBus } from '../services/notification/events';
 import { logger } from '../utils/logger';
 
 let client: RedisClientType | null = null;
@@ -23,6 +24,7 @@ export async function initRedis(): Promise<void> {
     });
 
     await client.connect();
+    await startTradingEventBus(client);
     logger.info('Redis connected successfully');
   } catch (error) {
     logger.error('Failed to connect to Redis:', error);
@@ -49,6 +51,7 @@ export const redisClient = new Proxy({} as RedisClientType, {
 });
 
 export async function closeRedis(): Promise<void> {
+  await closeTradingEventBus();
   if (client) {
     await client.quit();
     client = null;

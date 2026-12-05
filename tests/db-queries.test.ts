@@ -1,0 +1,87 @@
+import { query, queryOne } from '../src/db/postgres';
+import {
+  createOrder, createSignal, updateOrder, updateOrderStatus, updateSignal, getActiveSignalForSymbol,
+  createPositionProtection, getPositionProtection, getPositionProtectionByEntryOrder,
+  getPositionProtections, updatePositionProtection, deletePositionProtection,
+} from '../src/db/queries';
+
+jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn() }));
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  jest.mocked(queryOne).mockResolvedValue({ id: 'created-id' });
+});
+
+describe('M1 persistence', () => {
+  it('keeps legacy order creation defaults and persists explicit protection metadata', async () => {
+    await createOrder({ symbol: 'AAPL', quantity: 10 });
+    expect(jest.mocked(queryOne).mock.calls[0][1]?.slice(9)).toEqual([
+      'entry', undefined, undefined, 'MO', 'Day', undefined, undefined, 0, undefined,
+    ]);
+    await createOrder({
+      orderRole: 'stop_loss', parentOrderId: 'parent', ocoGroupId: 'oco',
+      orderType: 'MIT', timeInForce: 'GTC', triggerPrice: 90, limitPrice: 89,
+      filledQuantity: 2, deepLink: 'https://broker.example/order',
+    });
+    expect(jest.mocked(queryOne).mock.calls[1][1]?.slice(9)).toEqual([
+      'stop_loss', 'parent', 'oco', 'MIT', 'GTC', 90, 89, 2, 'https://broker.example/order',
+    ]);
+  });
+
+  it('persists signal percentages and permits clearing them without writing undefined fields', async () => {
+    await createSignal({ stopLossPct: 5, takeProfitPct: 10, trailingStopPct: 2 });
+    expect(jest.mocked(queryOne).mock.calls[0][1]?.slice(8)).toEqual([5, 10, 2]);
+    await updateSignal('signal', { stopLossPct: null, takeProfitPct: undefined, trailingStopPct: 0 });
+    expect(query).toHaveBeenCalledWith(
+      'UPDATE signals SET stop_loss_pct = $1, trailing_stop_pct = $2 WHERE id = $3',
+      [null, 0, 'signal'],
+    );
+  });
+
+  it('updates new order fields via both update helpers, preserving zero and null', async () => {
+    await updateOrderStatus('order', 'partial_filled', { filledQuantity: 0, triggerPrice: null });
+    expect(query).toHaveBeenLastCalledWith(
+      expect.stringContaining('trigger_price = $2, filled_quantity = $3'),
+      ['partial_filled', null, 0, 'order'],
+    );
+    await updateOrder('order', { deepLink: null });
+    expect(query).toHaveBeenLastCalledWith(
+      'UPDATE orders SET deep_link = $1, updated_at = NOW() WHERE id = $2', [null, 'order'],
+    );
+    jest.mocked(query).mockClear();
+    await updateOrder('order', {});
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('creates pending protections and exposes reads by ID, entry order and user/status', async () => {
+    await createPositionProtection({
+      userId: 'user', entryOrderId: 'entry', symbol: 'AAPL', market: 'us', direction: 'long', quantity: 10,
+    });
+    expect(jest.mocked(queryOne).mock.calls[0][1]?.at(-1)).toBe('pending_entry');
+    expect(jest.mocked(queryOne).mock.calls[0][0]).toContain('COALESCE($14::uuid, gen_random_uuid())');
+    await getPositionProtection('protection');
+    expect(queryOne).toHaveBeenLastCalledWith('SELECT * FROM position_protections WHERE id = $1', ['protection']);
+    await getPositionProtectionByEntryOrder('entry');
+    expect(queryOne).toHaveBeenLastCalledWith('SELECT * FROM position_protections WHERE entry_order_id = $1', ['entry']);
+    await getPositionProtections('user', 'active');
+    expect(query).toHaveBeenLastCalledWith(expect.stringContaining('AND status = $2'), ['user', 'active']);
+    await getPositionProtections('user');
+    expect(jest.mocked(query).mock.calls.at(-1)?.[1]).toEqual(['user']);
+  });
+
+  it('updates protection state and clears linked orders without changing immutable ownership', async () => {
+    await updatePositionProtection('protection', { status: 'completed', stopLossOrderId: null, userId: 'ignored' });
+    expect(query).toHaveBeenLastCalledWith(
+      'UPDATE position_protections SET stop_loss_order_id = $1, status = $2, updated_at = NOW() WHERE id = $3',
+      [null, 'completed', 'protection'],
+    );
+    await deletePositionProtection('protection');
+    expect(query).toHaveBeenLastCalledWith('DELETE FROM position_protections WHERE id = $1', ['protection']);
+  });
+});
+
+
+it('deduplicates only active and unexpired signals', async () => {
+  await getActiveSignalForSymbol('AAPL', 'us');
+  expect(queryOne).toHaveBeenCalledWith(expect.stringMatching(/expires_at > NOW\(\)[\s\S]*status IN \('generated', 'sent'\)/), ['AAPL', 'us']);
+});

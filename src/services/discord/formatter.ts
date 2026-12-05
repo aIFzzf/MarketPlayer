@@ -2,13 +2,15 @@ import { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'disc
 import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import { AnalysisResult } from '../ai/analyzer';
+import { protectionSummary, referencePriceLine } from '../notification/formatting';
 
 // 正常交易参考
 export function buildNormalSignalMessage(
   signal: Signal,
   delivery: SignalDelivery,
   riskCheck: RiskCheckResult,
-  account: AccountSnapshot
+  account: AccountSnapshot,
+  referencePrice?: number | null,
 ) {
   const directionEmoji = signal.direction === 'long' ? '📈' : '📉';
   const directionText = signal.direction === 'long' ? '看多' : '看空';
@@ -21,6 +23,8 @@ export function buildNormalSignalMessage(
       `**信号方向：** ${directionEmoji} ${directionText}`,
       `**参考仓位：** 账户 ${signal.suggestedPositionPct}%`,
       `**参考依据：** ${signal.reasoning}`,
+      protectionSummary(signal),
+      ...referencePriceLine(referencePrice),
       '',
       '─────────────────',
       `🛡️ **风控检查：** ${riskCheck.status === 'pass' ? '✅ 通过' : '⚠️ 注意'}`,
@@ -69,13 +73,19 @@ export function buildNormalSignalMessage(
 export function buildWarningSignalMessage(
   signal: Signal,
   delivery: SignalDelivery,
-  riskCheck: RiskCheckResult
+  riskCheck: RiskCheckResult,
+  referencePrice?: number | null,
 ) {
   const embed = new EmbedBuilder()
     .setColor(0xFFAA00)
     .setTitle(`⚠️ AI信号参考（含风险提示）｜置信度 ${signal.confidence}%`)
     .setDescription([
       `**标的：** ${signal.symbol}  **方向：** ${signal.direction === 'long' ? '看多' : '看空'}`,
+      `**参考仓位：** 账户 ${signal.suggestedPositionPct}%`,
+      `**参考依据：** ${signal.reasoning}`,
+      protectionSummary(signal),
+      ...referencePriceLine(referencePrice),
+      ...(riskCheck.warningMessages ?? []).map(message => `⚠️ ${message}`),
       '',
       '🛡️ **风控检查：** ⚠️ 存在风险提示，请谨慎评估后操作',
     ].join('\n'))

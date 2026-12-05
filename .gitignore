@@ -52,6 +52,9 @@ credentials/
 
 # 数据库备份 - 可能包含敏感数据
 *.sql
+# M1 schema migration is source code, not a database backup.
+!src/db/migrations/007_orders_sl_tp_and_oco.sql
+!src/db/migrations/008_omnichannel_notifications.sql
 *.dump
 *.bak
 db-backup/

@@ -8,6 +8,9 @@ export interface Signal {
   direction: 'long' | 'short';
   confidence: number;           // 0-100
   suggestedPositionPct: number;
+  stopLossPct?: number | null;
+  takeProfitPct?: number | null;
+  trailingStopPct?: number | null;
   reasoning: string;
   status: 'generated' | 'sent' | 'expired' | 'cancelled';
   createdAt: Date;

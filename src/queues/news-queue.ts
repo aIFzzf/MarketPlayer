@@ -2,13 +2,11 @@ import { Queue, Worker, Job } from 'bullmq';
 import {
   getNewsItem,
   updateNewsItem,
-  createSignal,
   getSignal,
   getAllUsers,
-  getActiveSignalForSymbol,
 } from '../db/queries';
-import { analyzeNewsItem, generateSignal, AnalysisResult } from '../services/ai/analyzer';
-import { TradingMarket } from '../types/market';
+import { analyzeNewsItem, AnalysisResult } from '../services/ai/analyzer';
+import { createSignalFromAnalysis } from '../services/trading/signals';
 import { logger } from '../utils/logger';
 import { config } from '../config';
 import { redisClient } from '../db/redis';
@@ -88,45 +86,8 @@ export async function processSignal(
       throw new Error(`News item ${newsItemId} not found`);
     }
 
-    // Skip signal generation for macro news
-    if (newsItem.market === 'macro') {
-      logger.info(`No signal generated for ${newsItemId} (macro news)`);
-      return null;
-    }
-
-    // Dedup: reuse existing active signal for same symbol/market
-    const symbol = newsItem.symbols?.[0];
-    if (symbol) {
-      const existing = await getActiveSignalForSymbol(symbol, newsItem.market as TradingMarket);
-      if (existing) {
-        logger.info(`Active signal ${existing.id} already exists for ${symbol}/${newsItem.market}, skipping`);
-        return existing.id;
-      }
-    }
-
-    const signalResult = await generateSignal(newsItem, analysis);
-
-    if (!signalResult) {
-      logger.info(
-        `No signal generated for ${newsItemId} (confidence too low)`,
-      );
-      return null;
-    }
-
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15分钟后
-    const signal = await createSignal({
-      newsItemId,
-      symbol: newsItem.symbols?.[0],
-      market: newsItem.market as TradingMarket,
-      direction: signalResult.direction,
-      confidence: signalResult.confidence,
-      suggestedPositionPct: signalResult.suggestedPositionPct,
-      reasoning: signalResult.reasoning,
-      expiresAt,
-    });
-
-    logger.info(`Signal created: ${signal.id}`);
-    return signal.id;
+    const signal = await createSignalFromAnalysis(newsItem, analysis);
+    return signal?.id ?? null;
   } catch (error) {
     logger.error(`processSignal failed for newsItemId=${newsItemId}:`, error);
     throw error;
