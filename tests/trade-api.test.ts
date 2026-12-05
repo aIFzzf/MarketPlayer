@@ -21,7 +21,7 @@ import { attachWebSocketHub } from '../src/api/ws';
 jest.mock('../src/config', () => ({ config: {
   JWT_SECRET: 'test-secret-with-at-least-32-characters', JWT_EXPIRES_IN: '1h', ADMIN_DISCORD_USER_ID: '123456789012345678', PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false,
 } }));
-jest.mock('../src/db/queries', () => ({ getUserById: jest.fn(), getUserByDiscordId: jest.fn(), getManualPositions: jest.fn(),
+jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), getUserById: jest.fn(), getUserByDiscordId: jest.fn(), getManualPositions: jest.fn(),
   getDelivery: jest.fn(), getSignal: jest.fn(), createSignal: jest.fn(), createSignalDelivery: jest.fn(), createOrder: jest.fn(),
   getOrder: jest.fn(), updateOrderStatus: jest.fn(), updateDeliveryStatus: jest.fn(),
   getPositionProtections: jest.fn(), getPositionProtection: jest.fn(), createUser: jest.fn(),

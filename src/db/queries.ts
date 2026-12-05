@@ -82,12 +82,52 @@ export async function getBrokerAccounts(userId: string): Promise<BrokerAccount[]
   `, [userId]);
 }
 
+export async function upsertBrokerAccount(
+  userId: string, broker: BrokerAccount['broker'], encryptedCredentials: string,
+): Promise<BrokerAccount> {
+  const account = await queryOne<BrokerAccount>(`
+    INSERT INTO broker_accounts (user_id, broker, encrypted_credentials, is_active, last_connected_at)
+    VALUES ($1, $2, $3, true, NOW())
+    ON CONFLICT (user_id, broker) DO UPDATE SET encrypted_credentials = EXCLUDED.encrypted_credentials,
+      is_active = true, last_connected_at = NOW()
+    RETURNING *
+  `, [userId, broker, encryptedCredentials]);
+  if (!account) throw new Error('Failed to save broker account');
+  return account;
+}
+
+export async function deactivateBrokerAccount(userId: string, broker: BrokerAccount['broker']): Promise<void> {
+  // Remove retained secrets as well as disabling the binding.
+  await query('UPDATE broker_accounts SET is_active = false, encrypted_credentials = $3 WHERE user_id = $1 AND broker = $2',
+    [userId, broker, '']);
+}
+
+/** Shared market data may use a stored credential, but never an inactive user's account. */
+export async function getActiveLongbridgeAccount(): Promise<BrokerAccount | null> {
+  return queryOne<BrokerAccount>(`SELECT ba.* FROM broker_accounts ba JOIN users u ON u.id = ba.user_id
+    WHERE ba.broker = 'longbridge' AND ba.is_active = true AND u.is_active = true
+    ORDER BY ba.last_connected_at DESC NULLS LAST, ba.id LIMIT 1`);
+}
+
 // ==================== 手动持仓相关 ====================
 
 export async function getManualPositions(userId: string): Promise<ManualPosition[]> {
   return query<ManualPosition>(`
     SELECT * FROM manual_positions WHERE user_id = $1
   `, [userId]);
+}
+
+export async function upsertManualPosition(userId: string, data: Pick<ManualPosition, 'symbol' | 'market' | 'quantity' | 'avgCost'>): Promise<ManualPosition> {
+  const position = await queryOne<ManualPosition>(`INSERT INTO manual_positions (user_id, symbol, market, quantity, avg_cost)
+    VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id, symbol, market) DO UPDATE
+    SET quantity = EXCLUDED.quantity, avg_cost = EXCLUDED.avg_cost, updated_at = NOW() RETURNING *`,
+  [userId, data.symbol, data.market, data.quantity, data.avgCost ?? null]);
+  if (!position) throw new Error('Failed to save manual position');
+  return position;
+}
+
+export async function deleteManualPosition(userId: string, id: string): Promise<boolean> {
+  return Boolean(await queryOne('DELETE FROM manual_positions WHERE user_id = $1 AND id = $2 RETURNING id', [userId, id]));
 }
 
 // ==================== 自选股与交易规则 ====================

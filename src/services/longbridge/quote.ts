@@ -1,9 +1,13 @@
 import type { QuoteContext, PushQuote, SecurityQuote } from 'longport';
 import { config } from '../../config';
+import { getActiveLongbridgeAccount } from '../../db/queries';
+import { decryptLongbridgeCredentials, LongbridgeCredentials } from './connection';
 import { logger } from '../../utils/logger';
 import { marketFromSymbol } from '../market-data/symbol';
 import { Candlestick, CalculatedIndexes, Quote, QuoteListener, SecurityInfo, Timeframe, UnsubscribeQuotes } from '../market-data/types';
 
+let contextSource: string | undefined;
+let generation = 0;
 let contextPromise: Promise<QuoteContext> | undefined;
 const listeners = new Set<{ symbols: Set<string>; callback: QuoteListener }>();
 let subscriptionQueue: Promise<unknown> = Promise.resolve();
@@ -14,14 +18,25 @@ export function hasLongbridgeCredentials(): boolean {
 
 /** Lazy initialization keeps the native SDK optional for offline/cold starts. */
 export async function getLongbridgeQuoteContext(): Promise<QuoteContext | null> {
-  if (config.COLD_START_MODE || !hasLongbridgeCredentials()) return null;
+  if (config.COLD_START_MODE) return null;
+  const account = !config.LONGPORT_ACCESS_TOKEN ? await getActiveLongbridgeAccount() : null;
+  const credentials = account ? decryptLongbridgeCredentials(account) : null;
+  const source = credentials ? `${account!.id}:${account!.encryptedCredentials}` : 'env';
+  if (!credentials && !hasLongbridgeCredentials()) {
+    await resetLongbridgeQuoteContext();
+    return null;
+  }
+  if (contextPromise && contextSource !== source) await resetLongbridgeQuoteContext();
   if (!contextPromise) {
+    contextSource = source;
+    const currentGeneration = generation;
     contextPromise = (async () => {
       const { Config, QuoteContext } = await import('longport');
-      const context = await QuoteContext.new(Config.fromEnv());
+      const context = await QuoteContext.new(credentials ? new Config({ ...credentials, enablePrintQuotePackages: false }) : Config.fromEnv());
       context.setOnQuote((error, event) => {
+        if (currentGeneration !== generation) return;
         if (error) {
-          logger.warn('Longbridge quote push failed', error);
+          logger.warn('Longbridge quote push failed');
           return;
         }
         const update = normalizeQuote(event.symbol, event.data);
@@ -32,13 +47,49 @@ export async function getLongbridgeQuoteContext(): Promise<QuoteContext | null> 
           }
         }
       });
+      const symbols = [...new Set([...listeners].flatMap(item => [...item.symbols]))];
+      if (symbols.length) {
+        const { SubType } = await import('longport');
+        await context.subscribe(symbols, [SubType.Quote]);
+      }
       return context;
-    })().catch(error => {
-      contextPromise = undefined;
-      throw error;
+    })().catch(() => {
+      if (currentGeneration === generation) contextPromise = undefined;
+      throw new Error('Longbridge quotes unavailable');
     });
   }
   return contextPromise;
+}
+
+/** Detach the old credential's subscriptions; listeners resume on the next quote context. */
+export async function resetLongbridgeQuoteContext(resumeListeners = false): Promise<void> {
+  const previous = contextPromise;
+  contextPromise = undefined;
+  contextSource = undefined;
+  generation++;
+  try {
+    if (!previous) return;
+    const context = await previous;
+    const symbols = [...new Set([...listeners].flatMap(item => [...item.symbols]))];
+    if (symbols.length) {
+      const { SubType } = await import('longport');
+      await context.unsubscribe(symbols, [SubType.Quote]);
+    }
+  } catch { /* A failed context must remain invalidated. */ }
+  finally {
+    if (resumeListeners && listeners.size) {
+      await getLongbridgeQuoteContext().catch(() => logger.warn('Longbridge quote reconnection deferred'));
+    }
+  }
+}
+
+/** A temporary quote connection values a login probe before its secrets are saved. */
+export async function quoteWithLongbridgeCredentials(
+  credentials: Pick<LongbridgeCredentials, 'appKey' | 'appSecret' | 'accessToken'>, symbols: string[],
+): Promise<Quote[]> {
+  const { Config, QuoteContext } = await import('longport');
+  const context = await QuoteContext.new(new Config({ ...credentials, enablePrintQuotePackages: false }));
+  return (await context.quote(symbols)).map(data => normalizeQuote(data.symbol, data));
 }
 
 function normalizeQuote(symbol: string, data: SecurityQuote | PushQuote): Quote {
@@ -125,7 +176,7 @@ export async function subscribeQuotes(symbols: string[], callback: QuoteListener
     const active = new Set([...listeners].flatMap(item => [...item.symbols]));
     const removed = [...listener.symbols].filter(symbol => !active.has(symbol));
     try {
-      if (removed.length) await context.unsubscribe(removed, [sdk.SubType.Quote]);
+      if (removed.length) await (await getLongbridgeQuoteContext())?.unsubscribe(removed, [sdk.SubType.Quote]);
     } catch (error) {
       listeners.add(listener);
       throw error;

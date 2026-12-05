@@ -17,7 +17,7 @@
   require trading auth. Owners and admins may read the resource; a different
   non-admin user receives 404. `:userId` is the database UUID.
 
-All `/api/market/*` and `/api/trade/*` routes require `Authorization: Bearer <JWT>`.
+All `/api/market/*`, `/api/trade/*`, and `/api/account/*` routes require `Authorization: Bearer <JWT>`.
 JWTs use the existing `JWT_SECRET` and carry a database `userId`. Legacy Discord
 snowflake IDs are resolved to the active user's database ID. UUID identities are
 also checked for an active user on every trading-authenticated request/connection.
@@ -104,6 +104,79 @@ resources 404; expired/already handled deliveries, risk blocks, and state confli
 409; broker rejection 502. A warning risk check requires `overrideWarning: true`;
 a blocked check cannot be overridden. Existing delivery orders are never blindly
 resubmitted, including ambiguous or failed broker submissions.
+
+## G3 account management
+
+All account endpoints require `requireTradingAuth`. The JWT's resolved database
+user ID scopes every read and write, including admin requests. Responses use
+`Cache-Control: no-store`. No credential, ciphertext, raw SDK error, or submitted
+secret is returned in an account response.
+
+- `GET /api/account/broker`: returns Longbridge status
+  `{connected, source, maskedAppKey, orderMode, lastConnectedAt}`.
+  `source` is `user` for an active binding, `env` for complete environment
+  credentials, or `none`. `connected` indicates a configured binding, not a fresh
+  connectivity probe; saved bindings were verified at `lastConnectedAt`.
+  `maskedAppKey` exposes only the final four characters (keys of four or fewer
+  characters are fully masked), or is null. `lastConnectedAt` is an ISO timestamp
+  for saved bindings, otherwise null. `orderMode` is the effective mode.
+- `POST /api/account/broker/longbridge`: accepts
+  `{appKey, appSecret, accessToken, orderMode?: "A"|"B"|"C"}`. Unknown fields are
+  rejected. Credentials must be non-empty strings; whitespace is trimmed. The
+  default mode is `B`; explicitly send `A` for automatic trading.
+  Before saving, creates a temporary TradeContext, reads live `accountBalance()`
+  and `stockPositions()`, and builds a valued snapshot (using the supplied
+  credentials for missing quotes and currency-specific NAV for conversion).
+  Failure leaves the previous binding intact. Success atomically upserts the
+  encrypted credential JSON, reactivates the binding, sets `lastConnectedAt`,
+  invalidates the user's trade context and position cache, and refreshes shared
+  quote credentials. Returns HTTP 200 `{brokerStatus, accountSnapshot}` with the
+  masked status above and the live Longbridge snapshot.
+- `DELETE /api/account/broker/longbridge`: idempotently deactivates only the
+  caller's binding, wipes its stored secrets, clears its cached context and
+  position snapshot, and refreshes quote credentials. Returns HTTP 200
+  `{brokerStatus}`. If environment credentials are configured, the returned
+  status becomes `source: "env"` and subsequent requests use that account.
+- `GET /api/account/summary`: returns
+  `{accountSnapshot, manualPositions, brokerStatus, riskLimits}`. The Longbridge
+  snapshot bypasses cached reads; it includes `broker`, `totalAssets`,
+  `availableCash`, `positions`, `totalPositionPct`, `fetchedAt`, `source: "live"`,
+  and optional `currency`/`unrealizedPnl`. No configured account (or cold start)
+  gives an empty zero-valued snapshot; broker errors are not presented as zero
+  holdings. Manual positions come only from the caller. `riskLimits` contains
+  `singlePositionLimit`, `totalPositionLimit`, and `singleOrderLimit` using the
+  user's preference and individual overrides.
+- `POST /api/account/manual-positions`: accepts
+  `{symbol, market: "us"|"hk"|"a"|"btc", quantity, avgCost?}`. Quantity must be
+  finite and positive; fractional quantities are supported. Average cost must
+  be finite and non-negative. Both numbers are capped at 999999999999. Symbols
+  are validated for the market, normalized (for example `aapl` → `AAPL.US`), and
+  limited to 20 characters. Unknown fields are rejected. Upserts by
+  `(userId, symbol, market)`, replacing quantity and average cost (omitted cost
+  clears it), and returns HTTP 201 with the manual position.
+- `DELETE /api/account/manual-positions/:id`: requires a UUID. Deletes only an
+  owned position, returns HTTP 204, or 404 for missing/other users' positions.
+
+Invalid bodies/IDs return 400, missing/invalid/inactive authentication returns
+401, failed live credential verification or valuation returns 502, and unexpected
+storage/summary failures return a sanitized 500.
+
+Trade contexts are cached per user, including concurrent initialization, and
+recreated when credentials change. A user binding overrides environment
+credentials and `LONGBRIDGE_ORDER_MODE` for submission, cancellation, account
+reads, order detail, and protection reconciliation. Corrupt active credentials
+fail closed. Without an active binding, trading falls back to `Config.fromEnv()`
+and the environment order mode. `COLD_START_MODE` remains a global guard: it
+forces effective Mode B and suppresses live account/market reads. Disable it to
+use a web-bound Mode A account. Protection creation and polling support user
+Mode A even when the global default is B or C.
+
+Shared QuoteContext uses complete environment credentials when available. If
+`LONGPORT_ACCESS_TOKEN` is empty, it selects the most recently connected active
+Longbridge binding belonging to an active user. This fallback supplies shared
+market quotes only; account and order requests always resolve their own user.
+Credential replacement/deactivation retires previous quote subscriptions and
+resumes existing listeners with the newly selected credential when available.
 
 ## G2 stock analysis contract
 

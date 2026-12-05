@@ -1,7 +1,9 @@
 import { AccountSnapshot, Position } from '../../models/position';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
-import { getLongbridgeContext } from './connection';
+import { getLongbridgeContext, LongbridgeTradeContext, LongbridgeFundsInfo, LongbridgePositionItem } from './connection';
+import { getBrokerAccount } from '../../db/queries';
+import { Quote } from '../market-data/types';
 import { hasLongbridgeCredentials, quote } from './quote';
 import { marketFromSymbol } from '../market-data/symbol';
 
@@ -12,7 +14,7 @@ export async function getLongbridgeSnapshot(
   forceRefresh = false
 ): Promise<AccountSnapshot> {
   // A disabled account must never reuse or populate a live cache entry.
-  if (config.COLD_START_MODE || !hasLongbridgeCredentials()) return emptySnapshot();
+  if (config.COLD_START_MODE || (!hasLongbridgeCredentials() && !await getBrokerAccount(userId, 'longbridge'))) return emptySnapshot();
   // 尝试 Redis 缓存（与 futu/position.ts 保持一致）
   if (!forceRefresh) {
     try {
@@ -73,15 +75,23 @@ function emptySnapshot(): AccountSnapshot {
 }
 
 export async function fetchLiveLongbridgeSnapshot(userId: string): Promise<AccountSnapshot> {
-  if (config.COLD_START_MODE || !hasLongbridgeCredentials()) return emptySnapshot();
-  const context = await getLongbridgeContext();
+  if (config.COLD_START_MODE || (!hasLongbridgeCredentials() && !await getBrokerAccount(userId, 'longbridge'))) return emptySnapshot();
+  const context = await getLongbridgeContext(userId);
   const [balances, holdings] = await Promise.all([context.accountBalance(), context.stockPositions()]);
+  return buildLongbridgeSnapshot(context, balances, holdings);
+}
+
+/** Also used for the pre-save credential probe, so a failed valuation cannot save a binding. */
+export async function buildLongbridgeSnapshot(
+  context: LongbridgeTradeContext, balances: LongbridgeFundsInfo[], holdings: LongbridgePositionItem[],
+  getQuotes: (symbols: string[]) => Promise<Quote[]> = quote,
+): Promise<AccountSnapshot> {
   const balance = balances[0];
   if (!balance || balance.netAssets == null) throw new Error('Longbridge returned no account net assets');
   const totalAssets = balance.netAssets;
   const currency = balance.currency;
   const quotes = holdings.some(item => item.currentPrice == null && item.marketValue == null)
-    ? await quote(holdings.map(item => item.symbol)) : [];
+    ? await getQuotes(holdings.map(item => item.symbol)) : [];
   const prices = new Map(quotes.map(item => [item.symbol, item.price]));
 
   // NAV requested in another currency supplies a consistent conversion basis without
@@ -119,7 +129,6 @@ export async function fetchLiveLongbridgeSnapshot(userId: string): Promise<Accou
   const availableCash = balance.cashInfos?.length
     ? balance.cashInfos.reduce((total, item) => total + item.availableCash * conversionRate(item.currency), 0)
     : balance.totalCash ?? 0;
-  logger.info(`Fetched live Longbridge position for user ${userId}`);
   return {
     broker: 'longbridge', totalAssets, availableCash, positions, currency,
     totalPositionPct: positions.reduce((sum, item) => sum + item.positionPct, 0),

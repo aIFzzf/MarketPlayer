@@ -13,7 +13,7 @@ import { Signal, SignalDelivery, RiskCheckResult } from '../src/models/signal';
 import { Order, PositionProtection } from '../src/models/order';
 
 jest.mock('../src/config', () => ({ config: { PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false } }));
-jest.mock('../src/db/queries', () => ({ getUserById: jest.fn(), getDelivery: jest.fn(), getSignal: jest.fn(), getManualPositions: jest.fn(),
+jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), getUserById: jest.fn(), getDelivery: jest.fn(), getSignal: jest.fn(), getManualPositions: jest.fn(),
   createSignal: jest.fn(), createSignalDelivery: jest.fn(), createOrder: jest.fn(), updateDeliveryStatus: jest.fn(), updateOrderStatus: jest.fn(),
   getOrder: jest.fn(), getPositionProtection: jest.fn(),
 }));

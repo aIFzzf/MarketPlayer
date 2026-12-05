@@ -6,6 +6,7 @@ import { User } from '../src/models/user';
 import { config } from '../src/config';
 import { invalidateLongbridgeCache } from '../src/services/longbridge/position';
 
+jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(async () => null) }));
 jest.mock('../src/config', () => ({ config: { LONGBRIDGE_ORDER_MODE: 'A', LONGBRIDGE_PRICE_SLIPPAGE_PCT: 0.01 } }));
 jest.mock('../src/services/longbridge/position', () => ({ invalidateLongbridgeCache: jest.fn(async () => {}) }));
 jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));

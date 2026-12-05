@@ -138,7 +138,7 @@ export async function cancelEntryOrder(userId: string, orderId: string) {
     const adapter = getBrokerAdapter(order.broker);
     const result = await adapter.cancelOrder(user, order.brokerOrderId);
     if (!result.success) throw new TradeError(502, result.failureMessage ?? 'Cancellation failed');
-    const detail = await adapter.orderDetail?.(order.brokerOrderId);
+    const detail = await adapter.orderDetail?.(order.brokerOrderId, userId);
     if (detail) {
       await db.updateOrderStatus(order.id, detail.status, { executedPrice: detail.executedPrice, filledQuantity: detail.filledQuantity });
       publishTradingEvent('order', { ...order, ...detail, id: order.id }, userId);

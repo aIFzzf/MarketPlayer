@@ -2,7 +2,7 @@ import { Order } from '../../models/order';
 import { User } from '../../models/user';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
-import { getLongbridgeContext, LongbridgePlaceOrderRequest } from './connection';
+import { getLongbridgeContext, getLongbridgeOrderMode, LongbridgePlaceOrderRequest } from './connection';
 import { invalidateLongbridgeCache } from './position';
 
 export interface LongbridgeOrderResult {
@@ -22,7 +22,7 @@ export async function executeLongbridgeOrder(
   user: User,
   order: Order
 ): Promise<LongbridgeOrderResult> {
-  const mode = config.COLD_START_MODE ? 'B' : config.LONGBRIDGE_ORDER_MODE;
+  const mode = await getLongbridgeOrderMode(user.id);
 
   switch (mode) {
     case 'A':
@@ -38,7 +38,7 @@ export async function executeLongbridgeOrder(
 // 方案 A：全自动下单（需要 LongBridge API 交易权限）
 async function executePlanA(user: User, order: Order): Promise<LongbridgeOrderResult> {
   try {
-    const ctx = await getLongbridgeContext();
+    const ctx = await getLongbridgeContext(user.id);
     const req = buildPlaceOrderRequest(order);
     const res = await ctx.submitOrder(req);
 
@@ -93,7 +93,7 @@ export async function cancelLongbridgeOrder(
   brokerOrderId: string
 ): Promise<LongbridgeOrderResult> {
   try {
-    const ctx = await getLongbridgeContext();
+    const ctx = await getLongbridgeContext(user.id);
     await ctx.cancelOrder(brokerOrderId);
     await invalidateLongbridgeCache(user.id).catch(error => logger.warn('Longbridge cache invalidation failed', error));
     return { success: true, mode: 'A', brokerOrderId, orderStatus: 'cancelled' };

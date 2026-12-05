@@ -26,8 +26,8 @@ export interface BrokerOrderUpdate {
 export interface BrokerAdapter {
   executeOrder(user: User, order: Order): Promise<BrokerOrderResult>;
   cancelOrder(user: User, brokerOrderId: string): Promise<BrokerOrderResult>;
-  orderDetail?(brokerOrderId: string): Promise<BrokerOrderUpdate>;
-  subscribeOrderUpdates?(callback: (update: BrokerOrderUpdate) => void): Promise<() => Promise<void>>;
+  orderDetail?(brokerOrderId: string, userId?: string): Promise<BrokerOrderUpdate>;
+  subscribeOrderUpdates?(callback: (update: BrokerOrderUpdate) => void, userId?: string): Promise<() => Promise<void>>;
   readonly broker: Broker;
   getAccountSnapshot(userId: string, forceRefresh?: boolean): Promise<AccountSnapshot>;
   getAccountSnapshotForOrder(userId: string): Promise<AccountSnapshot>;

@@ -8,9 +8,9 @@ export class LongbridgeAdapter implements BrokerAdapter {
   readonly broker = 'longbridge';
   executeOrder = executeLongbridgeOrder;
   cancelOrder = cancelLongbridgeOrder;
-  async orderDetail(orderId: string) { return (await getLongbridgeContext()).orderDetail(orderId); }
-  async subscribeOrderUpdates(callback: (update: BrokerOrderUpdate) => void) {
-    return (await getLongbridgeContext()).subscribeOrderUpdates(callback);
+  async orderDetail(orderId: string, userId?: string) { return (await getLongbridgeContext(userId)).orderDetail(orderId); }
+  async subscribeOrderUpdates(callback: (update: BrokerOrderUpdate) => void, userId?: string) {
+    return (await getLongbridgeContext(userId)).subscribeOrderUpdates(callback);
   }
   getAccountSnapshot = getLongbridgeSnapshot;
   getAccountSnapshotForOrder = getLongbridgeSnapshotForOrder;

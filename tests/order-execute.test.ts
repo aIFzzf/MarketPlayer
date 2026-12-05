@@ -11,7 +11,7 @@ import { AccountSnapshot } from '../src/models/position';
 import { Order } from '../src/models/order';
 
 jest.mock('../src/config', () => ({ config: { PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'B' } }));
-jest.mock('../src/db/queries', () => ({ createOrder: jest.fn(), updateDeliveryStatus: jest.fn(), updateOrderStatus: jest.fn(), updateOrderRetryCount: jest.fn() }));
+jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), createOrder: jest.fn(), updateDeliveryStatus: jest.fn(), updateOrderStatus: jest.fn(), updateOrderRetryCount: jest.fn() }));
 jest.mock('../src/db/postgres', () => ({ queryOne: jest.fn() }));
 jest.mock('../src/services/market-data', () => ({ getLatestPrice: jest.fn(), getSecurityInfo: jest.fn() }));
 jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));

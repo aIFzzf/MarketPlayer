@@ -11,6 +11,7 @@ jest.mock('../src/config', () => ({ config: {
   PREFERRED_BROKER: 'longbridge', COLD_START_MODE: false,
   LONGPORT_APP_KEY: 'key', LONGPORT_APP_SECRET: 'secret', LONGPORT_ACCESS_TOKEN: 'token',
 } }));
+jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(async () => null) }));
 jest.mock('../src/db/redis', () => ({ redisClient: { get: jest.fn(), setEx: jest.fn(), del: jest.fn() } }));
 jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('../src/services/longbridge/connection', () => ({ getLongbridgeContext: jest.fn() }));

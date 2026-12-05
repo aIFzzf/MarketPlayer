@@ -1,6 +1,12 @@
 import type { TradeContext, OrderDetail, PushOrderChanged, SubmitOrderOptions } from 'longport';
 import { BrokerOrderUpdate } from '../broker/types';
 import { logger } from '../../utils/logger';
+import { z } from 'zod';
+import { createHash } from 'crypto';
+import { config } from '../../config';
+import { getBrokerAccount } from '../../db/queries';
+import { BrokerAccount } from '../../models/user';
+import { decrypt } from '../../utils/encryption';
 
 // ─── 公共接口（对标 futu/connection.ts 的 FutuTradeConnection）────────────────
 
@@ -159,7 +165,8 @@ export class LongbridgeSdkContext implements LongbridgeTradeContext {
   }
 
   close(): void {
-    // longport SDK 无需显式关闭
+    // The SDK has no explicit close; stop dispatching events to retired consumers.
+    this.listeners.clear();
   }
 }
 
@@ -175,40 +182,81 @@ class UnavailableLongbridgeContext implements LongbridgeTradeContext {
   close(): void {}
 }
 
-// ─── 连接池（单例，按需懒创建）───────────────────────────────────────────────
+export const longbridgeCredentialsSchema = z.object({
+  appKey: z.string().trim().min(1).max(1024),
+  appSecret: z.string().trim().min(1).max(4096),
+  accessToken: z.string().trim().min(1).max(8192),
+  orderMode: z.enum(['A', 'B', 'C']).default('B'),
+}).strict();
+export type LongbridgeCredentials = z.infer<typeof longbridgeCredentialsSchema>;
+export type LongbridgeOrderMode = LongbridgeCredentials['orderMode'];
 
-let sharedContext: LongbridgeTradeContext | null = null;
-
-export async function getLongbridgeContext(): Promise<LongbridgeTradeContext> {
-  if (sharedContext) return sharedContext;
-
-  const appKey     = process.env.LONGPORT_APP_KEY;
-  const appSecret  = process.env.LONGPORT_APP_SECRET;
-  const token      = process.env.LONGPORT_ACCESS_TOKEN;
-
-  if (!appKey || !appSecret || !token) {
-    const reason = 'LongBridge API credentials not configured (LONGPORT_APP_KEY / LONGPORT_APP_SECRET / LONGPORT_ACCESS_TOKEN)';
-    logger.warn(reason);
-    return new UnavailableLongbridgeContext(reason);
-  }
-
-  try {
-    const sdk = await import('longport');
-    const { Config, TradeContext } = sdk;
-    const cfg = Config.fromEnv();
-    const ctx = await TradeContext.new(cfg);
-    sharedContext = new LongbridgeSdkContext(ctx);
-    logger.info('LongBridge TradeContext created');
-    return sharedContext;
-  } catch (err: unknown) {
-    const reason = `Failed to create LongBridge TradeContext: ${err instanceof Error ? err.message : String(err)}`;
-    logger.error(reason);
-    return new UnavailableLongbridgeContext(reason);
-  }
+export function decryptLongbridgeCredentials(account: BrokerAccount): LongbridgeCredentials {
+  // Invalid stored bindings fail closed rather than trading through the env account.
+  try { return longbridgeCredentialsSchema.parse(JSON.parse(decrypt(account.encryptedCredentials))); }
+  catch { throw new Error('Invalid stored Longbridge credentials'); }
 }
 
-export function resetLongbridgeContext(): void {
-  sharedContext = null;
+export async function getLongbridgeCredentials(userId?: string): Promise<LongbridgeCredentials | null> {
+  const account = userId ? await getBrokerAccount(userId, 'longbridge') : null;
+  return account ? decryptLongbridgeCredentials(account) : null;
+}
+
+export async function getLongbridgeOrderMode(userId: string): Promise<LongbridgeOrderMode> {
+  if (config.COLD_START_MODE) return 'B';
+  return (await getLongbridgeCredentials(userId))?.orderMode ?? config.LONGBRIDGE_ORDER_MODE;
+}
+
+// Cache in-flight initialization as well as ready contexts, independently for each user.
+const contexts = new Map<string, { fingerprint: string; promise: Promise<LongbridgeTradeContext> }>();
+
+export async function getLongbridgeContext(userId?: string): Promise<LongbridgeTradeContext> {
+  const credentials = await getLongbridgeCredentials(userId);
+  if (!credentials && !(process.env.LONGPORT_APP_KEY && process.env.LONGPORT_APP_SECRET && process.env.LONGPORT_ACCESS_TOKEN)) {
+    return new UnavailableLongbridgeContext('Longbridge API credentials not configured');
+  }
+  const key = userId ?? '__env__';
+  const fingerprint = createHash('sha256').update(JSON.stringify(credentials ?? [
+    process.env.LONGPORT_APP_KEY, process.env.LONGPORT_APP_SECRET, process.env.LONGPORT_ACCESS_TOKEN,
+  ])).digest('hex');
+  const cached = contexts.get(key);
+  if (cached?.fingerprint === fingerprint) return cached.promise;
+  if (cached) void cached.promise.then(ctx => ctx.close()).catch(() => undefined);
+  const promise: Promise<LongbridgeTradeContext> = (async () => {
+    const { Config, TradeContext } = await import('longport');
+    const cfg = credentials ? new Config({ ...credentials, enablePrintQuotePackages: false }) : Config.fromEnv();
+    return new LongbridgeSdkContext(await TradeContext.new(cfg));
+  })().catch(() => {
+    if (contexts.get(key)?.promise === promise) contexts.delete(key);
+    // Cache the sanitized promise so concurrent callers cannot receive raw SDK errors.
+    throw new Error('Unable to connect to Longbridge');
+  });
+  const entry = { fingerprint, promise };
+  contexts.set(key, entry);
+  return promise;
+}
+
+export function resetLongbridgeContext(userId?: string): void {
+  const entries = userId === undefined ? [...contexts.values()] : [contexts.get(userId)];
+  if (userId === undefined) contexts.clear();
+  else contexts.delete(userId);
+  for (const entry of entries) void entry?.promise.then(ctx => ctx.close()).catch(() => undefined);
+}
+
+/** Probe both live trading endpoints before a caller persists any credentials. */
+export async function testLongbridgeCredentials(credentials: Pick<LongbridgeCredentials, 'appKey' | 'appSecret' | 'accessToken'>) {
+  let context: LongbridgeSdkContext | undefined;
+  try {
+    const parsed = longbridgeCredentialsSchema.parse(credentials);
+    const { Config, TradeContext } = await import('longport');
+    context = new LongbridgeSdkContext(await TradeContext.new(new Config({ ...parsed, enablePrintQuotePackages: false })));
+    const [balances, positions] = await Promise.all([context.accountBalance(), context.stockPositions()]);
+    if (!balances.length || balances[0].netAssets == null) throw new Error('Missing balance');
+    return { context, balances, positions };
+  } catch {
+    context?.close();
+    throw new Error('Longbridge credential verification failed');
+  }
 }
 
 // ─── 工具函数 ─────────────────────────────────────────────────────────────────

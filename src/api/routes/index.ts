@@ -8,9 +8,11 @@ import { handleFeishuEvent } from '../../services/feishu/handler';
 
 import { requireAuth, requireTradingAuth, resolveTokenUser, issueTradingToken, AuthPayload } from '../auth';
 import tradeRoutes from './trade';
+import accountRoutes from './account';
 
 const router = express.Router();
 router.use(tradeRoutes);
+router.use('/account', accountRoutes);
 
 // ─── JWT 认证中间件 ────────────────────────────────────────────────────────────
 

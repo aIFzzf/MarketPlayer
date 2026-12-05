@@ -2,7 +2,7 @@ import { transaction } from '../../db/postgres';
 import * as db from '../../db/queries';
 import { Order } from '../../models/order';
 import { Signal, SignalDelivery, DeliveryStatus, RiskCheckResult } from '../../models/signal';
-import { config } from '../../config';
+import { getLongbridgeOrderMode } from '../longbridge/connection';
 import { acquireDistributedLock, releaseDistributedLock } from '../../utils/idempotency';
 import { logger } from '../../utils/logger';
 import { slTpEngine } from '../sl-tp/engine';
@@ -33,7 +33,7 @@ export async function setDeliveryStatus(delivery: Pick<SignalDelivery, 'id' | 'u
 }
 
 export async function createEntryProtection(order: Order, signal: Signal): Promise<boolean> {
-  const automatic = order.broker === 'longbridge' && config.LONGBRIDGE_ORDER_MODE === 'A' && !config.COLD_START_MODE;
+  const automatic = order.broker === 'longbridge' && await getLongbridgeOrderMode(order.userId) === 'A';
   if (automatic) await slTpEngine.createProtection(order, signal);
   return automatic;
 }

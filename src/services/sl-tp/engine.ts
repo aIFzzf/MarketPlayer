@@ -12,7 +12,7 @@ import type { ProtectionNotificationEvent } from '../notification/pusher';
 /** Broker SL is the offline backstop; quotes implement TP/trailing exits. */
 export class SlTpEngine {
   private timer?: ReturnType<typeof setInterval>;
-  private unsubscribeOrders?: () => Promise<void>;
+  private orderSubscriptions = new Map<string, () => Promise<void>>();
   private quoteSubscriptions = new Map<string, () => Promise<void>>();
   private polling = false;
   private pollTask?: Promise<void>;
@@ -50,7 +50,7 @@ export class SlTpEngine {
   }
 
   private async startEngine(): Promise<void> {
-    if (this.timer || config.COLD_START_MODE || config.LONGBRIDGE_ORDER_MODE !== 'A') return;
+    if (this.timer || config.COLD_START_MODE) return;
     this.stopped = false;
     // A failed push connection must not disable recovery polling.
     await this.connectOrderUpdates();
@@ -60,16 +60,23 @@ export class SlTpEngine {
     await this.poll();
   }
 
-  private async connectOrderUpdates(): Promise<void> {
-    if (this.unsubscribeOrders) return;
+  private async connectOrderUpdates(userId?: string): Promise<void> {
+    const key = userId ?? '__env__';
+    if (this.orderSubscriptions.has(key)) return;
     try {
       const adapter = getBrokerAdapter('longbridge');
       const unsubscribe = await adapter.subscribeOrderUpdates?.(update => {
-        void this.handleOrderUpdate(update).catch(error => logger.error('SL/TP order update failed', error));
-      });
+        void this.handleOrderUpdate(update, userId).catch(error => logger.error('SL/TP order update failed', error));
+      }, userId);
       if (this.stopped) await unsubscribe?.();
-      else this.unsubscribeOrders = unsubscribe;
+      else if (unsubscribe) this.orderSubscriptions.set(key, unsubscribe);
     } catch (error) { logger.warn('SL/TP push unavailable; polling remains enabled', error); }
+  }
+
+  async disconnectUserOrderUpdates(userId: string): Promise<void> {
+    const unsubscribe = this.orderSubscriptions.get(userId);
+    this.orderSubscriptions.delete(userId);
+    await unsubscribe?.();
   }
 
   async stop(): Promise<void> {
@@ -79,8 +86,8 @@ export class SlTpEngine {
     const results: PromiseSettledResult<unknown>[] = await Promise.allSettled([this.starting]);
     const cleanup = [...this.quoteSubscriptions.values()];
     this.quoteSubscriptions.clear();
-    if (this.unsubscribeOrders) cleanup.push(this.unsubscribeOrders);
-    this.unsubscribeOrders = undefined;
+    cleanup.push(...this.orderSubscriptions.values());
+    this.orderSubscriptions.clear();
     results.push(...await Promise.allSettled(cleanup.map(unsubscribe => unsubscribe())));
     results.push(...await Promise.allSettled([this.pollTask, this.operationQueue]));
     const failure = results.find(result => result.status === 'rejected');
@@ -131,9 +138,10 @@ export class SlTpEngine {
     return result;
   }
 
-  async handleOrderUpdate(update: BrokerOrderUpdate): Promise<void> {
+  async handleOrderUpdate(update: BrokerOrderUpdate, userId?: string): Promise<void> {
     if (this.stopped) return;
-    const order = await queryOne<Order>('SELECT * FROM orders WHERE broker = $1 AND broker_order_id = $2', ['longbridge', update.orderId]);
+    const order = await queryOne<Order>('SELECT * FROM orders WHERE broker = $1 AND broker_order_id = $2'
+      + (userId ? ' AND user_id = $3' : ''), userId ? ['longbridge', update.orderId, userId] : ['longbridge', update.orderId]);
     if (!order || this.stopped) return; // A fill may arrive before submitOrder returns; polling reconciles it.
     let matched = false;
     for (const protection of await this.openProtections()) {
@@ -267,13 +275,13 @@ export class SlTpEngine {
     if (p.stopLossOrderId) {
       const stop = await db.getOrder(p.stopLossOrderId);
       if (!stop?.brokerOrderId) throw new Error('Broker stop ID missing; refusing exit');
-      let detail = await adapter.orderDetail(stop.brokerOrderId);
+      let detail = await adapter.orderDetail(stop.brokerOrderId, p.userId);
       if (detail.status !== 'filled' && detail.status !== 'cancelled') {
         const result = await adapter.cancelOrder(user, stop.brokerOrderId);
         if (!result.success) throw new Error(result.failureMessage ?? 'Stop cancellation failed');
         // An accepted cancel request is not a final cancellation. Poll before exiting.
         for (let attempt = 0; attempt < 10; attempt++) {
-          detail = await adapter.orderDetail(stop.brokerOrderId);
+          detail = await adapter.orderDetail(stop.brokerOrderId, p.userId);
           if (detail.status === 'cancelled' || detail.status === 'filled') break;
           await new Promise(resolve => setTimeout(resolve, 200));
         }
@@ -322,12 +330,13 @@ export class SlTpEngine {
       for (const p of await this.openProtections()) {
         if (this.stopped) break;
         try {
+          await this.connectOrderUpdates(p.userId);
           for (const id of [p.entryOrderId, p.stopLossOrderId, p.takeProfitOrderId]) {
             if (!id) continue;
             const order = await db.getOrder(id);
             const adapter = getBrokerAdapter('longbridge');
             if (order?.brokerOrderId && adapter.orderDetail) {
-              await this.handleOrderUpdate(await adapter.orderDetail(order.brokerOrderId));
+              await this.handleOrderUpdate(await adapter.orderDetail(order.brokerOrderId, order.userId), order.userId);
             } else if (order && id === p.entryOrderId && (order.status === 'failed' || order.status === 'cancelled')) {
               // BullMQ may still retry a retryable entry; keep its protection pending.
               if (order.failureType !== 'retryable') await this.locked(p.id, async current => {
