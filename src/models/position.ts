@@ -21,5 +21,7 @@ export interface AccountSnapshot {
   source: 'live' | 'cache';
   currency?: string;        // Account totals use this currency
   unrealizedPnl?: number;
+  /** Positive percentage points lost today, when the provider supplies daily P&L. */
+  dailyLossPct?: number;
 }
 

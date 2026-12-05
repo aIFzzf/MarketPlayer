@@ -1,5 +1,5 @@
 import { query, queryOne } from '../db/postgres';
-import { User, BrokerAccount, ManualPosition, NotificationSettings, WatchlistItem, TradingRule } from '../models/user';
+import { User, BrokerAccount, ManualPosition, NotificationSettings, RiskSettings, WatchlistItem, TradingRule } from '../models/user';
 import { Signal, SignalDelivery, NewsItem } from '../models/signal';
 import { Order, PositionProtection, PositionProtectionStatus } from '../models/order';
 
@@ -15,6 +15,26 @@ export async function getUserById(userId: string): Promise<User | null> {
   return queryOne<User>(`
     SELECT * FROM users WHERE id = $1
   `, [userId]);
+}
+
+export async function updateRiskSettings(userId: string, data: Partial<RiskSettings>): Promise<User | null> {
+  const columns: Record<keyof RiskSettings, string> = {
+    riskPreference: 'risk_preference', customSinglePositionLimit: 'custom_single_position_limit',
+    customTotalPositionLimit: 'custom_total_position_limit', customSingleOrderLimit: 'custom_single_order_limit',
+    dailySignalLimit: 'daily_signal_limit', maxDailyLossPct: 'max_daily_loss_pct',
+    defaultStopLossPct: 'default_stop_loss_pct', defaultTakeProfitPct: 'default_take_profit_pct',
+    maxOpenPositions: 'max_open_positions',
+  };
+  const values: unknown[] = [];
+  const fields: string[] = [];
+  for (const key of Object.keys(columns) as (keyof RiskSettings)[]) {
+    if (data[key] === undefined) continue;
+    values.push(data[key]);
+    fields.push(`${columns[key]} = $${values.length}`);
+  }
+  if (!fields.length) return getUserById(userId);
+  values.push(userId);
+  return queryOne<User>(`UPDATE users SET ${fields.join(', ')}, updated_at = NOW() WHERE id = $${values.length} RETURNING *`, values);
 }
 
 /** Only notification fields are writable; omitted fields retain their existing values. */
@@ -203,6 +223,20 @@ export async function updateTradingRule(userId: string, id: string, data: Update
 
 export async function deleteTradingRule(userId: string, id: string): Promise<boolean> {
   return (await queryOne('DELETE FROM trading_rules WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId])) !== null;
+}
+
+/** Atomic cooldown claim. Concurrent edits invalidate an evaluation's configuration. */
+export async function claimTradingRule(rule: TradingRule): Promise<TradingRule | null> {
+  return queryOne<TradingRule>(`UPDATE trading_rules SET last_triggered_at = NOW()
+    WHERE id = $1 AND user_id = $2 AND enabled = true
+      AND (last_triggered_at IS NULL OR last_triggered_at <= NOW() - INTERVAL '15 minutes')
+      AND (name, symbol, market, condition_type, condition_params, action_type, direction,
+        position_pct, stop_loss_pct, take_profit_pct, trailing_stop_pct, dry_run)
+      IS NOT DISTINCT FROM ($3, $4, $5, $6, $7::jsonb, $8, $9, $10::numeric,
+        $11::numeric, $12::numeric, $13::numeric, $14::boolean)
+    RETURNING *`, [rule.id, rule.userId, rule.name, rule.symbol, rule.market, rule.conditionType,
+    JSON.stringify(rule.conditionParams), rule.actionType, rule.direction, rule.positionPct,
+    rule.stopLossPct, rule.takeProfitPct, rule.trailingStopPct, rule.dryRun]);
 }
 
 // ==================== 资讯相关 ====================

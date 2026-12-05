@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireTradingAuth, AuthPayload } from '../auth';
 import * as db from '../../db/queries';
 import { config } from '../../config';
-import { getRiskLimits } from '../../models/user';
+import { getRiskLimits, User } from '../../models/user';
 import { encrypt } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
 import { decryptLongbridgeCredentials, longbridgeCredentialsSchema, resetLongbridgeContext,
@@ -19,6 +19,43 @@ const userId = (res: Response): string => (res.locals.auth as AuthPayload).userI
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
 const mask = (key: string): string => key.length > 4 ? `****${key.slice(-4)}` : '****';
+
+const riskSettingsSchema = z.object({
+  riskPreference: z.enum(['conservative', 'balanced', 'aggressive']).optional(),
+  customSinglePositionLimit: z.number().finite().min(0).max(100).nullable().optional(),
+  customTotalPositionLimit: z.number().finite().min(0).max(100).nullable().optional(),
+  customSingleOrderLimit: z.number().finite().min(0).max(100).nullable().optional(),
+  dailySignalLimit: z.number().int().min(0).max(10000).optional(),
+  maxDailyLossPct: z.number().finite().positive().max(100).nullable().optional(),
+  defaultStopLossPct: z.number().finite().positive().lt(100).nullable().optional(),
+  defaultTakeProfitPct: z.number().finite().positive().lt(100).nullable().optional(),
+  maxOpenPositions: z.number().int().min(1).max(10000).nullable().optional(),
+}).strict().refine(data => Object.keys(data).length > 0, 'At least one risk setting is required');
+
+function riskSettings(user: User) {
+  return {
+    riskPreference: user.riskPreference,
+    customSinglePositionLimit: user.customSinglePositionLimit == null ? null : Number(user.customSinglePositionLimit),
+    customTotalPositionLimit: user.customTotalPositionLimit == null ? null : Number(user.customTotalPositionLimit),
+    customSingleOrderLimit: user.customSingleOrderLimit == null ? null : Number(user.customSingleOrderLimit),
+    dailySignalLimit: user.dailySignalLimit,
+    maxDailyLossPct: user.maxDailyLossPct == null ? null : Number(user.maxDailyLossPct),
+    defaultStopLossPct: user.defaultStopLossPct == null ? null : Number(user.defaultStopLossPct),
+    defaultTakeProfitPct: user.defaultTakeProfitPct == null ? null : Number(user.defaultTakeProfitPct),
+    maxOpenPositions: user.maxOpenPositions ?? null,
+    riskLimits: Object.fromEntries(Object.entries(getRiskLimits(user)).map(([key, value]) => [key, Number(value)])),
+  };
+}
+router.get('/risk', endpoint(async (_req, res) => {
+  const user = await db.getUserById(userId(res));
+  if (!user) { res.status(404).json({ error: 'User not found' }); return; }
+  res.json(riskSettings(user));
+}));
+router.put('/risk', endpoint(async (req, res) => {
+  const user = await db.updateRiskSettings(userId(res), riskSettingsSchema.parse(req.body));
+  if (!user) { res.status(404).json({ error: 'User not found' }); return; }
+  res.json(riskSettings(user));
+}));
 
 export async function getLongbridgeBrokerStatus(id: string) {
   const account = await db.getBrokerAccount(id, 'longbridge');

@@ -28,9 +28,9 @@ export interface User {
   notificationPreferences?: NotificationPreferences;
   notificationChannels: NotificationChannelName[];
   riskPreference: 'conservative' | 'balanced' | 'aggressive';
-  customSinglePositionLimit?: number;
-  customTotalPositionLimit?: number;
-  customSingleOrderLimit?: number;
+  customSinglePositionLimit?: number | null;
+  customTotalPositionLimit?: number | null;
+  customSingleOrderLimit?: number | null;
   maxDailyLossPct?: number | null;
   defaultStopLossPct?: number | null;
   defaultTakeProfitPct?: number | null;
@@ -42,6 +42,10 @@ export interface User {
   createdAt: Date;
   updatedAt: Date;
 }
+
+export type RiskSettings = Pick<User, 'riskPreference' | 'customSinglePositionLimit' | 'customTotalPositionLimit' |
+  'customSingleOrderLimit' | 'dailySignalLimit' | 'maxDailyLossPct' | 'defaultStopLossPct' |
+  'defaultTakeProfitPct' | 'maxOpenPositions'>;
 
 export interface RiskLimits {
   singlePositionLimit: number;  // 单标的上限 %

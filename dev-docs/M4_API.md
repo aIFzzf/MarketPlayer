@@ -17,7 +17,7 @@
   require trading auth. Owners and admins may read the resource; a different
   non-admin user receives 404. `:userId` is the database UUID.
 
-All `/api/market/*`, `/api/trade/*`, and `/api/account/*` routes require `Authorization: Bearer <JWT>`.
+All `/api/market/*`, `/api/trade/*`, `/api/account/*`, and `/api/rules/*` routes require `Authorization: Bearer <JWT>`.
 JWTs use the existing `JWT_SECRET` and carry a database `userId`. Legacy Discord
 snowflake IDs are resolved to the active user's database ID. UUID identities are
 also checked for an active user on every trading-authenticated request/connection.
@@ -104,6 +104,103 @@ resources 404; expired/already handled deliveries, risk blocks, and state confli
 409; broker rejection 502. A warning risk check requires `overrideWarning: true`;
 a blocked check cannot be overridden. Existing delivery orders are never blindly
 resubmitted, including ambiguous or failed broker submissions.
+
+## G4a risk management and trading rules
+
+`GET /api/account/risk` returns only the authenticated user's risk settings and
+effective `riskLimits: {singlePositionLimit, totalPositionLimit, singleOrderLimit}`.
+`PUT /api/account/risk` accepts a nonempty partial object with these camelCase fields:
+
+| Field | Accepted values |
+| --- | --- |
+| `riskPreference` | `conservative`, `balanced`, `aggressive` |
+| `customSinglePositionLimit`, `customTotalPositionLimit`, `customSingleOrderLimit` | Numbers from 0 to 100, or `null` to restore preference defaults |
+| `dailySignalLimit` | Integer from 0 to 10000 |
+| `maxDailyLossPct` | Positive number up to 100, or `null` to disable |
+| `defaultStopLossPct`, `defaultTakeProfitPct` | Positive numbers below 100, or `null` to clear |
+| `maxOpenPositions` | Integer from 1 to 10000, or `null` to disable |
+
+Omitted settings retain their values. Unknown fields, invalid values and empty
+updates return 400. Responses use `Cache-Control: no-store`; users cannot select
+another account through the body or URL. Nullable settings default to `null`.
+
+The shared RiskEngine blocks entries into a new symbol when the distinct nonzero
+holdings count is already at `maxOpenPositions`. It includes broker holdings and
+manual holdings updated within 24 hours, normalizes symbol aliases and counts each
+market/symbol once. Adding to an existing symbol remains subject to the other
+exposure/cash checks. Optional `RiskCheckInput.dailyLossPct` (or
+`AccountSnapshot.dailyLossPct`) is a positive percentage loss for today; reaching
+or exceeding `maxDailyLossPct` blocks the check. If daily P&L is unavailable, this
+check is skipped. Existing broker adapters do not calculate daily P&L from lifetime
+unrealized P&L; callers/providers must supply the daily value explicitly.
+
+All rules endpoints require active `requireTradingAuth` and scope every lookup,
+mutation and evaluation to the JWT user, including admin JWTs. Inaccessible rules
+return 404; invalid UUIDs or request bodies return 400.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /api/rules` | Array of the user's rules, newest first |
+| `POST /api/rules` | Create a rule, returning 201 |
+| `GET /api/rules/:id` | Read one owned rule |
+| `PUT /api/rules/:id` | Nonempty partial update; validates the resulting rule |
+| `DELETE /api/rules/:id` | Delete one owned rule, returning 204 |
+| `POST /api/rules/:id/evaluate` | Evaluate one rule using `getMarketAnalysis(symbol, market, '1d')` |
+| `POST /api/rules/evaluate-all` | Evaluate the user's rules sequentially, returning `{results: [...]}`; one failure does not stop later rules |
+
+Create body example (JSON responses also use camelCase):
+
+```json
+{
+  "name": "AAPL dip", "symbol": "AAPL", "market": "us",
+  "conditionType": "rsi_oversold", "conditionParams": {"threshold": 30},
+  "actionType": "auto_order", "direction": "buy", "positionPct": 5,
+  "stopLossPct": 3, "takeProfitPct": 8, "trailingStopPct": 2,
+  "dryRun": true, "enabled": true
+}
+```
+
+`name`, `symbol`, `market` and `conditionType` are required. Symbols normalize to
+the same canonical identities as market data. Markets are `us|hk|a|btc`.
+Defaults: `conditionParams: {}`, `actionType: signal_only`, `direction: buy`,
+`positionPct: 10`, `dryRun: true`, `enabled: true`. Position percentage is positive
+and at most 100. Optional SL/TP/trailing percentages are positive and below 100,
+or `null`. A rule's SL/TP overrides the user's defaults; omitted/null SL/TP falls
+back to `defaultStopLossPct`/`defaultTakeProfitPct`. Trailing stop is rule-specific.
+
+| `conditionType` | Match and parameters |
+| --- | --- |
+| `macd_golden_cross`, `macd_death_cross` | Latest MACD `crossSignal` is `golden` or `death`; empty params |
+| `rsi_oversold`, `rsi_overbought` | Latest RSI <= threshold (default 30) or >= threshold (default 70); optional `threshold` from 0 to 100 |
+| `price_above`, `price_below` | Quote price (daily close fallback) strictly > or < required positive `price` (alias: `threshold`) |
+| `tech_score_above` | Nonempty history and technical score strictly > optional `threshold` (alias: `score`), default 65; range 0 to 100 |
+| `boll_lower_touch`, `boll_upper_touch` | Latest daily close <= lower band or >= upper band; empty params |
+
+Missing indicators do not match. Parameters for unrelated conditions, ambiguous
+aliases and unknown parameters are rejected. The evaluator also validates stored
+rules before allowing an order.
+
+A match atomically claims `lastTriggeredAt` in PostgreSQL. Another evaluation
+cannot trigger the same rule for 15 minutes; the boundary at exactly 15 minutes
+is eligible again. Concurrent edits invalidate a pending claim. Disabled rules
+and unmatched conditions do not consume cooldown. Clients cannot set/reset
+`lastTriggeredAt`. The claim survives downstream errors, including ambiguous broker
+responses, to avoid immediate duplicate submissions.
+
+`dryRun: true` or `actionType: signal_only` saves a signal and an informational
+`ignored` delivery, emits a private `signal` event and dispatches a notification
+through the user's enabled channels/preferences. These deliveries cannot be
+confirmed as orders. A dry run is labeled `[模拟]`. Only `dryRun: false` together
+with `actionType: auto_order` calls `placeDirectOrder`, with rule sizing and all
+protection fields. It uses the shared account refresh, risk, lot sizing, broker
+mode and protection lifecycle. Risk warnings/blocks return 409; rules never
+automatically override warnings. Broker rejection returns 502.
+
+Evaluation results include `{ruleId, matched, status, signalId?, orderId?}`.
+Statuses: `disabled`, `cooldown`, `not_matched`, `changed` (lost conditional claim),
+`signal_created`, `order_placed`. Batch evaluation additionally returns `failed`
+and a sanitized `error` per failed rule. Evaluation is explicitly requested through
+these endpoints; G4a does not install a background rule-evaluation schedule.
 
 ## G3 account management
 

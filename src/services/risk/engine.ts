@@ -2,6 +2,7 @@ import { Position, AccountSnapshot } from '../../models/position';
 import { ManualPosition, User, getRiskLimits } from '../../models/user';
 import { RiskCheckResult } from '../../models/signal';
 import { logger } from '../../utils/logger';
+import { normalizeSymbol } from '../market-data/symbol';
 
 export interface RiskCheckInput {
   user: User;
@@ -10,6 +11,13 @@ export interface RiskCheckInput {
   suggestedPositionPct: number;
   accountSnapshot: AccountSnapshot;
   manualPositions: ManualPosition[];
+  /** Positive percentage points lost today; omitted when daily P&L is unavailable. */
+  dailyLossPct?: number;
+}
+
+function positionKey(symbol: string, market: string): string {
+  try { return `${market}:${normalizeSymbol(symbol, market as Position['market'])}`; }
+  catch { return `${market}:${symbol}`; }
 }
 
 // 合并持仓：富途 + 用户手动填写
@@ -28,7 +36,7 @@ function mergePositions(
     }
     
     const existing = merged.find(
-      p => p.symbol === manual.symbol && p.market === manual.market
+      p => positionKey(p.symbol, p.market) === positionKey(manual.symbol, manual.market)
     );
     
     if (existing) {
@@ -74,7 +82,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
 
   // 计算当前该标的持仓占比
   const currentSymbolPosition = allPositions.find(
-    p => p.symbol === symbol && p.market === market
+    p => positionKey(p.symbol, p.market) === positionKey(symbol, market)
   );
   const currentSinglePositionPct = currentSymbolPosition
     ? (currentSymbolPosition.marketValue / totalAssets) * 100
@@ -96,6 +104,21 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   const requiredCash = totalAssets * (suggestedPositionPct / 100);
   
   // ---- 风控规则检查 ----
+  // Count held symbols before netting: opposite holdings at different brokers
+  // still represent an open symbol, even when their net quantity is zero.
+  const openPositions = new Set([...accountSnapshot.positions,
+    ...manualPositions.filter(p => Date.now() - p.updatedAt.getTime() <= 24 * 3600000),
+  ].filter(p => Number(p.quantity) !== 0)
+    .map(p => positionKey(p.symbol, p.market)));
+  if (user.maxOpenPositions != null && !openPositions.has(positionKey(symbol, market)) &&
+      openPositions.size >= user.maxOpenPositions) {
+    blockReasons.push(`当前持仓标的数${openPositions.size}，已达上限${user.maxOpenPositions}，不能新开标的仓位`);
+  }
+  const dailyLossPct = input.dailyLossPct ?? accountSnapshot.dailyLossPct;
+  if (user.maxDailyLossPct != null && dailyLossPct !== undefined &&
+      dailyLossPct >= user.maxDailyLossPct) {
+    blockReasons.push(`当日亏损${dailyLossPct.toFixed(2)}%，已达上限${user.maxDailyLossPct}%`);
+  }
   
   // 规则1：单标的上限
   if (projectedSinglePositionPct > limits.singlePositionLimit) {
