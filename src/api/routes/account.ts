@@ -75,7 +75,7 @@ async function clearAccountCaches(id: string): Promise<void> {
   await Promise.all([invalidateLongbridgeCache(id), resetLongbridgeQuoteContext(true)]);
 }
 
-router.get('/broker', endpoint(async (_req, res) => {
+router.get(['/broker', '/broker/longbridge'], endpoint(async (_req, res) => {
   res.json(await getLongbridgeBrokerStatus(userId(res)));
 }));
 router.post('/broker/longbridge', endpoint(async (req, res) => {

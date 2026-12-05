@@ -178,6 +178,7 @@
 
   async function api(path, body, signal = sessionAbort.signal, method = body === undefined ? 'GET' : 'POST') {
     const response = await window.MarketAuth.fetch(path, { method, cache: 'no-store', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal });
+    if (response.status === 204 && response.ok) return null;
     if (response.status === 401) { throw new Error('登录已过期，请重新登录。'); }
     let data;
     try { data = await response.json(); } catch { throw new Error('服务响应无效，请刷新状态后检查。'); }
@@ -188,6 +189,237 @@
     }
     return data;
   }
+  const riskKeys = ['customSinglePositionLimit', 'customTotalPositionLimit', 'customSingleOrderLimit', 'maxDailyLossPct', 'defaultStopLossPct', 'defaultTakeProfitPct', 'maxOpenPositions'];
+  let watchlist = [], rules = [], analysis = null;
+  let riskLoaded = false, rulesLoaded = false, brokerLoaded = false;
+  let analysisRevision = 0, newsReadyAt = 0, newsTimer;
+  const featureBusy = new Map();
+  function featureStatus(id, message, error = false) {
+    $(id).textContent = message; $(id).className = 'hint ' + (error ? 'negative' : 'muted');
+  }
+  function featureControls() {
+    const auth = !!state.token;
+    $('broker-open').disabled = !auth; $('risk-open').disabled = !auth;
+    $('watchlist-add').disabled = !auth || featureBusy.has('watchlist') || watchlist.some(current);
+    $('watchlist-add').textContent = watchlist.some(current) ? '⭐ 已加入自选' : '⭐ 加入自选';
+    $('news-refresh').disabled = !auth || featureBusy.has('news') || Date.now() < newsReadyAt;
+    $('analyze').disabled = !auth || featureBusy.has('analysis');
+    const signal = analysis?.technicalSignal;
+    $('analysis-fill').disabled = !auth || readOnly() || !signal || !['buy', 'sell'].includes(signal.action) || ![signal.suggestedEntryPrice, signal.suggestedStopLossPrice, signal.suggestedTakeProfitPrice].every(value => Number(value) > 0);
+    $('broker-fields').disabled = !auth || !brokerLoaded || featureBusy.has('broker');
+    $('manual-position-fields').disabled = !auth || !brokerLoaded || featureBusy.has('broker');
+    $('risk-fields').disabled = !auth || !riskLoaded || featureBusy.has('risk');
+    $('rule-fields').disabled = !auth || !rulesLoaded || featureBusy.has('rules');
+    $('rules-evaluate-all').disabled = !auth || !rulesLoaded || featureBusy.has('rules');
+  }
+  // Every feature request is tied to the authenticated session. Mutations are serialized per feature.
+  async function featureTask(key, statusId, task) {
+    if (!state.token || featureBusy.has(key)) return;
+    const session = state.session;
+    const run = Symbol(key);
+    const active = () => session === state.session && featureBusy.get(key) === run;
+    featureBusy.set(key, run); featureControls();
+    try { await task(active); }
+    catch (error) { if (active() && error.name !== 'AbortError') featureStatus(statusId, error.message, true); }
+    finally { if (active()) {
+      featureBusy.delete(key);
+      if (key === 'watchlist') renderWatchlist();
+      if (key === 'rules') renderRules();
+      featureControls();
+    } }
+  }
+  function renderWatchlist() {
+    const host = $('watchlist-items'); host.replaceChildren();
+    watchlist.forEach(item => {
+      const row = node('div', null, 'watchlist-item');
+      const load = button((item.alias || item.symbol) + ' · ' + item.market.toUpperCase() + ' · ' + price(item.quote?.price) + (item.changePct == null ? '' : ' / ' + number(item.changePct) + '%'), 'watch-load', item.id);
+      load.disabled = false; load.setAttribute('aria-pressed', String(current(item)));
+      load.addEventListener('click', () => { newTicket(); changeSymbol(item.symbol, item.market); quoteReceived(item.quote); });
+      const remove = button('✕', 'watch-remove', item.id, featureBusy.has('watchlist'));
+      remove.setAttribute('aria-label', '移除自选 ' + item.symbol);
+      remove.addEventListener('click', () => { void updateWatchlist(item.id); });
+      row.append(load, remove); host.append(row);
+    });
+    featureControls();
+  }
+  async function loadWatchlist() {
+    await featureTask('watchlist', 'watchlist-status', async active => {
+      const data = await api('/api/market/watchlist');
+      if (!active()) return;
+      if (!Array.isArray(data)) throw new Error('自选列表响应无效');
+      watchlist = data; renderWatchlist(); featureStatus('watchlist-status', watchlist.length ? '点击自选查看行情' : '暂无自选，点击加入当前标的');
+    });
+  }
+  async function updateWatchlist(id) {
+    await featureTask('watchlist', 'watchlist-status', async active => {
+      if (id) await api('/api/market/watchlist/' + encodeURIComponent(id), undefined, sessionAbort.signal, 'DELETE');
+      else await api('/api/market/watchlist', { symbol: state.symbol, market: state.market });
+      if (!active()) return;
+      const data = await api('/api/market/watchlist');
+      if (!active()) return;
+      watchlist = data; renderWatchlist(); featureStatus('watchlist-status', id ? '已移除自选' : '已加入自选');
+    });
+    renderWatchlist();
+  }
+  function tickNewsCooldown() {
+    clearTimeout(newsTimer);
+    const seconds = Math.ceil((newsReadyAt - Date.now()) / 1000);
+    $('news-refresh').textContent = seconds > 0 ? '🔄 ' + seconds + 's 后可刷新' : '🔄 立即抓新闻';
+    featureControls();
+    if (seconds > 0) newsTimer = setTimeout(tickNewsCooldown, 1000);
+  }
+  async function refreshNews() {
+    if (Date.now() < newsReadyAt) return;
+    await featureTask('news', 'news-refresh-status', async active => {
+      featureStatus('news-refresh-status', '正在抓取新闻…');
+      const data = await api('/api/market/news/refresh', {});
+      if (!active()) return;
+      newsReadyAt = Date.now() + Math.max(0, Number(data.retryAfterMs) || 15000);
+      tickNewsCooldown();
+      const incoming = (data.recentNews || []).map(newsItem => ({ newsItem, analysis: state.news.find(row => row.newsItem.id === newsItem.id)?.analysis }));
+      state.news.forEach(item => { if (!incoming.some(row => row.newsItem.id === item.newsItem.id)) incoming.push(item); });
+      state.news = incoming.slice(0, 50); renderNews();
+      featureStatus('news-refresh-status', data.cooldown ? '抓取冷却中，已更新最近新闻。' : '抓取完成 · 新增 ' + number(data.persistedCount || 0) + ' 条');
+    });
+  }
+  function clearAnalysis() {
+    analysisRevision++; analysis = null; featureBusy.delete('analysis');
+    $('analysis-result').replaceChildren(); featureStatus('analysis-status', '选择标的后点击智能分析'); featureControls();
+  }
+  async function analyzeSymbol() {
+    if (!state.token || featureBusy.has('analysis')) return;
+    const revision = ++analysisRevision;
+    const request = { symbol: state.symbol, market: state.market, timeframe: state.timeframe, includeAi: $('analysis-include-ai').checked };
+    await featureTask('analysis', 'analysis-status', async active => {
+      featureStatus('analysis-status', '正在分析 ' + request.symbol + '…');
+      const data = await api('/api/market/analyze', request);
+      if (!active() || revision !== analysisRevision) return;
+      analysis = data;
+      const signal = data.technicalSignal || {}, boll = data.bollinger?.latest;
+      const host = $('analysis-result'); host.replaceChildren();
+      host.append(node('strong', '评分 ' + number(signal.score) + ' / 100 · ' + (signal.bias || '—') + ' · ' + (signal.action || 'hold')),
+        node('p', 'RSI(14) ' + number(data.rsi?.latest?.value) + ' · BOLL 下轨 ' + price(boll?.lower) + ' / 中轨 ' + price(boll?.middle) + ' / 上轨 ' + price(boll?.upper)),
+        node('p', '入场 ' + price(signal.suggestedEntryPrice) + ' / SL ' + price(signal.suggestedStopLossPrice) + ' / TP ' + price(signal.suggestedTakeProfitPrice)));
+      const reasons = node('ul'); (signal.reasons || []).forEach(reason => reasons.append(node('li', reason))); host.append(reasons);
+      if (request.includeAi) host.append(node('p', data.aiSynthesis?.status === 'completed' ? 'AI 综合解读：' + data.aiSynthesis.summary : 'AI 综合解读暂不可用 · ' + (data.aiSynthesis?.reason || 'unavailable')));
+      chart?.setData(data); quoteReceived(data.quote); renderMonitor(); updatePreview();
+      featureStatus('analysis-status', request.symbol + ' · ' + request.timeframe + ' · 技术评分为启发式参考');
+    });
+  }
+  function fillAnalysis() {
+    if ($('analysis-fill').disabled || !analysis) return;
+    const signal = analysis.technicalSignal;
+    newTicket(); $('direction').value = signal.action;
+    $('entry-price').value = signal.suggestedEntryPrice; $('stop-loss').value = signal.suggestedStopLossPrice; $('take-profit').value = signal.suggestedTakeProfitPrice;
+    syncTicket(); featureStatus('analysis-status', '买卖点已带入委托单，请核对后提交。');
+  }
+  function clearBrokerSecrets() { ['appKey', 'appSecret', 'accessToken'].forEach(key => { $('broker-' + key).value = ''; }); }
+  function showBrokerStatus(status) {
+    featureStatus('broker-status', status.connected ? '已连接 · 来源 ' + status.source + ' · ' + (status.maskedAppKey || '') + ' · Mode ' + status.orderMode : '尚未绑定长桥账户');
+    $('broker-orderMode').value = status.orderMode || 'B';
+    $('broker-disconnect').disabled = status.source !== 'user';
+  }
+  function showHoldings(data) {
+    const account = data.accountSnapshot || {};
+    const host = $('broker-holdings'); host.replaceChildren();
+    (account.positions || []).forEach(item => {
+      const row = node('tr');
+      [item.symbol + (item.currency ? ' / ' + item.currency : ''), number(item.quantity), price(item.costPrice), price(item.currentPrice), number(item.unrealizedPnl), number(item.positionPct)].forEach(value => row.append(node('td', value)));
+      host.append(row);
+    });
+    featureStatus('holdings-status', '长桥 · ' + (account.source || 'live') + ' · ' + stamp(account.fetchedAt) + (!(account.positions || []).length ? ' · 暂无实时持仓' : ''));
+    const manual = $('manual-positions'); manual.replaceChildren();
+    (data.manualPositions || []).forEach(item => {
+      const row = node('article', null, 'monitor-card'); row.append(node('p', item.symbol + ' / ' + item.market + ' · 数量 ' + number(item.quantity) + ' · 成本 ' + price(item.avgCost)));
+      const remove = button('删除', 'manual-remove', item.id);
+      remove.addEventListener('click', () => { void brokerAction('/api/account/manual-positions/' + encodeURIComponent(item.id), undefined, 'DELETE'); });
+      row.append(remove); manual.append(row);
+    });
+  }
+  async function loadBroker(active) {
+    const [status, summary] = await Promise.allSettled([api('/api/account/broker/longbridge'), api('/api/account/summary')]);
+    if (!active()) return;
+    if (summary.status === 'fulfilled') showHoldings(summary.value);
+    else {
+      $('broker-holdings').replaceChildren(); $('manual-positions').replaceChildren();
+      featureStatus('holdings-status', '持仓刷新失败 · ' + summary.reason.message, true);
+    }
+    if (status.status === 'rejected') throw status.reason;
+    brokerLoaded = true; showBrokerStatus(status.value);
+  }
+  async function brokerAction(path, body, method = 'POST') {
+    await featureTask('broker', 'broker-status', async active => {
+      try { await api(path, body, sessionAbort.signal, method); }
+      finally { if (active()) clearBrokerSecrets(); }
+      if (!active()) return;
+      await loadBroker(active); if (active()) void refreshOverview();
+    });
+  }
+  function showRisk(data) {
+    $('risk-riskPreference').value = data.riskPreference;
+    riskKeys.forEach(key => { $('risk-' + key).value = data[key] ?? ''; });
+    const limits = data.riskLimits || {};
+    $('risk-limits').textContent = '当前限制 · ' + Object.entries(limits).map(([key, value]) => key + ': ' + number(value)).join(' / ');
+    riskLoaded = true;
+  }
+  function renderRules() {
+    const host = $('rules-list'); host.replaceChildren();
+    if (!rules.length) host.append(node('p', '暂无交易规则', 'empty'));
+    rules.forEach(rule => {
+      const card = node('article', null, 'monitor-card');
+      card.append(node('strong', rule.name + ' · ' + rule.symbol + ' / ' + rule.market), node('p', (rule.enabled ? '已启用' : '已停用') + ' · ' + (rule.dryRun ? '模拟' : '实际执行') + ' · ' + rule.conditionType + ' ' + Object.values(rule.conditionParams || {}).join(' / ')), node('p', rule.actionType + ' · ' + rule.direction + ' · ' + number(rule.positionPct) + '% · SL ' + number(rule.stopLossPct) + '% / TP ' + number(rule.takeProfitPct) + '%'));
+      const actions = node('div', null, 'actions');
+      [['评估', 'evaluate'], [rule.enabled ? '停用' : '启用', 'toggle'], ['删除', 'delete']].forEach(([label, action]) => {
+        const control = button(label, 'rule-' + action, rule.id, featureBusy.has('rules'));
+        control.addEventListener('click', () => { void ruleAction(action, rule); }); actions.append(control);
+      });
+      card.append(actions); host.append(card);
+    });
+  }
+  async function loadRules(active) {
+    const data = await api('/api/rules');
+    if (!active()) return;
+    if (!Array.isArray(data)) throw new Error('规则列表响应无效');
+    rules = data; rulesLoaded = true; renderRules();
+  }
+  async function ruleAction(action, rule, body) {
+    await featureTask('rules', 'rules-status', async active => {
+      const base = '/api/rules' + (rule ? '/' + encodeURIComponent(rule.id) : '');
+      let result;
+      if (action === 'evaluate') result = await api(base + '/evaluate', {});
+      else if (action === 'all') result = await api('/api/rules/evaluate-all', {});
+      else if (action === 'toggle') await api(base, { enabled: !rule.enabled }, sessionAbort.signal, 'PUT');
+      else if (action === 'delete') await api(base, undefined, sessionAbort.signal, 'DELETE');
+      else await api(base, body);
+      if (!active()) return;
+      featureStatus('rules-status', result ? (result.results || [result]).map(item => (item.ruleId || '') + ' · ' + item.status + (item.error ? ' · ' + item.error : '')).join('；') || '没有可评估的规则' : '规则已保存');
+      await loadRules(active);
+    });
+    renderRules();
+  }
+  function syncRuleThreshold() {
+    const type = $('rule-conditionType').value;
+    const priceRule = ['price_above', 'price_below'].includes(type);
+    const usesThreshold = priceRule || ['rsi_oversold', 'rsi_overbought', 'tech_score_above'].includes(type);
+    $('rule-threshold').disabled = !usesThreshold;
+    $('rule-threshold').required = priceRule;
+    $('rule-threshold').min = priceRule ? '0.000001' : '0';
+    if (priceRule) $('rule-threshold').removeAttribute('max'); else $('rule-threshold').max = '100';
+  }
+  function resetFeatures() {
+    featureBusy.clear(); watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false;
+    newsReadyAt = 0; clearTimeout(newsTimer); clearAnalysis(); clearBrokerSecrets();
+    ['broker-modal', 'risk-modal'].forEach(id => { if ($(id).open) $(id).close(); });
+    ['broker-holdings', 'manual-positions', 'rules-list', 'risk-limits'].forEach(id => $(id).replaceChildren());
+    ['broker-status', 'holdings-status', 'risk-status', 'rules-status', 'watchlist-status', 'news-refresh-status'].forEach(id => featureStatus(id, ''));
+    riskKeys.forEach(key => { $('risk-' + key).value = ''; });
+    ['manual-symbol', 'manual-quantity', 'manual-avgCost', 'rule-name', 'rule-symbol', 'rule-threshold', 'rule-stopLossPct', 'rule-takeProfitPct'].forEach(id => { $(id).value = ''; });
+    $('risk-riskPreference').value = 'balanced'; $('manual-market').value = 'us';
+    $('rule-market').value = 'us'; $('rule-conditionType').value = 'price_above'; $('rule-actionType').value = 'signal_only';
+    $('rule-direction').value = 'buy'; $('rule-positionPct').value = '10'; $('rule-dryRun').checked = true; syncRuleThreshold();
+    renderWatchlist(); tickNewsCooldown(); featureControls();
+  }
+
   function settingsStatus(message, error = false) {
     $('notification-settings-status').textContent = message;
     $('notification-settings-status').className = 'hint ' + (error ? 'negative' : 'muted');
@@ -466,6 +698,7 @@
     state.symbol = symbol.trim().toUpperCase(); state.market = market; state.quote = null;
     $('symbol').value = state.symbol; $('market').value = market;
     $('quote-price').textContent = '—'; $('quote-change').textContent = '—'; $('chip-metrics').replaceChildren();
+    clearAnalysis(); renderWatchlist();
     chart?.clear(); subscribe('subscribe'); syncTicket(); renderBenchmarks(); void loadChart();
   }
   function newTicket() {
@@ -548,6 +781,7 @@
   }
   function endSession() {
     state.session++; state.token = ''; state.busy = false;
+    resetFeatures();
     if ($('notification-settings').open) $('notification-settings').close();
     clearSettings();
     desktopAlerts.forEach(alert => alert.close()); desktopAlerts.clear();
@@ -564,7 +798,7 @@
   }
   function startSession(token) {
     endSession(); state.token = token;
-    settingsControls();
+    settingsControls(); featureControls(); void loadWatchlist();
     $('auth-status').textContent = '验证中'; notice('正在加载交易数据…');
     render(); void refreshOverview(); void loadChart(); connectSocket();
     overviewTimer = setInterval(() => { void refreshOverview(); }, 30000);
@@ -576,6 +810,65 @@
   } catch (error) { $('chart-status').textContent = error.message; }
   window.MarketAuth.mount($('auth-form'));
   window.MarketAuth.subscribe(token => { if (token) startSession(token); else { endSession(); notice('请重新登录账户。'); } });
+  $('watchlist-add').addEventListener('click', () => { if (!$('watchlist-add').disabled) void updateWatchlist(); });
+  $('news-refresh').addEventListener('click', () => { void refreshNews(); });
+  $('analyze').addEventListener('click', () => { void analyzeSymbol(); });
+  $('analysis-fill').addEventListener('click', fillAnalysis);
+  const overlays = () => chart?.setOverlays({ ma20: $('overlay-ma20').checked, boll: $('overlay-boll').checked });
+  $('overlay-ma20').addEventListener('change', overlays); $('overlay-boll').addEventListener('change', overlays);
+  $('broker-open').addEventListener('click', () => {
+    if (!state.token) return;
+    clearBrokerSecrets(); $('broker-modal').showModal();
+    void featureTask('broker', 'broker-status', loadBroker);
+  });
+  $('broker-close').addEventListener('click', () => { clearBrokerSecrets(); $('broker-modal').close(); });
+  $('broker-modal').addEventListener('close', clearBrokerSecrets);
+  $('broker-modal').addEventListener('cancel', clearBrokerSecrets);
+  $('broker-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const body = { orderMode: $('broker-orderMode').value };
+    ['appKey', 'appSecret', 'accessToken'].forEach(key => { body[key] = $('broker-' + key).value.trim(); });
+    void brokerAction('/api/account/broker/longbridge', body);
+  });
+  $('broker-disconnect').addEventListener('click', () => { void brokerAction('/api/account/broker/longbridge', undefined, 'DELETE'); });
+  $('manual-position-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const body = { symbol: $('manual-symbol').value.trim(), market: $('manual-market').value, quantity: Number($('manual-quantity').value) };
+    if ($('manual-avgCost').value !== '') body.avgCost = Number($('manual-avgCost').value);
+    void brokerAction('/api/account/manual-positions', body);
+  });
+  $('risk-open').addEventListener('click', () => {
+    if (!state.token) return;
+    $('risk-modal').showModal();
+    void featureTask('risk', 'risk-status', async active => {
+      const data = await api('/api/account/risk'); if (!active()) return;
+      showRisk(data); featureStatus('risk-status', '风控设置已加载');
+    });
+    void featureTask('rules', 'rules-status', loadRules);
+  });
+  $('risk-close').addEventListener('click', () => $('risk-modal').close());
+  $('risk-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const body = { riskPreference: $('risk-riskPreference').value };
+    riskKeys.forEach(key => { body[key] = $('risk-' + key).value === '' ? null : Number($('risk-' + key).value); });
+    void featureTask('risk', 'risk-status', async active => {
+      const data = await api('/api/account/risk', body, sessionAbort.signal, 'PUT');
+      if (!active()) return;
+      showRisk(data); featureStatus('risk-status', '风控设置已保存');
+    });
+  });
+  $('rule-conditionType').addEventListener('change', syncRuleThreshold);
+  $('rule-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const type = $('rule-conditionType').value, conditionParams = {};
+    if (!$('rule-threshold').disabled && $('rule-threshold').value !== '') conditionParams[['price_above', 'price_below'].includes(type) ? 'price' : type === 'tech_score_above' ? 'score' : 'threshold'] = Number($('rule-threshold').value);
+    const body = { name: $('rule-name').value.trim(), symbol: $('rule-symbol').value.trim(), market: $('rule-market').value, conditionType: type, conditionParams, actionType: $('rule-actionType').value, direction: $('rule-direction').value, positionPct: Number($('rule-positionPct').value), dryRun: $('rule-dryRun').checked };
+    ['stopLossPct', 'takeProfitPct'].forEach(key => { if ($('rule-' + key).value !== '') body[key] = Number($('rule-' + key).value); });
+    void ruleAction('create', null, body);
+  });
+  $('rules-evaluate-all').addEventListener('click', () => { void ruleAction('all'); });
+  syncRuleThreshold(); featureControls();
+
   $('notification-settings-open').addEventListener('click', () => { void openSettings(); });
   $('notification-settings-close').addEventListener('click', closeSettings);
   $('notification-settings').addEventListener('cancel', clearSettings);
@@ -593,12 +886,12 @@
     document.querySelectorAll('[data-order-view]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.orderView === view)));
     renderMonitor();
   });
-  $('refresh').addEventListener('click', () => { void refreshOverview(); void loadChart(true); });
+  $('refresh').addEventListener('click', () => { void refreshOverview(); void loadChart(true); void loadWatchlist(); });
   $('symbol-form').addEventListener('submit', event => { event.preventDefault(); newTicket(); changeSymbol($('symbol').value, $('market').value); });
   $('timeframes').addEventListener('click', event => {
     const timeframe = event.target.closest('[data-timeframe]')?.dataset.timeframe;
     if (!timeframe || timeframe === state.timeframe) return;
-    state.timeframe = timeframe;
+    state.timeframe = timeframe; clearAnalysis();
     document.querySelectorAll('[data-timeframe]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.timeframe === timeframe)));
     chart?.clear(); void loadChart();
   });
@@ -637,7 +930,7 @@
       fillTicket({ ...analysis, symbol: analysis.symbol || item.newsItem.symbols[0], market: analysis.market || item.newsItem.market, direction: analysis.direction || 'long' });
     }
   });
-  window.addEventListener('pagehide', () => { sessionAbort.abort(); chartAbort?.abort(); clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer); state.session++; state.socket?.close(); chart?.destroy(); });
+  window.addEventListener('pagehide', () => { sessionAbort.abort(); chartAbort?.abort(); clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer); clearTimeout(newsTimer); state.session++; state.socket?.close(); chart?.destroy(); });
   $('market').value = state.market; $('symbol').value = state.symbol;
   const savedToken = window.MarketAuth.getToken();
   state.overviewEvents = {};

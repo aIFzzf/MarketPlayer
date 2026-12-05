@@ -14,6 +14,8 @@
       this.orders = [];
       this.signals = [];
       this.chips = null;
+      this.technicalMarkers = [];
+      this.overlayOptions = { ma20: false, boll: false };
       const options = {
         layout: { background: { color: '#131d2b' }, textColor: '#94a6bd', fontSize: 11 },
         grid: { vertLines: { color: '#1d2a3c' }, horzLines: { color: '#1d2a3c' } },
@@ -25,6 +27,9 @@
       this.macdChart = LightweightCharts.createChart(this.macdHost, options);
       this.candles = this.priceChart.addCandlestickSeries({ upColor: '#4bd9ac', downColor: '#ff7c8b', borderVisible: false, wickUpColor: '#4bd9ac', wickDownColor: '#ff7c8b' });
       this.candles.priceScale().applyOptions({ scaleMargins: { top: .08, bottom: .25 } });
+      const overlayLine = color => this.priceChart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false });
+      this.ma20 = overlayLine('#edbb6b');
+      this.boll = { middle: overlayLine('#a99aff'), upper: overlayLine('#7099bb'), lower: overlayLine('#7099bb') };
       this.volume = this.priceChart.addHistogramSeries({ priceScaleId: 'volume', priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false });
       this.volume.priceScale().applyOptions({ scaleMargins: { top: .8, bottom: 0 } });
       this.dif = this.macdChart.addLineSeries({ color: '#82adff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
@@ -64,10 +69,19 @@
       this.dif.setData(macd.map(point => ({ time: point.timestamp, value: point.dif })));
       this.dea.setData(macd.map(point => ({ time: point.timestamp, value: point.dea })));
       this.histogram.setData(macd.map(point => ({ time: point.timestamp, value: point.histogram, color: point.histogram >= 0 ? '#4bd9ac99' : '#ff7c8b99' })));
+      this.ma20.setData((data.ma?.[20]?.series || []).map(point => ({ time: point.timestamp, value: point.value })));
+      Object.entries(this.boll).forEach(([key, series]) => series.setData((data.bollinger?.series || []).map(point => ({ time: point.timestamp, value: point[key] }))));
+      this.technicalMarkers = data.technicalSignal?.chartMarkers || [];
       this.chips = data.chipDistribution;
       this.chipSignature = '';
       this.priceChart.timeScale().fitContent();
       this.renderMarkers();
+    }
+
+    setOverlays(options) {
+      Object.assign(this.overlayOptions, options);
+      this.ma20.applyOptions({ visible: this.overlayOptions.ma20 });
+      Object.values(this.boll).forEach(series => series.applyOptions({ visible: this.overlayOptions.boll }));
     }
 
     setQuote(quote) {
@@ -124,6 +138,12 @@
         const role = item.orderRole;
         markers.push({ time, position: buy ? 'belowBar' : 'aboveBar', color: isSignal ? '#82adff' : buy ? '#4bd9ac' : '#ff7c8b', shape: buy ? 'arrowUp' : 'arrowDown', text: isSignal ? 'AI建议' : role === 'stop_loss' ? '止损' : role === 'take_profit' ? '止盈' : buy ? '买入' : '卖出' });
       };
+      this.technicalMarkers.forEach(item => {
+        if (!Number.isFinite(item.timestamp) || item.timestamp < this.bars[0].timestamp || item.timestamp > last) return;
+        const time = this.bars.slice().reverse().find(bar => bar.timestamp <= item.timestamp).timestamp;
+        const buy = item.action === 'buy';
+        markers.push({ time, position: buy ? 'belowBar' : 'aboveBar', color: buy ? '#edbb6b' : '#c49aff', shape: buy ? 'arrowUp' : 'arrowDown', text: buy ? 'tech_buy' : 'tech_sell' });
+      });
       this.signals.slice(0, 30).forEach(item => add(item, true));
       this.orders.filter(item => ['filled', 'partial_filled', 'submitted'].includes(item.status)).forEach(item => add(item, false));
       this.candles.setMarkers(markers.sort((a, b) => a.time - b.time));

@@ -77,7 +77,8 @@ it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
   const timeScale = () => ({ subscribeVisibleLogicalRangeChange: jest.fn(), setVisibleLogicalRange: jest.fn(), fitContent: jest.fn() });
   const priceTime = timeScale();
   const macdTime = timeScale();
-  const priceChart = { addCandlestickSeries: () => candles, addHistogramSeries: () => volume, timeScale: () => priceTime, subscribeClick: jest.fn(), resize: jest.fn(), remove: jest.fn(), priceScale: () => ({ width: () => 72 }) };
+  const overlaySeries = Array.from({ length: 4 }, series);
+  const priceChart = { addLineSeries: jest.fn().mockImplementation(() => overlaySeries[priceChart.addLineSeries.mock.calls.length - 1]), addCandlestickSeries: () => candles, addHistogramSeries: () => volume, timeScale: () => priceTime, subscribeClick: jest.fn(), resize: jest.fn(), remove: jest.fn(), priceScale: () => ({ width: () => 72 }) };
   const macdChart = { addLineSeries: jest.fn().mockReturnValueOnce(dif).mockReturnValueOnce(dea), addHistogramSeries: () => histogram, timeScale: () => macdTime, resize: jest.fn(), remove: jest.fn() };
   const ctx = { scale: jest.fn(), fillRect: jest.fn(), fillStyle: '' };
   const host = { clientWidth: 700, clientHeight: 420 };
@@ -88,7 +89,7 @@ it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
   const context = vm.createContext({ window: windowObject, document: { getElementById: (id: string) => id === 'chip-overlay' ? canvas : host }, LightweightCharts: library, ResizeObserver: class { observe() {} disconnect() {} }, requestAnimationFrame: jest.fn(), cancelAnimationFrame: jest.fn() });
   vm.runInContext(readFileSync(path.join(root, 'public/js/trade-chart.js'), 'utf8'), context);
   const TradeChart = windowObject.TradeChart as new (onPrice: (price: number) => void) => {
-    setData(data: unknown): void; setQuote(quote: unknown): void; setLevels(levels: unknown, protections: unknown[]): void; setActivity(orders: unknown[], signals: unknown[]): void; drawChips(): void; clear(): void;
+    setOverlays(options: unknown): void; setData(data: unknown): void; setQuote(quote: unknown): void; setLevels(levels: unknown, protections: unknown[]): void; setActivity(orders: unknown[], signals: unknown[]): void; drawChips(): void; clear(): void;
   };
   const onPrice = jest.fn();
   const chart = new TradeChart(onPrice);
@@ -113,7 +114,17 @@ it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
   const click = priceChart.subscribeClick.mock.calls[0][0] as (param: unknown) => void;
   click({ point: { y: 10 } });
   expect(onPrice).toHaveBeenCalledWith(123);
+  chart.setData({ candlesticks: [{ timestamp: 1704067200, open: 100, high: 110, low: 95, close: 105, volume: 500 }], ma: { 20: { series: [{ timestamp: 1704067200, value: 102 }] } }, bollinger: { series: [{ timestamp: 1704067200, middle: 102, upper: 112, lower: 92 }] }, technicalSignal: { chartMarkers: [{ timestamp: 1704067200, action: 'buy' }, { timestamp: 1704067200, action: 'sell' }] } });
+  chart.setOverlays({ ma20: true, boll: true });
+  expect(overlaySeries[0].setData).toHaveBeenLastCalledWith([{ time: 1704067200, value: 102 }]);
+  expect(overlaySeries[2].setData).toHaveBeenLastCalledWith([{ time: 1704067200, value: 112 }]);
+  expect(overlaySeries[3].setData).toHaveBeenLastCalledWith([{ time: 1704067200, value: 92 }]);
+  overlaySeries.forEach(line => expect(line.applyOptions).toHaveBeenLastCalledWith({ visible: true }));
+  expect(candles.setMarkers.mock.calls.at(-1)![0].map((marker: any) => marker.text)).toEqual(['tech_buy', 'tech_sell', '买入', '卖出']);
+  chart.setOverlays({ ma20: false, boll: false });
+  overlaySeries.forEach(line => expect(line.applyOptions).toHaveBeenLastCalledWith({ visible: false }));
   chart.clear();
+  overlaySeries.forEach(line => expect(line.setData).toHaveBeenLastCalledWith([]));
   expect(candles.setData).toHaveBeenLastCalledWith([]);
   expect(candles.setMarkers).toHaveBeenLastCalledWith([]);
 });
@@ -163,6 +174,7 @@ class UIElement {
   replaceChildren(...elements: UIElement[]) { this.text = ''; this.children = elements; }
   addEventListener(type: string, handler: (event: any) => unknown) { this.handlers[type] = handler; }
   setAttribute(name: string, value: string) { this.attributes[name] = value; }
+  removeAttribute(name: string) { delete this.attributes[name]; }
   closest() { return this; }
   focus() {}
   showModal() { this.open = true; }
@@ -182,6 +194,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   for (const selector of ['[data-auth-status]', '[type="submit"]', '[name="discordUserId"]', '[data-auth-logout]']) {
     const el = new UIElement(); el.attributes.selector = selector; form.append(el);
   }
+  get('rule-conditionType').value = 'price_above'; get('rule-dryRun').checked = true; get('rule-positionPct').value = '10';
   get('direction').value = 'buy'; get('size-mode').value = 'positionPct'; get('order-size').value = '5';
   const storage = new Map(Object.entries(initial));
   const localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) };
@@ -196,7 +209,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
     constructor(public url: URL, public protocols: string[]) { sockets.push(this); }
   }
   const fetchMock = jest.fn(async (_url: string, _options?: any): Promise<any> => ({ ok: true, status: 200, json: async () => ({}) }));
-  const chart = { clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
+  const chart = { setOverlays: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
   const context = vm.createContext({
     document: { getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false },
     location: { search, href: 'http://localhost/dashboard/trade.html' + search, protocol: 'http:', reload: jest.fn() },
@@ -712,4 +725,238 @@ it('loads an admin dashboard signal outside personal deliveries without routing 
   const calls = h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/orders');
   expect(calls).toHaveLength(1);
   expect(JSON.parse(calls[0][1].body)).toMatchObject({ market: 'us', symbol: 'AAPL', direction: 'buy', positionPct: 5, stopLossPrice: 97, takeProfitPrice: 110 });
+});
+
+function managementHarness() {
+  const h = uiHarness('', { mp_auth_token: 'g4b-user' });
+  let watches: any[] = [{ id: 'watch-1', symbol: '00700', market: 'hk', quote: { symbol: '00700', market: 'hk', price: 400 }, changePct: 2 }];
+  let rules: any[] = [];
+  let manual: any[] = [];
+  let broker = { connected: false, source: 'none', maskedAppKey: null as string | null, orderMode: 'B' };
+  let risk: any = { riskPreference: 'balanced', customSinglePositionLimit: null, customTotalPositionLimit: 70, customSingleOrderLimit: 10, maxDailyLossPct: 4, defaultStopLossPct: 3, defaultTakeProfitPct: 9, maxOpenPositions: 8, riskLimits: { singlePositionLimit: 20 } };
+  const analysis: any = { symbol: 'AAPL', market: 'us', timeframe: '1d', candlesticks: [], quote: { symbol: 'AAPL', market: 'us', price: 100 }, technicalSignal: { score: 82, bias: 'bullish', action: 'buy', reasons: ['<img src=x onerror=alert(1)>', 'MA20 上方'], suggestedEntryPrice: 100, suggestedStopLossPrice: 96, suggestedTakeProfitPrice: 112, chartMarkers: [] }, rsi: { latest: { value: 58 } }, bollinger: { latest: { lower: 95, middle: 100, upper: 105 } }, aiSynthesis: { status: 'completed', summary: '趋势向上，留意回撤' } };
+  h.fetchMock.mockImplementation(async (url: string, options: any = {}) => {
+    const method = options.method || 'GET', body = options.body ? JSON.parse(options.body) : undefined;
+    let data: any = {};
+    let status = 200;
+    if (url === '/api/trade/overview') data = { accountSnapshot: {}, recentNews: [], signals: [], orders: [], protections: [], deliveries: [] };
+    else if (url === '/api/market/benchmarks') data = [];
+    else if (url.startsWith('/api/market/candlesticks')) data = { candlesticks: [] };
+    else if (url === '/api/market/watchlist') {
+      if (method === 'POST') watches.push({ ...body, id: 'watch-2' });
+      data = method === 'POST' ? watches.at(-1) : watches;
+    } else if (url.startsWith('/api/market/watchlist/')) { watches = watches.filter(row => !url.endsWith(row.id)); status = 204; }
+    else if (url === '/api/market/news/refresh') data = { persistedCount: 2, cooldown: false, retryAfterMs: 15000, recentNews: [{ id: 'fast-news', title: '刚刚抓取的新闻', market: 'us', symbols: ['AAPL'] }] };
+    else if (url === '/api/market/analyze') data = analysis;
+    else if (url === '/api/account/broker/longbridge') {
+      if (method === 'POST') broker = { connected: true, source: 'user', maskedAppKey: '****1234', orderMode: body.orderMode };
+      if (method === 'DELETE') broker = { connected: false, source: 'none', maskedAppKey: null, orderMode: 'B' };
+      data = broker;
+    } else if (url === '/api/account/summary') data = { brokerStatus: broker, accountSnapshot: { source: 'live', fetchedAt: '2026-12-06', positions: broker.connected ? [{ symbol: 'AAPL.US', currency: 'USD', quantity: 5, costPrice: 95, currentPrice: 100, unrealizedPnl: 25, positionPct: 12 }] : [] }, manualPositions: manual };
+    else if (url === '/api/account/manual-positions') { manual = [{ ...body, id: 'manual-1' }]; data = manual[0]; }
+    else if (url.startsWith('/api/account/manual-positions/')) { manual = []; status = 204; }
+    else if (url === '/api/account/risk') { if (method === 'PUT') risk = { ...risk, ...body }; data = risk; }
+    else if (url === '/api/rules') {
+      if (method === 'POST') rules.push({ ...body, id: 'rule-1', enabled: true });
+      data = method === 'POST' ? rules.at(-1) : rules;
+    } else if (url === '/api/rules/evaluate-all') data = { results: rules.map(rule => ({ ruleId: rule.id, status: 'not_matched' })) };
+    else if (url.endsWith('/evaluate')) data = { ruleId: 'rule-1', status: 'signal_created' };
+    else if (url.startsWith('/api/rules/')) {
+      if (method === 'PUT') rules = rules.map(rule => ({ ...rule, ...body }));
+      if (method === 'DELETE') { rules = []; status = 204; }
+    }
+    return { ok: true, status, json: async () => { if (status === 204) throw new Error('no body'); return data; } };
+  });
+  return { ...h, analysis };
+}
+const descendants = (host: UIElement): UIElement[] => host.children.flatMap(child => [child, ...descendants(child)]);
+function clickAction(h: ReturnType<typeof uiHarness>, host: string, action: string) {
+  const target = descendants(h.get(host)).find(child => child.dataset.action === action);
+  expect(target).toBeDefined(); target!.fire('click');
+}
+const requestBody = (h: ReturnType<typeof uiHarness>, url: string, method: string) => JSON.parse(h.fetchMock.mock.calls.find(([path, options]) => path === url && options.method === method)![1].body);
+
+it('provides account, risk, analysis, watchlist and news controls in the production page', () => {
+  const html = readFileSync(path.join(root, 'public/trade.html'), 'utf8');
+  for (const id of ['watchlist-add', 'watchlist-items', 'news-refresh', 'analyze', 'analysis-include-ai', 'analysis-fill', 'overlay-ma20', 'overlay-boll', 'broker-open', 'broker-modal', 'broker-form', 'broker-holdings', 'manual-position-form', 'risk-open', 'risk-modal', 'risk-form', 'rule-form', 'rules-list', 'rules-evaluate-all']) expect(html).toContain(`id="${id}"`);
+  for (const key of ['appKey', 'appSecret', 'accessToken']) expect(html).toContain(`id="broker-${key}" type="password"`);
+  expect(html).toContain('id="rule-dryRun" type="checkbox" checked');
+});
+
+it('loads, adds, removes and selects watchlist symbols with authenticated requests', async () => {
+  const h = managementHarness(); h.run('trade-app.js'); await settleUI();
+  expect(h.get('watchlist-items').textContent).toContain('00700');
+  h.get('watchlist-add').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/market/watchlist', 'POST')).toEqual({ symbol: 'AAPL', market: 'us' });
+  expect(h.get('watchlist-add').disabled).toBe(true);
+  clickAction(h, 'watchlist-items', 'watch-load'); await settleUI();
+  expect(h.get('symbol').value).toBe('00700'); expect(h.get('market').value).toBe('hk');
+  expect(h.get('quote-price').textContent).toBe('400');
+  clickAction(h, 'watchlist-items', 'watch-remove'); await settleUI();
+  expect(h.get('watchlist-items').textContent).not.toContain('00700');
+  expect(h.get('watchlist-add').disabled).toBe(false);
+  const call = h.fetchMock.mock.calls.find(([url]) => url === '/api/market/watchlist/watch-1');
+  expect(call![1].method).toBe('DELETE');
+  expect(new Headers(call![1].headers).get('Authorization')).toBe('Bearer g4b-user');
+});
+
+it('refreshes recentNews immediately, prevents duplicate requests and releases the 15 second cooldown', async () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(100000);
+  try {
+    const h = managementHarness(); h.context.Date = Date; h.run('trade-app.js'); await settleUI();
+    h.get('news-refresh').fire('click'); h.get('news-refresh').fire('click'); await settleUI();
+    expect(h.get('news-feed').textContent).toContain('刚刚抓取的新闻');
+    expect(h.get('news-refresh').disabled).toBe(true);
+    expect(h.get('news-refresh').textContent).toContain('15s');
+    h.get('news-refresh').fire('click'); await settleUI();
+    expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/market/news/refresh')).toHaveLength(1);
+    now.mockReturnValue(115001);
+    const tick = h.context.setTimeout.mock.calls.find(([, delay]: any[]) => delay === 1000)[0]; tick();
+    expect(h.get('news-refresh').disabled).toBe(false);
+    const original = h.fetchMock.getMockImplementation()!;
+    h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/market/news/refresh' ? { ok: true, status: 200, json: async () => ({ cooldown: true, retryAfterMs: 4000, recentNews: [] }) } : original(url, options));
+    h.get('news-refresh').fire('click'); await settleUI();
+    expect(h.get('news-refresh-status').textContent).toContain('冷却中'); expect(h.get('news-refresh').textContent).toContain('4s');
+  } finally { now.mockRestore(); }
+});
+
+it('analyzes the selected timeframe with optional AI, toggles overlays and fills a direct order ticket', async () => {
+  const h = managementHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('analysis-include-ai').checked = true;
+  h.get('analyze').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/market/analyze', 'POST')).toEqual({ symbol: 'AAPL', market: 'us', timeframe: '1d', includeAi: true });
+  expect(h.get('analysis-result').textContent).toContain('82 / 100');
+  for (const value of ['bullish', 'RSI(14) 58', 'BOLL', 'MA20 上方', '趋势向上']) expect(h.get('analysis-result').textContent).toContain(value);
+  expect(descendants(h.get('analysis-result')).every(el => el.innerHTML === '')).toBe(true);
+  h.get('overlay-ma20').checked = true; h.get('overlay-ma20').fire('change');
+  h.get('overlay-boll').checked = true; h.get('overlay-boll').fire('change');
+  expect(h.chart.setOverlays).toHaveBeenLastCalledWith({ ma20: true, boll: true });
+  h.get('analysis-fill').fire('click');
+  expect(h.get('entry-price').value).toBe(100); expect(h.get('stop-loss').value).toBe(96); expect(h.get('take-profit').value).toBe(112);
+  expect(h.get('direction').value).toBe('buy'); expect(h.get('ticket-context').textContent).toContain('直接下单');
+  expect(h.get('rr-preview').textContent).toContain('1 : 3');
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/orders')).toBe(false);
+  h.analysis.technicalSignal.action = 'hold'; h.get('analyze').fire('click'); await settleUI();
+  expect(h.get('analysis-fill').disabled).toBe(true);
+  h.analysis.technicalSignal.action = 'sell'; h.analysis.technicalSignal.suggestedStopLossPrice = 104; h.analysis.technicalSignal.suggestedTakeProfitPrice = 88;
+  h.get('analyze').fire('click'); await settleUI(); h.get('analysis-fill').fire('click');
+  expect(h.get('direction').value).toBe('sell'); expect(h.get('stop-loss').value).toBe(104);
+  h.get('symbol').value = '^GSPC'; h.get('market').value = 'index'; h.get('symbol-form').fire('submit'); await settleUI();
+  expect(h.get('analysis-fill').disabled).toBe(true); expect(h.get('analysis-result').textContent).toBe('');
+});
+
+it('binds and disconnects Longbridge without echoing secrets and manages live and manual holdings', async () => {
+  const h = managementHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('broker-open').fire('click'); await settleUI();
+  expect(h.get('broker-modal').open).toBe(true); expect(h.get('broker-status').textContent).toContain('尚未绑定');
+  for (const key of ['appKey', 'appSecret', 'accessToken']) h.get('broker-' + key).value = 'secret-' + key;
+  h.get('broker-orderMode').value = 'A'; h.get('broker-form').fire('submit'); await settleUI();
+  expect(requestBody(h, '/api/account/broker/longbridge', 'POST')).toEqual({ appKey: 'secret-appKey', appSecret: 'secret-appSecret', accessToken: 'secret-accessToken', orderMode: 'A' });
+  for (const key of ['appKey', 'appSecret', 'accessToken']) expect(h.get('broker-' + key).value).toBe('');
+  expect(h.get('broker-status').textContent).toContain('****1234'); expect(h.get('broker-status').textContent).not.toContain('secret-');
+  expect(h.get('broker-holdings').children[0].children.map(el => el.textContent)).toEqual(['AAPL.US / USD', '5', '95', '100', '25', '12']);
+  h.get('manual-symbol').value = 'TSLA'; h.get('manual-market').value = 'us'; h.get('manual-quantity').value = '3'; h.get('manual-avgCost').value = '220';
+  h.get('manual-position-form').fire('submit'); await settleUI();
+  expect(requestBody(h, '/api/account/manual-positions', 'POST')).toEqual({ symbol: 'TSLA', market: 'us', quantity: 3, avgCost: 220 });
+  expect(h.get('manual-positions').textContent).toContain('TSLA');
+  clickAction(h, 'manual-positions', 'manual-remove'); await settleUI(); expect(h.get('manual-positions').children).toHaveLength(0);
+  h.get('broker-disconnect').fire('click'); await settleUI();
+  expect(h.get('broker-status').textContent).toContain('尚未绑定'); expect(h.get('broker-holdings').children).toHaveLength(0);
+  h.get('broker-accessToken').value = 'unsaved'; h.get('broker-close').fire('click'); expect(h.get('broker-accessToken').value).toBe('');
+});
+
+it('loads and saves nullable risk overrides, creates rules, evaluates, toggles and deletes them', async () => {
+  const h = managementHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('risk-open').fire('click'); await settleUI();
+  expect(h.get('risk-modal').open).toBe(true); expect(h.get('risk-customSinglePositionLimit').value).toBe('');
+  h.get('risk-riskPreference').value = 'aggressive'; h.get('risk-customSinglePositionLimit').value = '25'; h.get('risk-maxDailyLossPct').value = ''; h.get('risk-form').fire('submit'); await settleUI();
+  expect(requestBody(h, '/api/account/risk', 'PUT')).toMatchObject({ riskPreference: 'aggressive', customSinglePositionLimit: 25, maxDailyLossPct: null, maxOpenPositions: 8 });
+  expect(h.get('risk-status').textContent).toContain('已保存');
+  h.get('rule-name').value = '<img src=x>'; h.get('rule-symbol').value = 'AAPL'; h.get('rule-market').value = 'us'; h.get('rule-threshold').value = '101'; h.get('rule-actionType').value = 'auto_order'; h.get('rule-direction').value = 'buy'; h.get('rule-stopLossPct').value = '3'; h.get('rule-takeProfitPct').value = '9';
+  h.get('rule-form').fire('submit'); await settleUI();
+  expect(requestBody(h, '/api/rules', 'POST')).toEqual({ name: '<img src=x>', symbol: 'AAPL', market: 'us', conditionType: 'price_above', conditionParams: { price: 101 }, actionType: 'auto_order', direction: 'buy', positionPct: 10, stopLossPct: 3, takeProfitPct: 9, dryRun: true });
+  expect(h.get('rules-list').textContent).toContain('<img src=x>'); expect(descendants(h.get('rules-list')).every(el => el.innerHTML === '')).toBe(true);
+  clickAction(h, 'rules-list', 'rule-evaluate'); await settleUI(); expect(h.get('rules-status').textContent).toContain('signal_created');
+  h.get('rules-evaluate-all').fire('click'); await settleUI(); expect(h.get('rules-status').textContent).toContain('not_matched');
+  clickAction(h, 'rules-list', 'rule-toggle'); await settleUI(); expect(h.get('rules-list').textContent).toContain('已停用');
+  expect(requestBody(h, '/api/rules/rule-1', 'PUT')).toEqual({ enabled: false });
+  clickAction(h, 'rules-list', 'rule-toggle'); await settleUI(); expect(h.get('rules-list').textContent).toContain('已启用');
+  clickAction(h, 'rules-list', 'rule-delete'); await settleUI(); expect(h.get('rules-list').textContent).toContain('暂无交易规则');
+  h.get('rule-conditionType').value = 'macd_golden_cross'; h.get('rule-conditionType').fire('change'); expect(h.get('rule-threshold').disabled).toBe(true);
+  h.get('rule-form').fire('submit'); await settleUI();
+  const createCalls = h.fetchMock.mock.calls.filter(([url, options]) => url === '/api/rules' && options.method === 'POST');
+  expect(JSON.parse(createCalls.at(-1)![1].body).conditionParams).toEqual({});
+});
+
+it('ignores stale stock analysis after switching symbols and clears management state on logout', async () => {
+  const h = managementHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('broker-open').fire('click'); h.get('risk-open').fire('click'); await settleUI();
+  let release!: (response: any) => void;
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/market/analyze' ? new Promise(resolve => { release = resolve; }) : original(url, options));
+  h.get('analyze').fire('click');
+  h.get('symbol').value = 'TSLA'; h.get('market').value = 'us'; h.get('symbol-form').fire('submit'); await settleUI();
+  release({ ok: true, status: 200, json: async () => h.analysis }); await settleUI();
+  expect(h.get('analysis-result').textContent).toBe(''); expect(h.get('analysis-fill').disabled).toBe(true);
+  h.get('analyze').fire('click');
+  h.context.MarketAuth.clear();
+  release({ ok: true, status: 200, json: async () => h.analysis }); await settleUI();
+  for (const id of ['broker-modal', 'risk-modal']) expect(h.get(id).open).toBe(false);
+  for (const id of ['watchlist-items', 'broker-holdings', 'rules-list', 'analysis-result']) expect(h.get(id).children).toHaveLength(0);
+  for (const id of ['broker-open', 'risk-open', 'watchlist-add', 'news-refresh', 'analyze', 'analysis-fill', 'risk-fields', 'rule-fields', 'broker-fields']) expect(h.get(id).disabled).toBe(true);
+});
+
+it('keeps binding usable when holdings fail, clears rejected credentials and recovers on retry', async () => {
+  const h = managementHarness();
+  const original = h.fetchMock.getMockImplementation()!;
+  let holdingsFail = true, loginFail = true;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    if (url === '/api/account/summary' && holdingsFail) return { ok: false, status: 502, json: async () => ({ error: 'Holdings unavailable' }) };
+    if (url === '/api/account/broker/longbridge' && options.method === 'POST' && loginFail) return { ok: false, status: 502, json: async () => ({ error: 'Credential verification failed' }) };
+    return original(url, options);
+  });
+  h.run('trade-app.js'); await settleUI(); h.get('broker-open').fire('click'); await settleUI();
+  expect(h.get('holdings-status').textContent).toContain('Holdings unavailable'); expect(h.get('broker-fields').disabled).toBe(false);
+  h.get('broker-appKey').value = 'replacement'; h.get('broker-appSecret').value = 'replacement'; h.get('broker-accessToken').value = 'replacement';
+  h.get('broker-form').fire('submit'); await settleUI();
+  expect(h.get('broker-status').textContent).toContain('Credential verification failed');
+  expect(h.get('broker-accessToken').value).toBe(''); expect(h.get('broker-fields').disabled).toBe(false);
+  holdingsFail = false; loginFail = false;
+  h.get('broker-orderMode').value = 'C'; h.get('broker-form').fire('submit'); await settleUI();
+  expect(h.get('broker-status').textContent).toContain('Mode C'); expect(h.get('broker-holdings').children).toHaveLength(1);
+});
+
+it('recovers feature errors and sends score and RSI rule thresholds under the correct keys', async () => {
+  const h = managementHarness();
+  const original = h.fetchMock.getMockImplementation()!;
+  const failing = new Set(['/api/market/watchlist', '/api/market/news/refresh', '/api/market/analyze', '/api/account/risk', '/api/rules']);
+  h.fetchMock.mockImplementation(async (url: string, options: any) => failing.has(url) ? { ok: false, status: 503, json: async () => ({ error: 'Temporarily unavailable' }) } : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  h.get('news-refresh').fire('click'); h.get('analyze').fire('click'); h.get('risk-open').fire('click'); await settleUI();
+  for (const id of ['watchlist-status', 'news-refresh-status', 'analysis-status', 'risk-status', 'rules-status']) expect(h.get(id).textContent).toContain('Temporarily unavailable');
+  for (const id of ['news-refresh', 'analyze', 'watchlist-add']) expect(h.get(id).disabled).toBe(false);
+  expect(h.get('risk-fields').disabled).toBe(true); expect(h.get('rule-fields').disabled).toBe(true);
+  failing.clear(); h.get('risk-open').fire('click'); h.get('refresh').fire('click'); await settleUI();
+  expect(h.get('watchlist-items').textContent).toContain('00700'); expect(h.get('rule-fields').disabled).toBe(false);
+  for (const [type, key, value] of [['tech_score_above', 'score', 75], ['rsi_oversold', 'threshold', 30]] as const) {
+    h.get('rule-conditionType').value = type; h.get('rule-conditionType').fire('change');
+    h.get('rule-threshold').value = String(value); h.get('rule-form').fire('submit'); await settleUI();
+    const calls = h.fetchMock.mock.calls.filter(([url, options]) => url === '/api/rules' && options.method === 'POST');
+    expect(JSON.parse(calls.at(-1)![1].body).conditionParams).toEqual({ [key]: value });
+  }
+  h.get('rule-dryRun').checked = false; h.context.MarketAuth.clear(); expect(h.get('rule-dryRun').checked).toBe(true);
+});
+
+it('drops account and rules responses that arrive after logout', async () => {
+  const h = managementHarness(); h.run('trade-app.js'); await settleUI();
+  const pending: Array<() => void> = [];
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    if (['/api/account/broker/longbridge', '/api/account/summary', '/api/account/risk', '/api/rules'].includes(url)) return new Promise(resolve => pending.push(async () => resolve(await original(url, options))));
+    return original(url, options);
+  });
+  h.get('broker-open').fire('click'); h.get('risk-open').fire('click');
+  h.context.MarketAuth.clear(); pending.forEach(release => release()); await settleUI();
+  expect(h.get('broker-status').textContent).toBe(''); expect(h.get('risk-status').textContent).toBe('');
+  expect(h.get('broker-fields').disabled).toBe(true); expect(h.get('risk-fields').disabled).toBe(true); expect(h.get('rule-fields').disabled).toBe(true);
 });

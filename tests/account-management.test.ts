@@ -213,7 +213,7 @@ it('keeps cold start from enabling automatic trading even with a Mode A binding'
 });
 
 it.each([
-  ['/broker', 'GET'], ['/broker/longbridge', 'POST'], ['/broker/longbridge', 'DELETE'],
+  ['/broker', 'GET'], ['/broker/longbridge', 'GET'], ['/broker/longbridge', 'POST'], ['/broker/longbridge', 'DELETE'],
   ['/summary', 'GET'], ['/manual-positions', 'POST'], [`/manual-positions/${positionId}`, 'DELETE'],
 ])('guards %s %s with trading authentication', async (path, method) => {
   expect((await api(path, method, undefined, null)).status).toBe(401);
@@ -222,6 +222,7 @@ it.each([
 });
 
 it('returns masked status for user, env and missing credentials without connecting', async () => {
+  expect((await api('/broker/longbridge')).body).toEqual((await api('/broker')).body);
   expect((await api('/broker')).body).toMatchObject({ connected: false, source: 'none', maskedAppKey: null, orderMode: 'B', lastConnectedAt: null });
   config.LONGPORT_APP_KEY = 'environment-key'; config.LONGPORT_APP_SECRET = 'env-secret'; config.LONGPORT_ACCESS_TOKEN = 'env-token';
   expect((await api('/broker')).body).toMatchObject({ connected: true, source: 'env', maskedAppKey: '****-key' });

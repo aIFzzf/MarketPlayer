@@ -17,6 +17,8 @@
     <div class="header-actions">
       <label class="checkbox"><input id="desktop-notifications" type="checkbox" aria-describedby="desktop-notifications-status">桌面弹窗</label>
       <span id="desktop-notifications-status" class="muted hint" role="status"></span>
+      <button id="broker-open" type="button" class="secondary" aria-haspopup="dialog" disabled>💼 长桥账户</button>
+      <button id="risk-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🛡️ 风控与规则</button>
       <button id="notification-settings-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🔔 通知设置</button>
       <a href="/dashboard/dashboard.html">后台监控 ↗</a>
     </div>
@@ -40,12 +42,17 @@
     <div class="account-meta"><span id="account-source">等待账户快照</span><button id="refresh" class="secondary" type="button">刷新</button></div>
   </section>
   <p id="notice" class="notice" role="status" aria-live="polite">连接账户后加载信号、行情和订单。</p>
+  <section class="watchlist" aria-label="自选股">
+    <div class="panel-heading"><h2>⭐ 自选股</h2><button id="watchlist-add" type="button" class="secondary" disabled>⭐ 加入自选</button></div>
+    <div id="watchlist-items" class="watchlist-items"></div><p id="watchlist-status" class="muted hint" role="status"></p>
+  </section>
   <main class="workbench">
     <aside class="panel feed-panel">
       <div class="panel-heading"><h1>资讯与 AI 信号</h1><span class="badge">LIVE</span></div>
       <p class="muted hint">最近信号、推送与资讯；登录后持续接收实时更新。</p>
       <div id="signal-feed" class="feed"><p class="empty">暂无信号</p></div>
-      <h2 class="section-title">实时资讯</h2>
+      <div class="panel-heading section-title"><h2>实时资讯</h2><button id="news-refresh" type="button" class="secondary" disabled>🔄 立即抓新闻</button></div>
+      <p id="news-refresh-status" class="muted hint" role="status" aria-live="polite"></p>
       <div id="news-feed" class="feed"><p class="empty">等待实时资讯推送</p></div>
     </aside>
     <section class="panel chart-panel" aria-label="行情图表">
@@ -59,6 +66,8 @@
         <div id="timeframes" role="group" aria-label="K线周期"><button type="button" data-timeframe="1d" aria-pressed="true">日线</button><button type="button" data-timeframe="1w" aria-pressed="false">周线</button><button type="button" data-timeframe="1m" aria-pressed="false">月线</button></div>
         <label>图上取价<select id="chart-price-target"><option value="entry-price">入场价</option><option value="stop-loss">止损价</option><option value="take-profit">止盈价</option></select></label>
       </div>
+      <div class="actions"><label class="checkbox"><input id="overlay-ma20" type="checkbox">MA20</label><label class="checkbox"><input id="overlay-boll" type="checkbox">BOLL</label><button id="analyze" type="button" disabled>📊 智能分析</button><label class="checkbox"><input id="analysis-include-ai" type="checkbox">包含 AI 综合解读</label></div>
+      <section class="analysis-card" aria-label="智能分析"><p id="analysis-status" class="hint" role="status" aria-live="polite">选择标的后点击智能分析</p><div id="analysis-result"></div><button id="analysis-fill" type="button" class="secondary" disabled>一键带入买卖点</button></section>
       <p id="chart-status" class="muted hint" role="status">等待行情 · 点击图表可填入价格</p>
       <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
       <div class="macd-wrap"><div id="macd-chart"></div><span class="chart-label"><span class="dif">DIF</span> / <span class="dea">DEA</span> / MACD</span></div>
@@ -128,6 +137,52 @@
       <p class="muted hint">请先保存修改；测试使用已保存的渠道和地址。桌面弹窗仅在此工作台保持打开并连接时接收信号、订单和保护事件。</p>
       <div id="notification-test-results" role="status" aria-live="polite"></div>
     </form>
+  </dialog>
+  <dialog id="broker-modal" class="management-modal" aria-labelledby="broker-title">
+    <div class="panel-heading"><h2 id="broker-title">💼 长桥账户</h2><button id="broker-close" type="button" class="secondary">关闭 ✕</button></div>
+    <p id="broker-status" class="hint" role="status" aria-live="polite"></p>
+    <p class="muted hint">凭据仅用于验证并加密保存；已保存密钥不会回显。重新绑定请填写全部凭据。</p>
+    <form id="broker-form"><fieldset id="broker-fields" disabled>
+      <label>App Key<input id="broker-appKey" type="password" autocomplete="new-password" required></label>
+      <label>App Secret<input id="broker-appSecret" type="password" autocomplete="new-password" required></label>
+      <label>Access Token<input id="broker-accessToken" type="password" autocomplete="new-password" required></label>
+      <label>下单模式<select id="broker-orderMode"><option value="A">A · API 下单</option><option value="B" selected>B · 券商跳转</option><option value="C">C · 仅记录</option></select></label>
+      <div class="actions"><button type="submit">登录 / 绑定</button><button id="broker-disconnect" type="button" class="danger">断开绑定</button></div>
+    </fieldset></form>
+    <h2 class="section-title">实时持仓</h2><p id="holdings-status" class="hint muted" role="status"></p>
+    <div class="table-scroll"><table><thead><tr><th>代码 / 币种</th><th>数量</th><th>成本价</th><th>现价</th><th>浮动盈亏</th><th>仓位 %</th></tr></thead><tbody id="broker-holdings"></tbody></table></div>
+    <h2 class="section-title">手动持仓</h2><div id="manual-positions"></div>
+    <form id="manual-position-form"><fieldset id="manual-position-fields" disabled><div class="form-grid">
+      <label>代码<input id="manual-symbol" maxlength="20" required></label><label>市场<select id="manual-market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A 股</option><option value="btc">BTC</option></select></label>
+      <label>数量<input id="manual-quantity" type="number" min="0.000001" step="any" required></label><label>平均成本<input id="manual-avgCost" type="number" min="0" step="any"></label>
+    </div><button type="submit">添加 / 更新手动持仓</button></fieldset></form>
+  </dialog>
+  <dialog id="risk-modal" class="management-modal" aria-labelledby="risk-title">
+    <div class="panel-heading"><h2 id="risk-title">🛡️ 风控与规则</h2><button id="risk-close" type="button" class="secondary">关闭 ✕</button></div>
+    <p id="risk-status" class="hint" role="status" aria-live="polite"></p>
+    <form id="risk-form"><fieldset id="risk-fields" disabled><div class="form-grid">
+      <label>风险偏好<select id="risk-riskPreference"><option value="conservative">保守</option><option value="balanced">均衡</option><option value="aggressive">积极</option></select></label>
+      <label>单标的仓位上限 %<input id="risk-customSinglePositionLimit" type="number" min="0" max="100" step="any"></label>
+<label>总仓位上限 %<input id="risk-customTotalPositionLimit" type="number" min="0" max="100" step="any"></label>
+<label>单笔委托上限 %<input id="risk-customSingleOrderLimit" type="number" min="0" max="100" step="any"></label>
+<label>每日最大亏损 %<input id="risk-maxDailyLossPct" type="number" min="0.01" max="100" step="any"></label>
+<label>默认止损 %<input id="risk-defaultStopLossPct" type="number" min="0.01" max="99.99" step="any"></label>
+<label>默认止盈 %<input id="risk-defaultTakeProfitPct" type="number" min="0.01" max="99.99" step="any"></label>
+<label>最大持仓数<input id="risk-maxOpenPositions" type="number" min="1" max="10000" step="1"></label>
+    </div><p class="muted hint">自定义值留空使用默认限制。</p><p id="risk-limits" class="muted hint"></p><button type="submit">保存风控</button></fieldset></form>
+    <div class="panel-heading section-title"><h2>自定义交易规则</h2><button id="rules-evaluate-all" type="button" class="secondary" disabled>全部评估</button></div>
+    <p id="rules-status" class="hint" role="status" aria-live="polite"></p><div id="rules-list"></div>
+    <h2 class="section-title">创建规则</h2>
+    <form id="rule-form"><fieldset id="rule-fields" disabled><div class="form-grid">
+      <label>名称<input id="rule-name" maxlength="100" required></label><label>代码<input id="rule-symbol" maxlength="32" required></label>
+      <label>市场<select id="rule-market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A 股</option><option value="btc">BTC</option></select></label>
+      <label>触发条件<select id="rule-conditionType"><option value="price_above">价格高于</option><option value="price_below">价格低于</option><option value="rsi_oversold">RSI 超卖</option><option value="rsi_overbought">RSI 超买</option><option value="tech_score_above">技术评分高于</option><option value="macd_golden_cross">MACD 金叉</option><option value="macd_death_cross">MACD 死叉</option><option value="boll_lower_touch">触及 BOLL 下轨</option><option value="boll_upper_touch">触及 BOLL 上轨</option></select></label>
+      <label>阈值 / 价格<input id="rule-threshold" type="number" step="any" required></label>
+      <label>执行动作<select id="rule-actionType"><option value="signal_only">仅信号</option><option value="auto_order">自动下单</option></select></label>
+      <label>方向<select id="rule-direction"><option value="buy">买入</option><option value="sell">卖出</option></select></label>
+      <label>仓位 %<input id="rule-positionPct" type="number" min="0.01" max="100" step="any" value="10" required></label>
+      <label>止损 %<input id="rule-stopLossPct" type="number" min="0.01" max="99.99" step="any"></label><label>止盈 %<input id="rule-takeProfitPct" type="number" min="0.01" max="99.99" step="any"></label>
+    </div><label class="checkbox"><input id="rule-dryRun" type="checkbox" checked>模拟执行 dryRun（关闭后自动下单规则可能产生真实委托）</label><button type="submit">创建规则</button></fieldset></form>
   </dialog>
   <noscript>请启用 JavaScript 以使用交易工作台。</noscript>
 </body>
