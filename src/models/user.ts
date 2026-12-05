@@ -1,4 +1,4 @@
-import { TradingMarket } from '../types/market';
+import { ChartMarket, TradingMarket } from '../types/market';
 
 export const NOTIFICATION_CHANNELS = ['discord', 'feishu', 'email', 'telegram', 'bark', 'ntfy', 'webhook'] as const;
 export type NotificationChannelName = typeof NOTIFICATION_CHANNELS[number];
@@ -31,6 +31,10 @@ export interface User {
   customSinglePositionLimit?: number;
   customTotalPositionLimit?: number;
   customSingleOrderLimit?: number;
+  maxDailyLossPct?: number | null;
+  defaultStopLossPct?: number | null;
+  defaultTakeProfitPct?: number | null;
+  maxOpenPositions?: number | null;
   dailySignalLimit: number;
   riskAgreementSigned: boolean;
   riskAgreementSignedAt?: Date;
@@ -77,6 +81,36 @@ export interface ManualPosition {
   market: TradingMarket;
   quantity: number;
   avgCost?: number;
+  updatedAt: Date;
+}
+
+export interface WatchlistItem {
+  id: string;
+  userId: string;
+  symbol: string;
+  market: ChartMarket;
+  alias: string | null;
+  createdAt: Date;
+}
+
+export interface TradingRule {
+  id: string;
+  userId: string;
+  name: string;
+  symbol: string;
+  market: TradingMarket;
+  conditionType: string;
+  conditionParams: Record<string, unknown>;
+  actionType: string;
+  direction: 'buy' | 'sell';
+  positionPct: number;
+  stopLossPct: number | null;
+  takeProfitPct: number | null;
+  trailingStopPct: number | null;
+  dryRun: boolean;
+  enabled: boolean;
+  lastTriggeredAt: Date | null;
+  createdAt: Date;
   updatedAt: Date;
 }
 

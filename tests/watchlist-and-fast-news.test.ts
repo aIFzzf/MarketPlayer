@@ -1,0 +1,292 @@
+import express, { NextFunction, Request, Response } from 'express';
+import jwt from 'jsonwebtoken';
+import { AddressInfo } from 'net';
+import { Server } from 'http';
+import { readFileSync } from 'fs';
+import path from 'path';
+import cron from 'node-cron';
+import tradeRouter from '../src/api/routes/trade';
+import * as db from '../src/db/queries';
+import { getPool, query, queryOne } from '../src/db/postgres';
+import { runMigrations } from '../src/db/migrations/runner';
+import { getQuote } from '../src/services/market-data';
+import { newsService } from '../src/services/news/adapters/service';
+import { preFilter } from '../src/services/news/filter';
+import { enqueueNewsItem } from '../src/queues/news-queue';
+import { startAllFetchers, triggerImmediateNewsRefresh } from '../src/services/scheduler/news-fetcher';
+import { config } from '../src/config';
+import { WatchlistItem } from '../src/models/user';
+import { NewsItem } from '../src/models/signal';
+
+jest.mock('../src/config', () => ({ config: {
+  JWT_SECRET: 'watchlist-secret-at-least-32-characters', NEWS_SYMBOLS_US: ['AAPL'], NEWS_SYMBOLS_HK: ['700.HK'],
+  NEWS_POLL_CRON: '*/1 * * * *', MACRO_POLL_CRON: '*/5 * * * *',
+} }));
+jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
+jest.mock('../src/services/market-data', () => ({
+  normalizeSymbol: jest.requireActual('../src/services/market-data/symbol').normalizeSymbol,
+  getQuote: jest.fn(),
+}));
+jest.mock('../src/services/market-data/analysis', () => ({ getMarketAnalysis: jest.fn() }));
+jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
+jest.mock('../src/services/trading', () => ({ TradeError: class extends Error {
+  constructor(public status: number, message: string) { super(message); }
+} }));
+jest.mock('../src/services/news/adapters/service', () => ({ newsService: { fetchNews: jest.fn() } }));
+jest.mock('../src/services/news/filter', () => ({ preFilter: jest.fn(), markAsProcessed: jest.fn() }));
+jest.mock('../src/queues/news-queue', () => ({ enqueueNewsItem: jest.fn() }));
+jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+jest.mock('node-cron', () => ({ schedule: jest.fn() }));
+
+const owner = '00000000-0000-4000-8000-000000000001';
+const other = '00000000-0000-4000-8000-000000000002';
+const itemId = '00000000-0000-4000-8000-000000000003';
+const token = jwt.sign({ userId: owner }, config.JWT_SECRET);
+let server: Server;
+let base: string;
+let clock = Date.parse('2026-12-06T00:00:00Z');
+let now: jest.SpyInstance;
+const watchlist: WatchlistItem[] = [];
+const news: NewsItem[] = [];
+
+beforeAll(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api', tradeRouter);
+  app.use((_err: unknown, _req: Request, res: Response, _next: NextFunction) => { res.status(500).json({ error: 'Refresh failed' }); });
+  await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+});
+afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
+
+beforeEach(() => {
+  jest.resetAllMocks();
+  watchlist.length = 0;
+  news.length = 0;
+  clock += 60_000;
+  now = jest.spyOn(Date, 'now').mockImplementation(() => clock);
+  jest.mocked(preFilter).mockResolvedValue({ pass: true });
+  jest.mocked(newsService.fetchNews).mockImplementation(async ({ market }) => ({
+    items: [{ source: 'wire', externalId: market, title: `${market} breaking news`, market, symbols: [] }],
+    source: 'wire', fetchedAt: new Date(),
+  }));
+  jest.mocked(queryOne).mockImplementation(async (sql, args = []) => {
+    if (sql.includes('FROM users')) return { id: args[0], isActive: true };
+    if (sql.includes('INSERT INTO watchlist')) {
+      const [userId, symbol, market, alias, updateAlias] = args;
+      let item = watchlist.find(row => row.userId === userId && row.symbol === symbol && row.market === market);
+      if (!item) {
+        item = { id: itemId, userId, symbol, market, alias, createdAt: new Date() };
+        watchlist.push(item!);
+      } else if (updateAlias) item.alias = alias;
+      return item;
+    }
+    if (sql.includes('DELETE FROM watchlist')) {
+      const index = watchlist.findIndex(row => row.id === args[0] && row.userId === args[1]);
+      return index < 0 ? null : watchlist.splice(index, 1)[0];
+    }
+    if (sql.includes('INSERT INTO news_items')) {
+      if (news.some(row => row.source === args[0] && row.externalId === args[1])) return null;
+      const item = { id: String(news.length + 1), source: args[0], externalId: args[1], title: args[2], market: args[5] } as NewsItem;
+      news.push(item);
+      return item;
+    }
+    return null;
+  });
+  jest.mocked(query).mockImplementation(async (sql, args = []) => {
+    if (sql.includes('FROM watchlist')) return watchlist.filter(row => row.userId === args[0]);
+    if (sql.includes('FROM news_items')) return news.slice().reverse().slice(0, args[0]);
+    return [];
+  });
+});
+afterEach(() => now?.mockRestore());
+
+async function api(route: string, method = 'GET', body?: unknown, auth: string | null = token) {
+  const res = await fetch(`${base}${route}`, { method,
+    headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: `Bearer ${auth}` } : {}) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: res.status, body: res.status === 204 ? null : (await res.json() as any), headers: res.headers };
+}
+
+it('registers migration 009 for replay and declares tables, defaults, uniqueness and risk columns', async () => {
+  const sql = readFileSync(path.join(__dirname, '../src/db/migrations/009_trading_rules_and_watchlist.sql'), 'utf8');
+  expect(sql).toContain('CREATE TABLE IF NOT EXISTS watchlist');
+  expect(sql).toContain('CREATE TABLE IF NOT EXISTS trading_rules');
+  expect(sql).toContain('UNIQUE(user_id, symbol, market)');
+  expect(sql.match(/REFERENCES users\(id\)/g)).toHaveLength(2);
+  for (const column of ['max_daily_loss_pct', 'default_stop_loss_pct', 'default_take_profit_pct', 'max_open_positions']) {
+    expect(sql).toContain(`ADD COLUMN IF NOT EXISTS ${column}`);
+  }
+  expect(sql).toContain("condition_params JSONB NOT NULL DEFAULT '{}'::jsonb");
+  expect(sql).toContain("action_type VARCHAR(20) NOT NULL DEFAULT 'signal_only'");
+  expect(sql).toContain('dry_run BOOLEAN NOT NULL DEFAULT true');
+  const client = { query: jest.fn().mockResolvedValue({ rows: [] }), release: jest.fn() };
+  jest.mocked(getPool).mockReturnValue({ connect: async () => client } as unknown as ReturnType<typeof getPool>);
+  await runMigrations();
+  await runMigrations();
+  expect(client.query.mock.calls.filter(([text]) => text === sql)).toHaveLength(2);
+  expect(client.release).toHaveBeenCalledTimes(18);
+});
+
+it('upserts canonical symbols per user, preserves omitted aliases and permits clearing an alias', async () => {
+  expect((await api('/market/watchlist', 'POST', { symbol: ' us.aapl ', market: 'us', alias: ' Apple ' })).body)
+    .toMatchObject({ id: itemId, userId: owner, symbol: 'AAPL.US', alias: 'Apple' });
+  await api('/market/watchlist', 'POST', { symbol: 'AAPL', market: 'us' });
+  expect(watchlist).toHaveLength(1);
+  expect(watchlist[0].alias).toBe('Apple');
+  expect((await api('/market/watchlist', 'POST', { symbol: 'AAPL.US', market: 'us', alias: null })).body.alias).toBeNull();
+  expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('ON CONFLICT (user_id, symbol, market)'),
+    [owner, 'AAPL.US', 'us', null, true]);
+});
+
+it.each([
+  ['0700.HK', 'hk', '700.HK'], ['600519', 'a', '600519.SH'], ['btc', 'btc', 'BTC-USD'],
+  ['^gspc', 'index', '^GSPC'], ['gc=f', 'commodity', 'GC=F'],
+])('normalizes %s in %s', async (symbol, market, expected) => {
+  expect((await api('/market/watchlist', 'POST', { symbol, market })).body.symbol).toBe(expected);
+});
+
+it.each([
+  { symbol: 'ETH', market: 'btc' }, { symbol: 'AAPL', market: 'hk' },
+  { symbol: '700.HK', market: 'us' }, { symbol: 'AAPL', market: 'macro' },
+  { symbol: ' ', market: 'us' }, { symbol: 'A'.repeat(32), market: 'us' },
+  { symbol: 'AAPL', market: 'us', alias: 'a'.repeat(65) },
+  { symbol: 'AAPL', market: 'us', userId: other },
+])('rejects invalid watchlist input %j without writing', async body => {
+  expect((await api('/market/watchlist', 'POST', body)).status).toBe(400);
+  expect(watchlist).toHaveLength(0);
+});
+
+it('enriches owned items with live quotes and isolates missing, zero-close and failed quotes', async () => {
+  for (const [index, symbol] of ['AAPL.US', 'MSFT.US', 'NVDA.US', 'META.US'].entries()) {
+    watchlist.push({ id: String(index), userId: owner, symbol, market: 'us', alias: null, createdAt: new Date() });
+  }
+  watchlist.push({ ...watchlist[0], id: 'private', userId: other, symbol: 'TSLA.US' });
+  const quote = { symbol: 'AAPL.US', market: 'us' as const, price: 110, prevClose: 100, open: 100, high: 111, low: 99, volume: 1000, timestamp: Date.now(), source: 'longbridge' as const };
+  jest.mocked(getQuote).mockResolvedValueOnce(quote).mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ ...quote, prevClose: 0 }).mockRejectedValueOnce(new Error('Provider failed'));
+  const result = await api('/market/watchlist');
+  expect(result.status).toBe(200);
+  expect(result.headers.get('cache-control')).toBe('no-store');
+  expect(result.body).toHaveLength(4);
+  expect(result.body[0].quote).toEqual(quote);
+  expect(result.body[0].changePct).toBeCloseTo(10);
+  expect(result.body.slice(1).map((item: { changePct: unknown }) => item.changePct)).toEqual([null, null, null]);
+  expect(result.body[3].quote).toBeNull();
+  expect(getQuote).toHaveBeenCalledTimes(4);
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE user_id = $1'), [owner]);
+});
+
+it('deletes only owned items and validates IDs', async () => {
+  await api('/market/watchlist', 'POST', { symbol: 'AAPL', market: 'us' });
+  const otherToken = jwt.sign({ userId: other }, config.JWT_SECRET);
+  expect((await api(`/market/watchlist/${itemId}`, 'DELETE', undefined, otherToken)).status).toBe(404);
+  expect(watchlist).toHaveLength(1);
+  expect((await api('/market/watchlist/invalid', 'DELETE')).status).toBe(400);
+  expect((await api(`/market/watchlist/${itemId}`, 'DELETE')).status).toBe(204);
+  expect((await api(`/market/watchlist/${itemId}`, 'DELETE')).status).toBe(404);
+  expect((await api('/market/watchlist')).body).toEqual([]);
+  expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('WHERE id = $1 AND user_id = $2'), [itemId, owner]);
+});
+
+it.each([
+  ['/market/watchlist', 'GET'], ['/market/watchlist', 'POST'], [`/market/watchlist/${itemId}`, 'DELETE'],
+  ['/market/news/refresh', 'POST'],
+])('requires authentication for %s %s', async (route, method) => {
+  expect((await api(route, method, undefined, null)).status).toBe(401);
+  expect(query).not.toHaveBeenCalled();
+  expect(newsService.fetchNews).not.toHaveBeenCalled();
+});
+
+it('persists trading-rule defaults and JSON parameters, scopes CRUD by owner and ignores immutable fields', async () => {
+  const rule = { id: itemId, userId: owner, name: 'Price alert', symbol: 'AAPL.US', market: 'us' as const, conditionType: 'price_above' };
+  jest.mocked(queryOne).mockResolvedValue(rule);
+  await db.createTradingRule(owner, rule);
+  expect(queryOne).toHaveBeenLastCalledWith(expect.stringContaining('INSERT INTO trading_rules'),
+    [owner, 'Price alert', 'AAPL.US', 'us', 'price_above', '{}', 'signal_only', 'buy', 10, null, null, null, true, true, null]);
+  await db.updateTradingRule(owner, itemId, { conditionParams: { price: 150 }, enabled: false, stopLossPct: null,
+    userId: other, id: other } as db.UpdateTradingRule);
+  expect(queryOne).toHaveBeenLastCalledWith(expect.stringContaining('WHERE id = $4 AND user_id = $5'),
+    ['{"price":150}', null, false, itemId, owner]);
+  const updateSql = jest.mocked(queryOne).mock.calls.at(-1)![0];
+  expect(updateSql).toContain('updated_at = NOW()');
+  expect(updateSql).toContain('condition_params = $1::jsonb');
+  await db.updateTradingRule(owner, itemId, {});
+  expect(queryOne).toHaveBeenLastCalledWith('SELECT * FROM trading_rules WHERE id = $1 AND user_id = $2', [itemId, owner]);
+  await db.getTradingRules(owner);
+  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('FROM trading_rules WHERE user_id = $1'), [owner]);
+  expect(await db.deleteTradingRule(owner, itemId)).toBe(true);
+  expect(queryOne).toHaveBeenLastCalledWith('DELETE FROM trading_rules WHERE id = $1 AND user_id = $2 RETURNING id', [itemId, owner]);
+  jest.mocked(queryOne).mockResolvedValue(null);
+  expect(await db.deleteTradingRule(other, itemId)).toBe(false);
+});
+
+it('uses the fast cron for equity and BTC polls and the macro cron for macro polls', () => {
+  startAllFetchers();
+  expect(jest.mocked(cron.schedule).mock.calls.map(([expression]) => expression))
+    .toEqual(['*/1 * * * *', '*/1 * * * *', '*/1 * * * *', '*/1 * * * *', '*/5 * * * *']);
+  const previous = config.NEWS_POLL_CRON;
+  config.NEWS_POLL_CRON = '*/2 * * * *';
+  try {
+    startAllFetchers();
+    expect(jest.mocked(cron.schedule).mock.calls[5][0]).toBe('*/2 * * * *');
+  } finally { config.NEWS_POLL_CRON = previous; }
+});
+
+it('refreshes all markets, returns newly persisted counts and latest news, then enforces a 15s cooldown', async () => {
+  const first = await api('/market/news/refresh', 'POST');
+  expect(first.status).toBe(200);
+  expect(first.body).toMatchObject({ persistedCount: 5, cooldown: false, retryAfterMs: 15_000 });
+  expect(first.body.recentNews).toHaveLength(5);
+  expect(enqueueNewsItem).toHaveBeenCalledTimes(5);
+  const second = await api('/market/news/refresh', 'POST');
+  expect(second.body).toMatchObject({ persistedCount: 0, cooldown: true, recentNews: first.body.recentNews });
+  expect(newsService.fetchNews).toHaveBeenCalledTimes(5);
+  clock += 15_000;
+  const third = await api('/market/news/refresh', 'POST');
+  expect(third.body).toMatchObject({ persistedCount: 0, cooldown: false });
+  expect(newsService.fetchNews).toHaveBeenCalledTimes(10);
+  expect(enqueueNewsItem).toHaveBeenCalledTimes(5);
+  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('ORDER BY created_at DESC LIMIT $1'), [30]);
+});
+
+it.each(['btc_rate_limit', 'duplicate_within_1h', 'daily_call_limit_reached'])(
+  'captures news despite analysis filter %s, without queueing rejected items', async reason => {
+  jest.mocked(preFilter).mockResolvedValue({ pass: false, reason });
+  expect(await triggerImmediateNewsRefresh()).toMatchObject({ persistedCount: 5, cooldown: false });
+  expect(news).toHaveLength(5);
+  expect(enqueueNewsItem).not.toHaveBeenCalled();
+});
+
+it('keeps capturing and counts persisted news when the analysis queue is unavailable', async () => {
+  jest.mocked(enqueueNewsItem).mockRejectedValue(new Error('Queue unavailable'));
+  expect(await triggerImmediateNewsRefresh()).toMatchObject({ persistedCount: 5, cooldown: false });
+  expect(news).toHaveLength(5);
+});
+
+it('prevents overlapping manual refreshes even after the cooldown expires', async () => {
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  jest.mocked(newsService.fetchNews).mockImplementation(async () => {
+    await blocked;
+    return { items: [], source: 'wire', fetchedAt: new Date() };
+  });
+  const first = triggerImmediateNewsRefresh();
+  try {
+    clock += 20_000;
+    expect(await triggerImmediateNewsRefresh()).toMatchObject({ persistedCount: 0, cooldown: true });
+    expect(newsService.fetchNews).toHaveBeenCalledTimes(3);
+  } finally { release(); await first; }
+});
+
+it('continues healthy markets when one source fails and reports total refresh failures', async () => {
+  jest.mocked(newsService.fetchNews).mockRejectedValueOnce(new Error('US source down'));
+  expect(await triggerImmediateNewsRefresh()).toMatchObject({ persistedCount: 4 });
+  clock += 15_000;
+  jest.mocked(newsService.fetchNews).mockRejectedValue(new Error('Sources down'));
+  expect((await api('/market/news/refresh', 'POST')).status).toBe(500);
+  clock += 15_000;
+  jest.mocked(newsService.fetchNews).mockResolvedValue({ items: [], source: 'wire', fetchedAt: new Date() });
+  expect(await triggerImmediateNewsRefresh()).toMatchObject({ persistedCount: 0, cooldown: false });
+});

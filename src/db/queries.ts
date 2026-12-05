@@ -1,5 +1,5 @@
 import { query, queryOne } from '../db/postgres';
-import { User, BrokerAccount, ManualPosition, NotificationSettings } from '../models/user';
+import { User, BrokerAccount, ManualPosition, NotificationSettings, WatchlistItem, TradingRule } from '../models/user';
 import { Signal, SignalDelivery, NewsItem } from '../models/signal';
 import { Order, PositionProtection, PositionProtectionStatus } from '../models/order';
 
@@ -90,7 +90,86 @@ export async function getManualPositions(userId: string): Promise<ManualPosition
   `, [userId]);
 }
 
+// ==================== 自选股与交易规则 ====================
+
+export async function getWatchlist(userId: string): Promise<WatchlistItem[]> {
+  return query<WatchlistItem>('SELECT * FROM watchlist WHERE user_id = $1 ORDER BY created_at DESC, id', [userId]);
+}
+
+export async function upsertWatchlistItem(
+  userId: string,
+  data: Pick<WatchlistItem, 'symbol' | 'market'> & { alias?: string | null },
+): Promise<WatchlistItem> {
+  const result = await queryOne<WatchlistItem>(`
+    INSERT INTO watchlist (user_id, symbol, market, alias) VALUES ($1, $2, $3, $4)
+    ON CONFLICT (user_id, symbol, market) DO UPDATE
+    SET alias = CASE WHEN $5::boolean THEN EXCLUDED.alias ELSE watchlist.alias END
+    RETURNING *
+  `, [userId, data.symbol, data.market, data.alias ?? null, data.alias !== undefined]);
+  if (!result) throw new Error('Failed to upsert watchlist item');
+  return result;
+}
+
+export async function deleteWatchlistItem(userId: string, id: string): Promise<boolean> {
+  return (await queryOne('DELETE FROM watchlist WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId])) !== null;
+}
+
+export type CreateTradingRule = Pick<TradingRule, 'name' | 'symbol' | 'market' | 'conditionType'> &
+  Partial<Omit<TradingRule, 'id' | 'userId' | 'createdAt' | 'updatedAt'>>;
+export type UpdateTradingRule = Partial<CreateTradingRule>;
+
+export async function getTradingRules(userId: string): Promise<TradingRule[]> {
+  return query<TradingRule>('SELECT * FROM trading_rules WHERE user_id = $1 ORDER BY created_at DESC, id', [userId]);
+}
+
+export async function getTradingRule(userId: string, id: string): Promise<TradingRule | null> {
+  return queryOne<TradingRule>('SELECT * FROM trading_rules WHERE id = $1 AND user_id = $2', [id, userId]);
+}
+
+export async function createTradingRule(userId: string, data: CreateTradingRule): Promise<TradingRule> {
+  const result = await queryOne<TradingRule>(`
+    INSERT INTO trading_rules (user_id, name, symbol, market, condition_type, condition_params,
+      action_type, direction, position_pct, stop_loss_pct, take_profit_pct, trailing_stop_pct,
+      dry_run, enabled, last_triggered_at)
+    VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+    RETURNING *
+  `, [userId, data.name, data.symbol, data.market, data.conditionType, JSON.stringify(data.conditionParams ?? {}),
+    data.actionType ?? 'signal_only', data.direction ?? 'buy', data.positionPct ?? 10,
+    data.stopLossPct ?? null, data.takeProfitPct ?? null, data.trailingStopPct ?? null,
+    data.dryRun ?? true, data.enabled ?? true, data.lastTriggeredAt ?? null]);
+  if (!result) throw new Error('Failed to create trading rule');
+  return result;
+}
+
+export async function updateTradingRule(userId: string, id: string, data: UpdateTradingRule): Promise<TradingRule | null> {
+  const columns: Record<keyof CreateTradingRule, string> = {
+    name: 'name', symbol: 'symbol', market: 'market', conditionType: 'condition_type', conditionParams: 'condition_params',
+    actionType: 'action_type', direction: 'direction', positionPct: 'position_pct', stopLossPct: 'stop_loss_pct',
+    takeProfitPct: 'take_profit_pct', trailingStopPct: 'trailing_stop_pct', dryRun: 'dry_run', enabled: 'enabled',
+    lastTriggeredAt: 'last_triggered_at',
+  };
+  const values: unknown[] = [];
+  const fields: string[] = [];
+  for (const key of Object.keys(columns) as Array<keyof CreateTradingRule>) {
+    if (data[key] === undefined) continue;
+    values.push(key === 'conditionParams' ? JSON.stringify(data[key]) : data[key]);
+    fields.push(`${columns[key]} = $${values.length}${key === 'conditionParams' ? '::jsonb' : ''}`);
+  }
+  if (!fields.length) return getTradingRule(userId, id);
+  values.push(id, userId);
+  return queryOne<TradingRule>(`UPDATE trading_rules SET ${fields.join(', ')}, updated_at = NOW()
+    WHERE id = $${values.length - 1} AND user_id = $${values.length} RETURNING *`, values);
+}
+
+export async function deleteTradingRule(userId: string, id: string): Promise<boolean> {
+  return (await queryOne('DELETE FROM trading_rules WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId])) !== null;
+}
+
 // ==================== 资讯相关 ====================
+
+export async function getRecentNews(limit = 30): Promise<NewsItem[]> {
+  return query<NewsItem>('SELECT * FROM news_items ORDER BY created_at DESC LIMIT $1', [limit]);
+}
 
 export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem | null> {
   return queryOne<NewsItem>(`

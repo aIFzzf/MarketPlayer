@@ -4,7 +4,7 @@ import { requireTradingAuth, AuthPayload } from '../auth';
 import * as db from '../../db/queries';
 import { query } from '../../db/postgres';
 import { getMarketAnalysis } from '../../services/market-data/analysis';
-import { getBenchmarks, getQuote } from '../../services/market-data';
+import { getBenchmarks, getQuote, normalizeSymbol } from '../../services/market-data';
 import { getBrokerAdapter } from '../../services/broker';
 import { config } from '../../config';
 import { notificationChannelsSchema, notificationSettingsSchema, safeNotificationSettings } from '../../services/notification/settings';
@@ -56,6 +56,37 @@ router.get('/market/quote', endpoint(async (req, res) => {
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());
+}));
+router.get('/market/watchlist', endpoint(async (_req, res) => {
+  const items = await db.getWatchlist(userId(res));
+  const quotes = await Promise.allSettled(items.map(item => getQuote(item.symbol, item.market)));
+  res.set('Cache-Control', 'no-store').json(items.map((item, index) => {
+    const result = quotes[index];
+    const quote = result.status === 'fulfilled' ? result.value : null;
+    return { ...item, quote,
+      changePct: quote?.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null };
+  }));
+}));
+router.post('/market/watchlist', endpoint(async (req, res) => {
+  const data = marketQuery.extend({ alias: z.string().trim().max(64).nullable().optional() }).strict().parse(req.body);
+  let symbol: string;
+  try { symbol = normalizeSymbol(data.symbol, data.market); } catch {
+    throw new TradeError(400, 'Invalid symbol for market');
+  }
+  if (symbol.length > 32) throw new TradeError(400, 'Normalized symbol exceeds 32 characters');
+  const item = await db.upsertWatchlistItem(userId(res), { ...data, symbol });
+  res.status(201).set('Cache-Control', 'no-store').json(item);
+}));
+router.delete('/market/watchlist/:id', endpoint(async (req, res) => {
+  const removed = await db.deleteWatchlistItem(userId(res), idSchema.parse(req.params.id));
+  if (!removed) throw new TradeError(404, 'Watchlist item not found');
+  res.status(204).end();
+}));
+router.post('/market/news/refresh', endpoint(async (_req, res) => {
+  // Load the ingestion queue only when a refresh is requested.
+  const { triggerImmediateNewsRefresh } = await import('../../services/scheduler/news-fetcher');
+  const result = await triggerImmediateNewsRefresh();
+  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await db.getRecentNews() });
 }));
 router.get('/trade/overview', endpoint(async (_req, res) => {
   const id = userId(res);

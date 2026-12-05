@@ -86,6 +86,8 @@ const configSchema = z.object({
   JWT_EXPIRES_IN: z.string().default('7d'),
 
   // 资讯数据源
+  NEWS_POLL_CRON: z.string().default('*/1 * * * *'),
+  MACRO_POLL_CRON: z.string().default('*/5 * * * *'),
   YAHOO_FINANCE_API_KEY: z.string().optional(),
   ALPHA_VANTAGE_API_KEY: z.string().optional(),
   EASTMONEY_API_KEY: z.string().optional(),

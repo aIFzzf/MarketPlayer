@@ -201,7 +201,7 @@ it('registers idempotent migration 008 on repeated migration runs', async () => 
   await runMigrations();
   await runMigrations();
   expect(client.query.mock.calls.filter(([text]) => text === sql)).toHaveLength(2);
-  expect(client.release).toHaveBeenCalledTimes(16);
+  expect(client.release).toHaveBeenCalledTimes(18);
 });
 
 let server: Server;

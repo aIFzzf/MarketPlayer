@@ -13,6 +13,7 @@ export async function runMigrations(): Promise<void> {
     '006_add_email_support.sql',
     '007_orders_sl_tp_and_oco.sql',
     '008_omnichannel_notifications.sql',
+    '009_trading_rules_and_watchlist.sql',
   ];
 
   logger.info('Starting database migrations...');

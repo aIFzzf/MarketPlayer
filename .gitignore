@@ -55,6 +55,7 @@ credentials/
 # M1 schema migration is source code, not a database backup.
 !src/db/migrations/007_orders_sl_tp_and_oco.sql
 !src/db/migrations/008_omnichannel_notifications.sql
+!src/db/migrations/009_trading_rules_and_watchlist.sql
 *.dump
 *.bak
 db-backup/
