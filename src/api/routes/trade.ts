@@ -48,6 +48,29 @@ router.get('/market/candlesticks', endpoint(async (req, res) => {
   const { symbol, market, timeframe } = marketQuery.extend({ timeframe: z.enum(['1d', '1w', '1m']).default('1d') }).parse(req.query);
   res.json(await getMarketAnalysis(symbol, market, timeframe));
 }));
+router.post('/market/analyze', endpoint(async (req, res) => {
+  const { symbol, market, timeframe, includeAi } = marketQuery.extend({
+    timeframe: z.enum(['1d', '1w', '1m']).default('1d'),
+    includeAi: z.boolean().default(false),
+  }).strict().parse(req.body);
+  let normalized: string;
+  try { normalized = normalizeSymbol(symbol, market); } catch {
+    throw new TradeError(400, 'Invalid symbol for market');
+  }
+  const analysis = await getMarketAnalysis(normalized, market, timeframe);
+  if (!includeAi) {
+    res.set('Cache-Control', 'no-store').json({ ...analysis, aiSynthesis: { status: 'skipped', reason: 'not_requested' } });
+    return;
+  }
+  // Keep provider initialization/import failures isolated from successful technical analysis too.
+  try {
+    const { synthesizeStockAnalysis } = await import('../../services/ai/analyzer');
+    const aiSynthesis = await synthesizeStockAnalysis(analysis);
+    res.set('Cache-Control', 'no-store').json({ ...analysis, aiSynthesis });
+  } catch {
+    res.set('Cache-Control', 'no-store').json({ ...analysis, aiSynthesis: { status: 'failed', reason: 'provider_unavailable' } });
+  }
+}));
 router.get('/market/quote', endpoint(async (req, res) => {
   const { symbol, market } = marketQuery.parse(req.query);
   const quote = await getQuote(symbol, market);

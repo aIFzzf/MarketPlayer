@@ -35,7 +35,7 @@ const configSchema = z.object({
 
   // AI 配置（可插拔）
   AI_PROVIDER: z.enum(['anthropic', 'openai', 'azure', 'custom', 'zhipu']).default('anthropic'),
-  AI_API_KEY: z.string().min(1),
+  AI_API_KEY: z.string().default(''), // Technical analysis can run without an AI provider.
   AI_API_BASE_URL: z.preprocess(
     (v) => (v === '' || v === null ? undefined : v),
     z.string().url().optional()

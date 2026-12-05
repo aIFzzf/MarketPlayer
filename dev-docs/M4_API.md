@@ -26,7 +26,14 @@ are scoped to that user, including for admin tokens.
 
 - `GET /api/market/candlesticks?symbol=AAPL&market=us&timeframe=1d`: returns
   `symbol`, `market`, `timeframe`, `candlesticks`, optional `quote`, `changePct`,
-  `macd: {series, latest}`, and `chipDistribution`. Timeframes: `1d`, `1w`, `1m`.
+  `macd: {series, latest}`, `chipDistribution`, `rsi`, `ma`, `bollinger`, and
+  `technicalSignal` (see G2 contract below). Timeframes: `1d`, `1w`, `1m`.
+- `POST /api/market/analyze`: JSON body `{symbol, market, timeframe?: "1d"|"1w"|"1m",
+  includeAi?: boolean}`; defaults to `timeframe: "1d"`, `includeAi: false`. Returns
+  the full shared market-analysis result plus `aiSynthesis`. Requires trading auth,
+  validates the symbol against its market, returns a canonical symbol, and uses
+  `Cache-Control: no-store`. Invalid bodies/symbols return 400. This endpoint only
+  analyzes; it does not persist a trading signal or submit an order.
 - `GET /api/market/quote?symbol=AAPL&market=us`: quote fields plus `changePct`;
   returns 503 when a quote is unavailable.
 - `GET /api/market/benchmarks`: returns an array of eight snapshots in stable order:
@@ -98,6 +105,70 @@ resources 404; expired/already handled deliveries, risk blocks, and state confli
 a blocked check cannot be overridden. Existing delivery orders are never blindly
 resubmitted, including ambiguous or failed broker submissions.
 
+## G2 stock analysis contract
+
+All shared analysis consumers (candlesticks API, on-demand analysis, indicators
+service and MCP) gain these additive fields. Existing MACD/chip fields are unchanged.
+Bars and indicator series use chronological Unix-second timestamps.
+
+- `rsi: {series, latest}`: points `{timestamp, value, zone}`. RSI(14) uses the
+  arithmetic mean of the first 14 close changes, then Wilder smoothing. Values
+  <=30 are `oversold`, >=70 `overbought`, otherwise `neutral`. Flat prices give 50;
+  gains only give 100, losses only give 0. Requires 15 bars for the first point.
+- `ma: {"20": {series, latest}, "60": {series, latest}, "120": {series, latest}}`:
+  simple moving averages; points `{timestamp, value}`. Each starts after its full
+  window. `calculateMA` also accepts custom positive integer periods.
+- `bollinger: {series, latest}`: points `{timestamp, middle, upper, lower}` with
+  SMA(20) +/- 2 population standard deviations. The calculator accepts a custom
+  period and non-negative multiplier. Flat windows have equal bands.
+- Unwarmed indicator series are empty with `latest: null`; partial windows are
+  omitted. No bars gives a neutral/hold signal with null price suggestions.
+- `technicalSignal` contains `score` (0..100), `bias: bullish|bearish|neutral`,
+  `action: buy|sell|hold`, `confidence` (0..100), `reasons: string[]`,
+  `suggestedEntryPrice`, `suggestedStopLossPrice`, `suggestedTakeProfitPrice`,
+  `stopLossPct`, `takeProfitPct`, and `chartMarkers`.
+
+The deterministic scorer weights MACD 30, RSI 15, MA 25, Bollinger 10, chips 20.
+Each votes from -1 to +1; `score = round(50 + weightedVote / 2)`.
+MACD uses crosses or the signs of histogram/DIF; MA uses price relative to available
+averages and shorter versus longer average alignment. RSI extremes and band touches
+are mean-reversion votes; inside-band price position and neutral RSI contribute
+weaker trend votes. Chip votes compare close with estimated cost and profit ratio
+with 50%. Flat components vote zero. Missing components contribute zero without
+reweighting. Confidence is absolute weighted agreement, not a calibrated probability.
+Buy requires score >=65, sell <=35, otherwise hold. Actions require at least 26 bars,
+at least 60% indicator coverage, and a positive latest close. MACD is not scored
+before 26 bars. Hold returns null entry, stop, target and percentage suggestions.
+
+Entry uses the latest bar close, so levels align with the analyzed timeframe even
+when a newer live quote exists. Stop distance is one Bollinger standard deviation
+relative to entry, clamped to 2..10% (5% fallback); target distance is twice the stop.
+Buy levels use stop < entry < target. Sell levels use target < entry < stop as a
+directional short reference, independent of whether a particular market supports
+short selling. Percentages are percentage points (`5` means 5%). These levels are
+unrounded estimates, not executable broker prices. Chip profiles remain estimates.
+
+`chartMarkers` are chronological `{timestamp, price, action: buy|sell,
+source: macd|composite, position: belowBar|aboveBar, shape: arrowUp|arrowDown,
+color, text}`. Mature MACD crosses map to their bar's close; the latest active
+composite action adds a marker. Seed-period crosses and hold actions add no marker.
+Non-positive-price histories keep their bars/RSI/MA/Bollinger/MACD and the existing
+chip annotation; a non-positive latest close has no actionable composite signal.
+
+`aiSynthesis` is present on the POST endpoint only:
+
+| Status | Fields and meaning |
+| --- | --- |
+| `completed` | `{status, summary, model}`: optional provider commentary using the latest technical context. |
+| `skipped` | `{status, reason: "not_requested"|"provider_unconfigured"|"insufficient_history"}`. Empty history is skipped. |
+| `failed` | `{status, reason: "provider_unavailable"}`: provider, timeout, quota, accounting or initialization failure. Technical analysis still returns HTTP 200. |
+
+AI uses `AI_PROVIDER`, `AI_API_KEY` (or legacy `ANTHROPIC_API_KEY` for Anthropic),
+`AI_MODEL`, and `AI_API_BASE_URL` (required for Azure/custom). `AI_API_KEY` may be
+omitted/empty to run technical analysis without AI. Requested AI calls use the
+existing daily quota and cost log and a 10-second provider timeout. Commentary
+does not change `technicalSignal`; provider error details are not exposed.
+
 ## Admin API
 
 All admin inventory/dashboard routes require `requireAuth` plus the admin role.
@@ -131,7 +202,7 @@ return 500 without broker internals.
 | `generate_signal` | `newsItemId`; requires analyzed news and calls `createSignalFromAnalysis` for deduplication, expiry, and protection fields. Returns `{generated, signalId, ...signal}` or `{generated: false, reason}`. |
 | `get_positions`, `get_account`, `get_broker_balance`, `check_risk` | Refresh snapshots through `services/broker.getAccountSnapshotForOrder`. Existing position/account financial masking is retained. `forceRefresh` on `get_positions` remains accepted; snapshots always refresh. |
 | `get_quote` | `symbol`, `market: us|hk|a|btc|index|commodity`; returns the same quote/change-percentage fields as the REST quote endpoint, or 503 if unavailable. |
-| `get_market_analysis` | `symbol`, `market`, optional `timeframe: 1d|1w|1m` (default `1d`); returns candlesticks, quote, change percentage, MACD, and chip distribution through the shared market-analysis service. |
+| `get_market_analysis` | `symbol`, `market`, optional `timeframe: 1d|1w|1m` (default `1d`); returns candlesticks, quote, change percentage, MACD, chip distribution, RSI, MA, Bollinger bands, and composite technical signal through the shared market-analysis service. |
 | `get_protections` | `userId`, optional `status` from the protection states above; returns `{protections, total}` for that user. |
 | `close_protection` | `userId`, `protectionId`; calls shared `closeProtection`, including ownership/active-state checks and the OCO cancellation barrier. Returns `{protectionId, closeRequested: true}`. |
 

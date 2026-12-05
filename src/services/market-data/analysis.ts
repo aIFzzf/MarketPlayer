@@ -1,6 +1,6 @@
 import { getCandlesticks, getQuote, getSecurityInfo } from './index';
 import { ChartMarket, Timeframe } from './types';
-import { calculateMACD, calculateChartChipDistribution } from '../indicators';
+import { calculateTechnicalIndicators } from '../indicators';
 
 /** A chart remains usable when optional quote or share-capital metadata is unavailable. */
 export async function getMarketAnalysis(symbol: string, market: ChartMarket, timeframe: Timeframe) {
@@ -13,7 +13,6 @@ export async function getMarketAnalysis(symbol: string, market: ChartMarket, tim
   return {
     symbol, market, timeframe, candlesticks, quote,
     changePct: quote?.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null,
-    macd: calculateMACD(candlesticks),
-    chipDistribution: calculateChartChipDistribution(candlesticks, shares),
+    ...calculateTechnicalIndicators(candlesticks, shares),
   };
 }

@@ -2,9 +2,27 @@ import { getCandlesticks, getSecurityInfo, normalizeSymbol, ChartMarket, Timefra
 import { logger } from '../../utils/logger';
 import { calculateMACD } from './macd';
 import { calculateChartChipDistribution } from './chip-distribution';
+import { calculateRSI } from './rsi';
+import { calculateMA, calculateBollingerBands } from './ma-boll';
+import { scoreSymbolTechnicals } from './composite-scorer';
+import { Candlestick } from '../market-data/types';
 
 export * from './macd';
 export * from './chip-distribution';
+export * from './rsi';
+export * from './ma-boll';
+export * from './composite-scorer';
+
+export function calculateTechnicalIndicators(bars: readonly Candlestick[], circulatingShares?: number) {
+  const indicators = {
+    macd: calculateMACD(bars),
+    chipDistribution: calculateChartChipDistribution(bars, circulatingShares),
+    rsi: calculateRSI(bars),
+    ma: calculateMA(bars),
+    bollinger: calculateBollingerBands(bars),
+  };
+  return { ...indicators, technicalSignal: scoreSymbolTechnicals({ bars, ...indicators }) };
+}
 
 export async function analyzeSymbolIndicators(symbol: string, market: ChartMarket, timeframe: Timeframe = '1d') {
   const [bars, info] = await Promise.all([
@@ -16,7 +34,6 @@ export async function analyzeSymbolIndicators(symbol: string, market: ChartMarke
   ]);
   return {
     symbol: normalizeSymbol(symbol, market), market, timeframe, bars,
-    macd: calculateMACD(bars),
-    chipDistribution: calculateChartChipDistribution(bars, info?.circulatingShares && info.circulatingShares > 0 ? info.circulatingShares : undefined),
+    ...calculateTechnicalIndicators(bars, info?.circulatingShares && info.circulatingShares > 0 ? info.circulatingShares : undefined),
   };
 }
