@@ -119,7 +119,7 @@ router.get('/trade/overview', endpoint(async (_req, res) => {
     query('SELECT * FROM signal_deliveries WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 50', [id]),
     query('SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),
     db.getPositionProtections(id, 'active'),
-    query('SELECT * FROM news_items ORDER BY created_at DESC LIMIT 30'),
+    query('SELECT * FROM news_items ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT 30'),
   ]);
   res.json({ accountSnapshot, signals, deliveries, orders, protections, recentNews });
 }));

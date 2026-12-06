@@ -242,8 +242,10 @@ export async function claimTradingRule(rule: TradingRule): Promise<TradingRule |
 // ==================== 资讯相关 ====================
 
 export async function getRecentNews(limit = 30): Promise<NewsItem[]> {
-  return query<NewsItem>('SELECT * FROM news_items ORDER BY created_at DESC LIMIT $1', [limit]);
+  return query<NewsItem>('SELECT * FROM news_items ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1', [limit]);
 }
+
+export const getRecentNewsItems = getRecentNews;
 
 export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem | null> {
   return queryOne<NewsItem>(`

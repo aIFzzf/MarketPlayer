@@ -101,7 +101,12 @@
       host.append(card);
     });
   }
+  function sortNews(items) {
+    const timestamp = value => { const time = value == null ? NaN : new Date(value).getTime(); return Number.isFinite(time) ? time : -Infinity; };
+    return items.sort((a, b) => timestamp(b.newsItem.publishedAt) - timestamp(a.newsItem.publishedAt) || timestamp(b.newsItem.createdAt) - timestamp(a.newsItem.createdAt)).slice(0, 50);
+  }
   function renderNews() {
+    state.news = sortNews(state.news);
     const host = $('news-feed'); host.replaceChildren();
     if (!state.news.length) host.append(node('p', '等待实时资讯推送', 'empty'));
     state.news.forEach(({ newsItem, analysis }) => {
@@ -201,6 +206,9 @@
   function featureControls() {
     const auth = !!state.token;
     $('broker-open').disabled = !auth; $('risk-open').disabled = !auth;
+    $('rule-nl-open').disabled = !auth;
+    $('rule-nl-text').disabled = !auth || featureBusy.has('rules') || featureBusy.has('nl');
+    $('rule-nl-parse').disabled = !auth || featureBusy.has('rules') || featureBusy.has('nl');
     $('watchlist-add').disabled = !auth || featureBusy.has('watchlist') || watchlist.some(current);
     $('watchlist-add').textContent = watchlist.some(current) ? '⭐ 已加入自选' : '⭐ 加入自选';
     $('news-refresh').disabled = !auth || featureBusy.has('news') || Date.now() < newsReadyAt;
@@ -210,7 +218,7 @@
     $('broker-fields').disabled = !auth || !brokerLoaded || featureBusy.has('broker');
     $('manual-position-fields').disabled = !auth || !brokerLoaded || featureBusy.has('broker');
     $('risk-fields').disabled = !auth || !riskLoaded || featureBusy.has('risk');
-    $('rule-fields').disabled = !auth || !rulesLoaded || featureBusy.has('rules');
+    $('rule-fields').disabled = !auth || !rulesLoaded || featureBusy.has('rules') || featureBusy.has('nl');
     $('rules-evaluate-all').disabled = !auth || !rulesLoaded || featureBusy.has('rules');
   }
   // Every feature request is tied to the authenticated session. Mutations are serialized per feature.
@@ -279,7 +287,7 @@
       tickNewsCooldown();
       const incoming = (data.recentNews || []).map(newsItem => ({ newsItem, analysis: state.news.find(row => row.newsItem.id === newsItem.id)?.analysis }));
       state.news.forEach(item => { if (!incoming.some(row => row.newsItem.id === item.newsItem.id)) incoming.push(item); });
-      state.news = incoming.slice(0, 50); renderNews();
+      state.news = sortNews(incoming); renderNews();
       featureStatus('news-refresh-status', data.cooldown ? '抓取冷却中，已更新最近新闻。' : '抓取完成 · 新增 ' + number(data.persistedCount || 0) + ' 条');
     });
   }
@@ -407,14 +415,28 @@
     $('rule-threshold').min = priceRule ? '0.000001' : '0';
     if (priceRule) $('rule-threshold').removeAttribute('max'); else $('rule-threshold').max = '100';
   }
+  async function parseNaturalRule() {
+    if (featureBusy.has('rules')) return;
+    await featureTask('nl', 'rule-nl-preview', async active => {
+      featureStatus('rule-nl-preview', '正在解析…');
+      const data = await api('/api/rules/parse-nl', { text: $('rule-nl-text').value.trim() });
+      if (!active()) return;
+      const rule = data.rule;
+      ['name', 'symbol', 'market', 'conditionType', 'actionType', 'direction', 'positionPct', 'stopLossPct', 'takeProfitPct', 'trailingStopPct'].forEach(key => { $('rule-' + key).value = rule[key] == null ? '' : String(rule[key]); });
+      $('rule-dryRun').checked = rule.dryRun;
+      $('rule-threshold').value = String(rule.conditionParams.price ?? rule.conditionParams.threshold ?? rule.conditionParams.score ?? '');
+      syncRuleThreshold();
+      featureStatus('rule-nl-preview', [data.explanation, ...(data.warnings || []), '已填入下方表单，确认后点击创建规则，再点击评估。'].join('；'));
+    });
+  }
   function resetFeatures() {
     featureBusy.clear(); watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false;
     newsReadyAt = 0; clearTimeout(newsTimer); clearAnalysis(); clearBrokerSecrets();
     ['broker-modal', 'risk-modal'].forEach(id => { if ($(id).open) $(id).close(); });
     ['broker-holdings', 'manual-positions', 'rules-list', 'risk-limits'].forEach(id => $(id).replaceChildren());
-    ['broker-status', 'holdings-status', 'risk-status', 'rules-status', 'watchlist-status', 'news-refresh-status'].forEach(id => featureStatus(id, ''));
+    ['broker-status', 'holdings-status', 'risk-status', 'rules-status', 'watchlist-status', 'news-refresh-status', 'rule-nl-preview'].forEach(id => featureStatus(id, ''));
     riskKeys.forEach(key => { $('risk-' + key).value = ''; });
-    ['manual-symbol', 'manual-quantity', 'manual-avgCost', 'rule-name', 'rule-symbol', 'rule-threshold', 'rule-stopLossPct', 'rule-takeProfitPct'].forEach(id => { $(id).value = ''; });
+    ['manual-symbol', 'manual-quantity', 'manual-avgCost', 'rule-name', 'rule-symbol', 'rule-threshold', 'rule-stopLossPct', 'rule-takeProfitPct', 'rule-trailingStopPct', 'rule-nl-text'].forEach(id => { $(id).value = ''; });
     $('risk-riskPreference').value = 'balanced'; $('manual-market').value = 'us';
     $('rule-market').value = 'us'; $('rule-conditionType').value = 'price_above'; $('rule-actionType').value = 'signal_only';
     $('rule-direction').value = 'buy'; $('rule-positionPct').value = '10'; $('rule-dryRun').checked = true; syncRuleThreshold();
@@ -579,7 +601,7 @@
         if (i >= 0) news[i] = { ...news[i], analysis: item.analysis || news[i].analysis };
         else news.unshift(item);
       });
-      state.news = news.slice(0, 50);
+      state.news = sortNews(news);
       renderNews();
       if (pendingSignalId) {
         const signalId = pendingSignalId;
@@ -673,7 +695,7 @@
       else if (message.type === 'error') notice(data?.message || '行情订阅失败', true);
       else if (message.type === 'news' && data?.newsItem) {
         if (overviewPending) { state.overviewEvents.news ||= []; state.overviewEvents.news = [data, ...state.overviewEvents.news.filter(item => item.newsItem.id !== data.newsItem.id)]; }
-        state.news = [data, ...state.news.filter(item => item.newsItem.id !== data.newsItem.id)].slice(0, 50);
+        state.news = sortNews([data, ...state.news.filter(item => item.newsItem.id !== data.newsItem.id)]);
         renderNews();
       }
       else if (['signal', 'delivery', 'order', 'protection'].includes(message.type)) {
@@ -839,15 +861,23 @@
     if ($('manual-avgCost').value !== '') body.avgCost = Number($('manual-avgCost').value);
     void brokerAction('/api/account/manual-positions', body);
   });
-  $('risk-open').addEventListener('click', () => {
+  function openRules(focusBuilder = false) {
     if (!state.token) return;
     $('risk-modal').showModal();
     void featureTask('risk', 'risk-status', async active => {
       const data = await api('/api/account/risk'); if (!active()) return;
       showRisk(data); featureStatus('risk-status', '风控设置已加载');
     });
-    void featureTask('rules', 'rules-status', loadRules);
-  });
+    void featureTask('rules', 'rules-status', loadRules).then(() => {
+      if (focusBuilder && state.token && $('risk-modal').open) {
+        $('rule-nl-text').scrollIntoView?.({ block: 'center' });
+        $('rule-nl-text').focus();
+      }
+    });
+  }
+  $('risk-open').addEventListener('click', () => openRules());
+  $('rule-nl-open').addEventListener('click', () => openRules(true));
+  $('rule-nl-parse').addEventListener('click', () => { void parseNaturalRule(); });
   $('risk-close').addEventListener('click', () => $('risk-modal').close());
   $('risk-form').addEventListener('submit', event => {
     event.preventDefault();
@@ -865,7 +895,7 @@
     const type = $('rule-conditionType').value, conditionParams = {};
     if (!$('rule-threshold').disabled && $('rule-threshold').value !== '') conditionParams[['price_above', 'price_below'].includes(type) ? 'price' : type === 'tech_score_above' ? 'score' : 'threshold'] = Number($('rule-threshold').value);
     const body = { name: $('rule-name').value.trim(), symbol: $('rule-symbol').value.trim(), market: $('rule-market').value, conditionType: type, conditionParams, actionType: $('rule-actionType').value, direction: $('rule-direction').value, positionPct: Number($('rule-positionPct').value), dryRun: $('rule-dryRun').checked };
-    ['stopLossPct', 'takeProfitPct'].forEach(key => { if ($('rule-' + key).value !== '') body[key] = Number($('rule-' + key).value); });
+    ['stopLossPct', 'takeProfitPct', 'trailingStopPct'].forEach(key => { if ($('rule-' + key).value !== '') body[key] = Number($('rule-' + key).value); });
     void ruleAction('create', null, body);
   });
   $('rules-evaluate-all').addEventListener('click', () => { void ruleAction('all'); });

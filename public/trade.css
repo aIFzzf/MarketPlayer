@@ -25,7 +25,7 @@ a {
 a:hover {
   text-decoration:underline;
 }
-button,input,select {
+button,input,select,textarea {
   font:inherit;
   border:1px solid var(--border);
   border-radius:6px;
@@ -57,7 +57,7 @@ button.danger {
   color:var(--red);
   background:#35212c;
 }
-input:focus,select:focus,button:focus-visible {
+input:focus,select:focus,textarea:focus,button:focus-visible {
   outline:2px solid var(--blue);
   outline-offset:2px;
 }
@@ -393,7 +393,7 @@ label {
   font-size:12px;
   color:var(--muted);
 }
-label input,label select {
+label input,label select,textarea {
   display:block;
   width:100%;
   margin:4px 0 12px;

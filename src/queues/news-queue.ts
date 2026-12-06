@@ -11,6 +11,7 @@ import { logger } from '../utils/logger';
 import { config } from '../config';
 import { redisClient } from '../db/redis';
 import { enqueueSignalDeliveries, enqueueNewsOnlyDeliveries } from './delivery-queue';
+import { publishTradingEvent } from '../services/notification/events';
 
 function parseRedisConnection(url: string) {
   const u = new URL(url);
@@ -32,6 +33,11 @@ export const newsQueue = new Queue('news-processing', {
 // ─── 幂等入队：1小时内同一 newsItemId 只入队一次 ──────────────────────────────
 
 export async function enqueueNewsItem(newsItemId: string): Promise<void> {
+  // Live news needs neither a Redis queue nor an AI budget when recommendations are off.
+  if (!config.ENABLE_AI_SIGNAL) {
+    await processNewsItem(newsItemId);
+    return;
+  }
   const lockKey = `news:queued:${newsItemId}`;
   const result = await redisClient.set(lockKey, '1', { NX: true, EX: 3600 });
   if (!result) {
@@ -44,6 +50,19 @@ export async function enqueueNewsItem(newsItemId: string): Promise<void> {
 
 interface NewsJobData {
   newsItemId: string;
+}
+
+export async function processNewsItem(newsItemId: string): Promise<void> {
+  if (!config.ENABLE_AI_SIGNAL) {
+    const newsItem = await getNewsItem(newsItemId);
+    if (!newsItem) throw new Error(`News item ${newsItemId} not found`);
+    publishTradingEvent('news', { newsItem });
+    return;
+  }
+  const analysis = await processAnalysis(newsItemId);
+  const signalId = await processSignal(newsItemId, analysis);
+  if (signalId) await processDelivery(signalId);
+  else await processNewsOnly(newsItemId, analysis);
 }
 
 // ─── 步骤1：AI 分析并写库 ───────────────────────────────────────────────────────
@@ -143,20 +162,7 @@ export const newsWorker = new Worker<NewsJobData>(
 
     logger.info(`Processing news item: ${newsItemId}`);
 
-    // 步骤1：AI 分析
-    const analysis = await processAnalysis(newsItemId);
-
-    // 步骤2：生成信号
-    const signalId = await processSignal(newsItemId, analysis);
-
-    if (!signalId) {
-      // 置信度不足，推送纯资讯解读
-      await processNewsOnly(newsItemId, analysis);
-      return;
-    }
-
-    // 步骤3：推送给所有用户
-    await processDelivery(signalId);
+    await processNewsItem(newsItemId);
   },
   { connection, concurrency: 3 },
 );

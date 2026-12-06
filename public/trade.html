@@ -48,12 +48,14 @@
   </section>
   <main class="workbench">
     <aside class="panel feed-panel">
-      <div class="panel-heading"><h1>资讯与 AI 信号</h1><span class="badge">LIVE</span></div>
-      <p class="muted hint">最近信号、推送与资讯；登录后持续接收实时更新。</p>
-      <div id="signal-feed" class="feed"><p class="empty">暂无信号</p></div>
-      <div class="panel-heading section-title"><h2>实时资讯</h2><button id="news-refresh" type="button" class="secondary" disabled>🔄 立即抓新闻</button></div>
+      <div class="panel-heading"><h1>实时资讯</h1><span class="badge">LIVE</span></div>
+      <p class="muted hint">最新资讯优先展示；登录后持续接收实时更新。</p>
+      <button id="news-refresh" type="button" class="secondary" disabled>🔄 立即抓新闻</button>
       <p id="news-refresh-status" class="muted hint" role="status" aria-live="polite"></p>
       <div id="news-feed" class="feed"><p class="empty">等待实时资讯推送</p></div>
+      <div class="panel-heading section-title"><h2>推荐与信号</h2><button id="rule-nl-open" type="button" class="secondary" aria-haspopup="dialog" disabled>✨ 定制策略</button></div>
+      <p class="muted hint">AI 自动推荐默认关闭，可自行创建交易规则。</p>
+      <div id="signal-feed" class="feed"><p class="empty">暂无信号</p></div>
     </aside>
     <section class="panel chart-panel" aria-label="行情图表">
       <form id="symbol-form" class="chart-toolbar">
@@ -173,6 +175,10 @@
     <div class="panel-heading section-title"><h2>自定义交易规则</h2><button id="rules-evaluate-all" type="button" class="secondary" disabled>全部评估</button></div>
     <p id="rules-status" class="hint" role="status" aria-live="polite"></p><div id="rules-list"></div>
     <h2 class="section-title">创建规则</h2>
+    <label for="rule-nl-text">✨ 自然语言定制策略</label>
+    <textarea id="rule-nl-text" rows="3" maxlength="2000" placeholder="当AAPL RSI低于30且止损3%止盈8%自动买入10%" disabled></textarea>
+    <button id="rule-nl-parse" type="button" class="secondary" disabled>解析预览</button>
+    <p id="rule-nl-preview" class="hint" role="status" aria-live="polite"></p>
     <form id="rule-form"><fieldset id="rule-fields" disabled><div class="form-grid">
       <label>名称<input id="rule-name" maxlength="100" required></label><label>代码<input id="rule-symbol" maxlength="32" required></label>
       <label>市场<select id="rule-market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A 股</option><option value="btc">BTC</option></select></label>
@@ -182,6 +188,7 @@
       <label>方向<select id="rule-direction"><option value="buy">买入</option><option value="sell">卖出</option></select></label>
       <label>仓位 %<input id="rule-positionPct" type="number" min="0.01" max="100" step="any" value="10" required></label>
       <label>止损 %<input id="rule-stopLossPct" type="number" min="0.01" max="99.99" step="any"></label><label>止盈 %<input id="rule-takeProfitPct" type="number" min="0.01" max="99.99" step="any"></label>
+      <label>移动止损 %<input id="rule-trailingStopPct" type="number" min="0.01" max="99.99" step="any"></label>
     </div><label class="checkbox"><input id="rule-dryRun" type="checkbox" checked>模拟执行 dryRun（关闭后自动下单规则可能产生真实委托）</label><button type="submit">创建规则</button></fieldset></form>
   </dialog>
   <noscript>请启用 JavaScript 以使用交易工作台。</noscript>

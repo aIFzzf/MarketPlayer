@@ -100,12 +100,16 @@ async function persistAndQueue(
   market: Market,
 ): Promise<number> {
   let persistedCount = 0;
-  for (const item of items) {
+  for (const item of freshNewsItems(items)) {
     const created = await createNewsItem(item);
     if (created) {
       persistedCount++;
       // Capture must not be blocked by signal cooldowns, AI budgets or queue outages.
       try {
+        if (!config.ENABLE_AI_SIGNAL) {
+          await enqueueNewsItem(created.id);
+          continue;
+        }
         const eligible = await applyPreFilter([item], market);
         if (eligible.length) await enqueueNewsItem(created.id);
       } catch (error) {
@@ -114,6 +118,19 @@ async function persistAndQueue(
     }
   }
   return persistedCount;
+}
+
+/** Unknown publication dates remain eligible, after all dated articles. */
+export function freshNewsItems(items: Partial<NewsItem>[], now = Date.now()): Partial<NewsItem>[] {
+  const timestamp = (item: Partial<NewsItem>): number | null => {
+    if (item.publishedAt == null) return null;
+    const value = new Date(item.publishedAt).getTime();
+    return Number.isFinite(value) ? value : null;
+  };
+  const cutoff = now - config.NEWS_MAX_AGE_HOURS * 3600_000;
+  return items.filter(item => { const time = timestamp(item); return time === null || time >= cutoff; })
+    .map(item => item.publishedAt != null && timestamp(item) === null ? { ...item, publishedAt: undefined } : item)
+    .sort((a, b) => (timestamp(b) ?? -Infinity) - (timestamp(a) ?? -Infinity));
 }
 
 export async function runUSStockFetch(): Promise<number> {

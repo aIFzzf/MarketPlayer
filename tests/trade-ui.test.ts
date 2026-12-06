@@ -934,6 +934,74 @@ it('provides account, risk, analysis, watchlist and news controls in the product
   for (const id of ['watchlist-add', 'watchlist-items', 'news-refresh', 'analyze', 'analysis-include-ai', 'analysis-fill', 'overlay-ma20', 'overlay-boll', 'broker-open', 'broker-modal', 'broker-form', 'broker-holdings', 'manual-position-form', 'risk-open', 'risk-modal', 'risk-form', 'rule-form', 'rules-list', 'rules-evaluate-all']) expect(html).toContain(`id="${id}"`);
   for (const key of ['appKey', 'appSecret', 'accessToken']) expect(html).toContain(`id="broker-${key}" type="password"`);
   expect(html).toContain('id="rule-dryRun" type="checkbox" checked');
+  expect(html.indexOf('id="news-feed"')).toBeLessThan(html.indexOf('推荐与信号'));
+  expect(html.indexOf('id="news-feed"')).toBeLessThan(html.indexOf('id="signal-feed"'));
+  for (const id of ['rule-nl-open', 'rule-nl-text', 'rule-nl-parse', 'rule-nl-preview', 'rule-trailingStopPct']) expect(html).toContain(`id="${id}"`);
+});
+
+it('previews a natural language rule, fills every form field, then saves and evaluates it', async () => {
+  const h = managementHarness();
+  const original = h.fetchMock.getMockImplementation()!;
+  const rule = { name: '苹果超卖', symbol: 'AAPL.US', market: 'us', conditionType: 'rsi_oversold', conditionParams: { threshold: 30 },
+    actionType: 'auto_order', direction: 'buy', positionPct: 10, stopLossPct: 3, takeProfitPct: 8, trailingStopPct: 2, dryRun: true };
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/rules/parse-nl'
+    ? { ok: true, status: 200, json: async () => ({ rule, explanation: '<b>RSI 低于30</b>', warnings: ['模拟执行'] }) }
+    : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  h.get('rule-nl-open').fire('click'); await settleUI();
+  expect(h.get('risk-modal').open).toBe(true);
+  h.get('rule-nl-text').value = '苹果 RSI低于30止损3%止盈8%移动止损2%自动买入10%';
+  h.get('rule-nl-parse').fire('click'); h.get('rule-nl-parse').fire('click'); await settleUI();
+  expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/rules/parse-nl')).toHaveLength(1);
+  expect(requestBody(h, '/api/rules/parse-nl', 'POST')).toEqual({ text: h.get('rule-nl-text').value });
+  const call = h.fetchMock.mock.calls.find(([url]) => url === '/api/rules/parse-nl')!;
+  expect(new Headers(call[1].headers).get('Authorization')).toBe('Bearer g4b-user');
+  for (const key of ['name', 'symbol', 'market', 'conditionType', 'actionType', 'direction', 'positionPct', 'stopLossPct', 'takeProfitPct', 'trailingStopPct'] as const) expect(h.get('rule-' + key).value).toBe(String(rule[key]));
+  expect(h.get('rule-threshold').value).toBe('30'); expect(h.get('rule-dryRun').checked).toBe(true);
+  expect(h.get('rule-nl-preview').textContent).toContain('<b>RSI 低于30</b>');
+  expect(h.get('rule-nl-preview').innerHTML).toBe('');
+  expect(h.fetchMock.mock.calls.some(([url, options]) => url === '/api/rules' && options.method === 'POST')).toBe(false);
+  h.get('rule-form').fire('submit'); await settleUI();
+  expect(requestBody(h, '/api/rules', 'POST')).toEqual(rule);
+  clickAction(h, 'rules-list', 'rule-evaluate'); await settleUI();
+  expect(h.get('rules-status').textContent).toContain('signal_created');
+});
+
+it('shows parser failures, preserves the form, and ignores previews arriving after logout', async () => {
+  const h = managementHarness(); const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/rules/parse-nl'
+    ? { ok: false, status: 400, json: async () => ({ error: '未识别触发条件' }) } : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  h.get('rule-name').value = '保留'; h.get('rule-nl-text').value = '随便买点';
+  h.get('rule-nl-parse').fire('click'); await settleUI();
+  expect(h.get('rule-nl-preview').textContent).toContain('未识别触发条件'); expect(h.get('rule-name').value).toBe('保留');
+  expect(h.get('rule-nl-parse').disabled).toBe(false);
+  let release!: (response: any) => void;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/rules/parse-nl'
+    ? new Promise(resolve => { release = resolve; }) : original(url, options));
+  h.get('rule-nl-parse').fire('click'); h.context.MarketAuth.clear();
+  release({ ok: true, status: 200, json: async () => ({ rule: {}, explanation: 'stale' }) }); await settleUI();
+  expect(h.get('rule-nl-preview').textContent).toBe(''); expect(h.get('rule-name').value).toBe('');
+  expect(h.get('rule-nl-parse').disabled).toBe(true); expect(h.get('rule-nl-open').disabled).toBe(true);
+});
+
+it('sorts overview, refresh and live news by publication time, with undated articles last', async () => {
+  const h = managementHarness(); const original = h.fetchMock.getMockImplementation()!;
+  const article = (id: string, publishedAt?: string) => ({ id, title: id, publishedAt, createdAt: '2026-12-06', market: 'us', symbols: ['AAPL'] });
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    if (url === '/api/trade/overview') return { ok: true, status: 200, json: async () => ({ recentNews: [article('unknown'), article('old', '2026-12-04'), article('new', '2026-12-06')] }) };
+    if (url === '/api/market/news/refresh') return { ok: true, status: 200, json: async () => ({ recentNews: [article('middle', '2026-12-05')], retryAfterMs: 15000 }) };
+    return original(url, options);
+  });
+  h.run('trade-app.js'); await settleUI();
+  const titles = () => h.get('news-feed').children.map(card => card.children[0].textContent);
+  expect(titles()).toEqual(['new', 'old', 'unknown']);
+  h.get('news-refresh').fire('click'); await settleUI();
+  expect(titles()).toEqual(['new', 'middle', 'old', 'unknown']);
+  h.sockets.at(-1).onmessage({ data: JSON.stringify({ type: 'news', data: { newsItem: article('late-arrival', '2026-12-03') } }) });
+  expect(titles()).toEqual(['new', 'middle', 'old', 'late-arrival', 'unknown']);
+  h.sockets.at(-1).onmessage({ data: JSON.stringify({ type: 'news', data: { newsItem: article('new', '2026-12-06') } }) });
+  expect(titles()).toEqual(['new', 'middle', 'old', 'late-arrival', 'unknown']);
 });
 
 it('loads, adds, removes and selects watchlist symbols with authenticated requests', async () => {

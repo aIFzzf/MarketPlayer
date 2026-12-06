@@ -6,6 +6,7 @@ import { parseTradingRule, tradingRuleUpdateSchema } from '../../services/rules/
 import { evaluateTradingRule, evaluateAllTradingRules } from '../../services/rules/engine';
 import { TradeError } from '../../services/trading';
 import { logger } from '../../utils/logger';
+import { naturalLanguageRuleSchema, parseNaturalLanguageRule } from '../../services/rules/nl-parser';
 
 const router = Router();
 router.use(requireTradingAuth, (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -14,6 +15,10 @@ const ruleId = (req: Request): string => z.string().uuid().parse(req.params.id);
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
 
+router.post('/parse-nl', endpoint(async (req, res) => {
+  const { text, defaults } = naturalLanguageRuleSchema.parse(req.body);
+  res.json(parseNaturalLanguageRule(text, defaults));
+}));
 router.get('/', endpoint(async (_req, res) => { res.json(await db.getTradingRules(userId(res))); }));
 router.post('/', endpoint(async (req, res) => {
   res.status(201).json(await db.createTradingRule(userId(res), parseTradingRule(req.body)));
@@ -55,7 +60,7 @@ router.post('/:id/evaluate', endpoint(async (req, res) => {
   res.json(await evaluateTradingRule(userId(res), ruleId(req)));
 }));
 router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  if (error instanceof z.ZodError) { res.status(400).json({ error: 'Invalid trading rule request' }); return; }
+  if (error instanceof z.ZodError) { res.status(400).json({ error: 'Invalid trading rule request', details: error.issues }); return; }
   if (error instanceof TradeError) { res.status(error.status).json({ error: error.message, details: error.details }); return; }
   logger.error('Trading rule request failed');
   res.status(500).json({ error: 'Trading rules unavailable' });

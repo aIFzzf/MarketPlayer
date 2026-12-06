@@ -41,6 +41,7 @@ const configSchema = z.object({
     z.string().url().optional()
   ), // 自定义 API 地址
   AI_MODEL: z.string().default('claude-sonnet-4-5'),
+  ENABLE_AI_SIGNAL: z.preprocess(v => v === 'true' ? true : v === 'false' ? false : v, z.boolean()).default(false),
   AI_DAILY_CALL_LIMIT: z.coerce.number().default(500),
   AI_HOURLY_COST_ALERT_USD: z.coerce.number().default(5.0),
   AI_HOURLY_COST_BRAKE_USD: z.coerce.number().default(10.0),
@@ -87,6 +88,7 @@ const configSchema = z.object({
 
   // 资讯数据源
   NEWS_POLL_CRON: z.string().default('*/1 * * * *'),
+  NEWS_MAX_AGE_HOURS: z.coerce.number().finite().positive().default(48),
   MACRO_POLL_CRON: z.string().default('*/5 * * * *'),
   YAHOO_FINANCE_API_KEY: z.string().optional(),
   ALPHA_VANTAGE_API_KEY: z.string().optional(),

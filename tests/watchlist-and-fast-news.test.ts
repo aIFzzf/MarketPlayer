@@ -21,6 +21,7 @@ import { NewsItem } from '../src/models/signal';
 jest.mock('../src/config', () => ({ config: {
   JWT_SECRET: 'watchlist-secret-at-least-32-characters', NEWS_SYMBOLS_US: ['AAPL'], NEWS_SYMBOLS_HK: ['700.HK'],
   NEWS_POLL_CRON: '*/1 * * * *', MACRO_POLL_CRON: '*/5 * * * *',
+  ENABLE_AI_SIGNAL: true, NEWS_MAX_AGE_HOURS: 48,
 } }));
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
 jest.mock('../src/services/market-data', () => ({
@@ -248,7 +249,7 @@ it('refreshes all markets, returns newly persisted counts and latest news, then 
   expect(third.body).toMatchObject({ persistedCount: 0, cooldown: false });
   expect(newsService.fetchNews).toHaveBeenCalledTimes(10);
   expect(enqueueNewsItem).toHaveBeenCalledTimes(5);
-  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('ORDER BY created_at DESC LIMIT $1'), [30]);
+  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1'), [30]);
 });
 
 it.each(['btc_rate_limit', 'duplicate_within_1h', 'daily_call_limit_reached'])(

@@ -168,7 +168,7 @@ it('returns the live account and owner-scoped recent activity', async () => {
   expect((await api('/trade/overview')).body).toMatchObject({ accountSnapshot: { source: 'live' }, signals: [], deliveries: [], orders: [], protections: [], recentNews: [] });
   expect(adapter.getAccountSnapshotForOrder).toHaveBeenCalledWith(owner);
   for (const [sql, params] of jest.mocked(query).mock.calls) {
-    if (sql.includes('FROM news_items')) expect(sql).toContain('ORDER BY created_at DESC LIMIT 30');
+    if (sql.includes('FROM news_items')) expect(sql).toContain('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT 30');
     else expect(params).toEqual([owner]);
   }
   expect(db.getPositionProtections).toHaveBeenCalledWith(owner, 'active');
