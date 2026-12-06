@@ -215,6 +215,7 @@
   }
   const riskKeys = ['customSinglePositionLimit', 'customTotalPositionLimit', 'customSingleOrderLimit', 'maxDailyLossPct', 'defaultStopLossPct', 'defaultTakeProfitPct', 'maxOpenPositions'];
   let watchlist = [], rules = [], analysis = null;
+  let watchlistSaving = null;
   let stockSearchResults = [], stockSearchRevision = 0, stockSearchTimer, stockSearchAbort;
   let riskLoaded = false, rulesLoaded = false, brokerLoaded = false;
   let analysisRevision = 0, newsReadyAt = 0, newsTimer;
@@ -229,7 +230,7 @@
     $('rule-nl-text').disabled = !auth || featureBusy.has('rules') || featureBusy.has('nl');
     $('rule-nl-parse').disabled = !auth || featureBusy.has('rules') || featureBusy.has('nl');
     $('watchlist-add').disabled = !auth || featureBusy.has('watchlist') || watchlist.some(current);
-    $('watchlist-add').textContent = watchlist.some(current) ? '⭐ 已加入自选' : '⭐ 加入自选';
+    $('watchlist-add').textContent = watchlistSaving && current(watchlistSaving) ? '加入中…' : watchlist.some(current) ? '⭐ 已加入自选' : '⭐ 加入自选';
     $('stock-search').disabled = !auth;
     $('stock-search-submit').disabled = !auth;
     renderStockSearchResults();
@@ -283,22 +284,42 @@
   }
   async function updateWatchlist(id, stock) {
     const target = stock || { symbol: state.symbol, market: state.market };
+    const searchRevision = stockSearchRevision;
+    const status = (message, error = false) => {
+      featureStatus('watchlist-status', message, error);
+      if (stock && searchRevision === stockSearchRevision) featureStatus('stock-search-status', message, error);
+    };
     await featureTask('watchlist', 'watchlist-status', async active => {
-      if (id) await api('/api/market/watchlist/' + encodeURIComponent(id), undefined, sessionAbort.signal, 'DELETE');
-      else {
-        const saved = await api('/api/market/watchlist', { symbol: target.symbol, market: target.market,
-          ...(stock ? { alias: stock.name.slice(0, 64) } : {}) });
+      let success = '';
+      watchlistSaving = id ? null : target;
+      status(id ? '正在移除自选…' : '正在加入自选 · ' + target.symbol + '…');
+      renderWatchlist();
+      try {
+        if (id) {
+          await api('/api/market/watchlist/' + encodeURIComponent(id), undefined, sessionAbort.signal, 'DELETE');
+          if (!active()) return;
+          watchlist = watchlist.filter(item => item.id !== id);
+          success = '已移除自选';
+        } else {
+          const saved = await api('/api/market/watchlist', { symbol: target.symbol, market: target.market,
+            ...(stock ? { alias: stock.name.slice(0, 64) } : {}) });
+          if (!active()) return;
+          upsert(watchlist, saved);
+          watchlistSaving = null;
+          success = '已加入自选 · ' + saved.symbol;
+          if (stock) { newTicket(); changeSymbol(saved.symbol, saved.market); }
+        }
+        renderWatchlist(); status(success);
+        const data = await api('/api/market/watchlist');
         if (!active()) return;
-        upsert(watchlist, saved);
-        if (stock) { newTicket(); changeSymbol(saved.symbol, saved.market); }
+        if (!Array.isArray(data)) throw new Error('自选列表响应无效');
+        watchlist = data; renderWatchlist();
+      } catch (error) {
+        if (active() && error.name !== 'AbortError') status(success ? success + '；列表刷新失败 · ' + error.message : error.message + ' · 请重试。', true);
+      } finally {
+        if (active()) watchlistSaving = null;
       }
-      if (!active()) return;
-      const data = await api('/api/market/watchlist');
-      if (!active()) return;
-      if (!Array.isArray(data)) throw new Error('自选列表响应无效');
-      watchlist = data; renderWatchlist(); featureStatus('watchlist-status', id ? '已移除自选' : '已加入自选');
     });
-    renderWatchlist();
   }
   function cancelStockSearch() {
     clearTimeout(stockSearchTimer); stockSearchAbort?.abort(); stockSearchAbort = null; stockSearchRevision++;
@@ -308,10 +329,12 @@
     host.hidden = !stockSearchResults.length;
     stockSearchResults.forEach(stock => {
       const existing = watchlist.some(item => item.market === stock.market && sameSymbol(item.symbol, stock.symbol, stock.market));
+      const saving = watchlistSaving?.market === stock.market && sameSymbol(watchlistSaving.symbol, stock.symbol, stock.market);
       const row = node('li', null, 'stock-search-result');
       const description = node('div');
       description.append(node('strong', stock.name), node('p', stock.symbol + ' · ' + stock.market.toUpperCase() + ' · ' + stock.exchange + ' · ' + stock.type, 'muted hint'));
-      const add = button(existing ? '查看自选' : '+ 加入自选', 'stock-search-add', stock.symbol, !state.token || featureBusy.has('watchlist'));
+      const add = button(saving ? '加入中…' : existing ? '查看自选' : '+ 加入自选', 'stock-search-add', stock.symbol, !state.token || featureBusy.has('watchlist'));
+      add.setAttribute('aria-busy', String(saving));
       add.setAttribute('aria-label', (existing ? '查看自选 ' : '加入自选 ') + stock.name + ' ' + stock.symbol);
       add.addEventListener('click', () => {
         if (add.disabled || !state.token || featureBusy.has('watchlist')) return;
@@ -506,7 +529,7 @@
   }
   function resetFeatures() {
     cancelStockSearch(); stockSearchResults = []; $('stock-search').value = ''; featureStatus('stock-search-status', '');
-    featureBusy.clear(); watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false;
+    featureBusy.clear(); watchlistSaving = null; watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false;
     newsReadyAt = 0; clearTimeout(newsTimer); clearAnalysis(); clearBrokerSecrets();
     ['broker-modal', 'risk-modal'].forEach(id => { if ($(id).open) $(id).close(); });
     ['broker-holdings', 'manual-positions', 'rules-list', 'risk-limits'].forEach(id => $(id).replaceChildren());
