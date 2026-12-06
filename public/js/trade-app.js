@@ -9,6 +9,14 @@
   const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market === 'fx' ? 'macro' : item.market;
   let benchmarkFilter = 'all';
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
+  const brokerLabels = { longbridge: '长桥', futu: '富途牛牛', binance: '币安' };
+  const brokerNames = { longbridge: 'Longbridge', futu: 'Futu', binance: 'Binance' };
+  const activeBrokerKey = 'mp_active_trading_broker';
+  state.activeBroker = 'longbridge'; state.accountData = {}; state.brokerStatuses = {};
+  try {
+    const savedBroker = localStorage.getItem(activeBrokerKey);
+    if (Object.hasOwn(brokerLabels, savedBroker)) state.activeBroker = savedBroker;
+  } catch { /* Trading remains available when storage is disabled. */ }
   const query = new URLSearchParams(location.search);
   const oauthGuardKey = 'mp_longbridge_oauth_attempt';
   const oauthReturned = query.has('longbridge_oauth') || query.has('futu_oauth') || query.has('binance_oauth');
@@ -67,6 +75,75 @@
   const upsert = (list, item) => { if (!item?.id) return; const i = list.findIndex(row => row.id === item.id); if (i < 0) list.unshift(item); else list[i] = { ...list[i], ...item }; if (list.length > 100) list.length = 100; };
   const node = (tag, text, className) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (className) el.className = className; return el; };
   const notice = (message, error = false) => { $('notice').textContent = message; $('notice').className = 'notice' + (error ? ' error' : ''); };
+  function setActiveBroker(broker) {
+    if (!Object.hasOwn(brokerLabels, broker) || state.busy) return;
+    state.activeBroker = broker;
+    try { localStorage.setItem(activeBrokerKey, broker); } catch { /* Optional preference. */ }
+    renderBrokerAccounts();
+  }
+  function currencyBalances(cashByCurrency) {
+    if (Array.isArray(cashByCurrency)) return cashByCurrency;
+    if (!cashByCurrency || typeof cashByCurrency !== 'object') return [];
+    return Object.entries(cashByCurrency).map(([currency, value]) =>
+      value != null && typeof value === 'object' ? { ...value, currency } : { currency, amount: value });
+  }
+  function renderBrokerAccounts() {
+    $('active-trading-broker').value = state.activeBroker;
+    $('active-trading-broker').disabled = !state.token || state.busy;
+    $('order-active-broker').textContent = '交易账户 · ' + brokerLabels[state.activeBroker];
+    $('order-active-broker').dataset.broker = state.activeBroker;
+    const data = state.accountData;
+    const accounts = data.aggregatedAccount?.accounts || [];
+    const entries = Array.isArray(accounts) ? accounts : Object.entries(accounts).map(([broker, account]) => ({ ...account, broker }));
+    const host = $('broker-account-cards'); host.replaceChildren();
+    Object.keys(brokerLabels).forEach(broker => {
+      const entry = entries.find(item => item?.broker === broker);
+      const snapshot = entry?.accountSnapshot || entry?.snapshot || (entry?.totalAssets != null || entry?.availableCash != null ? entry : null) || data[broker + 'Snapshot'] ||
+        (data.accountSnapshot && (data.accountSnapshot.broker || 'longbridge') === broker ? data.accountSnapshot : {});
+      const status = { ...entry, ...entry?.status, ...state.brokerStatuses[broker] };
+      const connected = !status.oauthNeedsReauth && status.connected === true;
+      const active = state.activeBroker === broker;
+      const card = node('article', null, 'broker-account-card' + (active ? ' is-active' : ''));
+      card.dataset.broker = broker;
+      card.setAttribute('aria-label', brokerLabels[broker] + (active ? ' · 当前交易账户' : ''));
+      const heading = node('div', null, 'panel-heading');
+      const name = node('h3', brokerLabels[broker]); name.append(node('span', brokerNames[broker], 'muted'));
+      heading.append(name, node('span', status.oauthNeedsReauth ? '需重新授权' : connected ? '已连接' : status.connected === false ? '未连接' : '状态未知', 'broker-connection-badge' + (connected ? ' connected' : '')));
+      const balances = node('div', null, 'broker-balances');
+      [['净资产', 'totalAssets'], ['可用现金', 'availableCash']].forEach(([label, key]) => {
+        const balance = node('div'); balance.append(node('span', label, 'muted'), node('strong', number(snapshot[key]) + (snapshot.currency ? ' ' + snapshot.currency : ''))); balances.append(balance);
+      });
+      const currencies = node('div', null, 'broker-currencies');
+      currencyBalances(snapshot.cashByCurrency || entry?.cashByCurrency).forEach(item => {
+        if (!item?.currency) return;
+        const amount = item.availableCash ?? item.cash ?? item.totalCash ?? item.amount ?? item.balance ?? item.available ?? item.free;
+        const pill = node('span', item.currency + ' ' + number(amount, 8), 'currency-pill');
+        pill.dataset.currency = item.currency; currencies.append(pill);
+      });
+      if (!currencies.children.length) currencies.append(node('span', '暂无币种明细', 'muted hint'));
+      const switcher = node('button', '设为交易账户', 'secondary broker-quick-switch');
+      switcher.type = 'button'; switcher.dataset.broker = broker;
+      switcher.setAttribute('aria-pressed', String(active));
+      switcher.setAttribute('aria-label', '设为交易账户 · ' + brokerLabels[broker]);
+      switcher.disabled = !state.token || state.busy;
+      switcher.addEventListener('click', () => { if (!switcher.disabled) setActiveBroker(broker); });
+      card.append(heading, balances, currencies, switcher); host.append(card);
+    });
+  }
+  function showAccountSummary(data) {
+    state.accountData = data;
+    [['longbridge', 'brokerStatus'], ['futu', 'futuStatus'], ['binance', 'binanceStatus']].forEach(([broker, key]) => {
+      if (data[key]) state.brokerStatuses[broker] = data[key];
+    });
+    const account = data.aggregatedAccount || data.accountSnapshot;
+    if (account) {
+      $('net-assets').textContent = number(account.totalAssets) + ' ' + (account.currency || '');
+      $('available-cash').textContent = number(account.availableCash) + ' ' + (account.currency || '');
+      $('position-pct').textContent = number(account.totalPositionPct) + '%';
+      $('account-source').textContent = (data.aggregatedAccount ? '多账户汇总' : account.broker || '账户') + ' · ' + (account.source || 'live') + ' · ' + stamp(account.fetchedAt);
+    }
+    renderBrokerAccounts();
+  }
   function button(text, action, id, disabled = false) {
     const el = node('button', text, 'secondary');
     el.type = 'button'; el.dataset.action = action; el.dataset.id = id; el.disabled = disabled || state.busy;
@@ -171,7 +248,7 @@
     chart?.setActivity(state.orders.filter(current), state.signals.filter(current));
     updatePreview();
   }
-  function render() { renderSignals(); renderMonitor(); syncTicket(); }
+  function render() { renderSignals(); renderMonitor(); syncTicket(); renderBrokerAccounts(); }
 
   function renderBenchmarks() {
     const filters = $('benchmark-filters');
@@ -462,6 +539,7 @@
     });
   }
   function showBinanceStatus(status) {
+    state.brokerStatuses.binance = status; renderBrokerAccounts();
     binanceBound = status.source === 'user' || status.connected || status.oauthNeedsReauth;
     featureStatus('broker-binance-status', status.oauthNeedsReauth ? '币安授权已失效，请重新 OAuth 登录' : status.connected ? '币安已连接 · OAuth MCP' : '尚未绑定币安账户');
     featureControls();
@@ -506,6 +584,7 @@
     }
   }
   function showFutuStatus(status) {
+    state.brokerStatuses.futu = status; renderBrokerAccounts();
     futuStatus = status;
     featureStatus('broker-futu-status', status.oauthNeedsReauth ? '富途授权已失效，请重新 OAuth 登录' :
       status.connected ? '富途已连接 · ' + (status.authType === 'oauth_mcp' ? 'OAuth MCP' : '已绑定账户') : '尚未绑定富途账户');
@@ -533,6 +612,7 @@
   }
   function clearBrokerSecrets() { ['appKey', 'appSecret', 'accessToken'].forEach(key => { $('broker-' + key).value = ''; }); }
   function showBrokerStatus(status) {
+    state.brokerStatuses.longbridge = status; renderBrokerAccounts();
     featureStatus('broker-status', status.oauthNeedsReauth ? '长桥授权已失效，请重新 OAuth 登录' : status.connected ? '已连接 · ' + (status.authType === 'oauth_mcp' ? 'OAuth / ' + status.region : '来源 ' + status.source) + ' · ' + (status.maskedAppKey || '') + ' · Mode ' + status.orderMode : '尚未绑定长桥账户');
     $('broker-orderMode').value = status.orderMode || 'B';
     if (status.region) $('broker-oauth-region').value = status.region;
@@ -558,7 +638,7 @@
   async function loadBroker(active) {
     const [status, summary] = await Promise.allSettled([api('/api/account/broker/longbridge'), api('/api/account/summary'), loadBinanceStatus(active)]);
     if (!active()) return;
-    if (summary.status === 'fulfilled') showHoldings(summary.value);
+    if (summary.status === 'fulfilled') { showHoldings(summary.value); showAccountSummary(summary.value); }
     else {
       $('broker-holdings').replaceChildren(); $('manual-positions').replaceChildren();
       featureStatus('holdings-status', '持仓刷新失败 · ' + summary.reason.message, true);
@@ -796,8 +876,11 @@
     void refreshBenchmarks();
     const session = state.session;
     try {
-      const data = await api('/api/trade/overview');
+      const [overview, summary] = await Promise.allSettled([api('/api/trade/overview'), api('/api/account/summary')]);
       if (session !== state.session) return;
+      showAccountSummary({ ...(overview.status === 'fulfilled' ? overview.value : {}), ...(summary.status === 'fulfilled' ? summary.value : {}) });
+      if (overview.status === 'rejected') throw overview.reason;
+      const data = overview.value;
       // Merge an overview with WS updates received while the forced snapshot was in flight.
       ['signals', 'deliveries', 'orders', 'protections'].forEach(key => {
         const incoming = data[key] || [];
@@ -833,11 +916,6 @@
         if (signal) fillTicket(signal, state.deliveries.find(item => item.signalId === signal.id));
         else notice('未找到可访问的信号，已按链接选择市场和标的。', true);
       }
-      const account = data.accountSnapshot;
-      $('net-assets').textContent = number(account.totalAssets) + ' ' + (account.currency || '');
-      $('available-cash').textContent = number(account.availableCash) + ' ' + (account.currency || '');
-      $('position-pct').textContent = number(account.totalPositionPct) + '%';
-      $('account-source').textContent = account.broker + ' · ' + account.source + ' · ' + stamp(account.fetchedAt);
       $('auth-status').textContent = '账户已认证';
       if ($('notice').textContent === '正在加载交易数据…') notice('交易数据已更新。');
       render();
@@ -975,7 +1053,7 @@
     if (quantity) $('order-size').removeAttribute('max'); else $('order-size').max = '100';
   }
   function orderOptions() {
-    const body = { [$('size-mode').value]: Number($('order-size').value) };
+    const body = { broker: state.activeBroker, [$('size-mode').value]: Number($('order-size').value) };
     [['entry-price', 'entryPrice'], ['stop-loss', 'stopLossPrice'], ['take-profit', 'takeProfitPrice'], ['trailing-stop', 'trailingStopPct']].forEach(([id, key]) => { if ($(id).value !== '') body[key] = Number($(id).value); });
     if ($('override-warning').checked) body.overrideWarning = true;
     const reference = Number(body.entryPrice || state.quote?.price);
@@ -1011,7 +1089,7 @@
     if (!actionable(delivery)) return;
     // Confirm applies original signal defaults. Adjust submits the edited ticket.
     const overrideWarning = state.selected?.id === id && $('override-warning').checked;
-    await mutate('/api/trade/deliveries/' + encodeURIComponent(id) + '/confirm', overrideWarning ? { overrideWarning: true } : {}, '已提交信号确认');
+    await mutate('/api/trade/deliveries/' + encodeURIComponent(id) + '/confirm', { broker: state.activeBroker, ...(overrideWarning ? { overrideWarning: true } : {}) }, '已提交信号确认');
   }
   function endSession() {
     state.session++; state.token = ''; state.busy = false;
@@ -1025,6 +1103,7 @@
     ['signals', 'deliveries', 'orders', 'protections', 'news', 'benchmarks'].forEach(key => { state[key] = []; });
     benchmarkFilter = 'all'; renderBenchmarks(); $('benchmarks-status').textContent = '登录后加载基准行情';
     state.overviewEvents = {}; state.requested.clear(); state.selected = null; state.quote = null; state.pendingLevels = null;
+    state.accountData = {}; state.brokerStatuses = {};
     $('auth-status').textContent = '尚未连接'; $('ws-status').textContent = '未连接';
     ['net-assets', 'available-cash', 'position-pct', 'quote-price', 'quote-change'].forEach(id => { $(id).textContent = '—'; });
     $('account-source').textContent = '等待账户快照'; $('chip-metrics').replaceChildren();
@@ -1165,6 +1244,12 @@
     chart?.clear(); void loadChart();
   });
   $('new-order').addEventListener('click', newTicket);
+  $('active-trading-broker').addEventListener('change', () => { if (!$('active-trading-broker').disabled) setActiveBroker($('active-trading-broker').value); });
+  window.addEventListener('storage', event => {
+    if (event.key !== activeBrokerKey) return;
+    const broker = event.newValue || 'longbridge';
+    if (Object.hasOwn(brokerLabels, broker)) { state.activeBroker = broker; renderBrokerAccounts(); }
+  });
   $('size-mode').addEventListener('change', updateSizeMode);
   $('order-form').addEventListener('input', () => { state.pendingLevels = null; updatePreview(); });
   $('order-form').addEventListener('submit', event => {

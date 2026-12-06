@@ -18,7 +18,7 @@
     <div class="header-actions">
       <label class="checkbox"><input id="desktop-notifications" type="checkbox" aria-describedby="desktop-notifications-status">桌面弹窗</label>
       <span id="desktop-notifications-status" class="muted hint" role="status"></span>
-      <button id="broker-open" type="button" class="secondary" aria-haspopup="dialog" disabled>💼 长桥账户</button>
+      <button id="broker-open" type="button" class="secondary" aria-haspopup="dialog" disabled>💼 多账户管理</button>
       <button id="risk-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🛡️ 风控与规则</button>
       <button id="notification-settings-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🔔 通知设置</button>
       <a href="/dashboard/dashboard.html">后台监控 ↗</a>
@@ -42,7 +42,12 @@
     <div><span>可用现金</span><strong id="available-cash">—</strong></div>
     <div><span>总仓位</span><strong id="position-pct">—</strong></div>
     <div><span>行情连接</span><strong id="ws-status">未连接</strong></div>
+    <div class="trading-account-control"><label for="active-trading-broker">实时交易账户</label><select id="active-trading-broker" disabled><option value="longbridge">长桥 · Longbridge</option><option value="futu">富途牛牛 · Futu</option><option value="binance">币安 · Binance</option></select></div>
     <div class="account-meta"><span id="account-source">等待账户快照</span><button id="refresh" class="secondary" type="button">刷新</button></div>
+  </section>
+  <section id="broker-accounts-breakdown" aria-labelledby="broker-accounts-title">
+    <div class="panel-heading"><h2 id="broker-accounts-title">各平台账户资金明细</h2><span class="muted hint">选择用于提交委托的交易账户</span></div>
+    <div id="broker-account-cards" class="broker-account-cards"></div>
   </section>
   <p id="notice" class="notice" role="status" aria-live="polite">连接账户后加载信号、行情和订单。</p>
   <section class="watchlist" aria-label="自选股">
@@ -98,6 +103,7 @@
     </section>
     <aside class="panel ticket-panel">
       <div class="panel-heading"><h2>委托单</h2><button id="new-order" type="button" class="secondary">新委托</button></div>
+      <span id="order-active-broker" class="order-broker-badge" role="status" aria-live="polite" data-broker="longbridge">交易账户 · 长桥</span>
       <p id="ticket-context" class="hint">直接下单 · AAPL / US</p>
       <p id="ticket-readonly" class="ticket-readonly hint" role="status" hidden>此标的仅支持行情分析，不支持下单（大盘指数 / 大宗商品 / 日股 / 欧洲股市 / 韩国股市 / 虚拟货币）。可正常查看日 / 周 / 月 K 线、MACD 与筹码分布。</p>
       <form id="order-form">
