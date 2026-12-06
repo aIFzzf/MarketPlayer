@@ -163,6 +163,13 @@
   <dialog id="broker-modal" class="management-modal" aria-labelledby="broker-title">
     <div class="panel-heading"><h2 id="broker-title">💼 长桥账户</h2><button id="broker-close" type="button" class="secondary">关闭 ✕</button></div>
     <p id="broker-status" class="hint" role="status" aria-live="polite"></p>
+    <section class="broker-oauth" aria-label="长桥 OAuth 登录">
+      <label>授权区域<select id="broker-oauth-region"><option value="global">全球 · Global</option><option value="cn">中国内地 · CN</option></select></label>
+      <button id="broker-oauth-start" type="button">一键长桥 OAuth 授权登录</button>
+      <label class="broker-auto-redirect"><input id="broker-auto-redirect" type="checkbox">打开页面时若未授权自动跳转长桥登录</label>
+      <p class="hint muted">授权后自动加载账户余额和持仓。OAuth 账户通过券商跳转下单。</p>
+    </section>
+    <h2 class="section-title">手动 SDK API Key 绑定</h2>
     <p class="muted hint">凭据仅用于验证并加密保存；已保存密钥不会回显。重新绑定请填写全部凭据。</p>
     <form id="broker-form"><fieldset id="broker-fields" disabled>
       <label>App Key<input id="broker-appKey" type="password" autocomplete="new-password" required></label>

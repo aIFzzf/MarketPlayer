@@ -11,14 +11,45 @@ import { decryptLongbridgeCredentials, longbridgeCredentialsSchema, resetLongbri
 import { buildLongbridgeSnapshot, getLongbridgeSnapshot, invalidateLongbridgeCache } from '../../services/longbridge/position';
 import { hasLongbridgeCredentials, quoteWithLongbridgeCredentials, resetLongbridgeQuoteContext } from '../../services/longbridge/quote';
 import { normalizeSymbol } from '../../services/market-data/symbol';
+import { startLongbridgeOAuth, completeLongbridgeOAuth, ensureLongbridgeOAuth, revokeLongbridgeOAuth, randomOAuthValue, longbridgeCallbackUrl } from '../../services/longbridge/oauth';
 import { slTpEngine } from '../../services/sl-tp/engine';
 
 const router = Router();
-router.use(requireTradingAuth, (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 const userId = (res: Response): string => (res.locals.auth as AuthPayload).userId;
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
 const mask = (key: string): string => key.length > 4 ? `****${key.slice(-4)}` : '****';
+
+const oauthCookie = 'mp_longbridge_oauth';
+const oauthCookiePath = '/api/account/broker/longbridge/oauth';
+const browserNonce = (req: Request) => req.headers.cookie?.split(';').map(value => value.trim())
+  .find(value => value.startsWith(oauthCookie + '='))?.slice(oauthCookie.length + 1) ?? '';
+// The browser callback cannot carry the application's Bearer token. State identifies
+// the initiating user; an HttpOnly cookie binds it to the initiating browser.
+router.get('/broker/longbridge/oauth/callback', endpoint(async (req, res) => {
+  res.set('Referrer-Policy', 'no-referrer');
+  let location = '/dashboard/trade.html?longbridge_oauth=error&reason=authorization_failed';
+  try {
+    const { state, code, error } = z.object({ state: z.string().max(128), code: z.string().max(8192).optional(), error: z.string().optional() }).parse(req.query);
+    const id = await completeLongbridgeOAuth(state, code, browserNonce(req), Boolean(error));
+    await clearAccountCaches(id);
+    location = '/dashboard/trade.html?longbridge_oauth=success';
+  } catch { logger.warn('Longbridge OAuth callback failed'); }
+  res.clearCookie(oauthCookie, { path: oauthCookiePath });
+  res.redirect(302, location);
+}));
+router.use(requireTradingAuth);
+router.post('/broker/longbridge/oauth/start', endpoint(async (req, res) => {
+  const { region, orderMode } = z.object({ region: z.enum(['global', 'cn']).default('global'),
+    orderMode: z.enum(['A', 'B', 'C']).default('B') }).strict().parse(req.body ?? {});
+  const existing = browserNonce(req);
+  const nonce = /^[\w-]{43}$/.test(existing) ? existing : randomOAuthValue();
+  const result = await startLongbridgeOAuth(userId(res), region, nonce, orderMode);
+  res.cookie(oauthCookie, nonce, { httpOnly: true, sameSite: 'lax', secure: new URL(longbridgeCallbackUrl()).protocol === 'https:',
+    path: oauthCookiePath, maxAge: 600000 });
+  res.json(result);
+}));
 
 const riskSettingsSchema = z.object({
   riskPreference: z.enum(['conservative', 'balanced', 'aggressive']).optional(),
@@ -60,10 +91,15 @@ router.put('/risk', endpoint(async (req, res) => {
 export async function getLongbridgeBrokerStatus(id: string) {
   const account = await db.getBrokerAccount(id, 'longbridge');
   const credentials = account ? decryptLongbridgeCredentials(account) : null;
+  let oauthNeedsReauth = false;
+  if (credentials && 'authType' in credentials) {
+    try { await ensureLongbridgeOAuth(id, credentials); } catch { oauthNeedsReauth = true; }
+  }
   const source = credentials ? 'user' : hasLongbridgeCredentials() ? 'env' : 'none';
   return {
-    connected: source !== 'none', source,
-    maskedAppKey: credentials ? mask(credentials.appKey) : source === 'env' ? mask(config.LONGPORT_APP_KEY!) : null,
+    connected: source !== 'none' && !oauthNeedsReauth, source,
+    ...(credentials && 'authType' in credentials ? { authType: credentials.authType, region: credentials.region, oauthNeedsReauth } : {}),
+    maskedAppKey: credentials ? ('authType' in credentials ? null : mask(credentials.appKey)) : source === 'env' ? mask(config.LONGPORT_APP_KEY!) : null,
     orderMode: config.COLD_START_MODE ? 'B' : credentials?.orderMode ?? config.LONGBRIDGE_ORDER_MODE,
     lastConnectedAt: account?.lastConnectedAt ?? null,
   };
@@ -98,7 +134,12 @@ router.post('/broker/longbridge', endpoint(async (req, res) => {
 }));
 router.delete('/broker/longbridge', endpoint(async (_req, res) => {
   const id = userId(res);
+  const account = await db.getBrokerAccount(id, 'longbridge');
+  let credentials: ReturnType<typeof decryptLongbridgeCredentials> | null = null;
+  try { credentials = account ? decryptLongbridgeCredentials(account) : null; }
+  catch { logger.warn('Longbridge binding could not be decoded for revocation'); }
   await db.deactivateBrokerAccount(id, 'longbridge');
+  if (credentials && 'authType' in credentials) await revokeLongbridgeOAuth(credentials);
   await clearAccountCaches(id);
   res.json({ brokerStatus: await getLongbridgeBrokerStatus(id) });
 }));

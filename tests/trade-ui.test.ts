@@ -451,6 +451,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   get('direction').value = 'buy'; get('size-mode').value = 'positionPct'; get('order-size').value = '5';
   const storage = new Map(Object.entries(initial));
   const localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) };
+  const session = new Map<string, string>();
   const events: Record<string, (event: any) => unknown> = {};
   const sockets: any[] = [];
   class Socket {
@@ -465,8 +466,9 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   const chart = { setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
   const context = vm.createContext({
     document: { getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false },
-    location: { search, href: 'http://localhost/dashboard/trade.html' + search, protocol: 'http:', reload: jest.fn() },
-    localStorage, sessionStorage: { getItem: () => null, removeItem: jest.fn() },
+    location: { search, href: 'http://localhost/dashboard/trade.html' + search, protocol: 'http:', reload: jest.fn(), assign: jest.fn() },
+    history: { replaceState: jest.fn() },
+    localStorage, sessionStorage: { getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value), removeItem: (key: string) => session.delete(key) },
     addEventListener: (type: string, handler: (event: any) => unknown) => { events[type] = handler; },
     setTimeout: jest.fn(), clearTimeout: jest.fn(), setInterval: jest.fn(), clearInterval: jest.fn(),
     fetch: fetchMock, Headers, URL, URLSearchParams, AbortController, WebSocket: Socket,
@@ -475,7 +477,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   context.window = context;
   const run = (script: string) => vm.runInContext(readFileSync(path.join(root, 'public/js', script), 'utf8'), context);
   run('auth.js'); run('utils.js');
-  return { get, context, run, storage, events, sockets, fetchMock, chart };
+  return { get, context, run, storage, session, events, sockets, fetchMock, chart };
 }
 const settleUI = () => new Promise(resolve => setImmediate(resolve));
 
@@ -1653,4 +1655,66 @@ it('drops account and rules responses that arrive after logout', async () => {
   h.context.MarketAuth.clear(); pending.forEach(release => release()); await settleUI();
   expect(h.get('broker-status').textContent).toBe(''); expect(h.get('risk-status').textContent).toBe('');
   expect(h.get('broker-fields').disabled).toBe(true); expect(h.get('risk-fields').disabled).toBe(true); expect(h.get('rule-fields').disabled).toBe(true);
+});
+
+function oauthHarness(search = '', connected = false, needsReauth = false) {
+  const h = uiHarness(search, { mp_auth_token: 'oauth-user', 'broker-auto-redirect': 'true', 'broker-oauth-region': 'cn' });
+  h.fetchMock.mockImplementation(async (url: string) => {
+    let data: any = {};
+    if (url === '/api/account/broker/longbridge') data = { connected, oauthNeedsReauth: needsReauth, authType: 'oauth_mcp', region: 'cn' };
+    else if (url === '/api/account/broker/longbridge/oauth/start') data = { authorizeUrl: 'https://mcp.longbridge.cn/authorize?state=test' };
+    else if (url === '/api/trade/overview') data = { accountSnapshot: { totalAssets: 1000, positions: [] }, signals: [], deliveries: [], orders: [], protections: [], recentNews: [] };
+    else if (url === '/api/market/watchlist' || url === '/api/market/benchmarks') data = [];
+    else if (url.startsWith('/api/market/candlesticks')) data = { candlesticks: [] };
+    return { ok: true, status: 200, json: async () => data };
+  });
+  return h;
+}
+it.each([[false, false], [true, true]])('automatically redirects disconnected or expired OAuth logins once (%s, %s)', async (connected, needsReauth) => {
+  const h = oauthHarness('', connected, needsReauth); h.run('trade-app.js'); await settleUI();
+  expect(h.context.location.assign).toHaveBeenCalledWith('https://mcp.longbridge.cn/authorize?state=test');
+  expect(h.session.get('mp_longbridge_oauth_attempt')).toBe('pending');
+  expect(requestBody(h, '/api/account/broker/longbridge/oauth/start', 'POST')).toEqual({ region: 'cn' });
+  h.context.MarketAuth.clear(); h.context.MarketAuth.setToken('reopened-user'); await settleUI();
+  expect(h.context.location.assign).toHaveBeenCalledTimes(1);
+});
+it('loads a valid OAuth account without prompts or another authorization', async () => {
+  const h = oauthHarness('', true); h.run('trade-app.js'); await settleUI();
+  expect(h.context.location.assign).not.toHaveBeenCalled();
+  expect(h.get('net-assets').textContent).toContain('1,000');
+  expect(h.get('broker-modal').open).toBe(false);
+});
+it.each(['?longbridge_oauth=error&reason=denied', '?longbridge_oauth=success', ''])('guards callback returns and previous attempts from redirect loops: %s', async search => {
+  const h = oauthHarness(search); h.session.set('mp_longbridge_oauth_attempt', 'pending');
+  h.run('trade-app.js'); await settleUI(); expect(h.context.location.assign).not.toHaveBeenCalled();
+  if (search.includes('error')) expect(h.get('notice').textContent).toContain('授权未完成');
+  if (search) expect(h.context.history.replaceState).toHaveBeenCalledWith(null, '', '/dashboard/trade.html');
+  h.get('broker-oauth-start').fire('click'); await settleUI();
+  expect(h.context.location.assign).toHaveBeenCalledTimes(1);
+});
+it('persists OAuth preferences and keeps automatic redirects opt-in', async () => {
+  const h = oauthHarness(); h.storage.delete('broker-auto-redirect');
+  h.run('trade-app.js'); await settleUI(); expect(h.context.location.assign).not.toHaveBeenCalled();
+  h.get('broker-auto-redirect').checked = true; h.get('broker-auto-redirect').fire('change');
+  h.get('broker-oauth-region').value = 'global'; h.get('broker-oauth-region').fire('change');
+  expect(h.storage.get('broker-auto-redirect')).toBe('true'); expect(h.storage.get('broker-oauth-region')).toBe('global');
+  expect(h.get('broker-appKey')).toBeDefined(); expect(h.get('broker-form')).toBeDefined();
+});
+it('guards failed automatic OAuth start requests and does not redirect after logout', async () => {
+  const h = oauthHarness(); const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url.endsWith('/oauth/start')
+    ? { ok: false, status: 502, json: async () => ({ error: 'Provider unavailable' }) } : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  expect(h.context.location.assign).not.toHaveBeenCalled(); expect(h.session.get('mp_longbridge_oauth_attempt')).toBe('pending');
+  expect(h.get('broker-status').textContent).toContain('Provider unavailable');
+});
+
+it('ignores a pending OAuth redirect result when the user signs out', async () => {
+  const h = oauthHarness(); const original = h.fetchMock.getMockImplementation()!;
+  let finish!: (value: any) => void;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url.endsWith('/oauth/start')
+    ? new Promise(resolve => { finish = resolve; }) : original(url, options));
+  h.run('trade-app.js'); await settleUI(); h.context.MarketAuth.clear();
+  finish({ ok: true, status: 200, json: async () => ({ authorizeUrl: 'https://mcp.longbridge.cn/authorize' }) });
+  await settleUI(); expect(h.context.location.assign).not.toHaveBeenCalled();
 });

@@ -25,6 +25,17 @@ function isExternalUrl(value) {
 }
 
 function installNavigation(window, origin, shell, onError) {
+  let oauthNavigation = false;
+  const isHttps = value => { try { return new URL(value).protocol === 'https:'; } catch { return false; } };
+  const startsOAuth = value => {
+    try {
+      const url = new URL(value), params = url.searchParams;
+      return url.protocol === 'https:' && params.get('response_type') === 'code' &&
+        params.get('redirect_uri') === `${origin}/api/account/broker/longbridge/oauth/callback` &&
+        params.get('code_challenge_method') === 'S256' && /^[\w-]{43}$/.test(params.get('state') || '') &&
+        /^[\w-]{43}$/.test(params.get('code_challenge') || '');
+    } catch { return false; }
+  };
   const isInternal = value => {
     try { return new URL(value).origin === origin; }
     catch { return false; }
@@ -33,13 +44,19 @@ function installNavigation(window, origin, shell, onError) {
     if (isExternalUrl(value)) shell.openExternal(value).catch(onError);
   };
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (isInternal(url)) window.loadURL(url).catch(onError);
-    else openExternal(url);
+    if (isInternal(url) || (oauthNavigation && isHttps(url)) || startsOAuth(url)) {
+      if (startsOAuth(url)) oauthNavigation = true;
+      window.loadURL(url).catch(onError);
+    } else openExternal(url);
     return { action: 'deny' };
   });
   for (const event of ['will-navigate', 'will-redirect']) {
     window.webContents.on(event, (navigation, url) => {
-      if (isInternal(url)) return;
+      if (isInternal(url)) { oauthNavigation = false; return; }
+      // Keep OAuth in the same sandboxed session so the HttpOnly callback cookie
+      // survives login. HTTPS identity-provider redirects may follow discovery.
+      if (startsOAuth(url)) oauthNavigation = true;
+      if (oauthNavigation && isHttps(url)) return;
       navigation.preventDefault();
       openExternal(url);
     });
@@ -197,7 +214,7 @@ function createDesktopApp({ app, BrowserWindow, dialog, shell }, options = {}) {
     backend = (options.createBackend || createBackendController)({
       healthUrl: `${origin}/api/health`,
       entrypoint: path.join(root, 'dist/index.js'), cwd,
-      env: { ...env, PORT: String(port), PROMPT_DIR: env.PROMPT_DIR || path.join(root, 'prompts') },
+      env: { ...env, PORT: String(port), PUBLIC_BASE_URL: env.PUBLIC_BASE_URL || origin, PROMPT_DIR: env.PROMPT_DIR || path.join(root, 'prompts') },
       onUnexpectedExit: reportError,
     });
     await openWindow();

@@ -117,7 +117,7 @@ beforeEach(async () => {
       account.encryptedCredentials = String(values?.[2]);
       return account;
     }
-    if (sql.includes('FROM broker_accounts ba')) return [...accounts.values()].find(item => item.isActive) ?? null;
+    if (sql.includes('FROM broker_accounts ba')) return [...accounts.values()].find(item => item.isActive && !(values?.[0] as string[] | undefined)?.includes(item.id)) ?? null;
     if (sql.includes('FROM broker_accounts')) return accounts.get(id)?.isActive ? accounts.get(id)! : null;
     if (sql.includes('FROM users')) return id === owner || id === other ? { ...user, id } : null;
     if (sql.includes('INSERT INTO manual_positions')) return { id: positionId, userId: id, symbol: values?.[1], market: values?.[2], quantity: values?.[3], avgCost: values?.[4] };
@@ -328,7 +328,7 @@ it('prefers complete environment quote credentials and selects stored fallback f
   expect(Config.fromEnv).toHaveBeenCalledTimes(1);
   config.LONGPORT_ACCESS_TOKEN = '';
   await getLongbridgeQuoteContext();
-  expect(queryOne).toHaveBeenCalledWith(expect.stringMatching(/ba.is_active = true AND u.is_active = true/));
+  expect(queryOne).toHaveBeenCalledWith(expect.stringMatching(/ba.is_active = true AND u.is_active = true/), [[]]);
   expect(Config).toHaveBeenCalledWith(sdkCredentials);
 });
 
@@ -342,4 +342,26 @@ it('returns sanitized failures for unavailable summary data and database writes'
   result = await api('/broker');
   expect(result.status).toBe(401); // Active-user authentication fails closed when the database is unavailable.
   expect(result.text).not.toContain(credentials.appSecret);
+});
+
+it('reports stored OAuth bindings without exposing tokens or probing the SDK', async () => {
+  const account = bind();
+  account.encryptedCredentials = encrypt(JSON.stringify({ authType: 'oauth_mcp', region: 'cn', mcpUrl: 'https://mcp.longbridge.cn',
+    clientId: 'public-client', accessToken: 'oauth-private-token', refreshToken: 'oauth-refresh-token', expiresAt: Date.now() + 3600000, orderMode: 'B' }));
+  const result = await api('/broker/longbridge');
+  expect(result.status).toBe(200);
+  expect(result.body).toMatchObject({ connected: true, authType: 'oauth_mcp', region: 'cn', oauthNeedsReauth: false, maskedAppKey: null });
+  expect(result.text).not.toMatch(/oauth-private-token|oauth-refresh-token|public-client/);
+  expect(TradeContext.new).not.toHaveBeenCalled();
+  expect(await getLongbridgeQuoteContext()).toBeNull();
+  expect(QuoteContext.new).not.toHaveBeenCalled();
+});
+
+it('keeps shared SDK quote fallback available when another user most recently connected with OAuth', async () => {
+  const latest = bind();
+  latest.encryptedCredentials = encrypt(JSON.stringify({ authType: 'oauth_mcp', region: 'global', mcpUrl: 'https://mcp.longbridge.com',
+    clientId: 'client', accessToken: 'oauth-token', expiresAt: Date.now() + 3600000, orderMode: 'B' }));
+  bind(other);
+  expect(await getLongbridgeQuoteContext()).not.toBeNull();
+  expect(Config).toHaveBeenCalledWith(sdkCredentials);
 });

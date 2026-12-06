@@ -764,3 +764,8 @@ select option { background:#131d2b; color:var(--text); }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after { transition:none!important; scroll-behavior:auto!important; }
 }
+
+.broker-oauth { display: grid; gap: 12px; padding: 16px; margin: 12px 0 20px; border: 1px solid var(--border, #334155); border-radius: 10px; }
+.broker-oauth > button { width: 100%; min-height: 44px; font-weight: 700; }
+.broker-auto-redirect { display: flex; align-items: center; gap: 8px; line-height: 1.5; }
+.broker-auto-redirect input { width: auto; flex: 0 0 auto; }

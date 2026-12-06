@@ -63,7 +63,7 @@ graph LR
 ### AI & 外部服务
 - **AI 模型**: 可插拔架构，支持 Anthropic Claude、OpenAI、Azure、自定义 API
 - **推送渠道**: Discord.js v14 (主渠道) + 飞书 Feishu/Lark + Telegram (备用)
-- **券商对接**: 富途 (futu-api + OpenD) · 长桥 LongBridge (longport SDK)
+- **券商对接**: 富途 (futu-api + OpenD) · 长桥 LongBridge (OAuth MCP / longport SDK)
 - **资讯获取**: 可插拔架构，支持 API、Skill、MCP 等多种方式
   - **Skill 服务器**: 统一协议的独立资讯服务（US/A/HK/BTC 四市场全覆盖）
   - **内置源**: Yahoo Finance、新浪财经、东方财富、CoinGecko 等
@@ -393,6 +393,16 @@ curl -X POST http://localhost:3001/tools/get_broker_balance \
   -d '{"broker":"longbridge"}'
 ```
 
+## 长桥一键 OAuth 登录
+
+在交易工作台打开“长桥账户”，选择全球或中国内地区域，点击“一键长桥 OAuth 授权登录”。MarketPlayer 根据[长桥官方 MCP 文档](https://open.longbridge.com/docs/mcp)动态发现授权服务并注册公共客户端，使用 OAuth + PKCE S256；无需填写券商 API Key。余额、股票持仓及估值经官方 MCP 工具加载，令牌加密保存在已有的 `broker_accounts` 中，临近到期时自动续期。
+
+将 `PUBLIC_BASE_URL` 设置为用户打开应用的地址；默认回调为该地址下的 `/api/account/broker/longbridge/oauth/callback`。生产环境使用 HTTPS。可通过 `LONGBRIDGE_OAUTH_CALLBACK_URL` 指定回调，或用 `LONGBRIDGE_MCP_GLOBAL_URL` / `LONGBRIDGE_MCP_CN_URL` 覆盖对应区域的 MCP 地址。无需配置 client ID 或 client secret。桌面版回调地址应使用桌面应用自身的本地服务地址。
+
+勾选“打开页面时若未授权自动跳转长桥登录”后，登录 MarketPlayer 或重新打开页面会检查授权。有效令牌自动加载账户；未连接或需要重新授权时自动跳转。失败回调及本次浏览会话中的重复尝试会被阻止，可点击登录按钮手动重试。Redis 保存待授权状态 10 分钟；Redis 不可用时使用当前进程内存，服务重启后需要重新发起授权。
+
+OAuth MCP 此次集成提供账户读取，默认下单模式为 B（券商跳转）；A 模式的 SDK 下单与推送订阅继续使用完整的手动 API Key 绑定。区域、账户及授权范围会影响官方工具可用性。断开绑定会清除已保存令牌并尝试撤销授权。
+
 ## ⚙️ 环境变量说明
 
 详见 `.env.example` 文件，关键配置：
@@ -417,9 +427,9 @@ curl -X POST http://localhost:3001/tools/get_broker_balance \
 | `FUTU_WEBSOCKET_KEY` | 富途 OpenD WebSocket Key | - | - |
 | `FUTU_TRADE_PASSWORD` | 富途交易密码 | - | - |
 | `FUTU_AUTO_UNLOCK` | 是否自动解锁交易 | `true` | - |
-| `LONGPORT_APP_KEY` | 长桥 App Key | - | ⚠️长桥 |
-| `LONGPORT_APP_SECRET` | 长桥 App Secret | - | ⚠️长桥 |
-| `LONGPORT_ACCESS_TOKEN` | 长桥 Access Token | - | ⚠️长桥 |
+| `LONGPORT_APP_KEY` | 长桥 App Key | - | SDK 模式 |
+| `LONGPORT_APP_SECRET` | 长桥 App Secret | - | SDK 模式 |
+| `LONGPORT_ACCESS_TOKEN` | 长桥 Access Token | - | SDK 模式 |
 | `LONGBRIDGE_ORDER_MODE` | 长桥下单模式（A/B/C） | `B` | - |
 | `MCP_SERVER_PORT` | MCP 工具服务器端口 | 不启动 | - |
 | `PROMPT_DIR` | 自定义 Prompt 目录 | `./prompts` | - |

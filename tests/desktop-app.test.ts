@@ -45,7 +45,7 @@ describe('desktop backend ownership', () => {
   });
 
   it('spawns the compiled backend using the bundled Node runtime and waits for health', async () => {
-    const { controller, healthCheck, spawnProcess } = backendFixture();
+    const { controller, healthCheck, spawnProcess } = backendFixture({ startupTimeoutMs: 1000 });
     healthCheck.mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     await controller.start();
     expect(healthCheck).toHaveBeenCalledTimes(3);
@@ -159,6 +159,23 @@ describe('desktop navigation', () => {
       expect(window.loadURL).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps PKCE login and HTTPS provider redirects in the cookie-bearing app session, then restores normal navigation', () => {
+    const window = new DesktopWindow(), shell = { openExternal: jest.fn().mockResolvedValue(undefined) };
+    const origin = 'http://localhost:3456';
+    installNavigation(window, origin, shell, jest.fn());
+    const params = new URLSearchParams({ response_type: 'code', redirect_uri: origin + '/api/account/broker/longbridge/oauth/callback',
+      state: 's'.repeat(43), code_challenge: 'c'.repeat(43), code_challenge_method: 'S256' });
+    for (const url of ['https://mcp.longbridge.com/authorize?' + params, 'https://login.longbridge.com/login',
+      origin + '/api/account/broker/longbridge/oauth/callback?code=code&state=' + 's'.repeat(43)]) {
+      const event = { preventDefault: jest.fn() };
+      window.webContents.emit('will-redirect', event, String(url)); expect(event.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(shell.openExternal).not.toHaveBeenCalled();
+    const event = { preventDefault: jest.fn() };
+    window.webContents.emit('will-navigate', event, 'https://example.com'); expect(event.preventDefault).toHaveBeenCalled();
+    expect(shell.openExternal).toHaveBeenCalledWith('https://example.com');
+  });
 
   it('keeps same-origin navigation in the app and handles same-origin popups in its window', () => {
     const window = new DesktopWindow();

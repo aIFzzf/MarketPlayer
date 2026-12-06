@@ -10,6 +10,19 @@
   let benchmarkFilter = 'all';
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const query = new URLSearchParams(location.search);
+  const oauthGuardKey = 'mp_longbridge_oauth_attempt';
+  const oauthReturned = query.has('longbridge_oauth');
+  try {
+    $('broker-auto-redirect').checked = localStorage.getItem('broker-auto-redirect') === 'true';
+    $('broker-oauth-region').value = localStorage.getItem('broker-oauth-region') === 'cn' ? 'cn' : 'global';
+    if (query.get('longbridge_oauth') === 'error') sessionStorage.setItem(oauthGuardKey, 'error');
+    else if (query.get('longbridge_oauth') === 'success') sessionStorage.removeItem(oauthGuardKey);
+  } catch { /* Login remains available when storage is disabled. */ }
+  if (oauthReturned) {
+    const cleanUrl = new URL(location.href);
+    cleanUrl.searchParams.delete('longbridge_oauth'); cleanUrl.searchParams.delete('reason');
+    window.history?.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+  }
   let pendingSignalId = query.get('signalId');
   if (chartMarkets.includes(query.get('market'))) state.market = query.get('market');
   if (query.get('symbol')?.trim() && query.get('symbol').trim().length <= 32) state.symbol = query.get('symbol').trim().toUpperCase();
@@ -234,6 +247,8 @@
   }
   function featureControls() {
     const auth = !!state.token;
+    $('broker-oauth-start').disabled = !auth || featureBusy.has('broker');
+    $('broker-oauth-region').disabled = !auth || featureBusy.has('broker');
     $('broker-open').disabled = !auth; $('risk-open').disabled = !auth;
     $('rule-nl-open').disabled = !auth;
     $('rule-nl-text').disabled = !auth || featureBusy.has('rules') || featureBusy.has('nl');
@@ -429,10 +444,37 @@
     $('entry-price').value = signal.suggestedEntryPrice; $('stop-loss').value = signal.suggestedStopLossPrice; $('take-profit').value = signal.suggestedTakeProfitPrice;
     syncTicket(); featureStatus('analysis-status', '买卖点已带入委托单，请核对后提交。');
   }
+  async function beginBrokerOAuth(automatic = false) {
+    await featureTask('broker', 'broker-status', async active => {
+      // Persist before starting a network request so reloads and failed callbacks cannot loop.
+      try { sessionStorage.setItem(oauthGuardKey, 'pending'); }
+      catch { if (automatic) return; }
+      const result = await api('/api/account/broker/longbridge/oauth/start', { region: $('broker-oauth-region').value || 'global' });
+      if (!active()) return;
+      const destination = new URL(result.authorizeUrl);
+      if (destination.protocol !== 'https:' && !(destination.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(destination.hostname))) throw new Error('授权地址无效');
+      window.location.assign(destination.toString());
+    });
+  }
+  async function reconnectBroker() {
+    const session = state.session;
+    try {
+      const status = await api('/api/account/broker/longbridge');
+      if (session !== state.session) return;
+      showBrokerStatus(status);
+      let attempted = true;
+      try { attempted = !!sessionStorage.getItem(oauthGuardKey); } catch { /* Automatic redirects require a durable loop guard. */ }
+      if ($('broker-auto-redirect').checked && !oauthReturned && !attempted &&
+        (status.connected === false || status.oauthNeedsReauth === true)) await beginBrokerOAuth(true);
+    } catch (error) {
+      if (session === state.session && error.name !== 'AbortError') featureStatus('broker-status', error.message, true);
+    }
+  }
   function clearBrokerSecrets() { ['appKey', 'appSecret', 'accessToken'].forEach(key => { $('broker-' + key).value = ''; }); }
   function showBrokerStatus(status) {
-    featureStatus('broker-status', status.connected ? '已连接 · 来源 ' + status.source + ' · ' + (status.maskedAppKey || '') + ' · Mode ' + status.orderMode : '尚未绑定长桥账户');
+    featureStatus('broker-status', status.oauthNeedsReauth ? '长桥授权已失效，请重新 OAuth 登录' : status.connected ? '已连接 · ' + (status.authType === 'oauth_mcp' ? 'OAuth / ' + status.region : '来源 ' + status.source) + ' · ' + (status.maskedAppKey || '') + ' · Mode ' + status.orderMode : '尚未绑定长桥账户');
     $('broker-orderMode').value = status.orderMode || 'B';
+    if (status.region) $('broker-oauth-region').value = status.region;
     $('broker-disconnect').disabled = status.source !== 'user';
   }
   function showHoldings(data) {
@@ -932,7 +974,8 @@
     endSession(); state.token = token;
     settingsControls(); featureControls(); void loadWatchlist();
     $('auth-status').textContent = '验证中'; notice('正在加载交易数据…');
-    render(); void refreshOverview(); void loadChart(); connectSocket();
+    render(); void refreshOverview(); void loadChart(); connectSocket(); void reconnectBroker();
+    if (query.get('longbridge_oauth') === 'error') notice('长桥授权未完成，请点击一键 OAuth 登录重试。', true);
     overviewTimer = setInterval(() => { void refreshOverview(); }, 30000);
     chartTimer = setInterval(() => { if (!document.hidden) void loadChart(true); }, 60000);
   }
@@ -955,6 +998,13 @@
   $('indicator-kdj').addEventListener('change', () => chart?.setKDJVisible($('indicator-kdj').checked));
   $('show-markers').addEventListener('change', () => chart?.setMarkerVisibility($('show-markers').checked));
   $('chart-reset-zoom').addEventListener('click', () => chart?.resetZoom());
+  $('broker-oauth-start').addEventListener('click', () => { void beginBrokerOAuth(); });
+  $('broker-auto-redirect').addEventListener('change', () => {
+    try { localStorage.setItem('broker-auto-redirect', String($('broker-auto-redirect').checked)); } catch { /* Optional preference. */ }
+  });
+  $('broker-oauth-region').addEventListener('change', () => {
+    try { localStorage.setItem('broker-oauth-region', $('broker-oauth-region').value); } catch { /* Optional preference. */ }
+  });
   $('broker-open').addEventListener('click', () => {
     if (!state.token) return;
     clearBrokerSecrets(); $('broker-modal').showModal();

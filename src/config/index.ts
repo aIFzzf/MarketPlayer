@@ -53,6 +53,9 @@ const configSchema = z.object({
   LONGPORT_APP_KEY: z.string().optional(),
   LONGPORT_APP_SECRET: z.string().optional(),
   LONGPORT_ACCESS_TOKEN: z.string().optional(),
+  LONGBRIDGE_MCP_GLOBAL_URL: z.string().url().optional(),
+  LONGBRIDGE_MCP_CN_URL: z.string().url().optional(),
+  LONGBRIDGE_OAUTH_CALLBACK_URL: z.string().url().optional(),
   LONGBRIDGE_ORDER_MODE: z.enum(['A', 'B', 'C']).default('B'),
   LONGBRIDGE_PRICE_SLIPPAGE_PCT: z.coerce.number().default(0.01),
 

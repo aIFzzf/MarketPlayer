@@ -1,4 +1,5 @@
 import { AccountSnapshot, Position } from '../../models/position';
+import { LongbridgeMcpContext } from './mcp-client';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import { getLongbridgeContext, LongbridgeTradeContext, LongbridgeFundsInfo, LongbridgePositionItem } from './connection';
@@ -78,7 +79,8 @@ export async function fetchLiveLongbridgeSnapshot(userId: string): Promise<Accou
   if (config.COLD_START_MODE || (!hasLongbridgeCredentials() && !await getBrokerAccount(userId, 'longbridge'))) return emptySnapshot();
   const context = await getLongbridgeContext(userId);
   const [balances, holdings] = await Promise.all([context.accountBalance(), context.stockPositions()]);
-  return buildLongbridgeSnapshot(context, balances, holdings);
+  return buildLongbridgeSnapshot(context, balances, holdings, context instanceof LongbridgeMcpContext
+    ? symbols => context.quotes(symbols) : quote);
 }
 
 /** Also used for the pre-save credential probe, so a failed valuation cannot save a binding. */

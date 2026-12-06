@@ -19,8 +19,17 @@ export function hasLongbridgeCredentials(): boolean {
 /** Lazy initialization keeps the native SDK optional for offline/cold starts. */
 export async function getLongbridgeQuoteContext(): Promise<QuoteContext | null> {
   if (config.COLD_START_MODE) return null;
-  const account = !config.LONGPORT_ACCESS_TOKEN ? await getActiveLongbridgeAccount() : null;
-  const credentials = account ? decryptLongbridgeCredentials(account) : null;
+  let account = !config.LONGPORT_ACCESS_TOKEN ? await getActiveLongbridgeAccount() : null;
+  let credentials: LongbridgeCredentials | null = null;
+  const excluded: string[] = [];
+  while (account) {
+    const stored = decryptLongbridgeCredentials(account);
+    if (!('authType' in stored)) { credentials = stored; break; }
+    // Shared SDK market data must keep working when the latest login used OAuth.
+    if (excluded.includes(account.id)) { account = null; break; }
+    excluded.push(account.id);
+    account = await getActiveLongbridgeAccount(excluded);
+  }
   const source = credentials ? `${account!.id}:${account!.encryptedCredentials}` : 'env';
   if (!credentials && !hasLongbridgeCredentials()) {
     await resetLongbridgeQuoteContext();

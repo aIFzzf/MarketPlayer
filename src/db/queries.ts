@@ -130,6 +130,13 @@ export async function upsertBrokerAccount(
   return account;
 }
 
+/** Compare-and-swap token rotation; never overwrites a new login or reactivates a disconnect. */
+export async function replaceBrokerCredentials(userId: string, broker: BrokerAccount['broker'], previous: string, next: string): Promise<boolean> {
+  return Boolean(await queryOne(`UPDATE broker_accounts SET encrypted_credentials = $4
+    WHERE user_id = $1 AND broker = $2 AND encrypted_credentials = $3 AND is_active = true RETURNING id`,
+  [userId, broker, previous, next]));
+}
+
 export async function deactivateBrokerAccount(userId: string, broker: BrokerAccount['broker']): Promise<void> {
   // Remove retained secrets as well as disabling the binding.
   await query('UPDATE broker_accounts SET is_active = false, encrypted_credentials = $3 WHERE user_id = $1 AND broker = $2',
@@ -137,10 +144,11 @@ export async function deactivateBrokerAccount(userId: string, broker: BrokerAcco
 }
 
 /** Shared market data may use a stored credential, but never an inactive user's account. */
-export async function getActiveLongbridgeAccount(): Promise<BrokerAccount | null> {
+export async function getActiveLongbridgeAccount(excludeIds: string[] = []): Promise<BrokerAccount | null> {
   return queryOne<BrokerAccount>(`SELECT ba.* FROM broker_accounts ba JOIN users u ON u.id = ba.user_id
     WHERE ba.broker = 'longbridge' AND ba.is_active = true AND u.is_active = true
-    ORDER BY ba.last_connected_at DESC NULLS LAST, ba.id LIMIT 1`);
+      AND NOT (ba.id = ANY($1::uuid[]))
+    ORDER BY ba.last_connected_at DESC NULLS LAST, ba.id LIMIT 1`, [excludeIds]);
 }
 
 // ==================== 手动持仓相关 ====================

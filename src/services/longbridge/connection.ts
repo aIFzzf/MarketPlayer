@@ -7,6 +7,8 @@ import { config } from '../../config';
 import { getBrokerAccount } from '../../db/queries';
 import { BrokerAccount } from '../../models/user';
 import { decrypt } from '../../utils/encryption';
+import { oauthCredentialsSchema, LongbridgeOAuthCredentials, ensureLongbridgeOAuth } from './oauth';
+import { LongbridgeMcpContext } from './mcp-client';
 
 // ─── 公共接口（对标 futu/connection.ts 的 FutuTradeConnection）────────────────
 
@@ -213,13 +215,13 @@ export function buildLongbridgeSdkConfigParams(
   };
 }
 
-export function decryptLongbridgeCredentials(account: BrokerAccount): LongbridgeCredentials {
+export function decryptLongbridgeCredentials(account: BrokerAccount): LongbridgeCredentials | LongbridgeOAuthCredentials {
   // Invalid stored bindings fail closed rather than trading through the env account.
-  try { return longbridgeCredentialsSchema.parse(JSON.parse(decrypt(account.encryptedCredentials))); }
+  try { return z.union([oauthCredentialsSchema, longbridgeCredentialsSchema]).parse(JSON.parse(decrypt(account.encryptedCredentials))); }
   catch { throw new Error('Invalid stored Longbridge credentials'); }
 }
 
-export async function getLongbridgeCredentials(userId?: string): Promise<LongbridgeCredentials | null> {
+export async function getLongbridgeCredentials(userId?: string): Promise<LongbridgeCredentials | LongbridgeOAuthCredentials | null> {
   const account = userId ? await getBrokerAccount(userId, 'longbridge') : null;
   return account ? decryptLongbridgeCredentials(account) : null;
 }
@@ -233,7 +235,8 @@ export async function getLongbridgeOrderMode(userId: string): Promise<Longbridge
 const contexts = new Map<string, { fingerprint: string; promise: Promise<LongbridgeTradeContext> }>();
 
 export async function getLongbridgeContext(userId?: string): Promise<LongbridgeTradeContext> {
-  const credentials = await getLongbridgeCredentials(userId);
+  let credentials = await getLongbridgeCredentials(userId);
+  if (credentials && 'authType' in credentials) credentials = await ensureLongbridgeOAuth(userId!, credentials);
   if (!credentials && !(process.env.LONGPORT_APP_KEY && process.env.LONGPORT_APP_SECRET && process.env.LONGPORT_ACCESS_TOKEN)) {
     return new UnavailableLongbridgeContext('Longbridge API credentials not configured');
   }
@@ -245,6 +248,9 @@ export async function getLongbridgeContext(userId?: string): Promise<LongbridgeT
   if (cached?.fingerprint === fingerprint) return cached.promise;
   if (cached) void cached.promise.then(ctx => ctx.close()).catch(() => undefined);
   const promise: Promise<LongbridgeTradeContext> = (async () => {
+    if (credentials && 'authType' in credentials) {
+      return new LongbridgeMcpContext(credentials.mcpUrl, credentials.accessToken);
+    }
     const { Config, TradeContext } = await import('longport');
     const cfg = credentials ? new Config(buildLongbridgeSdkConfigParams(credentials)) : Config.fromEnv();
     return new LongbridgeSdkContext(await TradeContext.new(cfg));
