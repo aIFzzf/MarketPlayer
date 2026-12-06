@@ -7,6 +7,7 @@ import { getMarketAnalysis } from '../../services/market-data/analysis';
 import { getBenchmarks, getQuote } from '../../services/market-data';
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { getMarketClassification } from '../../services/market-data/benchmarks';
+import { searchStocks } from '../../services/market-data/search';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { getBrokerAdapter } from '../../services/broker';
 import { config } from '../../config';
@@ -90,6 +91,10 @@ router.get('/market/quote', endpoint(async (req, res) => {
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());
+}));
+router.get('/market/search', endpoint(async (req, res) => {
+  const { q } = z.object({ q: z.string().trim().min(1).max(100) }).parse(req.query);
+  res.set('Cache-Control', 'no-store').json(await searchStocks(q));
 }));
 router.get('/market/watchlist', endpoint(async (_req, res) => {
   const items = await db.getWatchlist(userId(res));

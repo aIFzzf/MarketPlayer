@@ -45,6 +45,12 @@
   <p id="notice" class="notice" role="status" aria-live="polite">连接账户后加载信号、行情和订单。</p>
   <section class="watchlist" aria-label="自选股">
     <div class="panel-heading"><h2>⭐ 自选股</h2><button id="watchlist-add" type="button" class="secondary" disabled>⭐ 加入自选</button></div>
+    <form id="stock-search-form" class="stock-search-form" role="search">
+      <label for="stock-search">搜索股票（代码或公司名称）</label>
+      <div class="actions"><input id="stock-search" type="search" maxlength="100" placeholder="例如 AAPL、腾讯、600519" autocomplete="off" spellcheck="false" aria-controls="stock-search-results" aria-describedby="stock-search-status" disabled><button id="stock-search-submit" type="submit" class="secondary" disabled>搜索</button></div>
+    </form>
+    <p id="stock-search-status" class="muted hint" role="status" aria-live="polite"></p>
+    <ul id="stock-search-results" class="stock-search-results" aria-label="股票搜索结果" hidden></ul>
     <div id="watchlist-items" class="watchlist-items"></div><p id="watchlist-status" class="muted hint" role="status"></p>
   </section>
   <main class="workbench">
