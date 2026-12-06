@@ -2,6 +2,7 @@ import { config } from '../../config';
 import { getActiveUsersWithFutu, getBrokerAccount } from '../../db/queries';
 import { decrypt } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
+import { decryptFutuOAuthCredentials } from './oauth';
 
 type SdkTradeContext = Record<string, unknown>;
 
@@ -223,6 +224,11 @@ class UnavailableFutuConnection implements FutuTradeConnection {
 const connectionPool = new Map<string, FutuTradeConnection>();
 
 export async function getFutuConnection(userId: string): Promise<FutuTradeConnection> {
+  // OAuth portfolio accounts must never trade through an unrelated OpenD/env account.
+  const account = await getBrokerAccount(userId, 'futu');
+  if (account && decryptFutuOAuthCredentials(account.encryptedCredentials)) {
+    throw new Error('OAuth MCP supports portfolio access; use broker redirect mode for orders');
+  }
   const cached = connectionPool.get(userId);
   if (cached && cached.isConnected()) {
     return cached;

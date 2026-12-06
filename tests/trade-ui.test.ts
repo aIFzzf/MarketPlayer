@@ -1718,3 +1718,59 @@ it('ignores a pending OAuth redirect result when the user signs out', async () =
   finish({ ok: true, status: 200, json: async () => ({ authorizeUrl: 'https://mcp.longbridge.cn/authorize' }) });
   await settleUI(); expect(h.context.location.assign).not.toHaveBeenCalled();
 });
+
+
+function futuOAuthHarness(search = '', connected = false, oauthNeedsReauth = false) {
+  const h = oauthHarness(search);
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any = {}) => {
+    let data: any;
+    if (url === '/api/account/broker/futu') {
+      if (options.method === 'DELETE') connected = false;
+      const status = { connected, source: connected || oauthNeedsReauth ? 'user' : 'none', authType: 'oauth_mcp', oauthNeedsReauth };
+      data = options.method === 'DELETE' ? { futuStatus: status } : status;
+    } else if (url === '/api/account/broker/futu/oauth/start') data = { authorizeUrl: 'https://webapi.futunn.com/oauth2/authorize/confirm?state=futu' };
+    else return original(url, options);
+    return { ok: true, status: 200, json: async () => data };
+  });
+  // Keep the Longbridge auto-login preference to prove a Futu callback suppresses it.
+  if (!search) h.storage.set('broker-auto-redirect', 'false');
+  return h;
+}
+
+it('connects Futu from its own button and disconnects without changing Longbridge', async () => {
+  const h = futuOAuthHarness('', true); h.run('trade-app.js'); await settleUI();
+  expect(h.get('broker-futu-status').textContent).toContain('富途已连接');
+  expect(h.get('broker-futu-disconnect').disabled).toBe(false);
+  h.get('broker-futu-oauth-start').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/account/broker/futu/oauth/start', 'POST')).toEqual({});
+  expect(h.context.location.assign).toHaveBeenCalledWith('https://webapi.futunn.com/oauth2/authorize/confirm?state=futu');
+  h.get('broker-futu-disconnect').fire('click'); await settleUI();
+  expect(h.fetchMock.mock.calls.some(([url, options]) => url === '/api/account/broker/futu' && options.method === 'DELETE')).toBe(true);
+  expect(h.get('broker-futu-status').textContent).toContain('尚未绑定富途');
+  expect(h.fetchMock.mock.calls.some(([url, options]) => url === '/api/account/broker/longbridge' && options.method === 'DELETE')).toBe(false);
+  h.context.MarketAuth.clear();
+  expect(h.get('broker-futu-oauth-start').disabled).toBe(true);
+  expect(h.get('broker-futu-disconnect').disabled).toBe(true);
+  expect(h.get('broker-futu-status').textContent).toBe('');
+});
+
+it.each(['success', 'error'])('handles Futu OAuth %s feedback and prevents Longbridge auto-redirect on callback', async result => {
+  const h = futuOAuthHarness('?futu_oauth=' + result + '&reason=authorization_failed');
+  h.run('trade-app.js'); await settleUI();
+  expect(h.context.location.assign).not.toHaveBeenCalled();
+  expect(h.context.history.replaceState).toHaveBeenCalledWith(null, '', '/dashboard/trade.html');
+  expect(h.get('notice').textContent).toContain(result === 'success' ? '富途 OAuth 授权成功' : '富途授权未完成');
+});
+
+it('shows Futu reauthorization and ignores OAuth results after logout', async () => {
+  const h = futuOAuthHarness('', true, true), original = h.fetchMock.getMockImplementation()!;
+  let finish!: (value: any) => void;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/account/broker/futu/oauth/start'
+    ? new Promise(resolve => { finish = resolve; }) : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('broker-futu-status').textContent).toContain('富途授权已失效');
+  h.get('broker-futu-oauth-start').fire('click'); await settleUI(); h.context.MarketAuth.clear();
+  finish({ ok: true, status: 200, json: async () => ({ authorizeUrl: 'https://webapi.futunn.com/oauth2/authorize/confirm' }) });
+  await settleUI(); expect(h.context.location.assign).not.toHaveBeenCalled();
+});

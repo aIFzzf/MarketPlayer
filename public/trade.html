@@ -178,6 +178,13 @@
       <label>下单模式<select id="broker-orderMode"><option value="A">A · API 下单</option><option value="B" selected>B · 券商跳转</option><option value="C">C · 仅记录</option></select></label>
       <div class="actions"><button type="submit">登录 / 绑定</button><button id="broker-disconnect" type="button" class="danger">断开绑定</button></div>
     </fieldset></form>
+    <section class="broker-oauth broker-futu" aria-labelledby="broker-futu-title">
+      <h2 id="broker-futu-title" class="section-title">富途牛牛 (Futu MCP)</h2>
+      <p id="broker-futu-status" class="hint muted" role="status" aria-live="polite"></p>
+      <button id="broker-futu-oauth-start" type="button" disabled>一键富途 OAuth 授权登录</button>
+      <button id="broker-futu-disconnect" type="button" class="danger" disabled>断开富途绑定</button>
+      <p class="hint muted">授权后可读取富途账户余额和持仓。</p>
+    </section>
     <h2 class="section-title">实时持仓</h2><p id="holdings-status" class="hint muted" role="status"></p>
     <div class="table-scroll"><table><thead><tr><th>代码 / 币种</th><th>数量</th><th>成本价</th><th>现价</th><th>浮动盈亏</th><th>仓位 %</th></tr></thead><tbody id="broker-holdings"></tbody></table></div>
     <h2 class="section-title">手动持仓</h2><div id="manual-positions"></div>

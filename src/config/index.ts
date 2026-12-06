@@ -60,6 +60,8 @@ const configSchema = z.object({
   LONGBRIDGE_PRICE_SLIPPAGE_PCT: z.coerce.number().default(0.01),
 
   // 富途
+  FUTU_MCP_URL: z.string().url().default('https://mcp.futunn.com/mcp'),
+  FUTU_OAUTH_CALLBACK_URL: z.string().url().optional(),
   FUTU_API_HOST: z.string().default('127.0.0.1'),
   FUTU_API_PORT: z.coerce.number().default(11111),
   FUTU_ORDER_MODE: z.enum(['A', 'B', 'C']).default('B'),

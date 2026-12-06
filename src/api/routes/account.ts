@@ -13,6 +13,10 @@ import { hasLongbridgeCredentials, quoteWithLongbridgeCredentials, resetLongbrid
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { startLongbridgeOAuth, completeLongbridgeOAuth, ensureLongbridgeOAuth, revokeLongbridgeOAuth, randomOAuthValue, longbridgeCallbackUrl } from '../../services/longbridge/oauth';
 import { slTpEngine } from '../../services/sl-tp/engine';
+import { startFutuOAuth, completeFutuOAuth, ensureFutuOAuth, revokeFutuOAuth,
+  futuCallbackUrl, decryptFutuOAuthCredentials } from '../../services/futu/oauth';
+import { invalidatePositionCache as invalidateFutuCache } from '../../services/futu/position';
+import { closeFutuConnection } from '../../services/futu/connection';
 
 const router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -39,7 +43,32 @@ router.get('/broker/longbridge/oauth/callback', endpoint(async (req, res) => {
   res.clearCookie(oauthCookie, { path: oauthCookiePath });
   res.redirect(302, location);
 }));
+const futuOAuthCookie = 'mp_futu_oauth';
+const futuOAuthCookiePath = '/api/account/broker/futu/oauth';
+const futuBrowserNonce = (req: Request) => req.headers.cookie?.split(';').map(value => value.trim())
+  .find(value => value.startsWith(futuOAuthCookie + '='))?.slice(futuOAuthCookie.length + 1) ?? '';
+router.get('/broker/futu/oauth/callback', endpoint(async (req, res) => {
+  res.set('Referrer-Policy', 'no-referrer');
+  let location = '/dashboard/trade.html?futu_oauth=error&reason=authorization_failed';
+  try {
+    const { state, code, error } = z.object({ state: z.string().max(128), code: z.string().max(8192).optional(), error: z.string().optional() }).parse(req.query);
+    const id = await completeFutuOAuth(state, code, futuBrowserNonce(req), Boolean(error));
+    await clearFutuCaches(id);
+    location = '/dashboard/trade.html?futu_oauth=success';
+  } catch { logger.warn('Futu OAuth callback failed'); }
+  res.clearCookie(futuOAuthCookie, { path: futuOAuthCookiePath });
+  res.redirect(302, location);
+}));
 router.use(requireTradingAuth);
+router.post('/broker/futu/oauth/start', endpoint(async (req, res) => {
+  const { orderMode } = z.object({ orderMode: z.enum(['A', 'B', 'C']).default('B') }).strict().parse(req.body ?? {});
+  const existing = futuBrowserNonce(req);
+  const nonce = /^[\w-]{43}$/.test(existing) ? existing : randomOAuthValue();
+  const result = await startFutuOAuth(userId(res), nonce, orderMode);
+  res.cookie(futuOAuthCookie, nonce, { httpOnly: true, sameSite: 'lax', secure: new URL(futuCallbackUrl()).protocol === 'https:',
+    path: futuOAuthCookiePath, maxAge: 600000 });
+  res.json(result);
+}));
 router.post('/broker/longbridge/oauth/start', endpoint(async (req, res) => {
   const { region, orderMode } = z.object({ region: z.enum(['global', 'cn']).default('global'),
     orderMode: z.enum(['A', 'B', 'C']).default('B') }).strict().parse(req.body ?? {});
@@ -111,6 +140,40 @@ async function clearAccountCaches(id: string): Promise<void> {
   await Promise.all([invalidateLongbridgeCache(id), resetLongbridgeQuoteContext(true)]);
 }
 
+export async function getFutuBrokerStatus(id: string) {
+  const account = await db.getBrokerAccount(id, 'futu');
+  let credentials: ReturnType<typeof decryptFutuOAuthCredentials> = null;
+  let oauthNeedsReauth = false;
+  try {
+    credentials = account ? decryptFutuOAuthCredentials(account.encryptedCredentials) : null;
+    if (credentials) await ensureFutuOAuth(id, credentials);
+  } catch { oauthNeedsReauth = true; }
+  return {
+    connected: Boolean(account) && !oauthNeedsReauth,
+    source: account ? 'user' : 'none',
+    authType: credentials?.authType ?? null, oauthNeedsReauth,
+    orderMode: config.COLD_START_MODE ? 'B' : credentials?.orderMode ?? config.FUTU_ORDER_MODE,
+    lastConnectedAt: account?.lastConnectedAt ?? null,
+  };
+}
+async function clearFutuCaches(id: string): Promise<void> {
+  await closeFutuConnection(id).catch(() => logger.warn('Futu connection cleanup deferred'));
+  await invalidateFutuCache(id, 'futu');
+}
+router.get('/broker/futu', endpoint(async (_req, res) => {
+  res.json(await getFutuBrokerStatus(userId(res)));
+}));
+router.delete('/broker/futu', endpoint(async (_req, res) => {
+  const id = userId(res), account = await db.getBrokerAccount(id, 'futu');
+  let credentials: ReturnType<typeof decryptFutuOAuthCredentials> = null;
+  try { credentials = account ? decryptFutuOAuthCredentials(account.encryptedCredentials) : null; }
+  catch { logger.warn('Futu binding could not be decoded for revocation'); }
+  await db.deactivateBrokerAccount(id, 'futu');
+  if (credentials) await revokeFutuOAuth(credentials);
+  await clearFutuCaches(id);
+  res.json({ futuStatus: await getFutuBrokerStatus(id) });
+}));
+
 router.get(['/broker', '/broker/longbridge'], endpoint(async (_req, res) => {
   res.json(await getLongbridgeBrokerStatus(userId(res)));
 }));
@@ -145,11 +208,12 @@ router.delete('/broker/longbridge', endpoint(async (_req, res) => {
 }));
 router.get('/summary', endpoint(async (_req, res) => {
   const id = userId(res);
-  const [accountSnapshot, manualPositions, brokerStatus, user] = await Promise.all([
+  const [accountSnapshot, manualPositions, brokerStatus, user, futuStatus] = await Promise.all([
     getLongbridgeSnapshot(id, true), db.getManualPositions(id), getLongbridgeBrokerStatus(id), db.getUserById(id),
+    getFutuBrokerStatus(id),
   ]);
   if (!user) { res.status(404).json({ error: 'User not found' }); return; }
-  res.json({ accountSnapshot, manualPositions, brokerStatus, riskLimits: getRiskLimits(user) });
+  res.json({ accountSnapshot, manualPositions, brokerStatus, futuStatus, riskLimits: getRiskLimits(user) });
 }));
 
 const manualPositionSchema = z.object({
