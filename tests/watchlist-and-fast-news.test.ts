@@ -159,7 +159,7 @@ it('searches Yahoo by company name with bounded requests and returns only suppor
   expect(result.body.fallback).toBe(false);
   expect(result.body.results.map((row: any) => [row.symbol, row.market])).toEqual([
     ['AAPL.US', 'us'], ['700.HK', 'hk'], ['600519.SH', 'a'], ['000001.SZ', 'a'], ['BRK.B.US', 'us'],
-    ['SPY.US', 'us'], ['^GSPC', 'index'], ['BTC-USD', 'btc'], ['GC=F', 'commodity'],
+    ['SPY.US', 'us'], ['^GSPC', 'index'], ['BTC-USD', 'btc'], ['GC=F', 'commodity'], ['^FTSE', 'index'],
   ]);
   expect(result.body.results[0]).toEqual({ symbol: 'AAPL.US', name: 'Apple Inc.', market: 'us', exchange: 'NASDAQ', type: 'EQUITY' });
   expect(result.body.results[3].name).toBe('000001.SZ');
