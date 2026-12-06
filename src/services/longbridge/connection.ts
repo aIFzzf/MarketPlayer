@@ -187,9 +187,31 @@ export const longbridgeCredentialsSchema = z.object({
   appSecret: z.string().trim().min(1).max(4096),
   accessToken: z.string().trim().min(1).max(8192),
   orderMode: z.enum(['A', 'B', 'C']).default('B'),
+  apiMode: z.enum(['global', 'cn', 'paper', 'live', 'standard']).default('global').optional(),
+  httpUrl: z.string().url().optional(),
+  quoteWsUrl: z.string().url().optional(),
+  tradeWsUrl: z.string().url().optional(),
+  enableOvernight: z.boolean().optional(),
 }).strict();
 export type LongbridgeCredentials = z.infer<typeof longbridgeCredentialsSchema>;
 export type LongbridgeOrderMode = LongbridgeCredentials['orderMode'];
+
+export function buildLongbridgeSdkConfigParams(
+  credentials: Pick<LongbridgeCredentials, 'appKey' | 'appSecret' | 'accessToken'>
+    & Partial<Pick<LongbridgeCredentials, 'apiMode' | 'httpUrl' | 'quoteWsUrl' | 'tradeWsUrl' | 'enableOvernight'>>,
+) {
+  const isCn = credentials.apiMode === 'cn';
+  return {
+    appKey: credentials.appKey,
+    appSecret: credentials.appSecret,
+    accessToken: credentials.accessToken,
+    enablePrintQuotePackages: false,
+    ...(credentials.httpUrl || isCn ? { httpUrl: credentials.httpUrl ?? 'https://openapi.longbridge.cn' } : {}),
+    ...(credentials.quoteWsUrl || isCn ? { quoteWsUrl: credentials.quoteWsUrl ?? 'wss://openapi-quote.longbridge.cn' } : {}),
+    ...(credentials.tradeWsUrl || isCn ? { tradeWsUrl: credentials.tradeWsUrl ?? 'wss://openapi-trade.longbridge.cn' } : {}),
+    ...(credentials.enableOvernight !== undefined ? { enableOvernight: credentials.enableOvernight } : {}),
+  };
+}
 
 export function decryptLongbridgeCredentials(account: BrokerAccount): LongbridgeCredentials {
   // Invalid stored bindings fail closed rather than trading through the env account.
@@ -224,7 +246,7 @@ export async function getLongbridgeContext(userId?: string): Promise<LongbridgeT
   if (cached) void cached.promise.then(ctx => ctx.close()).catch(() => undefined);
   const promise: Promise<LongbridgeTradeContext> = (async () => {
     const { Config, TradeContext } = await import('longport');
-    const cfg = credentials ? new Config({ ...credentials, enablePrintQuotePackages: false }) : Config.fromEnv();
+    const cfg = credentials ? new Config(buildLongbridgeSdkConfigParams(credentials)) : Config.fromEnv();
     return new LongbridgeSdkContext(await TradeContext.new(cfg));
   })().catch(() => {
     if (contexts.get(key)?.promise === promise) contexts.delete(key);
@@ -244,12 +266,15 @@ export function resetLongbridgeContext(userId?: string): void {
 }
 
 /** Probe both live trading endpoints before a caller persists any credentials. */
-export async function testLongbridgeCredentials(credentials: Pick<LongbridgeCredentials, 'appKey' | 'appSecret' | 'accessToken'>) {
+export async function testLongbridgeCredentials(
+  credentials: Pick<LongbridgeCredentials, 'appKey' | 'appSecret' | 'accessToken'>
+    & Partial<Pick<LongbridgeCredentials, 'apiMode' | 'httpUrl' | 'quoteWsUrl' | 'tradeWsUrl' | 'enableOvernight' | 'orderMode'>>,
+) {
   let context: LongbridgeSdkContext | undefined;
   try {
     const parsed = longbridgeCredentialsSchema.parse(credentials);
     const { Config, TradeContext } = await import('longport');
-    context = new LongbridgeSdkContext(await TradeContext.new(new Config({ ...parsed, enablePrintQuotePackages: false })));
+    context = new LongbridgeSdkContext(await TradeContext.new(new Config(buildLongbridgeSdkConfigParams(parsed))));
     const [balances, positions] = await Promise.all([context.accountBalance(), context.stockPositions()]);
     if (!balances.length || balances[0].netAssets == null) throw new Error('Missing balance');
     return { context, balances, positions };

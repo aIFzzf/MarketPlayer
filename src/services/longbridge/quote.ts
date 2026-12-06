@@ -1,7 +1,7 @@
 import type { QuoteContext, PushQuote, SecurityQuote } from 'longport';
 import { config } from '../../config';
 import { getActiveLongbridgeAccount } from '../../db/queries';
-import { decryptLongbridgeCredentials, LongbridgeCredentials } from './connection';
+import { buildLongbridgeSdkConfigParams, decryptLongbridgeCredentials, LongbridgeCredentials } from './connection';
 import { logger } from '../../utils/logger';
 import { marketFromSymbol } from '../market-data/symbol';
 import { Candlestick, CalculatedIndexes, Quote, QuoteListener, SecurityInfo, Timeframe, UnsubscribeQuotes } from '../market-data/types';
@@ -32,7 +32,7 @@ export async function getLongbridgeQuoteContext(): Promise<QuoteContext | null> 
     const currentGeneration = generation;
     contextPromise = (async () => {
       const { Config, QuoteContext } = await import('longport');
-      const context = await QuoteContext.new(credentials ? new Config({ ...credentials, enablePrintQuotePackages: false }) : Config.fromEnv());
+      const context = await QuoteContext.new(credentials ? new Config(buildLongbridgeSdkConfigParams(credentials)) : Config.fromEnv());
       context.setOnQuote((error, event) => {
         if (currentGeneration !== generation) return;
         if (error) {
@@ -85,10 +85,12 @@ export async function resetLongbridgeQuoteContext(resumeListeners = false): Prom
 
 /** A temporary quote connection values a login probe before its secrets are saved. */
 export async function quoteWithLongbridgeCredentials(
-  credentials: Pick<LongbridgeCredentials, 'appKey' | 'appSecret' | 'accessToken'>, symbols: string[],
+  credentials: Pick<LongbridgeCredentials, 'appKey' | 'appSecret' | 'accessToken'>
+    & Partial<Pick<LongbridgeCredentials, 'apiMode' | 'httpUrl' | 'quoteWsUrl' | 'tradeWsUrl' | 'enableOvernight'>>,
+  symbols: string[],
 ): Promise<Quote[]> {
   const { Config, QuoteContext } = await import('longport');
-  const context = await QuoteContext.new(new Config({ ...credentials, enablePrintQuotePackages: false }));
+  const context = await QuoteContext.new(new Config(buildLongbridgeSdkConfigParams(credentials)));
   return (await context.quote(symbols)).map(data => normalizeQuote(data.symbol, data));
 }
 
