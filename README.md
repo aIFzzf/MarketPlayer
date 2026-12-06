@@ -168,6 +168,19 @@ npm run migrate
 npm run dev
 ```
 
+### macOS 桌面应用（Electron）
+
+配置项目根目录的 `.env` 并启动 PostgreSQL、Redis 后，运行 `npm run desktop`。
+应用会复用 `http://localhost:<PORT>/api/health` 返回 200 的后端，否则使用内置 Node
+运行时启动编译后的后端，再打开交易面板。退出应用时会关闭自己启动的后端；macOS
+关闭窗口后可从 Dock 重新打开，使用 Cmd+Q 完全退出。
+
+运行 `npm run desktop:pack` 生成 `release/mac-arm64/MarketPlayer.app`（Intel Mac 为
+`release/mac/MarketPlayer.app`）。此构建未签名。打包应用无需系统安装 Node，但仍需要
+PostgreSQL、Redis 及有效配置。首次运行前，将配置好的 `.env` 放到
+`~/Library/Application Support/MarketPlayer/.env`；后端日志保存在同一目录的 `logs/`。
+`.env` 和密钥不会打包进应用。默认端口为 3000，可用 `.env` 的 `PORT` 修改。
+
 ### 生产部署
 
 ```bash

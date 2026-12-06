@@ -257,7 +257,7 @@ const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Content
     const exited = once(browser, 'exit');
     browser.kill();
     if (browser.exitCode === null && browser.signalCode === null) await exited;
-    rmSync(profile, { recursive: true, force: true });
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* Chrome helper may still be releasing temp cache. */ }
   }
 }, 25000);
 

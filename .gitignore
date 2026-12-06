@@ -6,6 +6,7 @@ yarn.lock
 # Build output
 dist/
 build/
+release/
 
 # Environment variables - 绝对不能提交！
 .env
