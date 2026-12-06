@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
+import { Readable } from 'stream';
+import axios from 'axios';
 import { z } from 'zod';
 import { config } from '../../config';
 import * as db from '../../db/queries';
@@ -54,12 +56,31 @@ export function longbridgeCallbackUrl(): string {
   return safeOAuthUrl(config.LONGBRIDGE_OAUTH_CALLBACK_URL ??
     new URL('/api/account/broker/longbridge/oauth/callback', config.PUBLIC_BASE_URL).toString());
 }
+export async function proxyAwareFetch(url: string, init?: RequestInit): Promise<Response> {
+  const hasProxy = Boolean(process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY);
+  if (process.env.NODE_ENV === 'test' || !hasProxy) return fetch(url, init);
+  const res = await axios.request<NodeJS.ReadableStream>({
+    url, method: (init?.method ?? 'GET') as 'GET' | 'POST',
+    headers: init?.headers as Record<string, string> | undefined,
+    data: init?.body, responseType: 'stream', maxRedirects: 0,
+    validateStatus: () => true, timeout: 20000,
+  });
+  const stream = res.data;
+  const webBody = Readable.toWeb(stream as Readable) as ReadableStream<Uint8Array>;
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(res.headers)) {
+    if (typeof value === 'string') headers.set(key, value);
+    else if (Array.isArray(value)) headers.set(key, value.join(', '));
+  }
+  return new Response(webBody, { status: res.status, headers });
+}
+
 export async function discoverLongbridgeOAuth(mcpUrl: string) {
   const url = new URL('/.well-known/oauth-authorization-server', safeOAuthUrl(mcpUrl)).toString();
   let entry = discovery.get(url);
   if (!entry || entry.until <= Date.now()) {
     const promise = (async () => {
-      const response = await fetch(url, { signal: AbortSignal.timeout(15000), redirect: 'error' });
+      const response = await proxyAwareFetch(url, { signal: AbortSignal.timeout(15000), redirect: 'error' });
       if (!response.ok) throw new Error('Longbridge OAuth discovery failed');
       const metadata = metadataSchema.parse(await response.json());
       for (const endpoint of [metadata.authorization_endpoint, metadata.token_endpoint, metadata.registration_endpoint, metadata.revocation_endpoint]) {
@@ -83,7 +104,7 @@ async function registerClient(region: LongbridgeRegion, mcpUrl: string, callback
     promise = (async () => {
       try { const cached = await redisClient.get(key); if (cached) return z.string().min(1).parse(JSON.parse(cached)); } catch { /* Local cache works without Redis. */ }
       const metadata = await discoverLongbridgeOAuth(mcpUrl);
-      const response = await fetch(metadata.registration_endpoint, {
+      const response = await proxyAwareFetch(metadata.registration_endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(15000),
         body: JSON.stringify({ client_name: 'MarketPlayer', redirect_uris: [callbackUrl],
           token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }),
@@ -116,7 +137,7 @@ export async function startLongbridgeOAuth(userId: string, region: LongbridgeReg
 }
 async function requestToken(mcpUrl: string, params: Record<string, string>) {
   const metadata = await discoverLongbridgeOAuth(mcpUrl);
-  const response = await fetch(metadata.token_endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+  const response = await proxyAwareFetch(metadata.token_endpoint, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params).toString() });
   if (!response.ok) throw new Error('Longbridge authorization requires login');
   return tokenSchema.parse(await response.json());
@@ -182,7 +203,7 @@ export async function revokeLongbridgeOAuth(credentials: LongbridgeOAuthCredenti
     const { revocation_endpoint } = await discoverLongbridgeOAuth(credentials.mcpUrl);
     if (!revocation_endpoint) return;
     await Promise.allSettled([['refresh_token', credentials.refreshToken], ['access_token', credentials.accessToken]]
-      .filter((entry): entry is [string, string] => Boolean(entry[1])).map(([hint, token]) => fetch(revocation_endpoint, {
+      .filter((entry): entry is [string, string] => Boolean(entry[1])).map(([hint, token]) => proxyAwareFetch(revocation_endpoint, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ token, token_type_hint: hint, client_id: credentials.clientId }).toString(),
       })));

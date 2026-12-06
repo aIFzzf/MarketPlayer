@@ -3,7 +3,7 @@ import type { LongbridgeTradeContext, LongbridgeFundsInfo, LongbridgePositionIte
 import type { BrokerOrderUpdate } from '../broker/types';
 import type { Quote } from '../market-data/types';
 import { marketFromSymbol } from '../market-data/symbol';
-import { safeOAuthUrl } from './oauth';
+import { proxyAwareFetch, safeOAuthUrl } from './oauth';
 
 class McpSessionExpired extends Error {}
 
@@ -25,7 +25,7 @@ export class LongbridgeMcpClient {
 
   private async rpc(method: string, params: Record<string, unknown>, notification = false): Promise<unknown> {
     const id = ++this.id;
-    const response = await fetch(this.mcpUrl, {
+    const response = await proxyAwareFetch(this.mcpUrl, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
       headers: { Authorization: `Bearer ${this.accessToken}`, 'Content-Type': 'application/json',
         Accept: 'application/json, text/event-stream',
