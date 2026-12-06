@@ -5,7 +5,8 @@ import { NotificationChannel } from '../types';
 
 export const discordChannel: NotificationChannel = {
   name: 'discord', isConfigured: user => Boolean(user.discordUserId),
-  send: async (user, payload) => (await import('../../discord/bot')).sendSignalToUser(user.discordUserId, payload.body),
+  send: async (user, payload) => user.discordUserId
+    ? (await import('../../discord/bot')).sendSignalToUser(user.discordUserId, payload.body) : null,
 };
 export const feishuChannel: NotificationChannel = {
   name: 'feishu', isConfigured: user => Boolean(user.feishuOpenId && config.FEISHU_APP_ID),

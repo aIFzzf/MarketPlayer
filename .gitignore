@@ -57,6 +57,7 @@ credentials/
 !src/db/migrations/007_orders_sl_tp_and_oco.sql
 !src/db/migrations/008_omnichannel_notifications.sql
 !src/db/migrations/009_trading_rules_and_watchlist.sql
+!src/db/migrations/010_email_login.sql
 *.dump
 *.bak
 db-backup/

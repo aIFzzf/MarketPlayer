@@ -37,7 +37,7 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
   expect(readFileSync(path.join(root, 'public/js/lightweight-charts.js')))
     .toEqual(readFileSync(path.join(root, 'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js')));
   expect(require('lightweight-charts/package.json').version).toBe('4.2.0');
-  for (const id of ['auth-form', 'benchmark-strip', 'benchmarks-status', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'discord-user-id']) {
+  for (const id of ['auth-form', 'benchmark-strip', 'benchmarks-status', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'login-email']) {
     expect(html).toContain(`id="${id}"`);
   }
   expect(html).toContain('🌍 全球大盘 &amp; 大宗商品');
@@ -266,7 +266,11 @@ it('shares auth and removes legacy pages, credentials and root clutter', async (
   for (const page of ['dashboard', 'trade']) {
     const html = await (await fetch(`${base}/dashboard/${page}.html`)).text();
     expect(html).toContain('src="/js/auth.js"');
-    expect(html).toContain('name="discordUserId"');
+    expect(html).toContain('name="email"');
+    expect(html).toContain('谷歌邮箱登录');
+    expect(html).toContain('type="email"');
+    expect(html).toContain('placeholder="neozheng2336@gmail.com"');
+    expect(html).toContain('value="neozheng2336@gmail.com"');
     expect(html).not.toMatch(/devToken|eyJhbGci|console\.log|jwt-token|admin-token-input/);
   }
   for (const panel of ['news', 'orders', 'signals', 'system']) {
@@ -323,7 +327,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   }
   const get = (id: string) => { const el = elements.get(id); if (!el) throw new Error('Unknown element: ' + id); return el; };
   const form = get('auth-form');
-  for (const selector of ['[data-auth-status]', '[type="submit"]', '[name="discordUserId"]', '[data-auth-logout]']) {
+  for (const selector of ['[data-auth-status]', '[type="submit"]', '[name="email"]', '[data-auth-logout]']) {
     const el = new UIElement(); el.attributes.selector = selector; form.append(el);
   }
   get('rule-conditionType').value = 'price_above'; get('rule-dryRun').checked = true; get('rule-positionPct').value = '10';
@@ -752,16 +756,16 @@ it('keeps trading usable when desktop notifications are unsupported, insecure or
   expect(supported.get('active-orders').textContent).toContain('AAPL');
 });
 
-it('exchanges Discord identity, shares storage, attaches bearer auth, and clears on 401 even without JSON', async () => {
+it('exchanges email identity, shares storage, attaches bearer auth, and clears on 401 even without JSON', async () => {
   const h = uiHarness('', { mp_trade_jwt: 'old-token', mp_admin_token: 'old-admin' });
   const auth = h.context.MarketAuth;
   expect(auth.getToken()).toBe('old-token');
   expect([...h.storage.keys()]).toEqual(['mp_auth_token']);
   auth.mount(h.get('auth-form'));
   h.fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ token: 'new-token', role: 'user' }) });
-  h.get('auth-form').querySelector('[name="discordUserId"]')!.value = '123456';
+  h.get('auth-form').querySelector('[name="email"]')!.value = '  Neozheng2336@GMAIL.com  ';
   await h.get('auth-form').fire('submit');
-  expect(h.fetchMock.mock.calls[0]).toEqual(['/api/auth/token', expect.objectContaining({ method: 'POST', body: JSON.stringify({ discordUserId: '123456' }) })]);
+  expect(h.fetchMock.mock.calls[0]).toEqual(['/api/auth/token', expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'neozheng2336@gmail.com' }) })]);
   expect(h.storage.get('mp_auth_token')).toBe('new-token');
   h.fetchMock.mockResolvedValueOnce({ ok: false, status: 403 });
   await auth.fetch('/api/admin/users');
@@ -775,6 +779,20 @@ it('exchanges Discord identity, shares storage, attaches bearer auth, and clears
   expect(auth.getToken()).toBe('other-tab-token');
   await h.get('auth-form').querySelector('[data-auth-logout]')!.fire('click');
   expect(auth.getToken()).toBe('');
+});
+
+it('uses the admin token endpoint for dashboard email login', async () => {
+  const h = uiHarness();
+  h.context.MarketAuth.mount(h.get('auth-form'), { admin: true });
+  h.fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ token: 'admin-token', role: 'admin' }) });
+  h.get('auth-form').querySelector('[name="email"]')!.value = ' Neozheng2336@GMAIL.com ';
+  await h.get('auth-form').fire('submit');
+  expect(h.fetchMock).toHaveBeenCalledWith('/api/admin/token', expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ email: 'neozheng2336@gmail.com' }),
+  }));
+  expect(h.context.MarketAuth.getToken()).toBe('admin-token');
+  expect(readFileSync(path.join(root, 'public/dashboard.html'), 'utf8'))
+    .toContain("MarketAuth.mount(document.getElementById('auth-form'), { admin: true })");
 });
 
 it('does not let an expired response clear a newly signed-in account', async () => {

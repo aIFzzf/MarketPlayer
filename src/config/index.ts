@@ -120,6 +120,7 @@ const configSchema = z.object({
   PORT: z.coerce.number().default(3000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   ADMIN_DISCORD_USER_ID: z.string().optional(),
+  ADMIN_EMAIL: z.string().trim().email().transform(email => email.toLowerCase()).default('neozheng2336@gmail.com'),
   COLD_START_MODE: z.preprocess(
     v => v === 'true' ? true : v === 'false' ? false : v,
     z.boolean()

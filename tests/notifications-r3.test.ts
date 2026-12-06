@@ -107,6 +107,14 @@ it('delivers signals even when the optional quote is unavailable', async () => {
   expect(JSON.stringify(jest.mocked(sendMessageToUser).mock.calls)).not.toContain('参考价格:');
 });
 
+it('delivers signals to email-only users without attempting Discord', async () => {
+  const result = await pushSignalToUser({ ...user, discordUserId: null, discordUsername: null,
+    feishuOpenId: null, notificationChannels: ['email'] }, signal, delivery, risk, account);
+  expect(result).toHaveProperty('email.messageId');
+  expect(sendSignalToUser).not.toHaveBeenCalled();
+  expect(sendMessageToUser).not.toHaveBeenCalled();
+});
+
 it.each(['https://broker.example/order?symbol=AAPL&qty=20', 'longbridge://trade/order?symbol=AAPL&qty=20', 'futunn://trade/order?code=AAPL'])('renders a clickable order CTA for %s on every channel', async deepLink => {
   await notifyOrderSucceeded(delivery, 'order', 'submitted', undefined, deepLink);
   const message = jest.mocked(editMessage).mock.calls[0][2];

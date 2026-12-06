@@ -87,9 +87,9 @@ export async function pushSignalToUser(
     ...(referencePrice == null ? [] : [`参考价格: ${referencePrice}`]),
   ].join('\n'), { market: signal.market, symbol: signal.symbol, signalId: signal.id, deliveryId: delivery.id });
   return pushLegacyCompatible(user, payload, {
-    discord: () => sendDiscordMessage(user.discordUserId, riskCheck.status === 'warning'
+    discord: () => user.discordUserId ? sendDiscordMessage(user.discordUserId, riskCheck.status === 'warning'
       ? buildWarningSignalMessage(signal, delivery, riskCheck, referencePrice)
-      : buildNormalSignalMessage(signal, delivery, riskCheck, accountSnapshot, referencePrice)),
+      : buildNormalSignalMessage(signal, delivery, riskCheck, accountSnapshot, referencePrice)) : Promise.resolve(null),
     feishu: () => sendFeishuMessage(user.feishuOpenId!, { card: riskCheck.status === 'warning'
       ? buildWarningSignalCard(signal, delivery, riskCheck, referencePrice)
       : buildNormalSignalCard(signal, delivery, riskCheck, accountSnapshot, referencePrice) }),
@@ -105,7 +105,7 @@ export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysi
     market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id,
   });
   return pushLegacyCompatible(user, payload, {
-    discord: () => sendDiscordMessage(user.discordUserId, buildNewsOnlyMessage(newsItem, analysis)),
+    discord: () => user.discordUserId ? sendDiscordMessage(user.discordUserId, buildNewsOnlyMessage(newsItem, analysis)) : Promise.resolve(null),
     feishu: () => sendFeishuMessage(user.feishuOpenId!, { card: buildNewsOnlyCard(newsItem, analysis) }),
     email: () => sendEmail({ to: user.email!, ...buildNewsOnlyEmailHtml(newsItem, analysis) }),
   });
@@ -135,7 +135,7 @@ export async function pushOrderNotification(
         await editMessage(delivery.discordChannelId, delivery.discordMessageId, { content, components });
         return { messageId: delivery.discordMessageId, channelId: delivery.discordChannelId };
       }
-      return sendDiscordMessage(user.discordUserId, { content, components });
+      return user.discordUserId ? sendDiscordMessage(user.discordUserId, { content, components }) : null;
     },
     feishu: async () => {
       const actions: FeishuCardAction[] = components.flatMap(row => row.components.map(button => {

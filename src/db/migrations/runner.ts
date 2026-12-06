@@ -14,6 +14,7 @@ export async function runMigrations(): Promise<void> {
     '007_orders_sl_tp_and_oco.sql',
     '008_omnichannel_notifications.sql',
     '009_trading_rules_and_watchlist.sql',
+    '010_email_login.sql',
   ];
 
   logger.info('Starting database migrations...');

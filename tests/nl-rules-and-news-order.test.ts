@@ -1,3 +1,4 @@
+jest.mock('../src/services/news/translator', () => ({ translateNewsItemsToChinese: async (items: unknown[]) => items }));
 import express from 'express';
 import { Server } from 'http';
 import { AddressInfo } from 'net';

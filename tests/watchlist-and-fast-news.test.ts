@@ -1,3 +1,4 @@
+jest.mock('../src/services/news/translator', () => ({ translateNewsItemsToChinese: async (items: unknown[]) => items }));
 import express, { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { AddressInfo } from 'net';
@@ -127,7 +128,7 @@ it('registers migration 009 for replay and declares tables, defaults, uniqueness
   await runMigrations();
   await runMigrations();
   expect(client.query.mock.calls.filter(([text]) => text === sql)).toHaveLength(2);
-  expect(client.release).toHaveBeenCalledTimes(18);
+  expect(client.release).toHaveBeenCalledTimes(20);
 });
 
 it('upserts canonical symbols per user, preserves omitted aliases and permits clearing an alias', async () => {

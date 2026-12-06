@@ -7,6 +7,7 @@ import { getMarketAnalysis } from '../../services/market-data/analysis';
 import { getBenchmarks, getQuote, normalizeSymbol } from '../../services/market-data';
 import { getBrokerAdapter } from '../../services/broker';
 import { config } from '../../config';
+import { translateNewsItemsToChinese } from '../../services/news/translator';
 import { notificationChannelsSchema, notificationSettingsSchema, safeNotificationSettings } from '../../services/notification/settings';
 import { notificationRegistry } from '../../services/notification/registry';
 import { createNotificationPayload } from '../../services/notification/payload';
@@ -109,7 +110,7 @@ router.post('/market/news/refresh', endpoint(async (_req, res) => {
   // Load the ingestion queue only when a refresh is requested.
   const { triggerImmediateNewsRefresh } = await import('../../services/scheduler/news-fetcher');
   const result = await triggerImmediateNewsRefresh();
-  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await db.getRecentNews() });
+  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await translateNewsItemsToChinese(await db.getRecentNews()) });
 }));
 router.get('/trade/overview', endpoint(async (_req, res) => {
   const id = userId(res);
@@ -121,7 +122,8 @@ router.get('/trade/overview', endpoint(async (_req, res) => {
     db.getPositionProtections(id, 'active'),
     query('SELECT * FROM news_items ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT 30'),
   ]);
-  res.json({ accountSnapshot, signals, deliveries, orders, protections, recentNews });
+  res.set('Cache-Control', 'no-store').json({ accountSnapshot, signals, deliveries, orders, protections,
+    recentNews: await translateNewsItemsToChinese(recentNews) });
 }));
 router.post('/trade/orders', endpoint(async (req, res) => {
   res.status(201).json(await placeDirectOrder(userId(res), directOrderSchema.parse(req.body)));

@@ -15,8 +15,8 @@ export type NotificationSettings = Pick<User, 'notificationChannels' | 'email' |
   'telegramChatId' | 'barkUrl' | 'ntfyTopic' | 'webhookUrl' | 'notificationPreferences'>;
 export interface User {
   id: string;
-  discordUserId: string;
-  discordUsername: string;
+  discordUserId?: string | null;
+  discordUsername?: string | null;
   feishuOpenId?: string | null;
   feishuUserId?: string;
   feishuUsername?: string;

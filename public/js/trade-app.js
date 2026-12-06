@@ -832,8 +832,8 @@
   try {
     chart = new window.TradeChart(value => { const target = $('chart-price-target').value; $(target).value = value; state.pendingLevels = null; updatePreview(); });
   } catch (error) { chartError = error.message; $('chart-status').textContent = '图表初始化失败 · ' + chartError; }
-  window.MarketAuth.mount($('auth-form'));
-  window.MarketAuth.subscribe(token => { if (token) startSession(token); else { endSession(); notice('请重新登录账户。'); } });
+  window.MarketAuth.mount($('auth-form'), { admin: false });
+  window.MarketAuth.subscribe(token => { if (token) startSession(token); else { endSession(); notice('请使用谷歌邮箱重新登录。'); } });
   $('watchlist-add').addEventListener('click', () => { if (!$('watchlist-add').disabled) void updateWatchlist(); });
   $('news-refresh').addEventListener('click', () => { void refreshNews(); });
   $('analyze').addEventListener('click', () => { void analyzeSymbol(); });

@@ -30,7 +30,7 @@
         </div>
       </div>
       <form id="auth-form" class="flex items-center gap-2 flex-wrap text-xs">
-        <label>Discord ID <input name="discordUserId" inputmode="numeric" pattern="[0-9]+" maxlength="32" required class="border rounded px-2 py-1" autocomplete="username"></label>
+        <label>谷歌邮箱登录 <input name="email" type="email" maxlength="254" placeholder="neozheng2336@gmail.com" value="neozheng2336@gmail.com" required class="border rounded px-2 py-1" autocomplete="email"></label>
         <button type="submit" class="bg-indigo-600 text-white rounded px-3 py-1">登录</button>
         <button type="button" data-auth-logout class="border rounded px-3 py-1">退出</button>
         <span data-auth-status role="status"></span>
@@ -725,7 +725,7 @@
   </script>
 
   <script>
-    MarketAuth.mount(document.getElementById('auth-form'));
+    MarketAuth.mount(document.getElementById('auth-form'), { admin: true });
     MarketAuth.subscribe(function () { location.reload(); });
 
     // Central state shared by the admin panels.

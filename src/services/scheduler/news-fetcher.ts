@@ -3,6 +3,7 @@ import { preFilter, markAsProcessed } from '../news/filter';
 import { createNewsItem } from '../../db/queries';
 import { enqueueNewsItem } from '../../queues/news-queue';
 import { newsService } from '../news/adapters/service';
+import { translateNewsItemsToChinese } from '../news/translator';
 import { logger } from '../../utils/logger';
 import { getMarketSession } from '../../utils/market-hours';
 import { config } from '../../config';
@@ -100,7 +101,7 @@ async function persistAndQueue(
   market: Market,
 ): Promise<number> {
   let persistedCount = 0;
-  for (const item of freshNewsItems(items)) {
+  for (const item of await translateNewsItemsToChinese(freshNewsItems(items))) {
     const created = await createNewsItem(item);
     if (created) {
       persistedCount++;

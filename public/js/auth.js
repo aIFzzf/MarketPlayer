@@ -32,10 +32,10 @@
     if (usedToken !== token && response.status !== 401) throw new Error('账户已切换，请重新加载。');
     return response;
   }
-  async function login(discordUserId, discordUsername) {
-    const response = await fetch('/api/auth/token', {
+  async function login(email, admin = false) {
+    const response = await fetch(admin ? '/api/admin/token' : '/api/auth/token', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ discordUserId: discordUserId.trim(), ...(discordUsername?.trim() ? { discordUsername: discordUsername.trim() } : {}) }),
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
     });
     if (response.status === 401) setToken('');
     const data = await response.json();
@@ -43,15 +43,15 @@
     setToken(data.token);
     return data;
   }
-  function mount(form) {
+  function mount(form, { admin = false } = {}) {
     const status = form.querySelector('[data-auth-status]');
     const submit = form.querySelector('[type="submit"]');
-    const update = () => { status.textContent = token ? '已登录' : '请使用 Discord ID 登录'; };
+    const update = () => { status.textContent = token ? '已登录' : '请使用谷歌邮箱登录'; };
     listeners.add(update); update();
     form.addEventListener('submit', async event => {
       event.preventDefault(); submit.disabled = true; status.textContent = '正在登录…';
       try {
-        await login(form.querySelector('[name="discordUserId"]').value, form.querySelector('[name="discordUsername"]')?.value);
+        await login(form.querySelector('[name="email"]').value, admin);
         status.textContent = '已登录';
       } catch (error) { status.textContent = error.message; }
       finally { submit.disabled = false; }

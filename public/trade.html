@@ -28,8 +28,8 @@
     <div id="benchmark-strip" class="benchmark-strip" role="group" aria-label="基准行情，点击查看图表"></div>
   </section>
   <form id="auth-form" class="authbar">
-    <label for="discord-user-id">Discord ID</label>
-    <input id="discord-user-id" name="discordUserId" inputmode="numeric" pattern="[0-9]+" maxlength="32" placeholder="你的 Discord User ID" autocomplete="username" required>
+    <label for="login-email">谷歌邮箱登录</label>
+    <input id="login-email" name="email" type="email" maxlength="254" placeholder="neozheng2336@gmail.com" value="neozheng2336@gmail.com" autocomplete="email" required>
     <button type="submit">登录账户</button>
     <button id="logout" data-auth-logout type="button" class="secondary">退出</button>
     <span id="auth-status" data-auth-status role="status">尚未连接</span>

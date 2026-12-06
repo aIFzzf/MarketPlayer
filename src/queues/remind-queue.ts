@@ -11,7 +11,7 @@ const connection = parseRedisConnection(config.REDIS_URL);
 
 export interface RemindJobData {
   deliveryId: string;
-  discordUserId?: string;
+  discordUserId?: string | null;
   feishuOpenId?: string | null;
 }
 

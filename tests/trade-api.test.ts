@@ -17,11 +17,18 @@ import { Signal, SignalDelivery, RiskCheckResult } from '../src/models/signal';
 import { acquireDistributedLock, releaseDistributedLock } from '../src/utils/idempotency';
 import { getMarketAnalysis } from '../src/services/market-data/analysis';
 import { attachWebSocketHub } from '../src/api/ws';
+import axios from 'axios';
+import { redisClient } from '../src/db/redis';
+
+jest.mock('axios');
+jest.mock('../src/db/redis', () => ({ redisClient: { get: jest.fn(), set: jest.fn() } }));
+jest.mock('../src/services/scheduler/news-fetcher', () => ({ triggerImmediateNewsRefresh: jest.fn(async () => ({ persistedCount: 0, cooldown: false })) }));
 
 jest.mock('../src/config', () => ({ config: {
-  JWT_SECRET: 'test-secret-with-at-least-32-characters', JWT_EXPIRES_IN: '1h', ADMIN_DISCORD_USER_ID: '123456789012345678', PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false,
+  JWT_SECRET: 'test-secret-with-at-least-32-characters', JWT_EXPIRES_IN: '1h', ADMIN_DISCORD_USER_ID: '123456789012345678', ADMIN_EMAIL: 'neozheng2336@gmail.com', PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false,
 } }));
 jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), getUserById: jest.fn(), getUserByDiscordId: jest.fn(), getManualPositions: jest.fn(),
+  getUserByEmail: jest.fn(), upsertUserByEmail: jest.fn(), getRecentNews: jest.fn(),
   getDelivery: jest.fn(), getSignal: jest.fn(), createSignal: jest.fn(), createSignalDelivery: jest.fn(), createOrder: jest.fn(),
   getOrder: jest.fn(), updateOrderStatus: jest.fn(), updateDeliveryStatus: jest.fn(),
   getPositionProtections: jest.fn(), getPositionProtection: jest.fn(), createUser: jest.fn(),
@@ -97,6 +104,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.mocked(axios.get).mockRejectedValue(new Error('Translation offline'));
   jest.mocked(acquireDistributedLock).mockResolvedValue(true);
   jest.mocked(releaseDistributedLock).mockResolvedValue(undefined);
   jest.mocked(db.getUserById).mockImplementation(async id => ({ ...activeUser, id }));
@@ -318,6 +326,62 @@ it('issues user JWTs for active users and reports the resolved identity', async 
   expect((await api('/auth/me', undefined, result.body.token)).body).toEqual({ userId: owner, role: 'user' });
   expect((await api('/auth/me', undefined, null)).status).toBe(401);
   expect(queryOne).not.toHaveBeenCalled();
+});
+
+it.each(['/auth/token', '/admin/token'])('provisions the configured email admin through %s without Discord', async path => {
+  const admin = { ...activeUser, email: 'neozheng2336@gmail.com', discordUserId: null, discordUsername: null };
+  jest.mocked(db.upsertUserByEmail).mockResolvedValue(admin);
+  jest.mocked(db.getUserById).mockResolvedValue(admin);
+  const result = await api<{ token: string; role: string }>(path, { email: '  NEOZHENG2336@GMAIL.COM  ' }, null);
+  expect(result.status).toBe(200);
+  expect(db.upsertUserByEmail).toHaveBeenCalledWith('neozheng2336@gmail.com');
+  expect(db.getUserByDiscordId).not.toHaveBeenCalled();
+  expect(jwt.verify(result.body.token, secret)).toMatchObject({ userId: owner, role: 'admin' });
+  expect((await api('/auth/me', undefined, result.body.token)).body).toEqual({ userId: owner, role: 'admin' });
+  expect((await api('/trade/overview', undefined, result.body.token)).status).toBe(200);
+});
+
+it('issues ordinary email users user JWTs, ignoring client roles and linked Discord admin identity', async () => {
+  jest.mocked(db.getUserByEmail).mockResolvedValue({ ...activeUser, email: 'trader@gmail.com', discordUserId: adminDiscordId });
+  const result = await api<{ token: string }>('/auth/token', { email: ' TRADER@GMAIL.COM ', role: 'admin' }, null);
+  expect(result.status).toBe(200);
+  expect(db.getUserByEmail).toHaveBeenCalledWith('trader@gmail.com');
+  expect(jwt.verify(result.body.token, secret)).toMatchObject({ userId: owner, role: 'user' });
+  expect(db.upsertUserByEmail).not.toHaveBeenCalled();
+  expect((await api('/admin/token', { email: 'trader@gmail.com' }, null)).status).toBe(403);
+});
+
+it('rejects unknown/inactive emails, ambiguous identities and invalid email addresses', async () => {
+  jest.mocked(db.getUserByEmail).mockResolvedValue(null);
+  expect((await api('/auth/token', { email: 'unknown@gmail.com' }, null)).status).toBe(403);
+  jest.mocked(db.getUserByEmail).mockResolvedValue({ ...activeUser, isActive: false });
+  expect((await api('/auth/token', { email: 'inactive@gmail.com' }, null)).status).toBe(403);
+  for (const body of [{ email: '' }, { email: 'invalid' }, { email: 123 }, { email: 'trader@gmail.com', discordUserId: adminDiscordId }]) {
+    expect((await api('/auth/token', body, null)).status).toBe(400);
+  }
+  expect(db.upsertUserByEmail).not.toHaveBeenCalled();
+});
+
+it('translates existing English news in both overview and manual refresh using the shared cache', async () => {
+  const cache = new Map<string, string>();
+  jest.mocked(redisClient.get).mockImplementation(async (...args: unknown[]) => cache.get(String(args[0])) ?? null);
+  jest.mocked(redisClient.set).mockImplementation(async (...args: unknown[]) => {
+    cache.set(String(args[0]), String(args[1])); return 'OK';
+  });
+  jest.mocked(axios.get).mockResolvedValue({ data: [[['苹果股价上涨', 'Apple shares rise']]] });
+  const news = [{ id: 'existing', title: 'Apple shares rise', content: 'Earnings report' }, { id: 'chinese', title: '中文新闻标题' }];
+  jest.mocked(query).mockImplementation(async sql => sql.includes('FROM news_items') ? news : []);
+  jest.mocked(db.getRecentNews).mockResolvedValue(news as never);
+  const { triggerImmediateNewsRefresh } = await import('../src/services/scheduler/news-fetcher');
+  jest.mocked(triggerImmediateNewsRefresh).mockResolvedValue({ persistedCount: 0, cooldown: true, retryAfterMs: 1000 });
+  for (const response of [await api('/trade/overview'), await api('/market/news/refresh', {})]) {
+    expect(response.status).toBe(200);
+    expect(response.body.recentNews).toEqual([
+      { ...news[0], title: '苹果股价上涨', content: 'Earnings report\n\n原始标题: Apple shares rise' }, news[1],
+    ]);
+  }
+  expect(axios.get).toHaveBeenCalledTimes(1);
+  expect(news[0].title).toBe('Apple shares rise');
 });
 
 it.each(['/auth/token', '/admin/token'])('provisions an active admin UUID at %s usable by the trading API', async path => {

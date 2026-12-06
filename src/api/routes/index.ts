@@ -1,7 +1,7 @@
 import express, { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { query, queryOne } from '../../db/postgres';
-import { getUserByDiscordId, createUser, getManualPositions } from '../../db/queries';
+import { getUserByDiscordId, getUserByEmail, upsertUserByEmail, createUser, getManualPositions } from '../../db/queries';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import { handleFeishuEvent } from '../../services/feishu/handler';
@@ -445,23 +445,27 @@ router.get('/admin/protections', requireAuth, requireAdmin, async (req: Request,
 });
 
 const tokenRequest = z.object({
-  discordUserId: z.string().trim().regex(/^\d+$/).max(32),
+  email: z.string().trim().email().max(254).transform(email => email.toLowerCase()).optional(),
+  discordUserId: z.string().trim().regex(/^\d+$/).max(32).optional(),
   discordUsername: z.string().trim().min(1).max(100).optional(),
-});
+}).refine(value => Boolean(value.email) !== Boolean(value.discordUserId), 'Provide email or discordUserId');
 // Internal identity exchange, using the existing configured-admin trust model.
 function tokenEndpoint(adminOnly: boolean) {
   return async (req: Request, res: Response): Promise<void> => {
     const parsed = tokenRequest.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: 'Invalid request', details: parsed.error.issues }); return; }
-    const { discordUserId, discordUsername } = parsed.data;
-    if (adminOnly && discordUserId !== config.ADMIN_DISCORD_USER_ID) {
+    const { email, discordUserId, discordUsername } = parsed.data;
+    const isAdminEmail = Boolean(email && email === config.ADMIN_EMAIL?.trim().toLowerCase());
+    if (adminOnly && (email ? !isAdminEmail : discordUserId !== config.ADMIN_DISCORD_USER_ID)) {
       res.status(403).json({ error: 'Not authorized' });
       return;
     }
     try {
-      const user = await resolveTokenUser(discordUserId, discordUsername);
-      if (!user) { res.status(403).json({ error: 'Active user required' }); return; }
-      res.json(issueTradingToken(user));
+      const user = email
+        ? await (isAdminEmail ? upsertUserByEmail(email) : getUserByEmail(email))
+        : await resolveTokenUser(discordUserId!, discordUsername);
+      if (!user?.isActive) { res.status(403).json({ error: 'Active user required' }); return; }
+      res.json(email ? issueTradingToken(user, isAdminEmail ? 'admin' : 'user') : issueTradingToken(user));
     } catch (error) {
       logger.error('Error generating trading token:', error);
       res.status(500).json({ error: 'Internal server error' });

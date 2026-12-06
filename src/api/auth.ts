@@ -22,8 +22,8 @@ export async function resolveTokenUser(discordUserId: string, discordUsername?: 
   return user;
 }
 
-export function issueTradingToken(user: User) {
-  const role = user.discordUserId === config.ADMIN_DISCORD_USER_ID ? 'admin' : 'user';
+export function issueTradingToken(user: User, role: 'admin' | 'user' =
+  user.discordUserId && user.discordUserId === config.ADMIN_DISCORD_USER_ID ? 'admin' : 'user') {
   const token = jwt.sign({ userId: user.id, role }, config.JWT_SECRET,
     { expiresIn: config.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] });
   return { token, expiresIn: config.JWT_EXPIRES_IN, userId: user.id, role };

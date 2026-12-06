@@ -5,6 +5,19 @@ import { Order, PositionProtection, PositionProtectionStatus } from '../models/o
 
 // ==================== 用户相关 ====================
 
+export async function getUserByEmail(email: string): Promise<User | null> {
+  return queryOne<User>('SELECT * FROM users WHERE LOWER(email) = $1', [email.trim().toLowerCase()]);
+}
+
+/** Used only for configured-admin login; ordinary email logins never provision users. */
+export async function upsertUserByEmail(email: string): Promise<User> {
+  const user = await queryOne<User>(`INSERT INTO users (email, notification_channels)
+    VALUES ($1, ARRAY['email']::text[]) ON CONFLICT (LOWER(email)) WHERE email IS NOT NULL
+    DO UPDATE SET is_active = true, updated_at = NOW() RETURNING *`, [email.trim().toLowerCase()]);
+  if (!user?.isActive) throw new Error('Unable to provision active email user');
+  return user;
+}
+
 export async function getUserByDiscordId(discordUserId: string): Promise<User | null> {
   return queryOne<User>(`
     SELECT * FROM users WHERE discord_user_id = $1
