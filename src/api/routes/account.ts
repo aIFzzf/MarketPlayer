@@ -4,7 +4,7 @@ import { requireTradingAuth, AuthPayload } from '../auth';
 import * as db from '../../db/queries';
 import { config } from '../../config';
 import { getRiskLimits, User } from '../../models/user';
-import { encrypt } from '../../utils/encryption';
+import { decrypt, encrypt } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
 import { decryptLongbridgeCredentials, longbridgeCredentialsSchema, resetLongbridgeContext,
   testLongbridgeCredentials } from '../../services/longbridge/connection';
@@ -17,6 +17,10 @@ import { startFutuOAuth, completeFutuOAuth, ensureFutuOAuth, revokeFutuOAuth,
   futuCallbackUrl, decryptFutuOAuthCredentials } from '../../services/futu/oauth';
 import { invalidatePositionCache as invalidateFutuCache } from '../../services/futu/position';
 import { closeFutuConnection } from '../../services/futu/connection';
+
+import { startBinanceOAuth, completeBinanceOAuth, ensureBinanceOAuth, revokeBinanceOAuth,
+  binanceCallbackUrl, binanceClientMetadataUrl, oauthCredentialsSchema as binanceCredentialsSchema } from '../../services/binance/oauth';
+import { getBinanceSnapshot } from '../../services/binance/position';
 
 const router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -59,6 +63,25 @@ router.get('/broker/futu/oauth/callback', endpoint(async (req, res) => {
   res.clearCookie(futuOAuthCookie, { path: futuOAuthCookiePath });
   res.redirect(302, location);
 }));
+const binanceCookie = 'mp_binance_oauth';
+const binanceCookiePath = '/api/account/broker/binance/oauth';
+const binanceBrowserNonce = (req: Request) => req.headers.cookie?.split(';').map(value => value.trim())
+  .find(value => value.startsWith(binanceCookie + '='))?.slice(binanceCookie.length + 1) ?? '';
+router.get('/broker/binance/oauth/client-metadata', endpoint(async (_req, res) => {
+  res.json({ client_id: binanceClientMetadataUrl(), client_name: 'MarketPlayer', redirect_uris: [binanceCallbackUrl()],
+    token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] });
+}));
+router.get('/broker/binance/oauth/callback', endpoint(async (req, res) => {
+  res.set('Referrer-Policy', 'no-referrer');
+  let location = '/dashboard/trade.html?binance_oauth=error';
+  try {
+    const { state, code, error } = z.object({ state: z.string().max(128), code: z.string().max(8192).optional(), error: z.string().optional() }).parse(req.query);
+    await completeBinanceOAuth(state, code, binanceBrowserNonce(req), Boolean(error));
+    location = '/dashboard/trade.html?binance_oauth=success';
+  } catch { logger.warn('Binance OAuth callback failed'); }
+  res.clearCookie(binanceCookie, { path: binanceCookiePath });
+  res.redirect(302, location);
+}));
 router.use(requireTradingAuth);
 router.post('/broker/futu/oauth/start', endpoint(async (req, res) => {
   const { orderMode } = z.object({ orderMode: z.enum(['A', 'B', 'C']).default('B') }).strict().parse(req.body ?? {});
@@ -78,6 +101,38 @@ router.post('/broker/longbridge/oauth/start', endpoint(async (req, res) => {
   res.cookie(oauthCookie, nonce, { httpOnly: true, sameSite: 'lax', secure: new URL(longbridgeCallbackUrl()).protocol === 'https:',
     path: oauthCookiePath, maxAge: 600000 });
   res.json(result);
+}));
+
+router.post('/broker/binance/oauth/start', endpoint(async (req, res) => {
+  z.object({}).strict().parse(req.body ?? {});
+  const existing = binanceBrowserNonce(req);
+  const nonce = /^[\w-]{43}$/.test(existing) ? existing : randomOAuthValue();
+  const result = await startBinanceOAuth(userId(res), nonce);
+  res.cookie(binanceCookie, nonce, { httpOnly: true, sameSite: 'lax', secure: new URL(binanceCallbackUrl()).protocol === 'https:',
+    path: binanceCookiePath, maxAge: 600000 });
+  res.json(result);
+}));
+export async function getBinanceBrokerStatus(id: string) {
+  const account = await db.getBrokerAccount(id, 'binance');
+  let oauthNeedsReauth = false;
+  if (account) {
+    try { await ensureBinanceOAuth(id, binanceCredentialsSchema.parse(JSON.parse(decrypt(account.encryptedCredentials)))); }
+    catch { oauthNeedsReauth = true; }
+  }
+  return { broker: 'binance', connected: Boolean(account) && !oauthNeedsReauth, oauthNeedsReauth,
+    source: account ? 'user' : 'none', authType: account ? 'oauth_mcp' : null, lastConnectedAt: account?.lastConnectedAt ?? null };
+}
+router.get('/broker/binance', endpoint(async (_req, res) => {
+  res.json(await getBinanceBrokerStatus(userId(res)));
+}));
+router.delete('/broker/binance', endpoint(async (_req, res) => {
+  const id = userId(res), account = await db.getBrokerAccount(id, 'binance');
+  let credentials;
+  try { credentials = account ? binanceCredentialsSchema.parse(JSON.parse(decrypt(account.encryptedCredentials))) : null; }
+  catch { logger.warn('Binance binding could not be decoded for revocation'); }
+  await db.deactivateBrokerAccount(id, 'binance');
+  if (credentials) await revokeBinanceOAuth(credentials);
+  res.json({ binanceStatus: await getBinanceBrokerStatus(id) });
 }));
 
 const riskSettingsSchema = z.object({
@@ -213,7 +268,10 @@ router.get('/summary', endpoint(async (_req, res) => {
     getFutuBrokerStatus(id),
   ]);
   if (!user) { res.status(404).json({ error: 'User not found' }); return; }
-  res.json({ accountSnapshot, manualPositions, brokerStatus, futuStatus, riskLimits: getRiskLimits(user) });
+  // Provider outages must not break the existing Longbridge summary contract.
+  const binanceStatus = await getBinanceBrokerStatus(id).catch(() => ({ broker: 'binance', connected: false, oauthNeedsReauth: false }));
+  const binanceSnapshot = binanceStatus.connected ? await getBinanceSnapshot(id).catch(() => null) : null;
+  res.json({ accountSnapshot, manualPositions, brokerStatus, futuStatus, binanceStatus, binanceSnapshot, riskLimits: getRiskLimits(user) });
 }));
 
 const manualPositionSchema = z.object({

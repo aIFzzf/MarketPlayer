@@ -771,3 +771,7 @@ select option { background:#131d2b; color:var(--text); }
 .broker-futu [role="status"] { overflow-wrap: anywhere; margin: 0; }
 .broker-auto-redirect { display: flex; align-items: center; gap: 8px; line-height: 1.5; }
 .broker-auto-redirect input { width: auto; flex: 0 0 auto; }
+
+.broker-binance { border-color: #b89216; }
+.broker-binance .section-title { margin: 0; }
+.broker-binance > .hint { margin: 0; overflow-wrap: anywhere; }

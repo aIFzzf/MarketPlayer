@@ -11,7 +11,7 @@
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const query = new URLSearchParams(location.search);
   const oauthGuardKey = 'mp_longbridge_oauth_attempt';
-  const oauthReturned = query.has('longbridge_oauth') || query.has('futu_oauth');
+  const oauthReturned = query.has('longbridge_oauth') || query.has('futu_oauth') || query.has('binance_oauth');
   try {
     $('broker-auto-redirect').checked = localStorage.getItem('broker-auto-redirect') === 'true';
     $('broker-oauth-region').value = localStorage.getItem('broker-oauth-region') === 'cn' ? 'cn' : 'global';
@@ -21,7 +21,7 @@
   if (oauthReturned) {
     const cleanUrl = new URL(location.href);
     cleanUrl.searchParams.delete('longbridge_oauth'); cleanUrl.searchParams.delete('reason');
-    cleanUrl.searchParams.delete('futu_oauth');
+    cleanUrl.searchParams.delete('futu_oauth'); cleanUrl.searchParams.delete('binance_oauth');
     window.history?.replaceState(null, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
   }
   let pendingSignalId = query.get('signalId');
@@ -240,8 +240,7 @@
   let watchlist = [], rules = [], analysis = null;
   let watchlistSaving = null;
   let stockSearchResults = [], stockSearchRevision = 0, stockSearchTimer, stockSearchAbort;
-  let riskLoaded = false, rulesLoaded = false, brokerLoaded = false;
-  let futuStatus = null;
+  let riskLoaded = false, rulesLoaded = false, brokerLoaded = false, futuStatus = null, binanceBound = false;
   let analysisRevision = 0, newsReadyAt = 0, newsTimer;
   const featureBusy = new Map();
   function featureStatus(id, message, error = false) {
@@ -249,6 +248,8 @@
   }
   function featureControls() {
     const auth = !!state.token;
+    $('broker-binance-oauth-start').disabled = !auth || featureBusy.has('binance');
+    $('broker-binance-disconnect').disabled = !auth || !binanceBound || featureBusy.has('binance');
     $('broker-oauth-start').disabled = !auth || featureBusy.has('broker');
     $('broker-oauth-region').disabled = !auth || featureBusy.has('broker');
     $('broker-futu-oauth-start').disabled = !auth || featureBusy.has('futu');
@@ -460,6 +461,36 @@
       window.location.assign(destination.toString());
     });
   }
+  function showBinanceStatus(status) {
+    binanceBound = status.source === 'user' || status.connected || status.oauthNeedsReauth;
+    featureStatus('broker-binance-status', status.oauthNeedsReauth ? '币安授权已失效，请重新 OAuth 登录' : status.connected ? '币安已连接 · OAuth MCP' : '尚未绑定币安账户');
+    featureControls();
+  }
+  async function loadBinanceStatus(active) {
+    try {
+      const status = await api('/api/account/broker/binance');
+      if (active()) showBinanceStatus(status);
+    } catch (error) {
+      if (active() && error.name !== 'AbortError') featureStatus('broker-binance-status', error.message, true);
+    }
+  }
+  async function beginBinanceOAuth() {
+    await featureTask('binance', 'broker-binance-status', async active => {
+      const result = await api('/api/account/broker/binance/oauth/start', {});
+      if (!active()) return;
+      const destination = new URL(result.authorizeUrl);
+      if (destination.protocol !== 'https:' && !(destination.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(destination.hostname))) throw new Error('授权地址无效');
+      window.location.assign(destination.toString());
+    });
+  }
+  async function disconnectBinance() {
+    await featureTask('binance', 'broker-binance-status', async active => {
+      const result = await api('/api/account/broker/binance', undefined, sessionAbort.signal, 'DELETE');
+      if (!active()) return;
+      showBinanceStatus(result.binanceStatus);
+      void refreshOverview();
+    });
+  }
   async function reconnectBroker() {
     const session = state.session;
     try {
@@ -525,7 +556,7 @@
     });
   }
   async function loadBroker(active) {
-    const [status, summary] = await Promise.allSettled([api('/api/account/broker/longbridge'), api('/api/account/summary')]);
+    const [status, summary] = await Promise.allSettled([api('/api/account/broker/longbridge'), api('/api/account/summary'), loadBinanceStatus(active)]);
     if (!active()) return;
     if (summary.status === 'fulfilled') showHoldings(summary.value);
     else {
@@ -610,11 +641,11 @@
   }
   function resetFeatures() {
     cancelStockSearch(); stockSearchResults = []; $('stock-search').value = ''; featureStatus('stock-search-status', '');
-    featureBusy.clear(); watchlistSaving = null; watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false; futuStatus = null;
+    featureBusy.clear(); watchlistSaving = null; watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false; futuStatus = null; binanceBound = false;
     newsReadyAt = 0; clearTimeout(newsTimer); clearAnalysis(); clearBrokerSecrets();
     ['broker-modal', 'risk-modal'].forEach(id => { if ($(id).open) $(id).close(); });
     ['broker-holdings', 'manual-positions', 'rules-list', 'risk-limits'].forEach(id => $(id).replaceChildren());
-    ['broker-status', 'broker-futu-status', 'holdings-status', 'risk-status', 'rules-status', 'watchlist-status', 'news-refresh-status', 'rule-nl-preview'].forEach(id => featureStatus(id, ''));
+    ['broker-status', 'broker-futu-status', 'broker-binance-status', 'holdings-status', 'risk-status', 'rules-status', 'watchlist-status', 'news-refresh-status', 'rule-nl-preview'].forEach(id => featureStatus(id, ''));
     riskKeys.forEach(key => { $('risk-' + key).value = ''; });
     ['manual-symbol', 'manual-quantity', 'manual-avgCost', 'rule-name', 'rule-symbol', 'rule-threshold', 'rule-stopLossPct', 'rule-takeProfitPct', 'rule-trailingStopPct', 'rule-nl-text'].forEach(id => { $(id).value = ''; });
     $('risk-riskPreference').value = 'balanced'; $('manual-market').value = 'us';
@@ -1006,9 +1037,12 @@
     $('auth-status').textContent = '验证中'; notice('正在加载交易数据…');
     render(); void refreshOverview(); void loadChart(); connectSocket(); void reconnectBroker();
     void featureTask('futu', 'broker-futu-status', loadFutu);
+    const binanceSession = state.session; void loadBinanceStatus(() => state.session === binanceSession);
     if (query.get('longbridge_oauth') === 'error') notice('长桥授权未完成，请点击一键 OAuth 登录重试。', true);
     if (query.get('futu_oauth') === 'error') notice('富途授权未完成，请点击一键富途 OAuth 登录重试。', true);
-    if (query.get('futu_oauth') === 'success') notice('富途 OAuth 授权成功。');
+    else if (query.get('futu_oauth') === 'success') notice('富途 OAuth 授权成功。');
+    if (query.get('binance_oauth') === 'error') notice('币安授权未完成，请点击一键币安 OAuth 登录重试。', true);
+    else if (query.get('binance_oauth') === 'success') notice('币安 OAuth 授权成功，已连接账户。');
     overviewTimer = setInterval(() => { void refreshOverview(); }, 30000);
     chartTimer = setInterval(() => { if (!document.hidden) void loadChart(true); }, 60000);
   }
@@ -1031,6 +1065,8 @@
   $('indicator-kdj').addEventListener('change', () => chart?.setKDJVisible($('indicator-kdj').checked));
   $('show-markers').addEventListener('change', () => chart?.setMarkerVisibility($('show-markers').checked));
   $('chart-reset-zoom').addEventListener('click', () => chart?.resetZoom());
+  $('broker-binance-oauth-start').addEventListener('click', () => { void beginBinanceOAuth(); });
+  $('broker-binance-disconnect').addEventListener('click', () => { void disconnectBinance(); });
   $('broker-oauth-start').addEventListener('click', () => { void beginBrokerOAuth(); });
   $('broker-futu-oauth-start').addEventListener('click', () => { void beginFutuOAuth(); });
   $('broker-futu-disconnect').addEventListener('click', () => { if (!$('broker-futu-disconnect').disabled) void disconnectFutu(); });
