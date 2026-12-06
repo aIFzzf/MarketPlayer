@@ -6,7 +6,6 @@ import { Signal, SignalDelivery } from '../../models/signal';
 import { getBrokerAdapter } from '../broker';
 import { checkRisk } from '../risk/engine';
 import { slTpEngine } from '../sl-tp/engine';
-import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import { publishTradingEvent } from '../notification/events';
 import { createEntryProtection, requireAcceptedRisk, setDeliveryStatus, withUserTradingLock } from './lifecycle';
@@ -58,8 +57,17 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     const symbol = signal?.symbol ?? input.symbol!;
     const market = signal?.market ?? input.market!;
     const direction = signal ? (signal.direction === 'long' ? 'buy' : 'sell') : input.direction!;
-    const adapter = getBrokerAdapter(config.PREFERRED_BROKER);
-    const snapshot = await adapter.getAccountSnapshotForOrder(userId);
+    const broker = input.broker ?? 'longbridge';
+    // The legacy queue payload cannot retain a per-order broker selection.
+    if (queued && input.broker !== undefined) throw new TradeError(400, 'Broker selection requires immediate order execution');
+    if (broker === 'binance' && market !== 'btc') throw new TradeError(400, 'Binance orders require the btc market');
+    if (broker === 'futu' && market === 'btc') throw new TradeError(400, 'Futu does not support the btc market');
+    const baseAdapter = getBrokerAdapter(broker);
+    const adapter = await baseAdapter.prepareOrder?.(userId) ?? baseAdapter;
+    const snapshot = await adapter.getAccountSnapshotForOrder(userId).catch(error => {
+      if (broker !== 'longbridge') throw new TradeError(409, `${broker} account unavailable; reconnect the broker before trading`);
+      throw error;
+    });
     const rawPct = input.positionPct ?? delivery?.adjustedPositionPct ?? signal?.suggestedPositionPct;
     const requestedPct = rawPct == null ? undefined : Number(rawPct);
     if (requestedPct !== undefined) validatePositionPct(requestedPct);

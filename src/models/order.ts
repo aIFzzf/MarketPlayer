@@ -3,7 +3,7 @@ export interface Order {
   id: string;
   deliveryId: string;
   userId: string;
-  broker: 'futu' | 'longbridge';
+  broker: 'futu' | 'longbridge' | 'binance';
   symbol: string;
   market: TradingMarket;
   direction: 'buy' | 'sell';

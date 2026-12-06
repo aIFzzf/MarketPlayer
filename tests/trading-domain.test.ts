@@ -3,6 +3,7 @@ import * as db from '../src/db/queries';
 import { queryOne, transaction } from '../src/db/postgres';
 import { config } from '../src/config';
 import { getBrokerAdapter } from '../src/services/broker';
+import { TradeError } from '../src/services/trading/validation';
 import * as marketData from '../src/services/market-data';
 import { checkRisk } from '../src/services/risk/engine';
 import { slTpEngine } from '../src/services/sl-tp/engine';
@@ -170,6 +171,68 @@ it('uses the shared validation and protection flow for direct orders', async () 
   await placeDirectOrder(user.id, { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10, stopLossPct: 3 });
   expect(db.createSignal).toHaveBeenCalledWith(expect.objectContaining({ stopLossPct: 3 }));
   expect(slTpEngine.createProtection).toHaveBeenCalled();
+});
+
+it.each([undefined, 'longbridge', 'futu', 'binance'] as const)('routes direct orders to %s and persists the selected broker', async broker => {
+  const selected = broker ?? 'longbridge';
+  const execution = { ...adapter, broker: selected };
+  const prepareOrder = jest.fn().mockResolvedValue(execution);
+  jest.mocked(getBrokerAdapter).mockReturnValue({ ...execution, prepareOrder });
+  // Order requests default to Longbridge independently of the background worker preference.
+  config.PREFERRED_BROKER = 'futu';
+  try {
+    const placed = await placeDirectOrder(user.id, { broker, symbol: selected === 'binance' ? 'BTC-USD' : 'AAPL',
+      market: selected === 'binance' ? 'btc' : 'us', direction: 'buy', quantity: 10 });
+    expect(getBrokerAdapter).toHaveBeenCalledWith(selected);
+    expect(prepareOrder).toHaveBeenCalledWith(user.id);
+    expect(placed.broker).toBe(selected);
+    expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ broker: selected }));
+    expect(adapter.executeOrder).toHaveBeenCalledWith(user, expect.objectContaining({ broker: selected }));
+    expect(checkRisk).toHaveBeenCalledWith(expect.objectContaining({ accountSnapshot: snapshot }));
+    if (selected !== 'longbridge') expect(slTpEngine.createProtection).not.toHaveBeenCalled();
+  } finally { config.PREFERRED_BROKER = 'longbridge'; }
+});
+
+it.each(['longbridge', 'futu', 'binance'] as const)('uses %s for immediate delivery confirmations', async broker => {
+  jest.mocked(getBrokerAdapter).mockReturnValue({ ...adapter, broker });
+  if (broker === 'binance') jest.mocked(db.getSignal).mockResolvedValue({ ...signal, symbol: 'BTC-USD', market: 'btc' });
+  expect((await confirmDeliveryOrder(user.id, delivery.id, { broker })).broker).toBe(broker);
+  expect(getBrokerAdapter).toHaveBeenCalledWith(broker);
+});
+
+it.each(['futu', 'binance'] as const)('does not claim or persist orders when %s is disconnected', async broker => {
+  const prepareOrder = jest.fn().mockRejectedValue(new TradeError(409, `${broker} is not connected`));
+  jest.mocked(getBrokerAdapter).mockReturnValue({ ...adapter, broker, prepareOrder });
+  await expect(placeDirectOrder(user.id, { broker, symbol: 'BTC-USD', market: broker === 'binance' ? 'btc' : 'us',
+    direction: 'buy', quantity: 1 })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('not connected') });
+  expect(db.createSignal).not.toHaveBeenCalled();
+  expect(queryOne).not.toHaveBeenCalled();
+  expect(db.createOrder).not.toHaveBeenCalled();
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+
+it.each(['futu', 'binance'] as const)('returns a connection conflict when the %s live read fails', async broker => {
+  jest.mocked(getBrokerAdapter).mockReturnValue({ ...adapter, broker });
+  adapter.getAccountSnapshotForOrder.mockRejectedValue(new Error('token expired'));
+  await expect(placeDirectOrder(user.id, { broker, symbol: 'BTC-USD', market: broker === 'binance' ? 'btc' : 'us',
+    direction: 'buy', quantity: 1 })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('reconnect') });
+  expect(db.createOrder).not.toHaveBeenCalled();
+});
+
+it.each([{ broker: 'invalid' }, { broker: 'binance', market: 'us' }, { broker: 'futu', market: 'btc' }])(
+  'rejects invalid broker/market selections before creating orders (%s)', async override => {
+    await expect(placeDirectOrder(user.id, { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10,
+      ...override } as Parameters<typeof placeDirectOrder>[1])).rejects.toThrow();
+    expect(db.createOrder).not.toHaveBeenCalled();
+    expect(adapter.executeOrder).not.toHaveBeenCalled();
+  });
+
+it('rejects queued broker overrides before claiming a delivery', async () => {
+  const enqueue = jest.fn();
+  await expect(confirmDeliveryOrder(user.id, delivery.id, { broker: 'futu' }, { orderToken: 'token', enqueue }))
+    .rejects.toMatchObject({ status: 400 });
+  expect(enqueue).not.toHaveBeenCalled();
+  expect(queryOne).not.toHaveBeenCalledWith(expect.stringContaining('UPDATE signal_deliveries'), expect.anything());
 });
 
 it('uses atomic state transitions for ignore and abandon', async () => {

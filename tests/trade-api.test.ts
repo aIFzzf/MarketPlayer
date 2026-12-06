@@ -19,6 +19,7 @@ import { getMarketAnalysis } from '../src/services/market-data/analysis';
 import { attachWebSocketHub } from '../src/api/ws';
 import axios from 'axios';
 import { redisClient } from '../src/db/redis';
+import { TradeError } from '../src/services/trading/validation';
 
 jest.mock('axios');
 jest.mock('../src/db/redis', () => ({ redisClient: { get: jest.fn(), set: jest.fn() } }));
@@ -195,6 +196,29 @@ it('places a direct order with a custom entry and SL/TP prices and trailing stop
   expect(jest.mocked(db.createSignal).mock.calls[0][0].expiresAt!.getTime()).toBeLessThanOrEqual(Date.now());
   expect(acquireDistributedLock).toHaveBeenCalledWith(`lock:order:${owner}`, 600);
   expect(releaseDistributedLock).toHaveBeenCalledWith(`lock:order:${owner}`);
+});
+
+it.each(['longbridge', 'futu', 'binance'] as const)('accepts the %s broker on POST /trade/orders', async broker => {
+  jest.mocked(getBrokerAdapter).mockReturnValue({ ...adapter, broker });
+  const response = await api('/trade/orders', { broker, symbol: broker === 'binance' ? 'BTC-USD' : 'AAPL',
+    market: broker === 'binance' ? 'btc' : 'us', direction: 'buy', quantity: 10 });
+  expect(response.status).toBe(201);
+  expect(response.body.broker).toBe(broker);
+  expect(getBrokerAdapter).toHaveBeenCalledWith(broker);
+});
+
+it.each(['futu', 'binance'] as const)('reports a clear 409 when %s is disconnected', async broker => {
+  jest.mocked(getBrokerAdapter).mockReturnValue({ ...adapter, broker,
+    prepareOrder: jest.fn().mockRejectedValue(new TradeError(409, `${broker} is not connected`)) });
+  const response = await api('/trade/orders', { broker, symbol: broker === 'binance' ? 'BTC-USD' : 'AAPL',
+    market: broker === 'binance' ? 'btc' : 'us', direction: 'buy', quantity: 10 });
+  expect(response).toEqual({ status: 409, body: { error: `${broker} is not connected` } });
+  expect(db.createOrder).not.toHaveBeenCalled();
+});
+
+it('rejects unknown brokers instead of silently routing to the default', async () => {
+  expect((await api('/trade/orders', { broker: 'unknown', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10 })).status).toBe(400);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
 
 it('rounds percentage orders to board lots and blocks invalid protection values or risk', async () => {
