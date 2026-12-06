@@ -1718,3 +1718,53 @@ it('ignores a pending OAuth redirect result when the user signs out', async () =
   finish({ ok: true, status: 200, json: async () => ({ authorizeUrl: 'https://mcp.longbridge.cn/authorize' }) });
   await settleUI(); expect(h.context.location.assign).not.toHaveBeenCalled();
 });
+
+function binanceOauthHarness(search = '', connected = false) {
+  const h = oauthHarness(search, true);
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    let data: any;
+    if (url === '/api/account/broker/binance') data = options.method === 'DELETE'
+      ? { binanceStatus: { connected: false, source: 'none' } }
+      : { connected, source: connected ? 'user' : 'none', oauthNeedsReauth: false };
+    else if (url === '/api/account/broker/binance/oauth/start') data = { authorizeUrl: 'https://accounts.binance.com/authorize?state=test' };
+    else return original(url, options);
+    return { ok: true, status: 200, json: async () => data };
+  });
+  return h;
+}
+it('connects Binance on one click while keeping Longbridge OAuth controls available', async () => {
+  const h = binanceOauthHarness(); h.run('trade-app.js'); await settleUI();
+  expect(h.get('broker-binance-status').textContent).toContain('尚未绑定');
+  expect(h.context.location.assign).not.toHaveBeenCalled();
+  h.get('broker-binance-oauth-start').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/account/broker/binance/oauth/start', 'POST')).toEqual({});
+  expect(h.context.location.assign).toHaveBeenCalledWith('https://accounts.binance.com/authorize?state=test');
+  expect(h.get('broker-oauth-start').disabled).toBe(false);
+});
+it('disconnects Binance on one click and disables its disconnect button after logout', async () => {
+  const h = binanceOauthHarness('', true); h.run('trade-app.js'); await settleUI();
+  expect(h.get('broker-binance-disconnect').disabled).toBe(false);
+  h.get('broker-binance-disconnect').fire('click'); await settleUI();
+  expect(h.fetchMock).toHaveBeenCalledWith('/api/account/broker/binance', expect.objectContaining({ method: 'DELETE' }));
+  expect(h.get('broker-binance-status').textContent).toContain('尚未绑定');
+  expect(h.get('broker-binance-disconnect').disabled).toBe(true);
+  h.context.MarketAuth.clear();
+  expect(h.get('broker-binance-oauth-start').disabled).toBe(true);
+});
+it.each(['success', 'error'])('handles Binance OAuth %s returns and removes query flags', async result => {
+  const h = binanceOauthHarness('?binance_oauth=' + result); h.run('trade-app.js'); await settleUI();
+  expect(h.context.history.replaceState).toHaveBeenCalledWith(null, '', '/dashboard/trade.html');
+  expect(h.get('notice').textContent).toContain(result === 'success' ? '币安 OAuth 授权成功' : '币安授权未完成');
+  expect(h.context.location.assign).not.toHaveBeenCalled();
+});
+it('ignores Binance OAuth results that arrive after logout', async () => {
+  const h = binanceOauthHarness(); const original = h.fetchMock.getMockImplementation()!;
+  let finish!: (value: any) => void;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/account/broker/binance/oauth/start'
+    ? new Promise(resolve => { finish = resolve; }) : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  h.get('broker-binance-oauth-start').fire('click'); await settleUI(); h.context.MarketAuth.clear();
+  finish({ ok: true, status: 200, json: async () => ({ authorizeUrl: 'https://accounts.binance.com/authorize' }) });
+  await settleUI(); expect(h.context.location.assign).not.toHaveBeenCalled();
+});

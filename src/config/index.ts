@@ -59,6 +59,11 @@ const configSchema = z.object({
   LONGBRIDGE_ORDER_MODE: z.enum(['A', 'B', 'C']).default('B'),
   LONGBRIDGE_PRICE_SLIPPAGE_PCT: z.coerce.number().default(0.01),
 
+  // Binance Agent-Native MCP (OAuth public client)
+  BINANCE_MCP_URL: z.string().url().optional().default('https://agent.binance.com/mcp/agentic'),
+  BINANCE_MCP_CLIENT_ID: z.string().min(1).optional(),
+  BINANCE_OAUTH_CALLBACK_URL: z.string().url().optional(),
+
   // 富途
   FUTU_API_HOST: z.string().default('127.0.0.1'),
   FUTU_API_PORT: z.coerce.number().default(11111),

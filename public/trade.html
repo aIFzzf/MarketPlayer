@@ -169,6 +169,13 @@
       <label class="broker-auto-redirect"><input id="broker-auto-redirect" type="checkbox">打开页面时若未授权自动跳转长桥登录</label>
       <p class="hint muted">授权后自动加载账户余额和持仓。OAuth 账户通过券商跳转下单。</p>
     </section>
+    <section class="broker-oauth broker-binance" aria-labelledby="broker-binance-title">
+      <h2 id="broker-binance-title" class="section-title">币安 (Binance MCP)</h2>
+      <p id="broker-binance-status" class="hint muted" role="status" aria-live="polite">登录后查看币安连接状态</p>
+      <button id="broker-binance-oauth-start" type="button" disabled>一键币安 OAuth 授权登录</button>
+      <button id="broker-binance-disconnect" type="button" class="danger" disabled>断开币安绑定</button>
+      <p class="hint muted">授权后读取 Agentic 子账户的现货、合约及钱包余额和持仓。</p>
+    </section>
     <h2 class="section-title">手动 SDK API Key 绑定</h2>
     <p class="muted hint">凭据仅用于验证并加密保存；已保存密钥不会回显。重新绑定请填写全部凭据。</p>
     <form id="broker-form"><fieldset id="broker-fields" disabled>

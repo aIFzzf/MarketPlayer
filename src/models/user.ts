@@ -71,7 +71,7 @@ export function getRiskLimits(user: User): RiskLimits {
 export interface BrokerAccount {
   id: string;
   userId: string;
-  broker: 'futu' | 'longbridge' | 'a_stock';
+  broker: 'futu' | 'longbridge' | 'a_stock' | 'binance';
   encryptedCredentials: string;
   isActive: boolean;
   lastConnectedAt?: Date;
