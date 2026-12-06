@@ -1,5 +1,6 @@
 jest.mock('../src/services/news/translator', () => ({ translateNewsItemsToChinese: async (items: unknown[]) => items }));
 import express, { NextFunction, Request, Response } from 'express';
+import axios from 'axios';
 import jwt from 'jsonwebtoken';
 import { AddressInfo } from 'net';
 import { Server } from 'http';
@@ -11,6 +12,8 @@ import * as db from '../src/db/queries';
 import { getPool, query, queryOne } from '../src/db/postgres';
 import { runMigrations } from '../src/db/migrations/runner';
 import { getQuote } from '../src/services/market-data';
+import { getMarketAnalysis } from '../src/services/market-data/analysis';
+import { toYahooSymbol } from '../src/services/market-data/public-fallback';
 import { newsService } from '../src/services/news/adapters/service';
 import { preFilter } from '../src/services/news/filter';
 import { enqueueNewsItem } from '../src/queues/news-queue';
@@ -25,6 +28,7 @@ jest.mock('../src/config', () => ({ config: {
   ENABLE_AI_SIGNAL: true, NEWS_MAX_AGE_HOURS: 48,
 } }));
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
+jest.mock('axios');
 jest.mock('../src/services/market-data', () => ({
   normalizeSymbol: jest.requireActual('../src/services/market-data/symbol').normalizeSymbol,
   getQuote: jest.fn(),
@@ -131,6 +135,84 @@ it('registers migration 009 for replay and declares tables, defaults, uniqueness
   expect(client.release).toHaveBeenCalledTimes(20);
 });
 
+it('searches Yahoo by company name with bounded requests and returns only supported, canonical listings', async () => {
+  jest.mocked(axios.get).mockResolvedValue({ data: { quotes: [
+    { symbol: 'AAPL', longname: 'Apple Inc.', shortname: 'Apple', exchange: 'NMS', exchDisp: 'NASDAQ', quoteType: 'EQUITY' },
+    { symbol: 'AAPL', exchange: 'NMS', quoteType: 'EQUITY', longname: 'Apple Inc.' },
+    { symbol: '0700.HK', shortname: 'Tencent', exchange: 'HKG', quoteType: 'EQUITY' },
+    { symbol: '600519.SS', shortname: 'Moutai', exchange: 'SHH', quoteType: 'EQUITY' },
+    { symbol: '000001.SZ', exchange: 'SHZ', quoteType: 'EQUITY' },
+    { symbol: 'BRK-B', shortname: 'Berkshire', exchange: 'NYQ', quoteType: 'EQUITY' },
+    { symbol: 'SPY', exchange: 'PCX', quoteType: 'ETF' },
+    { symbol: '^GSPC', exchange: 'SNP', quoteType: 'INDEX' },
+    { symbol: 'BTC-USD', exchange: 'CCC', quoteType: 'CRYPTOCURRENCY' },
+    { symbol: 'GC=F', exchange: 'CMX', quoteType: 'FUTURE' },
+    { symbol: 'VOD.L', exchange: 'LSE', quoteType: 'EQUITY' },
+    { symbol: 'ETH-USD', exchange: 'CCC', quoteType: 'CRYPTOCURRENCY' },
+    { symbol: '^FTSE', exchange: 'FGI', quoteType: 'INDEX' },
+    { symbol: 'AAPL260101C00100000', exchange: 'OPR', quoteType: 'OPTION' },
+    { symbol: 'A'.repeat(33), exchange: 'NMS', quoteType: 'EQUITY' }, null, {},
+  ] } });
+  const result = await api('/market/search?q=%20Apple%20Inc.%20');
+  expect(result.status).toBe(200);
+  expect(result.headers.get('cache-control')).toBe('no-store');
+  expect(result.body.fallback).toBe(false);
+  expect(result.body.results.map((row: any) => [row.symbol, row.market])).toEqual([
+    ['AAPL.US', 'us'], ['700.HK', 'hk'], ['600519.SH', 'a'], ['000001.SZ', 'a'], ['BRK.B.US', 'us'],
+    ['SPY.US', 'us'], ['^GSPC', 'index'], ['BTC-USD', 'btc'], ['GC=F', 'commodity'],
+  ]);
+  expect(result.body.results[0]).toEqual({ symbol: 'AAPL.US', name: 'Apple Inc.', market: 'us', exchange: 'NASDAQ', type: 'EQUITY' });
+  expect(result.body.results[3].name).toBe('000001.SZ');
+  expect(axios.get).toHaveBeenCalledWith('https://query1.finance.yahoo.com/v1/finance/search', expect.objectContaining({
+    params: { q: 'Apple Inc.', quotesCount: 10, newsCount: 0 }, timeout: 5000,
+  }));
+});
+
+it('limits search results and preserves an empty successful search', async () => {
+  jest.mocked(axios.get).mockResolvedValueOnce({ data: { quotes: Array.from({ length: 15 }, (_, i) => ({ symbol: `STOCK${i}`, exchange: 'NMS', quoteType: 'EQUITY' })) } })
+    .mockResolvedValueOnce({ data: { quotes: [] } });
+  expect((await api('/market/search?q=stock')).body.results).toHaveLength(10);
+  expect((await api('/market/search?q=AAPL')).body).toEqual({ results: [], fallback: false });
+});
+
+it.each(['', '?q=', '?q=%20%20', '?q=' + 'a'.repeat(101), '?q=AAPL&q=MSFT', '?q[symbol]=AAPL'])(
+  'validates search query %s before contacting Yahoo', async query => {
+    expect((await api('/market/search' + query)).status).toBe(400);
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+it.each([
+  [new Error('offline'), 'Apple', 'AAPL.US'],
+  [Object.assign(new Error('rate limited'), { response: { status: 429 } }), '腾讯', '700.HK'],
+  [new Error('timeout'), '0700.HK', '700.HK'],
+])('falls back to matching known listings when Yahoo fails: %s', async (error, term, symbol) => {
+  jest.mocked(axios.get).mockRejectedValue(error);
+  const result = await api('/market/search?' + new URLSearchParams({ q: term }));
+  expect(result.status).toBe(200);
+  expect(result.body).toMatchObject({ fallback: true, results: [{ symbol }] });
+});
+
+it('handles malformed provider responses without inventing unknown stocks', async () => {
+  jest.mocked(axios.get).mockResolvedValue({ data: { quotes: null } });
+  expect((await api('/market/search?q=unknown-company-xyz')).body).toEqual({ fallback: true, results: [] });
+});
+
+it.each([
+  ['AAPL', 'NMS', 'us', 'AAPL.US', 'AAPL'], ['0700.HK', 'HKG', 'hk', '700.HK', '0700.HK'],
+  ['600519.SS', 'SHH', 'a', '600519.SH', '600519.SS'], ['BRK-B', 'NYQ', 'us', 'BRK.B.US', 'BRK-B'],
+])('adds search result %s idempotently and uses it directly for chart loading', async (symbol, exchange, market, canonical, yahoo) => {
+  jest.mocked(axios.get).mockResolvedValue({ data: { quotes: [{ symbol, exchange, quoteType: 'EQUITY', longname: 'Company' }] } });
+  const { body: { results: [stock] } } = await api('/market/search?q=' + encodeURIComponent(symbol));
+  const body = { symbol: stock.symbol, market: stock.market, alias: stock.name };
+  expect((await api('/market/watchlist', 'POST', body)).body).toMatchObject({ symbol: canonical, market, alias: 'Company', userId: owner });
+  await api('/market/watchlist', 'POST', body);
+  expect((await api('/market/watchlist')).body).toHaveLength(1);
+  jest.mocked(getMarketAnalysis).mockResolvedValue({ candlesticks: [] } as any);
+  expect((await api('/market/candlesticks?' + new URLSearchParams({ symbol: stock.symbol, market: stock.market }))).status).toBe(200);
+  expect(getMarketAnalysis).toHaveBeenCalledWith(canonical, market, '1d');
+  expect(toYahooSymbol(stock.symbol, stock.market)).toBe(yahoo);
+});
+
 it('upserts canonical symbols per user, preserves omitted aliases and permits clearing an alias', async () => {
   expect((await api('/market/watchlist', 'POST', { symbol: ' us.aapl ', market: 'us', alias: ' Apple ' })).body)
     .toMatchObject({ id: itemId, userId: owner, symbol: 'AAPL.US', alias: 'Apple' });
@@ -195,10 +277,12 @@ it('deletes only owned items and validates IDs', async () => {
 it.each([
   ['/market/watchlist', 'GET'], ['/market/watchlist', 'POST'], [`/market/watchlist/${itemId}`, 'DELETE'],
   ['/market/news/refresh', 'POST'],
+  ['/market/search?q=AAPL', 'GET'],
 ])('requires authentication for %s %s', async (route, method) => {
   expect((await api(route, method, undefined, null)).status).toBe(401);
   expect(query).not.toHaveBeenCalled();
   expect(newsService.fetchNews).not.toHaveBeenCalled();
+  expect(axios.get).not.toHaveBeenCalled();
 });
 
 it('persists trading-rule defaults and JSON parameters, scopes CRUD by owner and ignores immutable fields', async () => {

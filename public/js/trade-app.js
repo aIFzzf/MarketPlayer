@@ -197,6 +197,7 @@
   }
   const riskKeys = ['customSinglePositionLimit', 'customTotalPositionLimit', 'customSingleOrderLimit', 'maxDailyLossPct', 'defaultStopLossPct', 'defaultTakeProfitPct', 'maxOpenPositions'];
   let watchlist = [], rules = [], analysis = null;
+  let stockSearchResults = [], stockSearchRevision = 0, stockSearchTimer, stockSearchAbort;
   let riskLoaded = false, rulesLoaded = false, brokerLoaded = false;
   let analysisRevision = 0, newsReadyAt = 0, newsTimer;
   const featureBusy = new Map();
@@ -211,6 +212,9 @@
     $('rule-nl-parse').disabled = !auth || featureBusy.has('rules') || featureBusy.has('nl');
     $('watchlist-add').disabled = !auth || featureBusy.has('watchlist') || watchlist.some(current);
     $('watchlist-add').textContent = watchlist.some(current) ? '⭐ 已加入自选' : '⭐ 加入自选';
+    $('stock-search').disabled = !auth;
+    $('stock-search-submit').disabled = !auth;
+    renderStockSearchResults();
     $('news-refresh').disabled = !auth || featureBusy.has('news') || Date.now() < newsReadyAt;
     $('analyze').disabled = !auth || featureBusy.has('analysis');
     const signal = analysis?.technicalSignal;
@@ -259,16 +263,69 @@
       watchlist = data; renderWatchlist(); featureStatus('watchlist-status', watchlist.length ? '点击自选查看行情' : '暂无自选，点击加入当前标的');
     });
   }
-  async function updateWatchlist(id) {
+  async function updateWatchlist(id, stock) {
+    const target = stock || { symbol: state.symbol, market: state.market };
     await featureTask('watchlist', 'watchlist-status', async active => {
       if (id) await api('/api/market/watchlist/' + encodeURIComponent(id), undefined, sessionAbort.signal, 'DELETE');
-      else await api('/api/market/watchlist', { symbol: state.symbol, market: state.market });
+      else {
+        const saved = await api('/api/market/watchlist', { symbol: target.symbol, market: target.market,
+          ...(stock ? { alias: stock.name.slice(0, 64) } : {}) });
+        if (!active()) return;
+        upsert(watchlist, saved);
+        if (stock) { newTicket(); changeSymbol(saved.symbol, saved.market); }
+      }
       if (!active()) return;
       const data = await api('/api/market/watchlist');
       if (!active()) return;
+      if (!Array.isArray(data)) throw new Error('自选列表响应无效');
       watchlist = data; renderWatchlist(); featureStatus('watchlist-status', id ? '已移除自选' : '已加入自选');
     });
     renderWatchlist();
+  }
+  function cancelStockSearch() {
+    clearTimeout(stockSearchTimer); stockSearchAbort?.abort(); stockSearchAbort = null; stockSearchRevision++;
+  }
+  function renderStockSearchResults() {
+    const host = $('stock-search-results'); host.replaceChildren();
+    host.hidden = !stockSearchResults.length;
+    stockSearchResults.forEach(stock => {
+      const existing = watchlist.some(item => item.market === stock.market && sameSymbol(item.symbol, stock.symbol, stock.market));
+      const row = node('li', null, 'stock-search-result');
+      const description = node('div');
+      description.append(node('strong', stock.name), node('p', stock.symbol + ' · ' + stock.market.toUpperCase() + ' · ' + stock.exchange + ' · ' + stock.type, 'muted hint'));
+      const add = button(existing ? '查看自选' : '+ 加入自选', 'stock-search-add', stock.symbol, !state.token || featureBusy.has('watchlist'));
+      add.setAttribute('aria-label', (existing ? '查看自选 ' : '加入自选 ') + stock.name + ' ' + stock.symbol);
+      add.addEventListener('click', () => {
+        if (add.disabled || !state.token || featureBusy.has('watchlist')) return;
+        if (existing) { newTicket(); changeSymbol(stock.symbol, stock.market); }
+        else void updateWatchlist(undefined, stock);
+      });
+      row.append(description, add); host.append(row);
+    });
+  }
+  async function searchStocks() {
+    cancelStockSearch();
+    const q = $('stock-search').value.trim();
+    stockSearchResults = []; renderStockSearchResults();
+    if (!state.token || !q) { featureStatus('stock-search-status', ''); return; }
+    const session = state.session, revision = stockSearchRevision;
+    const active = () => session === state.session && revision === stockSearchRevision;
+    const controller = new AbortController(); stockSearchAbort = controller;
+    featureStatus('stock-search-status', '正在搜索…');
+    try {
+      const data = await api('/api/market/search?' + new URLSearchParams({ q }), undefined, controller.signal);
+      if (!active()) return;
+      if (!Array.isArray(data.results)) throw new Error('搜索结果响应无效');
+      stockSearchResults = data.results; renderStockSearchResults();
+      featureStatus('stock-search-status', (data.fallback ? '在线搜索暂不可用，显示本地常用股票。' : '') + (data.results.length ? '点击加入自选并查看行情' : '未找到匹配股票，请尝试其他代码或公司名称。'));
+    } catch (error) {
+      if (active() && error.name !== 'AbortError') featureStatus('stock-search-status', error.message + ' · 请重试搜索。', true);
+    } finally { if (active()) stockSearchAbort = null; }
+  }
+  function scheduleStockSearch() {
+    cancelStockSearch(); stockSearchResults = []; renderStockSearchResults();
+    featureStatus('stock-search-status', '');
+    if (state.token && $('stock-search').value.trim()) stockSearchTimer = setTimeout(() => { void searchStocks(); }, 300);
   }
   function tickNewsCooldown() {
     clearTimeout(newsTimer);
@@ -430,6 +487,7 @@
     });
   }
   function resetFeatures() {
+    cancelStockSearch(); stockSearchResults = []; $('stock-search').value = ''; featureStatus('stock-search-status', '');
     featureBusy.clear(); watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false;
     newsReadyAt = 0; clearTimeout(newsTimer); clearAnalysis(); clearBrokerSecrets();
     ['broker-modal', 'risk-modal'].forEach(id => { if ($(id).open) $(id).close(); });
@@ -835,6 +893,8 @@
   window.MarketAuth.mount($('auth-form'), { admin: false });
   window.MarketAuth.subscribe(token => { if (token) startSession(token); else { endSession(); notice('请使用谷歌邮箱重新登录。'); } });
   $('watchlist-add').addEventListener('click', () => { if (!$('watchlist-add').disabled) void updateWatchlist(); });
+  $('stock-search-form').addEventListener('submit', event => { event.preventDefault(); void searchStocks(); });
+  $('stock-search').addEventListener('input', scheduleStockSearch);
   $('news-refresh').addEventListener('click', () => { void refreshNews(); });
   $('analyze').addEventListener('click', () => { void analyzeSymbol(); });
   $('analysis-fill').addEventListener('click', fillAnalysis);
@@ -962,9 +1022,9 @@
       fillTicket({ ...analysis, symbol: analysis.symbol || item.newsItem.symbols[0], market: analysis.market || item.newsItem.market, direction: analysis.direction || 'long' });
     }
   });
-  window.addEventListener('pagehide', () => { sessionAbort.abort(); chartAbort?.abort(); clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer); clearTimeout(newsTimer); state.session++; state.socket?.close(); chart?.destroy(); });
+  window.addEventListener('pagehide', () => { cancelStockSearch(); sessionAbort.abort(); chartAbort?.abort(); clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer); clearTimeout(newsTimer); state.session++; state.socket?.close(); chart?.destroy(); });
   $('market').value = state.market; $('symbol').value = state.symbol;
   const savedToken = window.MarketAuth.getToken();
   state.overviewEvents = {};
-  if (savedToken) startSession(savedToken); else render();
+  if (savedToken) startSession(savedToken); else { render(); featureControls(); }
 })();

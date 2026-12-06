@@ -518,6 +518,12 @@ fieldset {
 .watchlist-items { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
 .watchlist-item { display:flex; align-items:center; gap:4px; }
 .watchlist-item [aria-pressed="true"] { border-color:var(--blue); }
+.stock-search-form { margin-top:10px; max-width:620px; }
+.stock-search-form input { flex:1; min-width:0; }
+.stock-search-results { list-style:none; padding:0; margin:8px 0; max-height:300px; overflow:auto; border:1px solid var(--border); border-radius:8px; }
+.stock-search-result { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px; border-bottom:1px solid var(--border); }
+.stock-search-result div { min-width:0; overflow-wrap:anywhere; }
+.stock-search-result button { flex-shrink:0; }
 .analysis-card { margin:12px 0; padding:12px; border:1px solid var(--border); border-radius:8px; overflow-wrap:anywhere; }
 .analysis-card p,.analysis-card li { font-size:12px; }
 .management-modal { width:min(860px,calc(100% - 24px)); max-height:calc(100dvh - 40px); overflow:auto; padding:22px; border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text); box-shadow:0 24px 80px #0008; }
