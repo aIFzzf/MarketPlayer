@@ -97,13 +97,29 @@ input:focus,select:focus,textarea:focus,button:focus-visible {
   margin:0;
 }
 .benchmark-strip {
-  display:flex;
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(170px,1fr));
   gap:10px;
   overflow-x:auto;
   padding:10px 2px 4px;
 }
+.benchmark-filters {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  padding-top:8px;
+}
+.benchmark-card::after {
+  content:attr(data-market-label);
+  grid-column:1 / -1;
+  justify-self:start;
+  padding:2px 6px;
+  border-radius:4px;
+  background:var(--bg);
+  color:var(--muted);
+  font-size:11px;
+}
 .benchmark-card {
-  flex:0 0 170px;
   display:grid;
   grid-template-columns:1fr auto;
   gap:4px 8px;

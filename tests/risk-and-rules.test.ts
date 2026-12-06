@@ -47,7 +47,7 @@ const baseRule: TradingRule = { id, userId: owner, name: 'Price entry', symbol: 
 type Analysis = Awaited<ReturnType<typeof getMarketAnalysis>>;
 function analysis(): Analysis {
   const bars = Array.from({ length: 30 }, (_, n) => ({ timestamp: n, open: 100, high: 101, low: 99, close: 100, volume: 10 }));
-  return { symbol: 'AAPL.US', market: 'us', timeframe: '1d', candlesticks: bars, quote: null, changePct: null,
+  return { symbol: 'AAPL.US', market: 'us', group: 'us', marketLabel: '美股', timeframe: '1d', candlesticks: bars, quote: null, changePct: null,
     ...calculateTechnicalIndicators(bars) };
 }
 let user: User;

@@ -2,8 +2,12 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const tradingMarkets = ['us', 'hk', 'a', 'btc'];
-  const chartMarkets = [...tradingMarkets, 'index', 'commodity'];
-  const readOnly = () => ['index', 'commodity'].includes(state.market);
+  const chartMarkets = [...tradingMarkets, 'index', 'commodity', 'jp', 'eu', 'kr', 'crypto'];
+  const readOnly = () => !tradingMarkets.includes(state.market);
+  const marketLabels = { us: '美股', hk: '港股', a: 'A股', jp: '日股', eu: '欧洲股市', kr: '韩国股市', crypto: '虚拟货币', commodity: '大宗商品' };
+  const indexGroups = { '^GSPC': 'us', '^IXIC': 'us', '^DJI': 'us', '^HSI': 'hk', '^HSTECH': 'hk', '000001.SS': 'a', '399001.SZ': 'a', '^N225': 'jp', '^STOXX50E': 'eu', '^GDAXI': 'eu', '^FTSE': 'eu', '^KS11': 'kr', '^KQ11': 'kr' };
+  const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market;
+  let benchmarkFilter = 'all';
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const query = new URLSearchParams(location.search);
   let pendingSignalId = query.get('signalId');
@@ -112,7 +116,7 @@
     state.news.forEach(({ newsItem, analysis }) => {
       const card = node('article', null, 'feed-card');
       const symbol = analysis?.symbol || newsItem.symbols?.[0];
-      if (symbol && ['us', 'hk', 'a', 'btc'].includes(analysis?.market || newsItem.market)) {
+      if (symbol && chartMarkets.includes(analysis?.market || newsItem.market)) {
         const title = button(newsItem.title, 'load-news', newsItem.id); title.className = 'feed-title'; title.disabled = false; card.append(title);
       } else card.append(node('strong', newsItem.title));
       card.append(node('p', analysis?.summary || newsItem.aiSummary || '', 'muted'), node('p', (newsItem.source || '') + ' · ' + stamp(newsItem.publishedAt), 'muted'));
@@ -152,13 +156,27 @@
   function render() { renderSignals(); renderMonitor(); syncTicket(); }
 
   function renderBenchmarks() {
+    const filters = $('benchmark-filters');
+    if (!filters.children.length) {
+      Object.entries({ all: '全部', ...marketLabels }).forEach(([group, label]) => {
+        const filter = node('button', label, 'secondary'); filter.type = 'button'; filter.dataset.group = group;
+        filter.setAttribute('aria-controls', 'benchmark-strip');
+        filter.addEventListener('click', () => { benchmarkFilter = group; renderBenchmarks(); });
+        filters.append(filter);
+      });
+    }
+    Array.from(filters.children).forEach(filter => filter.setAttribute('aria-pressed', String(benchmarkFilter === filter.dataset.group)));
     const host = $('benchmark-strip'); host.replaceChildren();
-    state.benchmarks.forEach(item => {
+    state.benchmarks.filter(item => benchmarkFilter === 'all' || benchmarkGroup(item) === benchmarkFilter).forEach(item => {
       const card = node('button', null, 'benchmark-card'); card.type = 'button';
+      const group = benchmarkGroup(item);
+      card.dataset.group = group || 'index';
+      card.dataset.marketLabel = marketLabels[group] || '大盘指数';
       card.setAttribute('aria-pressed', String(current(item)));
       const change = item.changePct;
       const hasChange = change != null && change !== '' && Number.isFinite(Number(change));
       card.append(node('strong', item.name || item.symbol, 'benchmark-label'), node('span', item.symbol, 'benchmark-symbol muted'), node('strong', price(item.quote?.price)), node('span', hasChange ? (change >= 0 ? '+' : '') + number(change) + '%' : '—', 'benchmark-change ' + (hasChange ? change >= 0 ? 'positive' : 'negative' : 'muted')));
+      card.setAttribute('aria-label', card.dataset.marketLabel + ' · ' + card.textContent);
       card.addEventListener('click', () => {
         newTicket(); changeSymbol(item.symbol, item.market); quoteReceived(item.quote);
       });
@@ -812,7 +830,7 @@
     clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer);
     state.socket?.close(); state.socket = null; overviewPending = false;
     ['signals', 'deliveries', 'orders', 'protections', 'news', 'benchmarks'].forEach(key => { state[key] = []; });
-    renderBenchmarks(); $('benchmarks-status').textContent = '登录后加载基准行情';
+    benchmarkFilter = 'all'; renderBenchmarks(); $('benchmarks-status').textContent = '登录后加载基准行情';
     state.overviewEvents = {}; state.requested.clear(); state.selected = null; state.quote = null; state.pendingLevels = null;
     $('auth-status').textContent = '尚未连接'; $('ws-status').textContent = '未连接';
     ['net-assets', 'available-cash', 'position-pct', 'quote-price', 'quote-change'].forEach(id => { $(id).textContent = '—'; });
@@ -964,6 +982,7 @@
   });
   window.addEventListener('pagehide', () => { sessionAbort.abort(); chartAbort?.abort(); clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer); clearTimeout(newsTimer); state.session++; state.socket?.close(); chart?.destroy(); });
   $('market').value = state.market; $('symbol').value = state.symbol;
+  renderBenchmarks();
   const savedToken = window.MarketAuth.getToken();
   state.overviewEvents = {};
   if (savedToken) startSession(savedToken); else render();

@@ -145,6 +145,8 @@ it('upserts canonical symbols per user, preserves omitted aliases and permits cl
 it.each([
   ['0700.HK', 'hk', '700.HK'], ['600519', 'a', '600519.SH'], ['btc', 'btc', 'BTC-USD'],
   ['^gspc', 'index', '^GSPC'], ['gc=f', 'commodity', 'GC=F'],
+  ['7203.t', 'jp', '7203.T'], ['sap.de', 'eu', 'SAP.DE'], ['005930.ks', 'kr', '005930.KS'],
+  ['247540.kq', 'kr', '247540.KQ'], ['eth', 'crypto', 'ETH-USD'], ['sol-usd', 'crypto', 'SOL-USD'],
 ])('normalizes %s in %s', async (symbol, market, expected) => {
   expect((await api('/market/watchlist', 'POST', { symbol, market })).body.symbol).toBe(expected);
 });

@@ -4,10 +4,12 @@ import * as longbridge from '../longbridge/quote';
 import * as publicFallback from './public-fallback';
 import { logger } from '../../utils/logger';
 import { normalizeSymbol } from './symbol';
+import { BENCHMARKS, MARKET_LABELS } from './benchmarks';
 import { BenchmarkSnapshot, Candlestick, ChartMarket, Quote, QuoteListener, SecurityInfo, Timeframe, UnsubscribeQuotes } from './types';
 
 export * from './types';
 export { normalizeSymbol } from './symbol';
+export { BENCHMARKS, MARKET_LABELS, getMarketClassification } from './benchmarks';
 
 const BAR_TTL: Record<Timeframe, number> = { '1d': 60, '1w': 300, '1m': 900 };
 const QUOTE_TTL = 5;
@@ -79,21 +81,12 @@ export async function subscribeQuotes(symbols: string[], market: TradingMarket, 
 
 /** Each member reads its own quote cache; a failed member never hides the others. */
 export async function getBenchmarks(): Promise<BenchmarkSnapshot[]> {
-  const benchmarks: Omit<BenchmarkSnapshot, 'quote' | 'changePct'>[] = [
-    { id: 'SPX', name: 'S&P 500', symbol: '^GSPC', market: 'index' },
-    { id: 'IXIC', name: 'NASDAQ', symbol: '^IXIC', market: 'index' },
-    { id: 'HSI', name: 'Hang Seng', symbol: '^HSI', market: 'index' },
-    { id: 'SSE', name: 'SSE Composite', symbol: '000001.SS', market: 'index' },
-    { id: 'GOLD', name: 'Gold', symbol: 'GC=F', market: 'commodity' },
-    { id: 'WTI', name: 'WTI Oil', symbol: 'CL=F', market: 'commodity' },
-    { id: 'SILVER', name: 'Silver', symbol: 'SI=F', market: 'commodity' },
-    { id: 'BTC', name: 'Bitcoin', symbol: 'BTC-USD', market: 'btc' },
-  ];
+  const benchmarks = BENCHMARKS;
   const results = await Promise.allSettled(benchmarks.map(item => getQuote(item.symbol, item.market)));
   return benchmarks.map((item, i) => {
     const result = results[i];
     const quote = result.status === 'fulfilled' ? result.value : null;
-    return { ...item, quote,
+    return { ...item, marketLabel: MARKET_LABELS[item.group], quote,
       changePct: quote?.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null };
   });
 }

@@ -7,6 +7,7 @@ import path from 'path';
 import vm from 'vm';
 import WebSocket from 'ws';
 import { app, httpServer } from '../src/api/server';
+import { BENCHMARKS, MARKET_LABELS } from '../src/services/market-data/benchmarks';
 
 // Exercise the production static mounts without external brokers, databases or queues.
 jest.mock('../src/config', () => ({ config: {} }));
@@ -37,7 +38,7 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
   expect(readFileSync(path.join(root, 'public/js/lightweight-charts.js')))
     .toEqual(readFileSync(path.join(root, 'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js')));
   expect(require('lightweight-charts/package.json').version).toBe('4.2.0');
-  for (const id of ['auth-form', 'benchmark-strip', 'benchmarks-status', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'login-email']) {
+  for (const id of ['auth-form', 'benchmark-strip', 'benchmark-filters', 'benchmarks-status', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'login-email']) {
     expect(html).toContain(`id="${id}"`);
   }
   expect(html).toContain('🌍 全球大盘 &amp; 大宗商品');
@@ -45,6 +46,9 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
   expect(html.indexOf('id="benchmark-strip"')).toBeLessThan(html.indexOf('id="auth-form"'));
   expect(html).toContain('<option value="index">大盘指数</option>');
   expect(html).toContain('<option value="commodity">大宗商品</option>');
+  for (const [market, label] of Object.entries(MARKET_LABELS)) {
+    expect(html).toContain(`<option value="${market}">${label}</option>`);
+  }
   expect([...html.matchAll(/data-timeframe="([^"]+)"/g)].map(match => match[1])).toEqual(['1d', '1w', '1m']);
   for (const asset of [...html.matchAll(/(?:src|href)="(\/(?:js|dashboard)\/[^".]+\.(?:js|css))"/g)].map(match => match[1])) {
     const assetResponse = await fetch(base + asset);
@@ -467,7 +471,9 @@ it.each([['index', '^GSPC', 0], ['commodity', 'GC=F', 1], ['btc', 'BTC-USD', 2]]
   },
 );
 
-it.each([['index', '^GSPC'], ['commodity', 'GC=F']])('guards %s deep links and programmatic order submission, then restores trading', async (market, symbol) => {
+it.each([['index', '^GSPC'], ['commodity', 'GC=F'], ['jp', '7203.T'], ['eu', 'SAP.DE'],
+  ['kr', '005930.KS'], ['kr', '247540.KQ'], ['crypto', 'ETH-USD'], ['crypto', 'SOL-USD'],
+])('guards %s deep links and programmatic order submission, then restores trading', async (market, symbol) => {
   const h = benchmarkHarness('?' + new URLSearchParams({ market, symbol }));
   h.run('trade-app.js'); await settleUI();
   expect(h.get('ticket-context').textContent).toContain('只读基准');
@@ -487,6 +493,50 @@ it.each([['index', '^GSPC'], ['commodity', 'GC=F']])('guards %s deep links and p
   expect(h.get('place-order').disabled).toBe(false);
   h.get('order-form').fire('submit'); await settleUI();
   expect(h.fetchMock).toHaveBeenCalledWith('/api/trade/orders', expect.objectContaining({ body: expect.stringContaining('"market":"us"') }));
+});
+
+it.each(Object.entries(MARKET_LABELS))('filters %s benchmarks with badges and loads each K-line chart', async (group, label) => {
+  const h = benchmarkHarness();
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options?: any) => url === '/api/market/benchmarks'
+    ? { ok: true, status: 200, json: async () => BENCHMARKS.map(item => ({ ...item,
+      marketLabel: MARKET_LABELS[item.group], quote: { symbol: item.symbol, market: item.market, price: 100 }, changePct: 1,
+    })) } : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('benchmark-strip').children).toHaveLength(19);
+  expect(h.get('benchmark-filters').children.map(filter => filter.textContent)).toEqual(['全部', ...Object.values(MARKET_LABELS)]);
+  const filter = h.get('benchmark-filters').children.find(item => item.dataset.group === group)!;
+  filter.fire('click');
+  expect(h.get('benchmark-filters').children.find(item => item.dataset.group === group)!.attributes['aria-pressed']).toBe('true');
+  const definitions = BENCHMARKS.filter(item => item.group === group);
+  expect(h.get('benchmark-strip').children).toHaveLength(definitions.length);
+  for (const [index, definition] of definitions.entries()) {
+    const card = h.get('benchmark-strip').children[index];
+    expect(card.dataset).toMatchObject({ group, marketLabel: label });
+    expect(card.attributes['aria-label']).toContain(label);
+    expect(card.children).toHaveLength(4); // Keep the established card structure.
+    card.fire('click'); await settleUI();
+    expect(h.get('symbol').value).toBe(definition.symbol);
+    expect(h.get('market').value).toBe(definition.market);
+    for (const timeframe of ['1d', '1w', '1m']) {
+      const control = new UIElement('button'); control.dataset.timeframe = timeframe;
+      h.get('timeframes').fire('click', control); await settleUI();
+      expect(h.fetchMock).toHaveBeenCalledWith('/api/market/candlesticks?' + new URLSearchParams({
+        symbol: definition.symbol, market: definition.market, timeframe,
+      }), expect.objectContaining({ method: 'GET' }));
+    }
+    expect(h.get('ticket-fields').disabled).toBe(definition.market !== 'btc');
+    expect(h.get('benchmark-strip').children[index].attributes['aria-pressed']).toBe('true');
+  }
+  h.get('refresh').fire('click'); await settleUI();
+  expect(h.get('benchmark-strip').children).toHaveLength(definitions.length);
+  h.get('benchmark-filters').children[0].fire('click');
+  expect(h.get('benchmark-strip').children).toHaveLength(19);
+  const subscriptions = h.sockets[0].send.mock.calls.map(([raw]: [string]) => JSON.parse(raw));
+  expect(subscriptions.every((item: { market: string }) => ['us', 'hk', 'a', 'btc'].includes(item.market))).toBe(true);
+  h.context.MarketAuth.clear();
+  expect(h.get('benchmark-strip').children).toHaveLength(0);
+  expect(h.get('benchmark-filters').children[0].attributes['aria-pressed']).toBe('true');
 });
 
 it.each(['empty', 'error', 'invalid'])('handles %s benchmark responses independently of overview and chart loading, and recovers on refresh', async mode => {

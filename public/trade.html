@@ -25,6 +25,7 @@
   </header>
   <section class="benchmarks" aria-labelledby="benchmarks-title">
     <div class="panel-heading"><h2 id="benchmarks-title">🌍 全球大盘 &amp; 大宗商品</h2><span id="benchmarks-status" class="muted hint" role="status" aria-live="polite">登录后加载基准行情</span></div>
+    <div id="benchmark-filters" class="benchmark-filters" role="group" aria-label="按市场筛选基准行情"></div>
     <div id="benchmark-strip" class="benchmark-strip" role="group" aria-label="基准行情，点击查看图表"></div>
   </section>
   <form id="auth-form" class="authbar">
@@ -59,7 +60,7 @@
     </aside>
     <section class="panel chart-panel" aria-label="行情图表">
       <form id="symbol-form" class="chart-toolbar">
-        <label>市场<select id="market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A 股</option><option value="btc">BTC</option><option value="index">大盘指数</option><option value="commodity">大宗商品</option></select></label>
+        <label>市场<select id="market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A股</option><option value="jp">日股</option><option value="eu">欧洲股市</option><option value="kr">韩国股市</option><option value="crypto">虚拟货币</option><option value="btc">BTC</option><option value="index">大盘指数</option><option value="commodity">大宗商品</option></select></label>
         <label>代码<input id="symbol" value="AAPL" maxlength="32" required spellcheck="false"></label>
         <button type="submit">查看</button>
         <strong id="quote-price">—</strong><span id="quote-change" class="muted">—</span>
@@ -79,7 +80,7 @@
     <aside class="panel ticket-panel">
       <div class="panel-heading"><h2>委托单</h2><button id="new-order" type="button" class="secondary">新委托</button></div>
       <p id="ticket-context" class="hint">直接下单 · AAPL / US</p>
-      <p id="ticket-readonly" class="ticket-readonly hint" role="status" hidden>此标的为只读基准（大盘指数 / 大宗商品），不支持下单。可正常查看日 / 周 / 月 K 线、MACD 与筹码分布。</p>
+      <p id="ticket-readonly" class="ticket-readonly hint" role="status" hidden>此标的仅支持行情分析，不支持下单（大盘指数 / 大宗商品 / 日股 / 欧洲股市 / 韩国股市 / 虚拟货币）。可正常查看日 / 周 / 月 K 线、MACD 与筹码分布。</p>
       <form id="order-form">
         <fieldset id="ticket-fields" disabled>
           <label>方向<select id="direction"><option value="buy">买入 / 做多</option><option value="sell">卖出 / 做空</option></select></label>

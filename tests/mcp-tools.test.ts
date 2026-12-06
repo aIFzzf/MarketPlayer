@@ -201,6 +201,19 @@ it('exposes quotes and full market analysis with API-compatible validation/defau
   expect((await tool('get_market_analysis', { symbol: 'AAPL', market: 'us', timeframe: '1h' })).status).toBe(400);
 });
 
+it.each([
+  ['AAPL', 'us'], ['700.HK', 'hk'], ['600519.SH', 'a'], ['7203.T', 'jp'],
+  ['SAP.DE', 'eu'], ['005930.KS', 'kr'], ['247540.KQ', 'kr'], ['ETH-USD', 'crypto'],
+] as const)('exposes %s (%s) through the market tools', async (symbol, marketCode) => {
+  jest.mocked(market.getQuote).mockResolvedValue({ symbol, market: marketCode, price: 100 } as market.Quote);
+  const response = await tool('get_quote', { symbol, market: marketCode });
+  expect(response.status).toBe(200);
+  expect(response.body).toMatchObject({ symbol, market: marketCode, price: 100 });
+  jest.mocked(getMarketAnalysis).mockResolvedValue({ symbol, market: marketCode } as Awaited<ReturnType<typeof getMarketAnalysis>>);
+  expect((await tool('get_market_analysis', { symbol, market: marketCode })).status).toBe(200);
+  expect(getMarketAnalysis).toHaveBeenCalledWith(symbol, marketCode, '1d');
+});
+
 it('scopes protection queries by user and delegates closing to the shared OCO workflow', async () => {
   const protection = { id, userId, status: 'active' } as PositionProtection;
   jest.mocked(db.getPositionProtections).mockResolvedValue([protection]);

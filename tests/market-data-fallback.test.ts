@@ -14,6 +14,7 @@ import { getMarketAnalysis } from '../src/services/market-data/analysis';
 import { analyzeSymbolIndicators } from '../src/services/indicators';
 import { directOrderSchema } from '../src/services/trading/validation';
 import { User } from '../src/models/user';
+import { BENCHMARKS, getMarketClassification, MARKET_LABELS } from '../src/services/market-data/benchmarks';
 
 jest.mock('axios');
 jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'market-fallback-test-secret' } }));
@@ -104,6 +105,11 @@ describe('Yahoo chart adapter', () => {
     ['^DJI', 'index', '^DJI'], ['^HSI', 'index', '^HSI'], ['000001.SS', 'index', '000001.SS'],
     ['GC=F', 'commodity', 'GC=F'], ['SI=F', 'commodity', 'SI=F'], ['CL=F', 'commodity', 'CL=F'],
     ['BZ=F', 'commodity', 'BZ=F'], ['HG=F', 'commodity', 'HG=F'],
+    ['7203', 'jp', '7203.T'], ['7203.t', 'jp', '7203.T'], ['130a.t', 'jp', '130A.T'],
+    ['SAP.DE', 'eu', 'SAP.DE'], ['SHEL.L', 'eu', 'SHEL.L'], ['MC.PA', 'eu', 'MC.PA'],
+    ['005930', 'kr', '005930.KS'], ['005930.ks', 'kr', '005930.KS'], ['247540.kq', 'kr', '247540.KQ'],
+    ['ETH', 'crypto', 'ETH-USD'], ['sol-usd', 'crypto', 'SOL-USD'], ['btc', 'crypto', 'BTC-USD'],
+    ['^N225', 'jp', '^N225'], ['^GDAXI', 'eu', '^GDAXI'], ['^KS11', 'kr', '^KS11'],
   ] as const)('maps %s in %s to Yahoo %s', async (symbol, market, yahoo) => {
     expect(publicFallback.toYahooSymbol(symbol, market)).toBe(yahoo);
     expect((await publicFallback.quote(symbol, market))?.market).toBe(market);
@@ -163,7 +169,10 @@ describe('provider routing and Redis caching', () => {
     expect(await getCandlesticks('AAPL', 'us', '1d')).toEqual(expectedBars);
   });
 
-  it.each([['BTC', 'btc'], ['^GSPC', 'index'], ['GC=F', 'commodity']] as const)('routes %s directly to public data, including analysis', async (symbol, market) => {
+  it.each([['BTC', 'btc'], ['^GSPC', 'index'], ['GC=F', 'commodity'],
+    ['7203.T', 'jp'], ['SAP.DE', 'eu'], ['005930.KS', 'kr'], ['247540.KQ', 'kr'],
+    ['ETH-USD', 'crypto'], ['SOL-USD', 'crypto'],
+  ] as const)('routes %s directly to public data, including analysis', async (symbol, market) => {
     const result = await getMarketAnalysis(symbol, market, '1w');
     expect(result.candlesticks).toEqual(expectedBars);
     expect(result.quote?.market).toBe(market);
@@ -174,6 +183,19 @@ describe('provider routing and Redis caching', () => {
     expect(longbridge.quote).not.toHaveBeenCalled();
     expect(longbridge.candlesticks).not.toHaveBeenCalled();
     expect(longbridge.staticInfo).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['7203.t', 'jp', '7203.T'], ['sap.de', 'eu', 'SAP.DE'], ['005930.ks', 'kr', '005930.KS'],
+    ['247540.kq', 'kr', '247540.KQ'], ['eth', 'crypto', 'ETH-USD'],
+  ] as const)('shares cache identities and supports every timeframe for %s', async (symbol, market, normalized) => {
+    const quote = await getQuote(symbol, market);
+    expect(await getQuote(normalized, market)).toEqual(quote);
+    for (const timeframe of ['1d', '1w', '1m'] as const) {
+      expect(await getCandlesticks(symbol, market, timeframe)).toEqual(expectedBars);
+      expect(await getCandlesticks(normalized, market, timeframe)).toEqual(expectedBars);
+    }
+    expect(axios.get).toHaveBeenCalledTimes(4);
   });
 
   it('never caches empty data and retries on the next read', async () => {
@@ -203,14 +225,38 @@ describe('provider routing and Redis caching', () => {
     expect(normalizeSymbol('000001', 'a')).toBe('000001.SZ');
     expect(() => normalizeSymbol('^GSPC', 'us')).toThrow();
     expect(() => normalizeSymbol('GC=F', 'a')).toThrow();
-    for (const market of ['index', 'commodity']) {
+    for (const market of ['index', 'commodity', 'jp', 'eu', 'kr', 'crypto']) {
       expect(directOrderSchema.safeParse({ market, symbol: 'GC=F', direction: 'buy', quantity: 1 }).success).toBe(false);
     }
   });
 });
 
 describe('benchmark snapshots', () => {
-  it('retains all eight members when one provider call rejects and another returns null', async () => {
+  const expectedGroups = {
+    us: ['^GSPC', '^IXIC', '^DJI'], hk: ['^HSI', '^HSTECH'], a: ['000001.SS', '399001.SZ'],
+    jp: ['^N225'], eu: ['^STOXX50E', '^GDAXI', '^FTSE'], kr: ['^KS11', '^KQ11'],
+    crypto: ['BTC-USD', 'ETH-USD', 'SOL-USD'], commodity: ['GC=F', 'CL=F', 'SI=F'],
+  };
+
+  it.each(Object.entries(expectedGroups))('classifies and loads every %s benchmark and chart', async (group, symbols) => {
+    const snapshots = (await getBenchmarks()).filter(item => item.group === group);
+    expect(snapshots.map(item => item.symbol)).toEqual(symbols);
+    for (const item of snapshots) {
+      expect(item.marketLabel).toBe(MARKET_LABELS[item.group]);
+      expect(item.quote?.price).toBe(111);
+      expect(normalizeSymbol(item.symbol.toLowerCase(), item.market)).toBe(item.symbol);
+      expect(getMarketClassification(item.symbol, item.market)).toEqual({ group, marketLabel: item.marketLabel });
+      for (const timeframe of ['1d', '1w', '1m'] as const) {
+        const analysis = await getMarketAnalysis(item.symbol, item.market, timeframe);
+        expect(analysis).toMatchObject({ group, marketLabel: item.marketLabel, candlesticks: expectedBars });
+        expect(axios.get).toHaveBeenCalledWith(expect.stringContaining(encodeURIComponent(item.symbol)), expect.any(Object));
+      }
+    }
+    expect(longbridge.quote).not.toHaveBeenCalled();
+    expect(longbridge.candlesticks).not.toHaveBeenCalled();
+  });
+
+  it('retains all members when one provider call rejects and another returns null', async () => {
     const original = publicFallback.quote;
     jest.spyOn(publicFallback, 'quote').mockImplementation(async (symbol, market) => {
       if (symbol === '^IXIC') throw new Error('unavailable');
@@ -218,10 +264,10 @@ describe('benchmark snapshots', () => {
       return original(symbol, market);
     });
     const snapshots = await getBenchmarks();
-    expect(snapshots.map(item => item.id)).toEqual(['SPX', 'IXIC', 'HSI', 'SSE', 'GOLD', 'WTI', 'SILVER', 'BTC']);
-    expect(snapshots.filter(item => item.quote)).toHaveLength(6);
+    expect(snapshots.map(item => item.id)).toEqual(BENCHMARKS.map(item => item.id));
+    expect(snapshots.filter(item => item.quote)).toHaveLength(17);
     expect(snapshots[1]).toMatchObject({ quote: null, changePct: null });
-    expect(snapshots[6]).toMatchObject({ quote: null, changePct: null });
+    expect(snapshots.find(item => item.id === 'SILVER')).toMatchObject({ quote: null, changePct: null });
     expect(snapshots[0].changePct).toBeCloseTo((111 / 105 - 1) * 100);
     const requestCount = jest.mocked(axios.get).mock.calls.length;
     await getBenchmarks();
@@ -235,6 +281,26 @@ describe('benchmark snapshots', () => {
       expect.objectContaining({ id: 'BTC', quote: null, changePct: null }),
     ]));
     expect(redisClient.setEx).not.toHaveBeenCalled();
+  });
+});
+
+describe('multi-market symbol validation', () => {
+  it.each([
+    ['7203.KS', 'jp'], ['005930.T', 'kr'], ['247540.HK', 'kr'], ['7203.T', 'eu'],
+    ['SAP', 'eu'], ['^N225', 'kr'], ['^KS11', 'eu'], ['^UNKNOWN', 'index'],
+    ['ETH-USD', 'btc'], ['ETH-USDT', 'crypto'], ['../ETH', 'crypto'],
+    ['7203.T', 'us'], ['005930.KS', 'us'], ['SAP.DE', 'us'],
+  ] as const)('rejects cross-market or malformed %s (%s)', (symbol, market) => {
+    expect(() => normalizeSymbol(symbol, market)).toThrow();
+  });
+
+  it.each([
+    [' us.aapl ', 'us', 'AAPL.US'], [' hk.00700 ', 'hk', '700.HK'], [' sh.600519 ', 'a', '600519.SH'],
+    [' 7203.t ', 'jp', '7203.T'], [' sap.de ', 'eu', 'SAP.DE'], [' 005930.ks ', 'kr', '005930.KS'],
+    [' eth-usd ', 'crypto', 'ETH-USD'],
+  ] as const)('normalizes %s (%s) idempotently', (symbol, market, expected) => {
+    expect(normalizeSymbol(symbol, market)).toBe(expected);
+    expect(normalizeSymbol(expected, market)).toBe(expected);
   });
 });
 
@@ -263,29 +329,42 @@ describe('authenticated market API', () => {
     const response = await fetch(`${base}/market/benchmarks`, { headers });
     expect(response.status).toBe(200);
     const body = await response.json() as Awaited<ReturnType<typeof getBenchmarks>>;
-    expect(body).toHaveLength(8);
+    expect(body).toHaveLength(19);
     expect(body[0]).toMatchObject({ id: 'SPX', symbol: '^GSPC', market: 'index', quote: { price: 111 } });
     expect((await fetch(`${base}/market/benchmarks`, { headers })).status).toBe(200);
-    expect(axios.get).toHaveBeenCalledTimes(8);
+    expect(axios.get).toHaveBeenCalledTimes(19);
     jest.mocked(getUserById).mockResolvedValue({ isActive: false } as User);
     expect((await fetch(`${base}/market/benchmarks`, { headers })).status).toBe(401);
   });
 
   it.each([['AAPL', 'us'], ['700.HK', 'hk'], ['600519.SH', 'a'], ['BTC', 'btc'],
-    ['^HSI', 'index'], ['GC=F', 'commodity']] satisfies [string, ChartMarket][])('serves quote and indicator charts for %s (%s)', async (symbol, market) => {
+    ['^HSI', 'index'], ['GC=F', 'commodity'], ['7203.T', 'jp'], ['SAP.DE', 'eu'],
+    ['005930.KS', 'kr'], ['247540.KQ', 'kr'], ['ETH-USD', 'crypto'], ['SOL-USD', 'crypto'],
+    ...BENCHMARKS.map(item => [item.symbol, item.market] as [string, ChartMarket]),
+  ] satisfies [string, ChartMarket][])('serves quote and indicator charts for %s (%s)', async (symbol, market) => {
     for (const endpoint of ['quote', 'candlesticks']) {
       const response = await fetch(`${base}/market/${endpoint}?${new URLSearchParams({ symbol, market })}`, { headers: { Authorization: `Bearer ${token}` } });
       expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ market });
+      expect(await response.json()).toMatchObject({ market, ...getMarketClassification(symbol, market) });
     }
   });
 
   it('rejects unsupported chart/order markets', async () => {
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     expect((await fetch(`${base}/market/quote?symbol=AAPL&market=macro`, { headers })).status).toBe(400);
-    for (const market of ['index', 'commodity']) {
+    for (const market of ['index', 'commodity', 'jp', 'eu', 'kr', 'crypto']) {
       expect((await fetch(`${base}/trade/orders`, { method: 'POST', headers,
         body: JSON.stringify({ symbol: 'GC=F', market, direction: 'buy', quantity: 1 }) })).status).toBe(400);
     }
+  });
+
+  it.each([['7203.KS', 'jp'], ['SAP', 'eu'], ['005930.T', 'kr'], ['ETH-USDT', 'crypto'],
+  ])('rejects invalid symbols on quote and chart endpoints: %s (%s)', async (symbol, market) => {
+    for (const endpoint of ['quote', 'candlesticks']) {
+      const response = await fetch(`${base}/market/${endpoint}?${new URLSearchParams({ symbol, market })}`,
+        { headers: { Authorization: `Bearer ${token}` } });
+      expect(response.status).toBe(400);
+    }
+    expect(axios.get).not.toHaveBeenCalled();
   });
 });

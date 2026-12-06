@@ -1,4 +1,7 @@
 import { ChartMarket, TradingMarket } from '../../types/market';
+import { BENCHMARKS } from './benchmarks';
+
+const EUROPE_EXCHANGES = 'L|DE|PA|AS|MI|MC|SW|BR|LS|HE|ST|CO|OL|VI|IR';
 
 /** Infer markets for broker positions; analysis-only symbols require an explicit ChartMarket. */
 export function marketFromSymbol(symbol: string): TradingMarket {
@@ -15,13 +18,32 @@ export function normalizeSymbol(symbol: string, market: ChartMarket): string {
     if (!/^BTC(-USD)?$/.test(input)) throw new Error(`Invalid BTC symbol: ${symbol}`);
     return 'BTC-USD';
   }
+  if (market === 'crypto') {
+    if (!/^[A-Z][A-Z0-9]{1,14}(-USD)?$/.test(input)) throw new Error(`Invalid crypto symbol: ${symbol}`);
+    return input.endsWith('-USD') ? input : `${input}-USD`;
+  }
   if (market === 'index') {
-    if (!['^GSPC', '^IXIC', '^DJI', '^HSI', '000001.SS'].includes(input)) throw new Error(`Invalid index symbol: ${symbol}`);
+    if (!BENCHMARKS.some(item => item.market === 'index' && item.symbol === input)) throw new Error(`Invalid index symbol: ${symbol}`);
     return input;
   }
   if (market === 'commodity') {
     if (!/^[A-Z]{1,5}=F$/.test(input)) throw new Error(`Invalid commodity symbol: ${symbol}`);
     return input;
+  }
+  if (['jp', 'eu', 'kr'].includes(market)) {
+    if (BENCHMARKS.some(item => item.symbol === input && item.group === market)) return input;
+    if (market === 'jp') {
+      if (/^[0-9][0-9A-Z]{3}$/.test(input)) input += '.T';
+      if (/^[0-9][0-9A-Z]{3}\.T$/.test(input)) return input;
+    }
+    if (market === 'kr') {
+      // Bare Korean codes default to KOSPI; KOSDAQ requires an explicit .KQ suffix.
+      if (/^\d{6}$/.test(input)) input += '.KS';
+      if (/^\d{6}\.(KS|KQ)$/.test(input)) return input;
+    }
+    // Europe needs an exchange suffix to avoid ambiguous bare tickers.
+    if (market === 'eu' && new RegExp(`^[A-Z0-9][A-Z0-9-]*\\.(${EUROPE_EXCHANGES})$`).test(input)) return input;
+    throw new Error(`Invalid ${market} symbol: ${symbol}`);
   }
   if (!['us', 'hk', 'a'].includes(market)) throw new Error(`Unsupported market: ${market}`);
   if (market === 'a') input = input.replace(/\.SS$/, '.SH');
@@ -32,6 +54,7 @@ export function normalizeSymbol(symbol: string, market: ChartMarket): string {
   const expected = market === 'us' ? ['US'] : market === 'hk' ? ['HK'] : ['SH', 'SZ'];
   if (exchange && !expected.includes(exchange)) throw new Error(`Symbol ${symbol} does not belong to ${market}`);
   if (market === 'us') {
+    if (new RegExp(`\\.(T|KS|KQ|${EUROPE_EXCHANGES})$`).test(code)) throw new Error(`Symbol ${symbol} does not belong to us`);
     if (!/^[A-Z][A-Z0-9.-]*$/.test(code)) throw new Error(`Invalid US symbol: ${symbol}`);
     return `${code}.US`;
   }

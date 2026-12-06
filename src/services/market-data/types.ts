@@ -1,4 +1,4 @@
-import { ChartMarket } from '../../types/market';
+import { BenchmarkGroup, ChartMarket } from '../../types/market';
 
 export type { ChartMarket } from '../../types/market';
 
@@ -50,6 +50,8 @@ export interface BenchmarkSnapshot {
   name: string;
   symbol: string;
   market: ChartMarket;
+  group: BenchmarkGroup;
+  marketLabel: string;
   quote: Quote | null;
   changePct: number | null;
 }

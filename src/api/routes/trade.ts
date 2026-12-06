@@ -4,7 +4,10 @@ import { requireTradingAuth, AuthPayload } from '../auth';
 import * as db from '../../db/queries';
 import { query } from '../../db/postgres';
 import { getMarketAnalysis } from '../../services/market-data/analysis';
-import { getBenchmarks, getQuote, normalizeSymbol } from '../../services/market-data';
+import { getBenchmarks, getQuote } from '../../services/market-data';
+import { normalizeSymbol } from '../../services/market-data/symbol';
+import { getMarketClassification } from '../../services/market-data/benchmarks';
+import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { getBrokerAdapter } from '../../services/broker';
 import { config } from '../../config';
 import { translateNewsItemsToChinese } from '../../services/news/translator';
@@ -16,7 +19,12 @@ import { directOrderSchema, orderOptionsSchema, placeDirectOrder, confirmDeliver
 
 const router = Router();
 router.use(['/market', '/trade'], requireTradingAuth);
-const marketQuery = z.object({ symbol: z.string().trim().min(1).max(32), market: z.enum(['us', 'hk', 'a', 'btc', 'index', 'commodity']) });
+const marketQuery = z.object({ symbol: z.string().trim().min(1).max(32), market: z.enum(CHART_MARKETS) });
+function validateMarketSymbol(symbol: string, market: ChartMarket): void {
+  try { normalizeSymbol(symbol, market); } catch {
+    throw new TradeError(400, 'Invalid symbol for market');
+  }
+}
 const idSchema = z.string().uuid();
 const userId = (res: Response): string => (res.locals.auth as AuthPayload).userId;
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
@@ -47,6 +55,7 @@ router.post('/trade/notifications/test', endpoint(async (req, res) => {
 
 router.get('/market/candlesticks', endpoint(async (req, res) => {
   const { symbol, market, timeframe } = marketQuery.extend({ timeframe: z.enum(['1d', '1w', '1m']).default('1d') }).parse(req.query);
+  validateMarketSymbol(symbol, market);
   res.json(await getMarketAnalysis(symbol, market, timeframe));
 }));
 router.post('/market/analyze', endpoint(async (req, res) => {
@@ -74,9 +83,10 @@ router.post('/market/analyze', endpoint(async (req, res) => {
 }));
 router.get('/market/quote', endpoint(async (req, res) => {
   const { symbol, market } = marketQuery.parse(req.query);
+  validateMarketSymbol(symbol, market);
   const quote = await getQuote(symbol, market);
   if (!quote) throw new TradeError(503, 'Quote unavailable');
-  res.json({ ...quote, changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
+  res.json({ ...quote, ...getMarketClassification(symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());
