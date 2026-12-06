@@ -197,6 +197,52 @@ it('handles malformed provider responses without inventing unknown stocks', asyn
   expect((await api('/market/search?q=unknown-company-xyz')).body).toEqual({ fallback: true, results: [] });
 });
 
+it.each<[string, [string, string][]]>([
+  ['腾讯', [['700.HK', 'hk']]],
+  ['茅台', [['600519.SH', 'a']]],
+  ['阿里巴巴', [['BABA.US', 'us'], ['9988.HK', 'hk']]],
+  ['阿里', [['BABA.US', 'us'], ['9988.HK', 'hk']]],
+  ['苹果', [['AAPL.US', 'us']]],
+  ['英伟达', [['NVDA.US', 'us']]],
+  ['特斯拉', [['TSLA.US', 'us']]],
+  ['微软', [['MSFT.US', 'us']]],
+  ['谷歌', [['GOOGL.US', 'us']]],
+  ['比亚迪', [['002594.SZ', 'a']]],
+  ['宁德时代', [['300750.SZ', 'a']]],
+  ['比特币', [['BTC-USD', 'btc']]],
+  ['以太坊', [['ETH-USD', 'crypto']]],
+  ['丰田', [['7203.T', 'jp']]],
+  ['三星', [['005930.KS', 'kr']]],
+])('finds Chinese query %s offline and adds each listing idempotently for chart loading', async (term, expected) => {
+  jest.mocked(axios.get).mockRejectedValue(new Error('offline'));
+  const result = await api('/market/search?' + new URLSearchParams({ q: term }));
+  expect(result.status).toBe(200);
+  expect(result.body.fallback).toBe(true);
+  expect(result.body.results.map((stock: any) => [stock.symbol, stock.market])).toEqual(expected);
+  jest.mocked(getMarketAnalysis).mockResolvedValue({ candlesticks: [] } as any);
+  for (const stock of result.body.results) {
+    expect(stock).not.toHaveProperty('aliases');
+    const body = { symbol: stock.symbol, market: stock.market, alias: stock.name };
+    expect((await api('/market/watchlist', 'POST', body)).body).toMatchObject({ ...body, userId: owner });
+    await api('/market/watchlist', 'POST', body);
+    expect((await api('/market/candlesticks?' + new URLSearchParams({ symbol: stock.symbol, market: stock.market }))).status).toBe(200);
+    expect(getMarketAnalysis).toHaveBeenLastCalledWith(stock.symbol, stock.market, '1d');
+  }
+  expect((await api('/market/watchlist')).body.map((stock: any) => [stock.symbol, stock.market])).toEqual(expected);
+});
+
+it.each([
+  ['aapl', 'AAPL.US'], ['NVDA.US', 'NVDA.US'], ['TSLA', 'TSLA.US'], ['MSFT', 'MSFT.US'],
+  ['GOOGL', 'GOOGL.US'], ['BABA', 'BABA.US'], ['9988.HK', '9988.HK'], ['HK.00700', '700.HK'],
+  ['600519.SS', '600519.SH'], ['002594', '002594.SZ'], ['300750.SZ', '300750.SZ'],
+  ['BTC', 'BTC-USD'], ['ETH-USD', 'ETH-USD'], ['7203.T', '7203.T'], ['005930.KS', '005930.KS'],
+])('finds global ticker %s in the offline catalog', async (term, symbol) => {
+  jest.mocked(axios.get).mockRejectedValue(new Error('offline'));
+  const { body } = await api('/market/search?' + new URLSearchParams({ q: term }));
+  expect(body.fallback).toBe(true);
+  expect(body.results.map((stock: any) => stock.symbol)).toContain(symbol);
+});
+
 it.each([
   ['AAPL', 'NMS', 'us', 'AAPL.US', 'AAPL'], ['0700.HK', 'HKG', 'hk', '700.HK', '0700.HK'],
   ['600519.SS', 'SHH', 'a', '600519.SH', '600519.SS'], ['BRK-B', 'NYQ', 'us', 'BRK.B.US', 'BRK-B'],

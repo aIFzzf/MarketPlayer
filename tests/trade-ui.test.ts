@@ -1138,9 +1138,8 @@ it('loads an admin dashboard signal outside personal deliveries without routing 
   expect(JSON.parse(calls[0][1].body)).toMatchObject({ market: 'us', symbol: 'AAPL', direction: 'buy', positionPct: 5, stopLossPrice: 97, takeProfitPrice: 110 });
 });
 
-function managementHarness() {
+function managementHarness(watches: any[] = [{ id: 'watch-1', symbol: '00700', market: 'hk', quote: { symbol: '00700', market: 'hk', price: 400 }, changePct: 2 }]) {
   const h = uiHarness('', { mp_auth_token: 'g4b-user' });
-  let watches: any[] = [{ id: 'watch-1', symbol: '00700', market: 'hk', quote: { symbol: '00700', market: 'hk', price: 400 }, changePct: 2 }];
   let rules: any[] = [];
   let manual: any[] = [];
   let broker = { connected: false, source: 'none', maskedAppKey: null as string | null, orderMode: 'B' };
@@ -1263,8 +1262,8 @@ it('sorts overview, refresh and live news by publication time, with undated arti
 });
 
 const searchedStock = { symbol: '9988.HK', name: 'Alibaba Group', market: 'hk', exchange: 'HKEX', type: 'EQUITY' };
-function stockSearchHarness(results = [searchedStock], fallback = false) {
-  const h = managementHarness();
+function stockSearchHarness(results = [searchedStock], fallback = false, watches?: any[]) {
+  const h = managementHarness(watches);
   const original = h.fetchMock.getMockImplementation()!;
   h.fetchMock.mockImplementation(async (url: string, options: any) => url.startsWith('/api/market/search?')
     ? { ok: true, status: 200, json: async () => ({ results, fallback }) } : original(url, options));
@@ -1286,8 +1285,77 @@ it('searches by company name, adds the chosen stock and immediately loads its ch
   expect(h.get('symbol').value).toBe('9988.HK'); expect(h.get('market').value).toBe('hk');
   expect(h.fetchMock.mock.calls.some(([url]) => url.startsWith('/api/market/candlesticks?symbol=9988.HK&market=hk'))).toBe(true);
   expect(h.get('stock-search-results').textContent).toContain('查看自选');
+  expect(h.get('stock-search-status').textContent).toContain('已加入自选 · 9988.HK');
   clickAction(h, 'stock-search-results', 'stock-search-add'); await settleUI();
   expect(h.fetchMock.mock.calls.filter(([url, options]) => url === '/api/market/watchlist' && options.method === 'POST')).toHaveLength(1);
+});
+
+it.each([
+  ['腾讯', '700.HK', 'hk'], ['茅台', '600519.SH', 'a'], ['阿里', 'BABA.US', 'us'],
+  ['阿里巴巴', '9988.HK', 'hk'], ['比特币', 'BTC-USD', 'btc'], ['以太坊', 'ETH-USD', 'crypto'],
+  ['丰田', '7203.T', 'jp'], ['三星', '005930.KS', 'kr'],
+])('adds offline Chinese search %s and synchronizes the watchlist, selection, ticket and K-line', async (term, symbol, market) => {
+  const stock = { ...searchedStock, symbol, market, name: term };
+  const h = stockSearchHarness([stock], true, []);
+  const original = h.fetchMock.getMockImplementation()!;
+  const chartData = { symbol, market, candlesticks: [{ time: 1700000000, open: 100, high: 110, low: 90, close: 105, volume: 1000 }], quote: { symbol, market, price: 105 } };
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    if (url.startsWith('/api/market/candlesticks?') && new URL(url, 'http://localhost').searchParams.get('symbol') === symbol) {
+      return { ok: true, status: 200, json: async () => chartData };
+    }
+    return original(url, options);
+  });
+  h.run('trade-app.js'); await settleUI();
+  h.get('stock-search').value = term; h.get('stock-search-form').fire('submit'); await settleUI();
+  expect(h.get('stock-search-status').textContent).toContain('本地常用股票');
+  h.get('entry-price').value = '999'; h.get('stop-loss').value = '888';
+  clickAction(h, 'stock-search-results', 'stock-search-add'); await settleUI();
+  expect(requestBody(h, '/api/market/watchlist', 'POST')).toEqual({ symbol, market, alias: term });
+  expect(h.get('watchlist-items').children).toHaveLength(1);
+  expect(h.get('watchlist-items').textContent).toContain(term);
+  expect(descendants(h.get('watchlist-items')).find(el => el.dataset.action === 'watch-load')!.attributes['aria-pressed']).toBe('true');
+  expect(h.get('symbol').value).toBe(symbol); expect(h.get('market').value).toBe(market);
+  expect(h.get('watchlist-add').disabled).toBe(true);
+  expect(h.get('watchlist-add').textContent).toContain('已加入自选');
+  expect(h.get('stock-search-status').textContent).toContain('已加入自选 · ' + symbol);
+  expect(h.get('entry-price').value).toBe(''); expect(h.get('stop-loss').value).toBe('');
+  expect(h.get('quote-price').textContent).toBe('105');
+  expect(h.get('chart-status').textContent).toContain(symbol + ' · 1d');
+  expect(h.chart.setData).toHaveBeenLastCalledWith(chartData);
+  clickAction(h, 'stock-search-results', 'stock-search-add'); await settleUI();
+  expect(h.fetchMock.mock.calls.filter(([url, options]) => url === '/api/market/watchlist' && options.method === 'POST')).toHaveLength(1);
+});
+
+it('renders a saved search result before quote refresh finishes and ignores the previous K-line response', async () => {
+  const h = stockSearchHarness(undefined, true, []);
+  const original = h.fetchMock.getMockImplementation()!;
+  let releaseChart!: (response: any) => void;
+  let releaseWatchlist!: (response: any) => void;
+  let refreshing = false;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    if (url.startsWith('/api/market/candlesticks?symbol=AAPL&')) return new Promise(resolve => { releaseChart = resolve; });
+    if (url === '/api/market/watchlist' && options.method === 'GET' && refreshing) return new Promise(resolve => { releaseWatchlist = resolve; });
+    return original(url, options);
+  });
+  h.run('trade-app.js'); await settleUI();
+  const oldChartRequest = h.fetchMock.mock.calls.find(([url]) => url.startsWith('/api/market/candlesticks?symbol=AAPL&'))!;
+  h.get('stock-search').value = '阿里'; h.get('stock-search-form').fire('submit'); await settleUI();
+  refreshing = true;
+  clickAction(h, 'stock-search-results', 'stock-search-add'); await settleUI();
+  expect(releaseWatchlist).toBeDefined();
+  expect(h.get('watchlist-items').textContent).toContain('Alibaba Group');
+  expect(h.get('symbol').value).toBe('9988.HK');
+  expect(h.get('stock-search-status').textContent).toContain('已加入自选');
+  expect(oldChartRequest[1].signal.aborted).toBe(true);
+  const chartCalls = h.chart.setData.mock.calls.length;
+  releaseChart({ ok: true, status: 200, json: async () => ({ candlesticks: [], quote: { symbol: 'AAPL', market: 'us', price: 999 } }) });
+  await settleUI();
+  expect(h.chart.setData).toHaveBeenCalledTimes(chartCalls);
+  expect(h.get('quote-price').textContent).not.toBe('999');
+  releaseWatchlist({ ok: true, status: 200, json: async () => [{ id: 'watch-2', ...searchedStock, alias: searchedStock.name, quote: null }] });
+  await settleUI();
+  expect(h.get('watchlist-items').children).toHaveLength(1);
+  expect(descendants(h.get('stock-search-results')).find(el => el.dataset.action === 'stock-search-add')!.disabled).toBe(false);
 });
 
 it('recognizes existing canonical watchlist symbols and views them without another add', async () => {
@@ -1315,12 +1383,18 @@ it('serializes search adds and switches charts after persistence even if refresh
   const add = descendants(h.get('stock-search-results')).find(el => el.dataset.action === 'stock-search-add')!;
   add.fire('click'); add.fire('click');
   expect(h.get('symbol').value).toBe('AAPL');
+  expect(h.get('stock-search-status').textContent).toContain('正在加入自选 · 9988.HK');
+  expect(h.get('stock-search-results').textContent).toContain('加入中…');
+  expect(descendants(h.get('stock-search-results')).find(el => el.dataset.action === 'stock-search-add')!.attributes['aria-busy']).toBe('true');
   expect(descendants(h.get('stock-search-results')).find(el => el.dataset.action === 'stock-search-add')!.disabled).toBe(true);
   release({ ok: true, status: 201, json: async () => ({ id: 'watch-2', ...searchedStock, alias: searchedStock.name }) }); await settleUI();
   expect(h.fetchMock.mock.calls.filter(([url, options]) => url === '/api/market/watchlist' && options.method === 'POST')).toHaveLength(1);
   expect(h.get('symbol').value).toBe('9988.HK');
   expect(h.get('watchlist-items').textContent).toContain('Alibaba Group');
   expect(h.get('watchlist-status').textContent).toContain('Quotes unavailable');
+  expect(h.get('stock-search-status').textContent).toContain('已加入自选 · 9988.HK；列表刷新失败');
+  expect(h.get('stock-search-results').textContent).toContain('查看自选');
+  expect(descendants(h.get('stock-search-results')).find(el => el.dataset.action === 'stock-search-add')!.disabled).toBe(false);
 });
 
 it('debounces typing, safely displays provider names, and reports offline or empty results', async () => {
@@ -1375,8 +1449,12 @@ it('keeps search and add errors recoverable without changing the selected symbol
   h.fetchMock.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: 'Add unavailable' }) });
   clickAction(h, 'stock-search-results', 'stock-search-add'); await settleUI();
   expect(h.get('watchlist-status').textContent).toContain('Add unavailable');
+  expect(h.get('stock-search-status').textContent).toContain('Add unavailable · 请重试');
   expect(h.get('symbol').value).toBe('AAPL');
   expect(descendants(h.get('stock-search-results')).find(el => el.dataset.action === 'stock-search-add')!.disabled).toBe(false);
+  clickAction(h, 'stock-search-results', 'stock-search-add'); await settleUI();
+  expect(h.get('symbol').value).toBe('9988.HK');
+  expect(h.get('stock-search-status').textContent).toContain('已加入自选 · 9988.HK');
   h.context.MarketAuth.clear(); h.fetchMock.mockClear();
   h.get('stock-search-form').fire('submit'); await settleUI();
   expect(h.fetchMock).not.toHaveBeenCalled();
