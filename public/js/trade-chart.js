@@ -37,6 +37,9 @@
       if (!window.LightweightCharts) throw new Error('图表库加载失败，请刷新页面重试。');
       this.host = document.getElementById('price-chart');
       this.macdHost = document.getElementById('macd-chart');
+      this.kdjHost = document.getElementById('kdj-chart');
+      this.kdjPane = document.getElementById('kdj-pane');
+      this.legend = document.getElementById('chart-legend');
       this.canvas = document.getElementById('chip-overlay');
       this.bars = [];
       this.lines = [];
@@ -44,7 +47,8 @@
       this.signals = [];
       this.chips = null;
       this.technicalMarkers = [];
-      this.overlayOptions = { ma20: false, boll: false };
+      this.markersVisible = true;
+      this.overlayOptions = { ma20: false, boll: false, ema20: false, ema120: false };
       // v4 may mutate options. Give each chart its own nested options and size;
       // hidden/not-yet-laid-out hosts must never create a zero-sized canvas.
       const options = (host, height) => ({
@@ -53,30 +57,39 @@
         layout: { background: { color: '#131d2b' }, textColor: '#94a6bd', fontSize: 11 },
         grid: { vertLines: { color: '#1d2a3c' }, horzLines: { color: '#1d2a3c' } },
         rightPriceScale: { borderColor: '#263548', minimumWidth: 72 },
-        timeScale: { borderColor: '#263548', rightOffset: 5 },
+        timeScale: { borderColor: '#263548', rightOffset: 5, fixLeftEdge: false, fixRightEdge: false },
+        handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+        handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true, axisDoubleClickReset: true },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
       });
       this.priceChart = LightweightCharts.createChart(this.host, options(this.host, 420));
       this.macdChart = LightweightCharts.createChart(this.macdHost, options(this.macdHost, 165));
+      this.kdjChart = LightweightCharts.createChart(this.kdjHost, options(this.kdjHost, 165));
+      this.panes = [[this.priceChart, this.host], [this.macdChart, this.macdHost], [this.kdjChart, this.kdjHost]];
       this.candles = this.priceChart.addCandlestickSeries({ upColor: '#4bd9ac', downColor: '#ff7c8b', borderVisible: false, wickUpColor: '#4bd9ac', wickDownColor: '#ff7c8b' });
       this.candles.priceScale().applyOptions({ scaleMargins: { top: .08, bottom: .25 } });
       const overlayLine = color => this.priceChart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false });
       this.ma20 = overlayLine('#edbb6b');
       this.boll = { middle: overlayLine('#a99aff'), upper: overlayLine('#7099bb'), lower: overlayLine('#7099bb') };
+      this.ema20 = overlayLine('#4bd9ac');
+      this.ema120 = overlayLine('#ff92d0');
       this.volume = this.priceChart.addHistogramSeries({ priceScaleId: 'volume', priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false });
       this.volume.priceScale().applyOptions({ scaleMargins: { top: .8, bottom: 0 } });
       this.dif = this.macdChart.addLineSeries({ color: '#82adff', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
       this.dea = this.macdChart.addLineSeries({ color: '#edbb6b', lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
       this.histogram = this.macdChart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
+      this.kdj = Object.fromEntries([['k', '#82adff'], ['d', '#edbb6b'], ['j', '#c49aff']].map(([key, color]) =>
+        [key, this.kdjChart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false })]));
       this.quoteLine = this.candles.createPriceLine({ price: 1, color: '#94a6bd', lineWidth: 1, lineStyle: 2, title: '实时', lineVisible: false, axisLabelVisible: false });
       let syncing = false;
-      const sync = (source, target) => source.timeScale().subscribeVisibleLogicalRangeChange(range => {
+      this.panes.forEach(([source]) => source.timeScale().subscribeVisibleLogicalRangeChange(range => {
         if (!range || syncing) return;
         syncing = true;
-        try { target.timeScale().setVisibleLogicalRange(range); } catch (error) { reportError(error); } finally { syncing = false; }
-      });
-      sync(this.priceChart, this.macdChart);
-      sync(this.macdChart, this.priceChart);
+        try {
+          this.panes.forEach(([target]) => { if (source !== target) target.timeScale().setVisibleLogicalRange(range); });
+        } catch (error) { reportError(error); } finally { syncing = false; }
+      }));
+      this.panes.forEach(([chart]) => chart.subscribeCrosshairMove(param => this.updateLegend(param.time)));
       this.priceChart.subscribeClick(param => {
         if (!param.point) return;
         const price = this.candles.coordinateToPrice(param.point.y);
@@ -84,7 +97,7 @@
       });
       this.resizeObserver = new ResizeObserver(() => {
         try {
-          for (const [chart, host] of [[this.priceChart, this.host], [this.macdChart, this.macdHost]]) {
+          for (const [chart, host] of this.panes) {
             // Retain the last usable size while hidden; the observer retries on reveal.
             if (host.clientWidth > 0 && host.clientHeight > 0) chart.resize(host.clientWidth, host.clientHeight);
           }
@@ -93,6 +106,7 @@
       });
       this.resizeObserver.observe(this.host);
       this.resizeObserver.observe(this.macdHost);
+      this.resizeObserver.observe(this.kdjHost);
       // There is no price-scale-change event in v4. Sample coordinates each frame,
       // repainting only when scaling, scrolling, data or the container changes.
       const frame = () => {
@@ -118,6 +132,7 @@
     applyData(data) {
       this.bars = orderedPoints(data.candlesticks, ['open', 'high', 'low', 'close'],
         bar => bar.high >= bar.low && bar.open >= bar.low && bar.open <= bar.high && bar.close >= bar.low && bar.close <= bar.high);
+      this.barIndexes = new Map(this.bars.map((bar, index) => [bar.timestamp, index]));
       this.candles.setData(this.bars.map(bar => ({ time: bar.timestamp, open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close) })));
       this.volume.setData(this.bars.map(bar => ({ time: bar.timestamp, value: Number.isFinite(Number(bar.volume)) ? Math.max(0, Number(bar.volume)) : 0, color: bar.close >= bar.open ? '#4bd9ac55' : '#ff7c8b55' })));
       const macd = orderedPoints(data.macd?.series, ['dif', 'dea', 'histogram']);
@@ -125,20 +140,64 @@
       this.dea.setData(macd.map(point => ({ time: point.timestamp, value: point.dea })));
       this.histogram.setData(macd.map(point => ({ time: point.timestamp, value: point.histogram, color: point.histogram >= 0 ? '#4bd9ac99' : '#ff7c8b99' })));
       this.ma20.setData(orderedPoints(data.ma?.[20]?.series, ['value']).map(point => ({ time: point.timestamp, value: point.value })));
+      for (const period of [20, 120]) {
+        this['ema' + period].setData(orderedPoints(data.ema?.[period]?.series, ['value']).map(point => ({ time: point.timestamp, value: point.value })));
+      }
+      const kdj = orderedPoints(data.kdj?.series, ['k', 'd', 'j']);
+      Object.entries(this.kdj).forEach(([key, series]) => series.setData(kdj.map(point => ({ time: point.timestamp, value: point[key] }))));
       const boll = orderedPoints(data.bollinger?.series, ['middle', 'upper', 'lower']);
       Object.entries(this.boll).forEach(([key, series]) => series.setData(boll.map(point => ({ time: point.timestamp, value: point[key] }))));
       this.technicalMarkers = data.technicalSignal?.chartMarkers || [];
       this.chips = data.chipDistribution;
       this.chipSignature = '';
-      this.priceChart.timeScale().fitContent();
-      this.macdChart.timeScale().fitContent();
+      this.resetZoom();
+      this.updateLegend();
       this.renderMarkers();
     }
 
     setOverlays(options) {
       Object.assign(this.overlayOptions, options);
       this.ma20.applyOptions({ visible: this.overlayOptions.ma20 });
+      this.ema20.applyOptions({ visible: this.overlayOptions.ema20 });
+      this.ema120.applyOptions({ visible: this.overlayOptions.ema120 });
       Object.values(this.boll).forEach(series => series.applyOptions({ visible: this.overlayOptions.boll }));
+    }
+
+    setKDJVisible(visible) {
+      // Resizing a previously hidden chart can itself emit a range change.
+      const range = this.priceChart.timeScale().getVisibleLogicalRange();
+      this.kdjPane.hidden = !visible;
+      if (visible) {
+        const { clientWidth, clientHeight } = this.kdjHost;
+        if (clientWidth > 0 && clientHeight > 0) this.kdjChart.resize(clientWidth, clientHeight);
+        if (range) this.kdjChart.timeScale().setVisibleLogicalRange(range);
+      }
+    }
+
+    setMarkerVisibility(visible) {
+      this.markersVisible = Boolean(visible);
+      this.renderMarkers();
+    }
+
+    resetZoom() {
+      this.panes.forEach(([chart]) => {
+        chart.priceScale('right').applyOptions({ autoScale: true });
+        chart.timeScale().fitContent();
+      });
+    }
+
+    updateLegend(time) {
+      if (!this.legend) return;
+      const index = this.barIndexes?.get(time) ?? this.bars.length - 1;
+      const bar = this.bars[index];
+      if (!bar) { this.legend.textContent = '日期 — · 开 O — · 高 H — · 低 L — · 收 C — · 量 V — · 涨跌幅 —'; return; }
+      const number = value => Number.isFinite(Number(value)) && value != null ? Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 6 }) : '—';
+      const previous = this.bars[index - 1]?.close;
+      const change = previous ? (bar.close - previous) / Math.abs(previous) * 100 : null;
+      const date = new Date(bar.timestamp * 1000).toISOString().slice(0, 10);
+      this.legend.textContent = '日期 ' + date + ' · 开 O ' + number(bar.open) + ' · 高 H ' + number(bar.high)
+        + ' · 低 L ' + number(bar.low) + ' · 收 C ' + number(bar.close) + ' · 量 V ' + number(bar.volume)
+        + ' · 涨跌幅 ' + (change === null ? '—' : (change >= 0 ? '+' : '') + change.toFixed(2) + '%');
     }
 
     setQuote(quote) {
@@ -180,7 +239,7 @@
     }
 
     renderMarkers() {
-      if (!this.bars.length) { this.candles.setMarkers([]); return; }
+      if (!this.markersVisible || !this.bars.length) { this.candles.setMarkers([]); return; }
       const last = this.bars[this.bars.length - 1].timestamp;
       const markers = [];
       const add = (item, isSignal) => {
@@ -201,7 +260,7 @@
         const buy = item.action === 'buy';
         markers.push({ time, position: buy ? 'belowBar' : 'aboveBar', color: buy ? '#edbb6b' : '#c49aff', shape: buy ? 'arrowUp' : 'arrowDown', text: buy ? 'tech_buy' : 'tech_sell' });
       });
-      this.signals.slice(0, 30).forEach(item => add(item, true));
+      this.signals.forEach(item => add(item, true));
       this.orders.filter(item => ['filled', 'partial_filled', 'submitted'].includes(item.status)).forEach(item => add(item, false));
       this.candles.setMarkers(markers.sort((a, b) => a.time - b.time));
     }
@@ -252,6 +311,7 @@
       if (this.onChartError) window.removeEventListener('error', this.onChartError);
       this.priceChart?.remove();
       this.macdChart?.remove();
+      this.kdjChart?.remove();
     }
   };
 })();

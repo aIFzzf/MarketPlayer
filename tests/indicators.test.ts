@@ -1,6 +1,6 @@
 import { calculateMACD } from '../src/services/indicators/macd';
 import { calculateChipDistribution } from '../src/services/indicators/chip-distribution';
-import { analyzeSymbolIndicators } from '../src/services/indicators';
+import { analyzeSymbolIndicators, calculateEMA, calculateKDJ } from '../src/services/indicators';
 import { Candlestick, getCandlesticks, getSecurityInfo } from '../src/services/market-data';
 
 jest.mock('../src/services/market-data', () => ({
@@ -12,6 +12,81 @@ jest.mock('../src/utils/logger', () => ({ logger: { warn: jest.fn() } }));
 function bar(close: number, volume = 100, timestamp = 1): Candlestick {
   return { timestamp, open: close, high: close, low: close, close, volume };
 }
+
+describe('EMA20 / EMA120', () => {
+  it('matches hand-calculated close-seeded EMAs for both default periods', () => {
+    const bars = [10, 31, 10].map((close, i) => bar(close, 100, i + 1));
+    const before = JSON.stringify(bars);
+    const result = calculateEMA(bars);
+    expect(result[20].series.map(point => point.timestamp)).toEqual([1, 2, 3]);
+    expect(result[20].series[0].value).toBe(10);
+    expect(result[20].series[1].value).toBe(12);
+    expect(result[20].latest?.value).toBeCloseTo(12 - 4 / 21, 12);
+    expect(result[120].series[1].value).toBeCloseTo(10 + 42 / 121, 12);
+    expect(result[120].latest?.value).toBeCloseTo(10 + 42 / 121 * 119 / 121, 12);
+    expect(result[120].latest).toBe(result[120].series[2]);
+    expect(JSON.stringify(bars)).toBe(before);
+  });
+
+  it('handles empty, single, constant, long and custom-period histories', () => {
+    expect(calculateEMA([])).toEqual({ 20: { series: [], latest: null }, 120: { series: [], latest: null } });
+    expect(calculateEMA([bar(7)])[120].latest?.value).toBe(7);
+    const result = calculateEMA(Array.from({ length: 600 }, (_, i) => bar(7, 100, i + 1)));
+    for (const period of [20, 120]) {
+      expect(result[period].series).toHaveLength(600);
+      expect(result[period].series.every(point => point.value === 7)).toBe(true);
+    }
+    expect(calculateEMA([bar(1), bar(3)], [1, 1])[1].latest?.value).toBe(3);
+    expect(calculateEMA([bar(7)], [])).toEqual({});
+  });
+
+  it('rejects invalid periods and non-finite closes', () => {
+    for (const period of [0, -1, 1.5, NaN, Infinity]) expect(() => calculateEMA([], [period])).toThrow(RangeError);
+    for (const close of [NaN, Infinity, -Infinity]) expect(() => calculateEMA([bar(close)])).toThrow(RangeError);
+  });
+});
+
+describe('KDJ(9,3,3)', () => {
+  it('matches hand-calculated neutral-seeded K, D and unclamped J', () => {
+    const bars = [1, 2].map(timestamp => ({ ...bar(10, 100, timestamp), low: 0 }));
+    const before = JSON.stringify(bars);
+    const { series, latest } = calculateKDJ(bars);
+    expect(series[0].k).toBeCloseTo(200 / 3, 12);
+    expect(series[0].d).toBeCloseTo(500 / 9, 12);
+    expect(series[0].j).toBeCloseTo(800 / 9, 12);
+    expect(latest?.k).toBeCloseTo(700 / 9, 12);
+    expect(latest?.d).toBeCloseTo(1700 / 27, 12);
+    expect(latest?.j).toBeCloseTo(2900 / 27, 12);
+    expect(latest).toBe(series[1]);
+    expect(series.map(point => point.timestamp)).toEqual([1, 2]);
+    expect(JSON.stringify(bars)).toBe(before);
+  });
+
+  it('uses only the rolling nine bars and supports custom smoothing', () => {
+    const bars = Array.from({ length: 10 }, (_, i) => ({ ...bar(10, 100, i + 1), high: i === 0 ? 100 : 10, low: 0 }));
+    const { series } = calculateKDJ(bars);
+    expect(series[8].k).toBeCloseTo(10 + 40 * (2 / 3) ** 9, 12);
+    expect(series[9].k).toBeCloseTo(series[8].k * 2 / 3 + 100 / 3, 12);
+    expect(calculateKDJ(bars, 1, 1, 1).latest).toEqual({ timestamp: 10, k: 100, d: 100, j: 100 });
+  });
+
+  it('handles empty, short and flat windows without NaN', () => {
+    expect(calculateKDJ([])).toEqual({ series: [], latest: null });
+    expect(calculateKDJ([bar(10)]).latest).toEqual({ timestamp: 1, k: 50, d: 50, j: 50 });
+    expect(calculateKDJ(Array.from({ length: 600 }, (_, i) => bar(10, 100, i + 1))).series.every(point => point.k === 50 && point.d === 50 && point.j === 50)).toBe(true);
+  });
+
+  it('rejects invalid periods and malformed OHLC inputs', () => {
+    for (const period of [0, -1, 1.5, NaN]) {
+      expect(() => calculateKDJ([], period)).toThrow(RangeError);
+      expect(() => calculateKDJ([], 9, period)).toThrow(RangeError);
+      expect(() => calculateKDJ([], 9, 3, period)).toThrow(RangeError);
+    }
+    for (const invalid of [{ high: NaN }, { low: Infinity }, { close: NaN }, { low: 11 }, { close: 11 }]) {
+      expect(() => calculateKDJ([{ ...bar(10), ...invalid }])).toThrow(RangeError);
+    }
+  });
+});
 
 describe('MACD', () => {
   it('matches hand-calculated EMA, DIF, DEA and doubled histogram values', () => {
@@ -117,6 +192,9 @@ describe('indicator service', () => {
     expect(getCandlesticks).toHaveBeenCalledWith('AAPL', 'us', '1w');
     expect(result.symbol).toBe('AAPL.US');
     expect(result.macd.latest).not.toBeNull();
+    expect(result.ema[20].series).toHaveLength(2);
+    expect(result.ema[120].series).toHaveLength(2);
+    expect(result.kdj.series).toHaveLength(2);
     expect(result.chipDistribution.avgCost).toBeCloseTo(19);
   });
 

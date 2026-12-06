@@ -153,7 +153,7 @@ describe('broker adapter routing and live snapshots', () => {
 describe('Longbridge QuoteContext wrapper', () => {
   it.each([['1d', 14], ['1w', 15], ['1m', 16]] as const)('maps %s to the SDK period and converts decimal/date values', async (timeframe, period) => {
     const bars = await quotes.candlesticks('AAPL.US', timeframe);
-    expect(mockQuoteContext.candlesticks).toHaveBeenCalledWith('AAPL.US', period, 300, 1, 0);
+    expect(mockQuoteContext.candlesticks).toHaveBeenCalledWith('AAPL.US', period, 600, 1, 0);
     expect(bars[0]).toEqual({ timestamp: 1767225600, open: 18, high: 21, low: 17, close: 20, volume: 100, turnover: 2000 });
   });
 

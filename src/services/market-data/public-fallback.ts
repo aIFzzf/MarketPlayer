@@ -5,9 +5,9 @@ import { Candlestick, ChartMarket, Quote, Timeframe } from './types';
 
 const CHART_URL = 'https://query1.finance.yahoo.com/v8/finance/chart/';
 const HISTORY: Record<Timeframe, { interval: string; range: string }> = {
-  '1d': { interval: '1d', range: '1y' },
-  '1w': { interval: '1wk', range: '3y' },
-  '1m': { interval: '1mo', range: '10y' },
+  '1d': { interval: '1d', range: '2y' },
+  '1w': { interval: '1wk', range: '10y' },
+  '1m': { interval: '1mo', range: 'max' },
 };
 
 interface YahooChart {

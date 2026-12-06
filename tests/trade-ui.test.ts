@@ -38,7 +38,7 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
   expect(readFileSync(path.join(root, 'public/js/lightweight-charts.js')))
     .toEqual(readFileSync(path.join(root, 'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js')));
   expect(require('lightweight-charts/package.json').version).toBe('4.2.0');
-  for (const id of ['auth-form', 'benchmark-strip', 'benchmark-filters', 'benchmarks-status', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'login-email']) {
+  for (const id of ['auth-form', 'benchmark-strip', 'benchmark-filters', 'benchmarks-status', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'login-email', 'overlay-ema20', 'overlay-ema120', 'indicator-kdj', 'kdj-pane', 'kdj-chart', 'show-markers', 'chart-legend', 'chart-reset-zoom']) {
     expect(html).toContain(`id="${id}"`);
   }
   expect(html).toContain('🌍 全球大盘 &amp; 大宗商品');
@@ -84,30 +84,142 @@ function chartHarness(width = 700, height = 420) {
   const dif = series();
   const dea = series();
   const histogram = series();
-  const timeScale = () => ({ subscribeVisibleLogicalRangeChange: jest.fn(), setVisibleLogicalRange: jest.fn(), fitContent: jest.fn() });
+  const timeScale = () => ({ subscribeVisibleLogicalRangeChange: jest.fn(), setVisibleLogicalRange: jest.fn(), getVisibleLogicalRange: jest.fn(() => ({ from: 0, to: 50 })), fitContent: jest.fn() });
   const priceTime = timeScale();
   const macdTime = timeScale();
   const overlaySeries = Array.from({ length: 4 }, series);
-  const priceChart = { addLineSeries: jest.fn().mockImplementation(() => overlaySeries[priceChart.addLineSeries.mock.calls.length - 1]), addCandlestickSeries: () => candles, addHistogramSeries: () => volume, timeScale: () => priceTime, subscribeClick: jest.fn(), resize: jest.fn(), remove: jest.fn(), priceScale: () => ({ width: () => 72 }) };
-  const macdChart = { addLineSeries: jest.fn().mockReturnValueOnce(dif).mockReturnValueOnce(dea), addHistogramSeries: () => histogram, timeScale: () => macdTime, resize: jest.fn(), remove: jest.fn() };
+  const emaSeries = Array.from({ length: 2 }, series);
+  const kdjSeries = Array.from({ length: 3 }, series);
+  const kdjTime = timeScale();
+  const priceScaleOptions = jest.fn();
+  const priceChart = { addLineSeries: jest.fn().mockImplementation(() => [...overlaySeries, ...emaSeries][priceChart.addLineSeries.mock.calls.length - 1]), addCandlestickSeries: () => candles, addHistogramSeries: () => volume, timeScale: () => priceTime, subscribeClick: jest.fn(), subscribeCrosshairMove: jest.fn(), resize: jest.fn(), remove: jest.fn(), priceScale: () => ({ width: () => 72, applyOptions: priceScaleOptions }) };
+  const macdChart = { addLineSeries: jest.fn().mockReturnValueOnce(dif).mockReturnValueOnce(dea), addHistogramSeries: () => histogram, timeScale: () => macdTime, subscribeCrosshairMove: jest.fn(), priceScale: priceChart.priceScale, resize: jest.fn(), remove: jest.fn() };
+  const kdjChart = { addLineSeries: jest.fn().mockImplementation(() => kdjSeries[kdjChart.addLineSeries.mock.calls.length - 1]), timeScale: () => kdjTime, subscribeCrosshairMove: jest.fn(), priceScale: priceChart.priceScale, resize: jest.fn(), remove: jest.fn() };
   const ctx = { scale: jest.fn(), fillRect: jest.fn(), fillStyle: '' };
   const host = { clientWidth: width, clientHeight: height };
   const macdHost = { clientWidth: width, clientHeight: height ? 165 : 0 };
+  const kdjHost = { clientWidth: 0, clientHeight: 0 };
+  const kdjPane = { hidden: true };
+  const legend = { textContent: '' };
   const status = { textContent: '' };
   const canvas = { style: {}, getContext: () => ctx };
   const windowObject: Record<string, unknown> = { devicePixelRatio: 1, addEventListener: jest.fn(), removeEventListener: jest.fn() };
-  const library = { createChart: jest.fn().mockReturnValueOnce(priceChart).mockReturnValueOnce(macdChart), CrosshairMode: { Normal: 0 } };
+  const library = { createChart: jest.fn().mockReturnValueOnce(priceChart).mockReturnValueOnce(macdChart).mockReturnValueOnce(kdjChart), CrosshairMode: { Normal: 0 } };
   windowObject.LightweightCharts = library;
   let resize!: () => void;
-  const context = vm.createContext({ window: windowObject, document: { getElementById: (id: string) => ({ 'chip-overlay': canvas, 'price-chart': host, 'macd-chart': macdHost, 'chart-status': status }[id]) }, LightweightCharts: library, ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} }, requestAnimationFrame: jest.fn(), cancelAnimationFrame: jest.fn() });
+  const observe = jest.fn(), disconnect = jest.fn();
+  const context = vm.createContext({ window: windowObject, document: { getElementById: (id: string) => ({ 'chip-overlay': canvas, 'price-chart': host, 'macd-chart': macdHost, 'kdj-chart': kdjHost, 'kdj-pane': kdjPane, 'chart-legend': legend, 'chart-status': status }[id]) }, LightweightCharts: library, ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe = observe; disconnect = disconnect; }, requestAnimationFrame: jest.fn(), cancelAnimationFrame: jest.fn() });
   vm.runInContext(readFileSync(path.join(root, 'public/js/trade-chart.js'), 'utf8'), context);
   const TradeChart = windowObject.TradeChart as new (onPrice: (price: number) => void) => {
     setOverlays(options: unknown): void; setData(data: unknown): void; setQuote(quote: unknown): void; setLevels(levels: unknown, protections: unknown[]): void; setActivity(orders: unknown[], signals: unknown[]): void; drawChips(): void; clear(): void;
+    setKDJVisible(visible: boolean): void; setMarkerVisibility(visible: boolean): void; resetZoom(): void; destroy(): void;
   };
   const onPrice = jest.fn();
   const chart = new TradeChart(onPrice);
-  return { chart, candles, volume, dif, dea, histogram, overlaySeries, priceChart, macdChart, priceTime, macdTime, ctx, onPrice, library, host, macdHost, status, resize, windowObject, TradeChart, context };
+  return { chart, candles, volume, dif, dea, histogram, overlaySeries, emaSeries, kdjSeries, priceChart, macdChart, kdjChart, priceTime, macdTime, kdjTime, priceScaleOptions, kdjHost, kdjPane, legend, observe, disconnect, ctx, onPrice, library, host, macdHost, status, resize, windowObject, TradeChart, context };
 }
+
+it('renders EMA overlays independently and keeps all 600 bars available for pan/zoom', () => {
+  const h = chartHarness();
+  const bars = Array.from({ length: 600 }, (_, i) => ({ timestamp: 1704067200 + i * 86400, open: 100, high: 110, low: 90, close: 105, volume: 500 }));
+  const points = bars.map(bar => ({ timestamp: bar.timestamp, value: 105 }));
+  const unordered = [...points.slice().reverse(), points[0], { timestamp: NaN, value: 5 }];
+  h.chart.setData({ candlesticks: bars, ema: { 20: { series: unordered }, 120: { series: unordered } } });
+  expect(h.candles.setData.mock.calls.at(-1)![0]).toHaveLength(600);
+  for (const series of h.emaSeries) {
+    const data = series.setData.mock.calls.at(-1)![0];
+    expect(data).toHaveLength(600);
+    expect(data[0]).toEqual({ time: bars[0].timestamp, value: 105 });
+    expect(data[599].time).toBe(bars[599].timestamp);
+  }
+  h.chart.setOverlays({ ema20: true });
+  expect(h.emaSeries[0].applyOptions).toHaveBeenLastCalledWith({ visible: true });
+  expect(h.emaSeries[1].applyOptions).toHaveBeenLastCalledWith({ visible: false });
+  h.chart.setOverlays({ ema120: true, ma20: true });
+  h.chart.setData({ candlesticks: bars, ema: { 20: { series: points }, 120: { series: points } } });
+  expect(h.emaSeries[1].applyOptions).toHaveBeenLastCalledWith({ visible: true });
+  h.chart.setOverlays({ ema20: false });
+  expect(h.emaSeries[0].applyOptions).toHaveBeenLastCalledWith({ visible: false });
+  expect(h.overlaySeries[0].applyOptions).toHaveBeenLastCalledWith({ visible: true });
+  expect(h.library.createChart.mock.calls[0][1]).toMatchObject({
+    timeScale: { fixLeftEdge: false, fixRightEdge: false },
+    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true },
+    handleScale: { mouseWheel: true, pinch: true, axisDoubleClickReset: true },
+  });
+  h.chart.clear();
+  h.emaSeries.forEach(series => expect(series.setData).toHaveBeenLastCalledWith([]));
+});
+
+it('synchronizes all three panes in every direction, reveals/resizes KDJ and cleans up', () => {
+  const h = chartHarness();
+  const point = { timestamp: 1704067200, k: 60, d: 50, j: 80 };
+  h.chart.setData({ candlesticks: [], kdj: { series: [point, { ...point, timestamp: NaN }, point] } });
+  h.kdjSeries.forEach((series, index) => expect(series.setData).toHaveBeenLastCalledWith([{ time: point.timestamp, value: [60, 50, 80][index] }]));
+  expect(h.kdjPane.hidden).toBe(true);
+  expect(h.observe).toHaveBeenCalledWith(h.kdjHost);
+  h.resize(); expect(h.kdjChart.resize).not.toHaveBeenCalled();
+  Object.assign(h.kdjHost, { clientWidth: 800, clientHeight: 165 });
+  h.chart.setKDJVisible(true);
+  expect(h.kdjPane.hidden).toBe(false);
+  expect(h.kdjChart.resize).toHaveBeenLastCalledWith(800, 165);
+  expect(h.kdjTime.setVisibleLogicalRange).toHaveBeenLastCalledWith({ from: 0, to: 50 });
+  for (const source of [h.priceTime, h.macdTime, h.kdjTime]) {
+    const callback = source.subscribeVisibleLogicalRangeChange.mock.calls[0][0];
+    const range = { from: -20, to: 100 };
+    callback(range);
+    for (const target of [h.priceTime, h.macdTime, h.kdjTime].filter(time => time !== source)) {
+      expect(target.setVisibleLogicalRange).toHaveBeenLastCalledWith(range);
+    }
+    callback(null);
+  }
+  h.chart.setKDJVisible(false); expect(h.kdjPane.hidden).toBe(true);
+  h.chart.clear(); h.kdjSeries.forEach(series => expect(series.setData).toHaveBeenLastCalledWith([]));
+  h.chart.destroy();
+  expect(h.disconnect).toHaveBeenCalled();
+  for (const chart of [h.priceChart, h.macdChart, h.kdjChart]) expect(chart.remove).toHaveBeenCalled();
+});
+
+it('restores every technical, AI and order marker after hiding, including data received while hidden', () => {
+  const h = chartHarness();
+  const data = { candlesticks: [{ timestamp: 1704067200, open: 100, high: 110, low: 90, close: 105, volume: 500 }],
+    technicalSignal: { chartMarkers: [{ timestamp: 1704067200, action: 'buy' }, { timestamp: 1704067200, action: 'sell' }] } };
+  const signals = Array.from({ length: 40 }, (_, i) => ({ createdAt: '2024-01-01', direction: i % 2 ? 'sell' : 'buy' }));
+  const orders = [{ createdAt: '2024-01-01', direction: 'buy', status: 'filled' }];
+  h.chart.setData(data); h.chart.setActivity(orders, signals);
+  const markers = h.candles.setMarkers.mock.calls.at(-1)![0];
+  expect(markers).toHaveLength(43);
+  h.chart.setMarkerVisibility(false);
+  h.chart.setData(data); h.chart.setActivity(orders, signals);
+  expect(h.candles.setMarkers).toHaveBeenLastCalledWith([]);
+  h.chart.setMarkerVisibility(true);
+  expect(h.candles.setMarkers).toHaveBeenLastCalledWith(markers);
+  h.chart.clear(); h.chart.setMarkerVisibility(false); h.chart.setMarkerVisibility(true);
+  expect(h.candles.setMarkers).toHaveBeenLastCalledWith([]);
+});
+
+it('shows historical OHLCV/date/change on crosshair, latest on exit, and resets every pane', () => {
+  const h = chartHarness();
+  const bars = [100, 110, 99].map((close, i) => ({ timestamp: 1704067200 + i * 86400, open: 100, high: 120, low: 90, close, volume: 500 + i }));
+  h.chart.setData({ candlesticks: bars });
+  expect(h.legend.textContent).toContain('2024-01-03');
+  expect(h.legend.textContent).toContain('涨跌幅 -10.00%');
+  for (const chart of [h.priceChart, h.macdChart, h.kdjChart]) {
+    const hover = chart.subscribeCrosshairMove.mock.calls[0][0];
+    hover({ time: bars[1].timestamp });
+    for (const text of ['日期 2024-01-02', '开 O 100', '高 H 120', '低 L 90', '收 C 110', '量 V 501', '涨跌幅 +10.00%']) expect(h.legend.textContent).toContain(text);
+    hover({ time: bars[0].timestamp }); expect(h.legend.textContent).toContain('涨跌幅 —');
+    hover({}); expect(h.legend.textContent).toContain('2024-01-03');
+    hover({ time: 1 }); expect(h.legend.textContent).toContain('2024-01-03');
+  }
+  h.chart.resetZoom();
+  for (const time of [h.priceTime, h.macdTime, h.kdjTime]) expect(time.fitContent).toHaveBeenCalledTimes(2);
+  expect(h.priceScaleOptions).toHaveBeenCalledWith({ autoScale: true });
+  h.chart.setData({ candlesticks: [{ ...bars[0], close: 0, low: 0 }, bars[1]] });
+  expect(h.legend.textContent).toContain('涨跌幅 —');
+  h.chart.clear();
+  expect(h.legend.textContent).toContain('日期 —');
+  expect(h.legend.textContent).not.toMatch(/NaN|Infinity/);
+});
 
 it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
   const { chart, candles, volume, dif, dea, histogram, overlaySeries, priceChart, priceTime, macdTime, ctx, onPrice } = chartHarness();
@@ -207,7 +319,7 @@ it('surfaces initialization, data, resize, overlay and asynchronous library erro
 // Inspect actual candle-colored pixels, rather than only checking canvas existence.
 const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'].find((file): file is string => !!file && existsSync(file));
-(chrome ? it : it.skip)('paints real candles, MACD and transparent chips in headless Chrome and survives resizing', async () => {
+(chrome ? it : it.skip)('paints candles, EMA, MACD, KDJ and chips in Chrome, with markers, crosshair, zoom and resizing', async () => {
   const fixture = readFileSync(path.join(root, 'public/trade.html'), 'utf8')
     .replace(/<script defer src="\/js\/(?:auth|utils|trade-app)\.js"><\/script>/g, '')
     .replace('</body>', `<script>${readFileSync(path.join(__dirname, 'fixtures/trade-chart-browser.js'), 'utf8')}</script></body>`);
@@ -255,7 +367,7 @@ const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Content
       result = evaluation.result?.value || '';
       if (!result) await new Promise(resolve => setTimeout(resolve, 100));
     }
-    expect(result).toBe('PASS: candles, MACD, chips, resize, clear/reload');
+    expect(result).toBe('PASS: candles, EMA, MACD, KDJ, markers, legend, zoom, chips, resize, clear/reload');
   } finally {
     socket?.close();
     const exited = once(browser, 'exit');
@@ -349,7 +461,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
     constructor(public url: URL, public protocols: string[]) { sockets.push(this); }
   }
   const fetchMock = jest.fn(async (_url: string, _options?: any): Promise<any> => ({ ok: true, status: 200, json: async () => ({}) }));
-  const chart = { setOverlays: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
+  const chart = { setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
   const context = vm.createContext({
     document: { getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false },
     location: { search, href: 'http://localhost/dashboard/trade.html' + search, protocol: 'http:', reload: jest.fn() },
@@ -365,6 +477,23 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   return { get, context, run, storage, events, sockets, fetchMock, chart };
 }
 const settleUI = () => new Promise(resolve => setImmediate(resolve));
+
+it('wires EMA20/120, KDJ, marker visibility and reset controls without changing MA/BOLL controls', () => {
+  const h = uiHarness(); h.run('trade-app.js');
+  h.get('overlay-ema20').checked = true; h.get('overlay-ema20').fire('change');
+  expect(h.chart.setOverlays).toHaveBeenLastCalledWith({ ema20: true, ema120: false });
+  h.get('overlay-ema120').checked = true; h.get('overlay-ema120').fire('change');
+  expect(h.chart.setOverlays).toHaveBeenLastCalledWith({ ema20: true, ema120: true });
+  h.get('overlay-ema20').checked = false; h.get('overlay-ema20').fire('change');
+  expect(h.chart.setOverlays).toHaveBeenLastCalledWith({ ema20: false, ema120: true });
+  for (const visible of [true, false, true]) {
+    h.get('indicator-kdj').checked = visible; h.get('indicator-kdj').fire('change');
+    expect(h.chart.setKDJVisible).toHaveBeenLastCalledWith(visible);
+    h.get('show-markers').checked = visible; h.get('show-markers').fire('change');
+    expect(h.chart.setMarkerVisibility).toHaveBeenLastCalledWith(visible);
+  }
+  h.get('chart-reset-zoom').fire('click'); expect(h.chart.resetZoom).toHaveBeenCalledTimes(1);
+});
 
 it('keeps initialization errors visible through sign-in, refresh and logout', async () => {
   const h = benchmarkHarness();

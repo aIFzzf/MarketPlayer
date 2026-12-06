@@ -918,6 +918,11 @@
   $('analysis-fill').addEventListener('click', fillAnalysis);
   const overlays = () => chart?.setOverlays({ ma20: $('overlay-ma20').checked, boll: $('overlay-boll').checked });
   $('overlay-ma20').addEventListener('change', overlays); $('overlay-boll').addEventListener('change', overlays);
+  const emaOverlays = () => chart?.setOverlays({ ema20: $('overlay-ema20').checked, ema120: $('overlay-ema120').checked });
+  $('overlay-ema20').addEventListener('change', emaOverlays); $('overlay-ema120').addEventListener('change', emaOverlays);
+  $('indicator-kdj').addEventListener('change', () => chart?.setKDJVisible($('indicator-kdj').checked));
+  $('show-markers').addEventListener('change', () => chart?.setMarkerVisibility($('show-markers').checked));
+  $('chart-reset-zoom').addEventListener('click', () => chart?.resetZoom());
   $('broker-open').addEventListener('click', () => {
     if (!state.token) return;
     clearBrokerSecrets(); $('broker-modal').showModal();

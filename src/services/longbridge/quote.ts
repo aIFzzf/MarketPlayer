@@ -113,7 +113,7 @@ export async function quote(symbols: string[]): Promise<Quote[]> {
   return (await context.quote(symbols)).map(data => normalizeQuote(data.symbol, data));
 }
 
-export async function candlesticks(symbol: string, timeframe: Timeframe, count = 300): Promise<Candlestick[]> {
+export async function candlesticks(symbol: string, timeframe: Timeframe, count = 600): Promise<Candlestick[]> {
   if (!['1d', '1w', '1m'].includes(timeframe)) throw new Error(`Unsupported timeframe: ${timeframe}`);
   if (!Number.isInteger(count) || count < 1 || count > 1000) throw new RangeError('Candlestick count must be 1..1000');
   const context = await getLongbridgeQuoteContext();

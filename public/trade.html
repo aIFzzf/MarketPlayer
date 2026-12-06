@@ -76,11 +76,22 @@
         <div id="timeframes" role="group" aria-label="K线周期"><button type="button" data-timeframe="1d" aria-pressed="true">日线</button><button type="button" data-timeframe="1w" aria-pressed="false">周线</button><button type="button" data-timeframe="1m" aria-pressed="false">月线</button></div>
         <label>图上取价<select id="chart-price-target"><option value="entry-price">入场价</option><option value="stop-loss">止损价</option><option value="take-profit">止盈价</option></select></label>
       </div>
-      <div class="actions"><label class="checkbox"><input id="overlay-ma20" type="checkbox">MA20</label><label class="checkbox"><input id="overlay-boll" type="checkbox">BOLL</label><button id="analyze" type="button" disabled>📊 智能分析</button><label class="checkbox"><input id="analysis-include-ai" type="checkbox">包含 AI 综合解读</label></div>
+      <div class="actions">
+        <label class="checkbox"><input id="overlay-ma20" type="checkbox">MA20</label>
+        <label class="checkbox"><input id="overlay-boll" type="checkbox">BOLL</label>
+        <label class="checkbox"><input id="overlay-ema20" type="checkbox">EMA20</label>
+        <label class="checkbox"><input id="overlay-ema120" type="checkbox">EMA120</label>
+        <label class="checkbox"><input id="indicator-kdj" type="checkbox" aria-controls="kdj-pane">KDJ(9,3,3)</label>
+        <label class="checkbox"><input id="show-markers" type="checkbox" checked>买卖点标注</label>
+        <button id="chart-reset-zoom" type="button">重置缩放 / 查看全部</button>
+        <button id="analyze" type="button" disabled>📊 智能分析</button><label class="checkbox"><input id="analysis-include-ai" type="checkbox">包含 AI 综合解读</label>
+      </div>
       <section class="analysis-card" aria-label="智能分析"><p id="analysis-status" class="hint" role="status" aria-live="polite">选择标的后点击智能分析</p><div id="analysis-result"></div><button id="analysis-fill" type="button" class="secondary" disabled>一键带入买卖点</button></section>
       <p id="chart-status" class="muted hint" role="status" aria-live="polite">等待行情 · 点击图表可填入价格</p>
+      <p id="chart-legend" class="chart-legend" aria-label="历史 K 线行情">日期 — · 开 O — · 高 H — · 低 L — · 收 C — · 量 V — · 涨跌幅 —</p>
       <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
       <div class="macd-wrap"><div id="macd-chart"></div><span class="chart-label"><span class="dif">DIF</span> / <span class="dea">DEA</span> / MACD</span></div>
+      <div id="kdj-pane" class="kdj-wrap" hidden><div id="kdj-chart"></div><span class="chart-label">KDJ(9,3,3) · <span class="dif">K</span> / <span class="dea">D</span> / <span class="kdj-j">J</span></span></div>
       <div id="chip-metrics" class="chip-metrics" aria-label="筹码分布指标"></div>
       <p class="muted hint">筹码为换手衰减估算；K线与指标每分钟刷新，实时报价以价格线显示。<a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">Charts by TradingView</a></p>
     </section>

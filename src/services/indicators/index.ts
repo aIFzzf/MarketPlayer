@@ -4,6 +4,8 @@ import { calculateMACD } from './macd';
 import { calculateChartChipDistribution } from './chip-distribution';
 import { calculateRSI } from './rsi';
 import { calculateMA, calculateBollingerBands } from './ma-boll';
+import { calculateEMA } from './ema';
+import { calculateKDJ } from './kdj';
 import { scoreSymbolTechnicals } from './composite-scorer';
 import { Candlestick } from '../market-data/types';
 
@@ -11,6 +13,8 @@ export * from './macd';
 export * from './chip-distribution';
 export * from './rsi';
 export * from './ma-boll';
+export * from './ema';
+export * from './kdj';
 export * from './composite-scorer';
 
 export function calculateTechnicalIndicators(bars: readonly Candlestick[], circulatingShares?: number) {
@@ -19,6 +23,8 @@ export function calculateTechnicalIndicators(bars: readonly Candlestick[], circu
     chipDistribution: calculateChartChipDistribution(bars, circulatingShares),
     rsi: calculateRSI(bars),
     ma: calculateMA(bars),
+    ema: calculateEMA(bars),
+    kdj: calculateKDJ(bars),
     bollinger: calculateBollingerBands(bars),
   };
   return { ...indicators, technicalSignal: scoreSymbolTechnicals({ bars, ...indicators }) };

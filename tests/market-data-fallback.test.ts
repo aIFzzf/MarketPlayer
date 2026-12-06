@@ -73,7 +73,7 @@ describe('Yahoo chart adapter', () => {
   });
 
   it.each([
-    ['1d', '1d', '1y'], ['1w', '1wk', '3y'], ['1m', '1mo', '10y'],
+    ['1d', '1d', '2y'], ['1w', '1wk', '10y'], ['1m', '1mo', 'max'],
   ] as const)('parses %s OHLCV without null sessions', async (timeframe, interval, range) => {
     expect(await publicFallback.candlesticks('AAPL.US', 'us', timeframe)).toEqual(expectedBars);
     expect(axios.get).toHaveBeenCalledWith('https://query1.finance.yahoo.com/v8/finance/chart/AAPL', {
@@ -320,6 +320,31 @@ describe('authenticated market API', () => {
   afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
   beforeEach(() => {
     jest.mocked(getUserById).mockResolvedValue({ id: '00000000-0000-4000-8000-000000000001', isActive: true } as User);
+  });
+
+  it.each(['1d', '1w', '1m'])('preserves extended %s history and EMA/KDJ series through the API and cache', async timeframe => {
+    const timestamps = Array.from({ length: 600 }, (_, i) => first + i * 86400);
+    const values = (value: number) => timestamps.map(() => value);
+    jest.mocked(axios.get).mockResolvedValue({ data: { chart: { result: [{ timestamp: timestamps,
+      indicators: { quote: [{ open: values(100), high: values(110), low: values(90), close: values(105), volume: values(1000) }] },
+    }] } } });
+    const url = `${base}/market/candlesticks?symbol=AAPL&market=us&timeframe=${timeframe}`;
+    const headers = { Authorization: `Bearer ${token}` };
+    for (let request = 0; request < 2; request++) {
+      const response = await fetch(url, { headers });
+      expect(response.status).toBe(200);
+      const body = await response.json() as Awaited<ReturnType<typeof getMarketAnalysis>>;
+      expect(body.candlesticks).toHaveLength(600);
+      expect(body.candlesticks[0].timestamp).toBe(timestamps[0]);
+      expect(body.candlesticks[599].timestamp).toBe(timestamps[599]);
+      expect(body.ema[20].series).toHaveLength(600);
+      expect(body.ema[120].series).toHaveLength(600);
+      expect(body.ema[120].latest?.value).toBe(105);
+      expect(body.kdj.series).toHaveLength(600);
+      expect(body.kdj.latest?.k).toBeCloseTo(75);
+    }
+    expect(longbridge.candlesticks).toHaveBeenCalledTimes(1);
+    expect(axios.get).toHaveBeenCalledTimes(2); // One history and one session quote; second request is cached.
   });
 
   it('requires trading auth for GET /api/market/benchmarks and returns live/cached snapshots', async () => {
