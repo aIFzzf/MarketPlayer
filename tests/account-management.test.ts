@@ -44,6 +44,8 @@ const owner = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
 const positionId = '00000000-0000-4000-8000-000000000003';
 const credentials = { appKey: 'private-app-key-1234', appSecret: 'private-secret', accessToken: 'private-token', orderMode: 'A' as const };
+// orderMode is an application policy; only SDK connection options are forwarded.
+const sdkCredentials = { appKey: credentials.appKey, appSecret: credentials.appSecret, accessToken: credentials.accessToken, enablePrintQuotePackages: false };
 const accounts = new Map<string, BrokerAccount>();
 const user = { id: owner, isActive: true, riskPreference: 'balanced', customSingleOrderLimit: 4 } as User;
 const rawContext = {
@@ -138,7 +140,7 @@ it('encrypts each user binding, isolates and deduplicates contexts, and only inv
   const second = await getLongbridgeContext(other);
   expect(second).not.toBe(first);
   expect(TradeContext.new).toHaveBeenCalledTimes(2);
-  expect(Config).toHaveBeenCalledWith(expect.objectContaining(credentials));
+  expect(Config).toHaveBeenCalledWith(sdkCredentials);
   expect(Config).toHaveBeenCalledWith(expect.objectContaining({ appKey: 'other-key' }));
   resetLongbridgeContext(owner);
   expect(await getLongbridgeContext(other)).toBe(second);
@@ -179,7 +181,7 @@ it('uses a stored account for quotes when the environment token is empty and ret
   bind();
   const first = await getLongbridgeQuoteContext();
   expect(first).toBe(rawQuotes);
-  expect(Config).toHaveBeenCalledWith(expect.objectContaining(credentials));
+  expect(Config).toHaveBeenCalledWith(sdkCredentials);
   expect(Config.fromEnv).not.toHaveBeenCalled();
   accounts.get(owner)!.isActive = false;
   expect(await getLongbridgeQuoteContext()).toBeNull();
@@ -327,7 +329,7 @@ it('prefers complete environment quote credentials and selects stored fallback f
   config.LONGPORT_ACCESS_TOKEN = '';
   await getLongbridgeQuoteContext();
   expect(queryOne).toHaveBeenCalledWith(expect.stringMatching(/ba.is_active = true AND u.is_active = true/));
-  expect(Config).toHaveBeenCalledWith(expect.objectContaining(credentials));
+  expect(Config).toHaveBeenCalledWith(sdkCredentials);
 });
 
 it('returns sanitized failures for unavailable summary data and database writes', async () => {
