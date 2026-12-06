@@ -68,6 +68,7 @@ function emptySnapshot(): AccountSnapshot {
     broker: 'longbridge',
     totalAssets: 0,
     availableCash: 0,
+    cashByCurrency: [],
     positions: [],
     totalPositionPct: 0,
     fetchedAt: new Date(),
@@ -133,6 +134,8 @@ export async function buildLongbridgeSnapshot(
     : balance.totalCash ?? 0;
   return {
     broker: 'longbridge', totalAssets, availableCash, positions, currency,
+    cashByCurrency: balance.cashInfos?.length ? balance.cashInfos.map(item => ({ ...item }))
+      : currency ? [{ currency, availableCash, totalCash: balance.totalCash }] : [],
     totalPositionPct: positions.reduce((sum, item) => sum + item.positionPct, 0),
     unrealizedPnl: positions.every(item => item.unrealizedPnl != null)
       ? positions.reduce((sum, item) => sum + item.unrealizedPnl! * conversionRate(item.currency), 0) : undefined,

@@ -20,7 +20,7 @@ import { closeFutuConnection } from '../../services/futu/connection';
 
 import { startBinanceOAuth, completeBinanceOAuth, ensureBinanceOAuth, revokeBinanceOAuth,
   binanceCallbackUrl, binanceClientMetadataUrl, oauthCredentialsSchema as binanceCredentialsSchema } from '../../services/binance/oauth';
-import { getBinanceSnapshot } from '../../services/binance/position';
+import { getAggregatedAccount } from '../../services/broker/aggregate';
 
 const router = Router();
 router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
@@ -261,17 +261,23 @@ router.delete('/broker/longbridge', endpoint(async (_req, res) => {
   await clearAccountCaches(id);
   res.json({ brokerStatus: await getLongbridgeBrokerStatus(id) });
 }));
-router.get('/summary', endpoint(async (_req, res) => {
+router.get('/summary', endpoint(async (req, res) => {
   const id = userId(res);
-  const [accountSnapshot, manualPositions, brokerStatus, user, futuStatus] = await Promise.all([
-    getLongbridgeSnapshot(id, true), db.getManualPositions(id), getLongbridgeBrokerStatus(id), db.getUserById(id),
-    getFutuBrokerStatus(id),
+  const baseCurrency = z.enum(['USD', 'CNY', 'HKD']).default('USD').parse(req.query.baseCurrency);
+  const [aggregatedAccount, manualPositions, brokerStatus, user, futuStatus, binanceStatus] = await Promise.all([
+    getAggregatedAccount(id, baseCurrency), db.getManualPositions(id),
+    getLongbridgeBrokerStatus(id).catch(() => ({ connected: false, source: 'none', maskedAppKey: null,
+      orderMode: 'B', lastConnectedAt: null })), db.getUserById(id),
+    getFutuBrokerStatus(id).catch(() => ({ connected: false, source: 'none', authType: null, oauthNeedsReauth: true,
+      orderMode: 'B', lastConnectedAt: null })),
+    getBinanceBrokerStatus(id).catch(() => ({ broker: 'binance', connected: false, oauthNeedsReauth: false })),
   ]);
   if (!user) { res.status(404).json({ error: 'User not found' }); return; }
-  // Provider outages must not break the existing Longbridge summary contract.
-  const binanceStatus = await getBinanceBrokerStatus(id).catch(() => ({ broker: 'binance', connected: false, oauthNeedsReauth: false }));
-  const binanceSnapshot = binanceStatus.connected ? await getBinanceSnapshot(id).catch(() => null) : null;
-  res.json({ accountSnapshot, manualPositions, brokerStatus, futuStatus, binanceStatus, binanceSnapshot, riskLimits: getRiskLimits(user) });
+  const accountSnapshot = aggregatedAccount.accounts.longbridge ?? { broker: 'longbridge', totalAssets: 0,
+    availableCash: 0, cashByCurrency: [], positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' };
+  const binanceSnapshot = aggregatedAccount.accounts.binance;
+  res.json({ accountSnapshot, manualPositions, brokerStatus, futuStatus, binanceStatus, binanceSnapshot,
+    riskLimits: getRiskLimits(user), aggregatedAccount });
 }));
 
 const manualPositionSchema = z.object({

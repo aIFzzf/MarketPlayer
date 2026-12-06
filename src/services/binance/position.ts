@@ -54,7 +54,14 @@ export async function buildBinanceSnapshot(portfolio: BinancePortfolio,
     return pending;
   };
   const positions: Position[] = [];
+  const cash = new Map<string, { currency: string; availableCash: number; totalCash: number }>();
+  const addCash = (currency: string, available: number, total: number) => {
+    const previous = cash.get(currency);
+    cash.set(currency, { currency, availableCash: (previous?.availableCash ?? 0) + available,
+      totalCash: (previous?.totalCash ?? 0) + total });
+  };
   let totalAssets = 0, availableCash = 0;
+  let futuresPnl: number | undefined;
   const addWallet = async (raw: unknown, keys: string[]) => {
     for (const item of rows(raw, keys)) {
       const quantity = item.free != null || item.locked != null
@@ -63,6 +70,7 @@ export async function buildBinanceSnapshot(portfolio: BinancePortfolio,
       if (quantity === 0) continue;
       const asset = assetName(item), currentPrice = await price(asset);
       const marketValue = quantity * currentPrice;
+      addCash(asset, number(item.free ?? item.availableBalance ?? item.available ?? quantity), quantity);
       totalAssets += marketValue;
       if (asset === 'USDT') availableCash += number(item.free ?? item.availableBalance ?? item.available ?? quantity);
       else positions.push({ symbol: asset + 'USDT', market: 'btc', quantity, marketValue, currentPrice, currency: 'USDT', positionPct: 0 });
@@ -72,12 +80,24 @@ export async function buildBinanceSnapshot(portfolio: BinancePortfolio,
   if (portfolio.futures !== undefined) {
     const raw = unwrap(portfolio.futures);
     const account = Array.isArray(raw) ? undefined : record.parse(raw);
+    const assets = Array.isArray(raw) ? rows(raw, [])
+      : account?.assets != null || account?.balances != null ? rows(raw, ['assets', 'balances']) : [];
+    for (const item of assets) {
+      addCash(assetName(item), number(item.availableBalance ?? item.available ?? item.free ?? 0),
+        number(item.walletBalance ?? item.balance ?? item.marginBalance));
+    }
+    if (account?.totalUnrealizedProfit != null) futuresPnl = number(account.totalUnrealizedProfit);
+    else if (assets.some(item => item.unrealizedProfit != null || item.crossUnPnl != null)) {
+      futuresPnl = (await Promise.all(assets.map(async item =>
+        number(item.unrealizedProfit ?? item.crossUnPnl ?? 0) * await price(assetName(item))))).reduce((sum, value) => sum + value, 0);
+    }
     // Account equity already includes P&L; do not add futures notional to NAV.
     if (account?.totalMarginBalance != null) {
       totalAssets += number(account.totalMarginBalance);
       availableCash += number(account.availableBalance);
+      if (!assets.length) addCash('USDT', number(account.availableBalance), number(account.totalWalletBalance ?? account.totalMarginBalance));
     } else {
-      for (const asset of rows(raw, ['assets', 'balances'])) {
+      for (const asset of assets) {
         const equity = number(asset.marginBalance ?? asset.balance ?? asset.walletBalance) +
           (asset.marginBalance == null ? number(asset.unrealizedProfit ?? asset.crossUnPnl ?? 0) : 0);
         const available = number(asset.availableBalance ?? asset.available ?? 0);
@@ -114,6 +134,9 @@ export async function buildBinanceSnapshot(portfolio: BinancePortfolio,
   }
   for (const item of positions) item.positionPct = totalAssets > 0 ? item.marketValue / totalAssets * 100 : 0;
   return { broker: 'binance', totalAssets, availableCash, positions, currency: 'USDT',
+    cashByCurrency: [...cash.values()],
+    unrealizedPnl: futuresPnl ?? (positions.some(item => item.unrealizedPnl != null)
+      ? positions.reduce((sum, item) => sum + (item.unrealizedPnl ?? 0), 0) : undefined),
     totalPositionPct: positions.reduce((sum, item) => sum + item.positionPct, 0), fetchedAt: new Date(), source: 'live' };
 }
 
@@ -130,7 +153,7 @@ const normalizedName = (name: string) => name.replace(/([a-z])([A-Z])/g, '$1_$2'
 export async function fetchLiveBinanceSnapshot(userId: string): Promise<AccountSnapshot> {
   const account = await getBrokerAccount(userId, 'binance');
   if (!account || config.COLD_START_MODE) return { broker: 'binance', totalAssets: 0, availableCash: 0,
-    positions: [], totalPositionPct: 0, currency: 'USDT', fetchedAt: new Date(), source: 'live' };
+    cashByCurrency: [], positions: [], totalPositionPct: 0, currency: 'USDT', fetchedAt: new Date(), source: 'live' };
   const credentials = await ensureBinanceOAuth(userId, oauthCredentialsSchema.parse(JSON.parse(decrypt(account.encryptedCredentials))));
   const client = new BinanceMcpClient(credentials.mcpUrl, credentials.accessToken);
   const tools = await client.listTools();

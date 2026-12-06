@@ -128,12 +128,19 @@ export class FutuMcpContext {
     if (new Set(ids).size !== ids.length) throw new Error('Duplicate Futu account');
     const snapshots = await Promise.all(ids.map(id => this.accountSnapshot(id)));
     const totalAssets = snapshots.reduce((sum, item) => sum + item.totalAssets, 0);
+    const cash = new Map<string, { currency: string; availableCash: number; totalCash?: number }>();
+    for (const snapshot of snapshots) for (const item of snapshot.cashByCurrency) {
+      const previous = cash.get(item.currency);
+      cash.set(item.currency, { currency: item.currency, availableCash: (previous?.availableCash ?? 0) + item.availableCash,
+        totalCash: previous ? previous.totalCash == null || item.totalCash == null ? undefined : previous.totalCash + item.totalCash : item.totalCash });
+    }
     const positions = snapshots.flatMap(item => item.positions).map(item => ({ ...item,
       positionPct: totalAssets > 0 ? item.baseMarketValue / totalAssets * 100 : 0,
     }));
     return {
       broker: 'futu', currency: 'USD', totalAssets,
       availableCash: snapshots.reduce((sum, item) => sum + item.availableCash, 0),
+      cashByCurrency: [...cash.values()],
       positions: positions.map(({ baseMarketValue, basePnl, ...position }) => position),
       totalPositionPct: positions.reduce((sum, item) => sum + item.positionPct, 0),
       unrealizedPnl: positions.every(item => item.basePnl != null)
@@ -145,9 +152,17 @@ export class FutuMcpContext {
   private async funds(accId: string, currency: string) {
     const funds = payload(await this.client.callTool('account_funds', { acc_id: accId, currency }));
     if (funds.currency != null && funds.currency !== currency) throw new Error('Unexpected Futu account currency');
-    return { totalAssets: numeric.parse(funds.total_assets),
-      availableCash: numeric.parse(funds.available_funds ??
-        (numeric.parse(funds.cash) - (optionalNumber(funds.frozen_cash) ?? 0))) };
+    const availableCash = numeric.parse(funds.available_funds ??
+      (numeric.parse(funds.cash) - (optionalNumber(funds.frozen_cash) ?? 0)));
+    const breakdown = funds.cashInfos ?? funds.cash_infos ?? funds.balances;
+    const cashByCurrency = breakdown == null ? [{ currency, availableCash, totalCash: optionalNumber(funds.cash) }]
+      : rows(breakdown).map(item => {
+        const totalCash = optionalNumber(item.totalCash ?? item.total_cash ?? item.cash ?? item.balance);
+        return { currency: z.string().trim().min(1).parse(item.currency).toUpperCase(), totalCash,
+          availableCash: numeric.parse(item.availableCash ?? item.available_cash ?? item.available_funds ?? item.free ??
+            (totalCash == null ? undefined : totalCash - (optionalNumber(item.frozen_cash ?? item.locked) ?? 0))) };
+      });
+    return { totalAssets: numeric.parse(funds.total_assets), availableCash, cashByCurrency };
   }
 
   private async accountSnapshot(accId: string) {

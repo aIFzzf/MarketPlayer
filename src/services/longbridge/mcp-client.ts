@@ -118,7 +118,8 @@ export class LongbridgeMcpContext implements LongbridgeTradeContext {
     return rows(raw).map(item => ({ currency: z.string().parse(item.currency), netAssets: numeric.parse(item.net_assets ?? item.netAssets),
       totalCash: optionalNumber(item.total_cash ?? item.totalCash), maxFinanceAmount: optionalNumber(item.max_finance_amount ?? item.maxFinanceAmount),
       cashInfos: rows(item.cash_infos ?? item.cashInfos ?? []).map(cash => ({ currency: z.string().parse(cash.currency),
-        availableCash: numeric.parse(cash.available_cash ?? cash.availableCash) })) }));
+        availableCash: numeric.parse(cash.available_cash ?? cash.availableCash),
+        totalCash: optionalNumber(cash.total_cash ?? cash.totalCash) })) }));
   }
   async stockPositions(symbols?: string[]): Promise<LongbridgePositionItem[]> {
     const raw = await this.client.callTool('stock_positions');

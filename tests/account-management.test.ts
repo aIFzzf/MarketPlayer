@@ -118,7 +118,7 @@ beforeEach(async () => {
       return account;
     }
     if (sql.includes('FROM broker_accounts ba')) return [...accounts.values()].find(item => item.isActive && !(values?.[0] as string[] | undefined)?.includes(item.id)) ?? null;
-    if (sql.includes('FROM broker_accounts')) return accounts.get(id)?.isActive ? accounts.get(id)! : null;
+    if (sql.includes('FROM broker_accounts')) return values?.[1] === 'longbridge' && accounts.get(id)?.isActive ? accounts.get(id)! : null;
     if (sql.includes('FROM users')) return id === owner || id === other ? { ...user, id } : null;
     if (sql.includes('INSERT INTO manual_positions')) return { id: positionId, userId: id, symbol: values?.[1], market: values?.[2], quantity: values?.[3], avgCost: values?.[4] };
     if (sql.includes('DELETE FROM manual_positions')) return id === owner ? { id: positionId } : null;
@@ -292,7 +292,15 @@ it('returns a forced live summary scoped to the authenticated user even for admi
   const result = await api('/summary', 'GET', undefined, token(owner, 'admin'));
   expect(result.status).toBe(200);
   expect(result.body).toMatchObject({ accountSnapshot: { totalAssets: 1000, source: 'live' }, manualPositions: [],
-    brokerStatus: { source: 'user' }, riskLimits: { singlePositionLimit: 20, totalPositionLimit: 80, singleOrderLimit: 4 } });
+    brokerStatus: { source: 'user' }, riskLimits: { singlePositionLimit: 20, totalPositionLimit: 80, singleOrderLimit: 4 },
+    aggregatedAccount: { baseCurrency: 'USD', totalNetAssets: 1000, totalAvailableCash: 800, totalPositionPct: 25,
+      totalUnrealizedPnl: 50, connectedCount: 1, accounts: { futu: null, binance: null } } });
+  expect(result.body.aggregatedAccount.accounts.longbridge).toEqual(result.body.accountSnapshot);
+  expect(result.body.accountSnapshot.cashByCurrency).toEqual([{ currency: 'USD', availableCash: 800 }]);
+  for (const key of ['accountSnapshot', 'manualPositions', 'brokerStatus', 'futuStatus', 'binanceStatus', 'binanceSnapshot', 'riskLimits']) {
+    expect(result.body).toHaveProperty(key);
+  }
+  expect(rawContext.accountBalance).toHaveBeenCalledTimes(1);
   expect(redisClient.get).not.toHaveBeenCalled();
   expect(query).toHaveBeenCalledWith(expect.stringContaining('FROM manual_positions WHERE user_id = $1'), [owner]);
   expect(result.text).not.toContain(credentials.accessToken);
@@ -332,16 +340,24 @@ it('prefers complete environment quote credentials and selects stored fallback f
   expect(Config).toHaveBeenCalledWith(sdkCredentials);
 });
 
-it('returns sanitized failures for unavailable summary data and database writes', async () => {
+it('isolates unavailable summary data and sanitizes database failures', async () => {
   bind();
   rawContext.accountBalance.mockRejectedValueOnce(new Error(credentials.accessToken));
   let result = await api('/summary');
-  expect(result.status).toBe(500);
+  expect(result.status).toBe(200);
+  expect(result.body).toMatchObject({ accountSnapshot: { broker: 'longbridge', totalAssets: 0, positions: [] },
+    aggregatedAccount: { connectedCount: 0, totalNetAssets: 0, accounts: { longbridge: null, futu: null, binance: null } } });
   expect(result.text).not.toContain(credentials.accessToken);
   jest.mocked(queryOne).mockRejectedValueOnce(new Error(credentials.appSecret));
   result = await api('/broker');
   expect(result.status).toBe(401); // Active-user authentication fails closed when the database is unavailable.
   expect(result.text).not.toContain(credentials.appSecret);
+});
+
+it('rejects unsupported summary base currencies before making broker calls', async () => {
+  bind();
+  expect((await api('/summary?baseCurrency=EUR')).status).toBe(400);
+  expect(rawContext.accountBalance).not.toHaveBeenCalled();
 });
 
 it('reports stored OAuth bindings without exposing tokens or probing the SDK', async () => {

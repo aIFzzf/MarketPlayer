@@ -62,7 +62,7 @@ export async function invalidatePositionCache(userId: string, broker: string): P
 }
 
 function emptySnapshot(broker = 'futu'): AccountSnapshot {
-  return { broker, totalAssets: 0, availableCash: 0, positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' };
+  return { broker, totalAssets: 0, availableCash: 0, cashByCurrency: [], positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' };
 }
 
 export async function fetchLiveFutuSnapshot(userId: string): Promise<AccountSnapshot> {

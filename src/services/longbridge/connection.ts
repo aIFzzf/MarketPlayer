@@ -27,7 +27,7 @@ export interface LongbridgeFundsInfo {
   netAssets?: number;
   maxFinanceAmount?: number;
   currency?: string;
-  cashInfos?: { currency: string; availableCash: number }[];
+  cashInfos?: { currency: string; availableCash: number; totalCash?: number }[];
 }
 
 export interface LongbridgePlaceOrderRequest {
@@ -75,9 +75,10 @@ export class LongbridgeSdkContext implements LongbridgeTradeContext {
       netAssets: toNum(b.netAssets),
       maxFinanceAmount: toNum(b.maxFinanceAmount),
       currency: b.currency,
-      cashInfos: (b.cashInfos ?? []).map((cash: { currency: string; availableCash: unknown }) => ({
+      cashInfos: (b.cashInfos ?? []).map((cash: { currency: string; availableCash: unknown; totalCash?: unknown }) => ({
         currency: cash.currency,
         availableCash: toNum(cash.availableCash) ?? 0,
+        totalCash: toNum(cash.totalCash),
       })),
     }));
   }
