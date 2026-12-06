@@ -1188,6 +1188,153 @@ function clickAction(h: ReturnType<typeof uiHarness>, host: string, action: stri
 }
 const requestBody = (h: ReturnType<typeof uiHarness>, url: string, method: string) => JSON.parse(h.fetchMock.mock.calls.find(([path, options]) => path === url && options.method === method)![1].body);
 
+const legacyAccount = { broker: 'longbridge', totalAssets: 1000, availableCash: 400, totalPositionPct: 60, currency: 'USD', source: 'cache', fetchedAt: '2026-12-06' };
+const multiAccountSummary = () => ({
+  accountSnapshot: legacyAccount,
+  aggregatedAccount: { totalAssets: 6000, availableCash: 2400, totalPositionPct: 60, currency: 'USD', source: 'live', fetchedAt: '2026-12-07', accounts: [
+    { ...legacyAccount, cashByCurrency: { USD: 200, HKD: { availableCash: 1500 }, CNY: { amount: 300 } } },
+    { broker: 'futu', totalAssets: 2000, availableCash: 800, currency: 'HKD', cashByCurrency: [{ currency: 'HKD', availableCash: 700 }, { currency: 'USD', amount: 100 }] },
+  ] },
+  brokerStatus: { connected: true }, futuStatus: { connected: false, oauthNeedsReauth: true }, binanceStatus: { connected: true },
+  binanceSnapshot: { broker: 'binance', totalAssets: 3000, availableCash: 1200, currency: 'USDT', cashByCurrency: { USDT: 1200, BTC: { balance: 0.00001234 } } },
+});
+function multiAccountHarness(summary: any = multiAccountSummary(), initial: Record<string, string> = {}) {
+  const h = benchmarkHarness('', { mp_auth_token: 'accounts-user', ...initial });
+  const original = h.fetchMock.getMockImplementation()!;
+  const signal = { id: 'account-signal', symbol: 'AAPL', market: 'us', direction: 'long', status: 'active', entryPrice: 100 };
+  h.fetchMock.mockImplementation(async (url: string, options: any = {}) => {
+    let data: any;
+    if (url === '/api/account/summary') {
+      if (summary instanceof Error) return { ok: false, status: 503, json: async () => ({ error: summary.message }) };
+      data = summary;
+    } else if (url === '/api/trade/overview') data = { accountSnapshot: legacyAccount, signals: [signal], deliveries: [{ id: 'account-delivery', signalId: signal.id, status: 'pending' }], orders: [], protections: [], recentNews: [] };
+    else if (url.startsWith('/api/account/broker/') && !url.endsWith('/start')) data = url.endsWith('/futu') ? summary.futuStatus || {} : url.endsWith('/binance') ? summary.binanceStatus || {} : summary.brokerStatus || {};
+    else if (url === '/api/trade/orders' || url.endsWith('/adjust') || url.endsWith('/confirm')) data = { id: 'account-order', symbol: 'AAPL', market: 'us', direction: 'buy', status: 'submitted', ...JSON.parse(options.body) };
+    else return original(url, options);
+    return { ok: true, status: 200, json: async () => data };
+  });
+  return { ...h, setSummary(value: any) { summary = value; } };
+}
+const brokerCard = (h: ReturnType<typeof uiHarness>, broker: string) => h.get('broker-account-cards').children.find(card => card.dataset.broker === broker)!;
+
+it('preserves account IDs and adds multi-account management, breakdown and trading broker controls', () => {
+  const html = readFileSync(path.join(root, 'public/trade.html'), 'utf8');
+  expect(html).toMatch(/id="broker-open"[^>]*>💼 多账户管理<\/button>/);
+  for (const id of ['net-assets', 'available-cash', 'position-pct', 'ws-status', 'account-source', 'broker-accounts-breakdown', 'active-trading-broker', 'order-active-broker']) {
+    expect([...html.matchAll(new RegExp(`id="${id}"`, 'g'))]).toHaveLength(1);
+  }
+  expect(html).toMatch(/<select id="active-trading-broker"[^>]*>.*value="longbridge".*value="futu".*value="binance"/);
+  expect(html.indexOf('id="broker-accounts-breakdown"')).toBeGreaterThan(html.indexOf('id="account-source"'));
+  expect(html.indexOf('id="broker-accounts-breakdown"')).toBeLessThan(html.indexOf('id="notice"'));
+});
+
+it('uses aggregated totals and preserves the live market-feed status while accounts refresh', async () => {
+  const h = multiAccountHarness(); h.run('trade-app.js'); await settleUI();
+  expect(h.get('net-assets').textContent).toBe('6,000 USD');
+  expect(h.get('available-cash').textContent).toBe('2,400 USD');
+  expect(h.get('position-pct').textContent).toBe('60%');
+  expect(h.get('account-source').textContent).toContain('多账户汇总 · live');
+  expect(h.get('ws-status').textContent).toBe('连接中');
+  h.sockets[0].onmessage({ data: JSON.stringify({ type: 'ready' }) }); await settleUI();
+  expect(h.get('ws-status').textContent).toBe('已连接');
+  h.get('refresh').fire('click'); await settleUI();
+  expect(h.get('net-assets').textContent).toBe('6,000 USD');
+  expect(h.get('ws-status').textContent).toBe('已连接');
+});
+
+it('falls back to accountSnapshot when aggregation is absent or the summary service fails', async () => {
+  const h = multiAccountHarness({ accountSnapshot: { ...legacyAccount, totalAssets: 2000, availableCash: 1000, totalPositionPct: 50 } });
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('net-assets').textContent).toBe('2,000 USD');
+  expect(h.get('available-cash').textContent).toBe('1,000 USD');
+  expect(h.get('position-pct').textContent).toBe('50%');
+  expect(h.get('account-source').textContent).toContain('longbridge · cache');
+  h.setSummary(new Error('Summary unavailable')); h.get('refresh').fire('click'); await settleUI();
+  expect(h.get('net-assets').textContent).toBe('1,000 USD');
+  expect(h.get('available-cash').textContent).toBe('400 USD');
+  expect(h.get('position-pct').textContent).toBe('60%');
+});
+
+it.each(['array', 'map'])('renders all broker cards, statuses and currency pills from %s accounts', async shape => {
+  const summary: any = multiAccountSummary();
+  if (shape === 'map') summary.aggregatedAccount.accounts = Object.fromEntries(summary.aggregatedAccount.accounts.map((account: any) => [account.broker, { snapshot: account }]));
+  const h = multiAccountHarness(summary); h.run('trade-app.js'); await settleUI();
+  expect(h.get('broker-account-cards').children).toHaveLength(3);
+  for (const [broker, label, assets, cash, currencies] of [
+    ['longbridge', '长桥', '1,000 USD', '400 USD', ['USD 200', 'HKD 1,500', 'CNY 300']],
+    ['futu', '富途牛牛', '2,000 HKD', '800 HKD', ['HKD 700', 'USD 100']],
+    ['binance', '币安', '3,000 USDT', '1,200 USDT', ['USDT 1,200', 'BTC 0.00001234']],
+  ] as const) {
+    const card = brokerCard(h, broker);
+    for (const text of [label, assets, cash]) expect(card.textContent).toContain(text);
+    expect(descendants(card).filter(el => el.className === 'currency-pill').map(el => el.textContent)).toEqual(currencies);
+  }
+  expect(brokerCard(h, 'longbridge').textContent).toContain('已连接');
+  expect(brokerCard(h, 'futu').textContent).toContain('需重新授权');
+  expect(brokerCard(h, 'binance').textContent).toContain('已连接');
+});
+
+it('shows unavailable balances cleanly and handles disconnected brokers and malformed currency entries', async () => {
+  const h = multiAccountHarness({ brokerStatus: { connected: false }, futuStatus: { connected: false }, binanceStatus: { connected: false }, accountSnapshot: { ...legacyAccount, cashByCurrency: [null, {}, { currency: 'USD', availableCash: 0 }] } });
+  h.run('trade-app.js'); await settleUI();
+  expect(brokerCard(h, 'longbridge').textContent).toContain('USD 0');
+  for (const broker of ['futu', 'binance']) {
+    const card = brokerCard(h, broker);
+    for (const text of ['未连接', '净资产 —', '可用现金 —', '暂无币种明细']) expect(card.textContent).toContain(text);
+  }
+});
+
+it('syncs the selector, ticket, storage and quick-switch highlight and sends the selected order broker', async () => {
+  const h = multiAccountHarness(undefined, { mp_active_trading_broker: 'futu' }); h.run('trade-app.js'); await settleUI();
+  const expectBroker = (broker: string, label: string) => {
+    expect(h.get('active-trading-broker').value).toBe(broker);
+    expect(h.get('order-active-broker').dataset.broker).toBe(broker);
+    expect(h.get('order-active-broker').textContent).toContain(label);
+    expect(h.storage.get('mp_active_trading_broker')).toBe(broker);
+    for (const card of h.get('broker-account-cards').children) {
+      expect(card.className.includes('is-active')).toBe(card.dataset.broker === broker);
+      expect(descendants(card).find(el => el.className.includes('broker-quick-switch'))!.attributes['aria-pressed']).toBe(String(card.dataset.broker === broker));
+    }
+  };
+  expectBroker('futu', '富途牛牛');
+  h.get('active-trading-broker').value = 'binance'; h.get('active-trading-broker').fire('change');
+  expectBroker('binance', '币安');
+  descendants(brokerCard(h, 'longbridge')).find(el => el.className.includes('broker-quick-switch'))!.fire('click');
+  expectBroker('longbridge', '长桥');
+  descendants(brokerCard(h, 'binance')).find(el => el.className.includes('broker-quick-switch'))!.fire('click');
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(requestBody(h, '/api/trade/orders', 'POST')).toMatchObject({ broker: 'binance', symbol: 'AAPL', market: 'us', direction: 'buy', positionPct: 5 });
+  expectBroker('binance', '币安');
+  const reloaded = multiAccountHarness(undefined, Object.fromEntries(h.storage)); reloaded.run('trade-app.js'); await settleUI();
+  expect(reloaded.get('active-trading-broker').value).toBe('binance');
+  h.storage.set('mp_active_trading_broker', 'futu'); h.events.storage({ key: 'mp_active_trading_broker', newValue: 'futu' });
+  expectBroker('futu', '富途牛牛');
+});
+
+it('passes the active broker through delivery Adjust and Confirm orders', async () => {
+  const h = multiAccountHarness(undefined, { mp_active_trading_broker: 'futu' }); h.run('trade-app.js'); await settleUI();
+  const click = h.context.document.addEventListener.mock.calls.find(([type]: [string]) => type === 'click')[1];
+  const target = new UIElement('button'); target.dataset = { action: 'adjust', id: 'account-delivery' };
+  click({ target });
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(requestBody(h, '/api/trade/deliveries/account-delivery/adjust', 'POST').broker).toBe('futu');
+  h.get('active-trading-broker').value = 'binance'; h.get('active-trading-broker').fire('change');
+  h.get('confirm-delivery').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/trade/deliveries/account-delivery/confirm', 'POST').broker).toBe('binance');
+});
+
+it('validates stored broker preferences and clears balances and disables switching on logout', async () => {
+  const h = multiAccountHarness(undefined, { mp_active_trading_broker: 'unsupported' }); h.run('trade-app.js'); await settleUI();
+  expect(h.get('active-trading-broker').value).toBe('longbridge');
+  h.get('active-trading-broker').value = 'futu'; h.get('active-trading-broker').fire('change');
+  h.context.MarketAuth.clear();
+  expect(h.get('active-trading-broker').disabled).toBe(true);
+  expect(h.get('active-trading-broker').value).toBe('futu');
+  expect(h.get('net-assets').textContent).toBe('—');
+  expect(h.get('broker-account-cards').textContent).not.toContain('6,000');
+  expect(descendants(h.get('broker-account-cards')).filter(el => el.className.includes('broker-quick-switch')).every(el => el.disabled)).toBe(true);
+});
+
 it('provides account, risk, analysis, watchlist and news controls in the production page', () => {
   const html = readFileSync(path.join(root, 'public/trade.html'), 'utf8');
   for (const id of ['watchlist-add', 'watchlist-items', 'stock-search-form', 'stock-search', 'stock-search-submit', 'stock-search-results', 'stock-search-status', 'news-refresh', 'analyze', 'analysis-include-ai', 'analysis-fill', 'overlay-ma20', 'overlay-boll', 'broker-open', 'broker-modal', 'broker-form', 'broker-holdings', 'manual-position-form', 'risk-open', 'risk-modal', 'risk-form', 'rule-form', 'rules-list', 'rules-evaluate-all']) expect(html).toContain(`id="${id}"`);

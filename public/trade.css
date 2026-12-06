@@ -775,3 +775,37 @@ select option { background:#131d2b; color:var(--text); }
 .broker-binance { border-color: #b89216; }
 .broker-binance .section-title { margin: 0; }
 .broker-binance > .hint { margin: 0; overflow-wrap: anywhere; }
+
+.account { grid-template-columns:repeat(4,minmax(0,1fr)) minmax(160px,1fr) auto; }
+.trading-account-control label { color:var(--muted); font-size:11px; }
+#active-trading-broker { width:100%; min-height:38px; border-color:#82adff40; }
+#broker-accounts-breakdown { margin:16px 22px; padding:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface); }
+#broker-accounts-breakdown>.panel-heading { justify-content:space-between; flex-wrap:wrap; margin-bottom:12px; }
+.broker-account-cards { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.broker-account-card { min-width:0; display:flex; flex-direction:column; gap:12px; padding:16px; border:1px solid var(--border); border-radius:10px; background:var(--panel); transition:border-color .15s,background .15s; }
+.broker-account-card.is-active { border-color:var(--blue); background:linear-gradient(135deg,#82adff12,var(--panel)); box-shadow:inset 0 0 0 1px #82adff20; }
+.broker-account-card .panel-heading { justify-content:space-between; flex-wrap:wrap; }
+.broker-account-card h3 { margin:0; font-size:14px; }
+.broker-account-card h3 span { margin-left:8px; font-size:11px; font-weight:400; }
+.broker-connection-badge,.currency-pill,.order-broker-badge { display:inline-flex; align-items:center; max-width:100%; padding:3px 8px; border:1px solid var(--border); border-radius:6px; font-size:11px; overflow-wrap:anywhere; }
+.broker-connection-badge { color:var(--muted); background:#ffffff05; }
+.broker-connection-badge.connected { color:var(--green); border-color:#4bd9ac33; background:#4bd9ac0a; }
+.broker-balances { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.broker-balances>div { display:flex; flex-direction:column; min-width:0; }
+.broker-balances span { font-size:11px; }
+.broker-balances strong { font-size:17px; font-weight:600; overflow-wrap:anywhere; }
+.broker-currencies { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.currency-pill { color:#c4d1e3; background:#ffffff04; }
+.broker-quick-switch { align-self:flex-start; margin-top:auto; font-size:12px; }
+.order-broker-badge { color:var(--blue); background:#82adff0e; border-color:#82adff40; }
+@media(min-width:1600px) { #broker-accounts-breakdown { margin-left:32px; margin-right:32px; } }
+@media(max-width:1250px) {
+  .account { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .account .trading-account-control { grid-column:1 / -1; border-left:0; padding-left:0; }
+  #active-trading-broker { max-width:320px; }
+}
+@media(max-width:720px) {
+  .account { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .broker-account-cards { grid-template-columns:minmax(0,1fr); }
+  #broker-accounts-breakdown { padding:12px; }
+}
