@@ -1,0 +1,187 @@
+import { extractBloombergSymbols, fetchBloombergNews } from '../src/services/news/sources/bloomberg';
+import { createNewsService, NewsService } from '../src/services/news/adapters/service';
+import { NewsResult } from '../src/services/news/adapters/base';
+
+jest.mock('../src/utils/logger', () => ({ logger: {
+  info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn(),
+} }));
+
+const feed = (...items: string[]) => `<rss version="2.0"><channel>${items.join('')}</channel></rss>`;
+const article = (title: string, link: string, date = 'Sun, 06 Dec 2026 10:00:00 GMT', description = '') =>
+  `<item><title><![CDATA[${title}]]></title><link>${link}</link><description><![CDATA[${description}]]></description><pubDate>${date}</pubDate></item>`;
+const response = (xml: string, status = 200) => new Response(xml, { status });
+let fetchMock: jest.SpiedFunction<typeof fetch>;
+
+beforeEach(() => { fetchMock = jest.spyOn(globalThis, 'fetch'); });
+afterEach(() => { jest.restoreAllMocks(); });
+
+describe('Bloomberg RSS', () => {
+  it('parses all three official feeds, normalizes fields, deduplicates and sorts newest first', async () => {
+    const older = article('Apple &amp; Nvidia rally', 'https://www.bloomberg.com/news/older',
+      'Sun, 06 Dec 2026 09:00:00 GMT', '<p>Microsoft joins the rally.</p>');
+    fetchMock.mockImplementation(async url => {
+      if (String(url).includes('/technology/')) return response(feed(older,
+        article('Tesla surges', 'https://www.bloomberg.com/news/newest')));
+      if (String(url).includes('/economics/')) return response(feed(
+        article('Fed signals rate cut', 'https://www.bloomberg.com/news/fed', 'Sun, 06 Dec 2026 08:00:00 GMT')));
+      return response(feed(older));
+    });
+
+    const items = await fetchBloombergNews();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      'https://feeds.bloomberg.com/markets/news.rss',
+      'https://feeds.bloomberg.com/technology/news.rss',
+      'https://feeds.bloomberg.com/economics/news.rss',
+    ]);
+    expect(items.map(item => item.title)).toEqual(['Tesla surges', 'Apple & Nvidia rally', 'Fed signals rate cut']);
+    expect(items[1]).toMatchObject({ source: 'bloomberg', externalId: 'https://www.bloomberg.com/news/older',
+      url: 'https://www.bloomberg.com/news/older', market: 'us', symbols: ['AAPL', 'NVDA', 'MSFT'],
+      content: '<p>Microsoft joins the rally.</p>', triggerType: 'news', aiProcessed: false,
+      publishedAt: new Date('2026-12-06T09:00:00Z') });
+    expect(items[2].symbols).toEqual([]);
+    for (const [, options] of fetchMock.mock.calls) {
+      expect(options?.headers).toMatchObject({ 'User-Agent': expect.stringMatching(/^Mozilla\/5\.0 /),
+        Accept: expect.stringContaining('application/rss+xml') });
+      expect(options?.signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it.each(['http', 'network', 'empty', 'blocked-html', 'malformed'])(
+    'falls back to scoped, recent Google News RSS after %s responses', async failure => {
+      fetchMock.mockImplementation(async url => {
+        if (String(url).startsWith('https://feeds.bloomberg.com/')) {
+          if (failure === 'network') throw new Error('IP blocked');
+          if (failure === 'http') return response('Forbidden', 403);
+          if (failure === 'blocked-html') return response('<html>Cloudflare challenge</html>');
+          if (failure === 'malformed') return response(feed('<item><title>Missing link</title></item>'));
+          return response(feed());
+        }
+        return response(feed(article('Bitcoin gains - Bloomberg', 'https://news.google.com/rss/articles/btc',
+          undefined, 'Tencent and Alibaba invest.')));
+      });
+
+      const items = await fetchBloombergNews('btc');
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ source: 'bloomberg', title: 'Bitcoin gains', market: 'btc',
+        externalId: 'https://news.google.com/rss/articles/btc', symbols: ['700.HK', '9988.HK', 'BTC'] });
+      const fallbackUrls = fetchMock.mock.calls.map(([url]) => new URL(String(url)))
+        .filter(url => url.hostname === 'news.google.com');
+      expect(fallbackUrls).toHaveLength(3);
+      expect(fallbackUrls.map(url => url.searchParams.get('q'))).toEqual([
+        'site:bloomberg.com (markets OR stocks) when:1d',
+        'site:bloomberg.com (technology OR Apple OR Nvidia) when:1d',
+        'site:bloomberg.com (economy OR fed OR china) when:1d',
+      ]);
+      expect(fallbackUrls.every(url => url.pathname === '/rss/search')).toBe(true);
+    },
+  );
+
+  it('retains healthy direct feeds while falling back only for the failed section', async () => {
+    fetchMock.mockImplementation(async url => {
+      if (String(url).includes('/technology/')) return response('Unavailable', 503);
+      if (String(url).includes('news.google.com')) return response(feed(
+        article('Nvidia rises - Bloomberg', 'https://news.google.com/rss/articles/nvda')));
+      return response(feed(article('Fed holds rates', 'https://www.bloomberg.com/news/fed')));
+    });
+    const items = await fetchBloombergNews('macro');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(items.map(item => item.title)).toEqual(['Fed holds rates', 'Nvidia rises']);
+    expect(items.every(item => item.market === 'macro' && item.source === 'bloomberg')).toBe(true);
+  });
+
+  it('returns an empty list when both direct feeds and fallbacks fail', async () => {
+    fetchMock.mockRejectedValue(new Error('Network unavailable'));
+    await expect(fetchBloombergNews()).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('Bloomberg symbol extraction', () => {
+  it.each([
+    ['Apple AAPL', 'AAPL'], ['Nvidia NVDA', 'NVDA'], ['Tesla TSLA', 'TSLA'],
+    ['Microsoft MSFT', 'MSFT'], ['Amazon AMZN', 'AMZN'], ['Google GOOGL Alphabet GOOG', 'GOOGL'],
+    ['Meta META', 'META'], ['Tencent 0700.HK 700.HK', '700.HK'],
+    ['Alibaba 9988.HK', '9988.HK'], ['Bitcoin BTC', 'BTC'],
+  ])('recognizes company names and tickers in %s without duplicate symbols', (text, symbol) => {
+    for (const alias of text.split(' ')) {
+      expect(extractBloombergSymbols(alias)).toEqual([symbol]);
+      expect(extractBloombergSymbols('Markets rally', `<p>${alias}</p>`)).toEqual([symbol]);
+    }
+    expect(extractBloombergSymbols(text)).toEqual([symbol]);
+  });
+
+  it('preserves untagged macro stories and avoids substring and HTML attribute matches', () => {
+    expect(extractBloombergSymbols('Fed weighs inflation and China growth')).toEqual([]);
+    expect(extractBloombergSymbols('Metals and meta analysis', '<a href="https://example.com/AAPL">Markets</a>'))
+      .toEqual([]);
+  });
+});
+
+describe('NewsService Bloomberg priority', () => {
+  const savedEnv = { NEWS_ADAPTERS: process.env.NEWS_ADAPTERS, MCP_NEWS_SERVER: process.env.MCP_NEWS_SERVER,
+    FINNHUB_API_KEY: process.env.FINNHUB_API_KEY };
+  beforeEach(() => {
+    delete process.env.NEWS_ADAPTERS;
+    delete process.env.MCP_NEWS_SERVER;
+    process.env.FINNHUB_API_KEY = 'test-key';
+  });
+  afterEach(() => {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it('registers Bloomberg at priority 60 ahead of Finnhub, Google and builtins', () => {
+    process.env.NEWS_ADAPTERS = JSON.stringify([59, 61].map(priority => ({
+      name: `probe-${priority}`, type: 'custom', config: { name: `probe-${priority}` },
+      markets: ['us'], priority, enabled: true,
+    })));
+    expect(createNewsService().getMarketAdapters('us').map(adapter => adapter.getName())).toEqual([
+      'probe-59', 'bloomberg', 'probe-61', 'finnhub-us', 'google-news-us', 'us-stock-builtin',
+    ]);
+  });
+
+  it.each(['us', 'hk', 'a', 'btc', 'macro'] as const)('registers and routes Bloomberg for %s', async market => {
+    // Return a fresh Response body for every feed request.
+    fetchMock.mockImplementation(async () => response(feed(article('Fed holds rates', 'https://www.bloomberg.com/news/fed'))));
+    const adapter = createNewsService().getMarketAdapters(market)[0];
+    expect(adapter.getName()).toBe('bloomberg');
+    const result = await adapter.fetchNews({ market });
+    expect(result.source).toBe('bloomberg');
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({ market, symbols: [], source: 'bloomberg' });
+  });
+
+  it('merges by priority despite out-of-order completion and deduplicates by ID, URL and title', async () => {
+    let release!: (result: NewsResult) => void;
+    const delayedBloomberg = new Promise<NewsResult>(resolve => { release = resolve; });
+    const result = (source: string, items: NewsResult['items']): NewsResult => ({ source, items, fetchedAt: new Date() });
+    const bloombergItems = [
+      { source: 'bloomberg', externalId: 'bb-id', url: 'https://bloomberg.com/id', title: 'ID story' },
+      { source: 'bloomberg', externalId: 'bb-url', url: 'https://bloomberg.com/url', title: 'URL story' },
+      { source: 'bloomberg', externalId: 'bb-title', url: 'https://bloomberg.com/title', title: 'Apple rallies' },
+    ];
+    const generic = [
+      { externalId: 'bb-id', url: 'https://other.com/id', title: 'Different headline' },
+      { externalId: 'finnhub-123', url: 'https://bloomberg.com/url', title: 'Different URL headline' },
+      { externalId: 'google-456', url: 'https://news.google.com/rss/articles/apple', title: ' Apple   rallies - Bloomberg' },
+    ];
+    const configs = [
+      { name: 'builtin', priority: 100, fetchFunction: async () => result('builtin', [{ title: 'Builtin unique' }]) },
+      { name: 'google', priority: 90, fetchFunction: async () => result('google', generic) },
+      { name: 'bloomberg', priority: 60, fetchFunction: () => delayedBloomberg },
+      { name: 'finnhub', priority: 80, fetchFunction: async () => result('finnhub', [{ title: 'Finnhub unique' }]) },
+      { name: 'failed', priority: 70, fetchFunction: async (): Promise<NewsResult> => { throw new Error('Source down'); } },
+    ];
+    const service = new NewsService({ adapters: configs.map(adapter => ({
+      name: adapter.name, type: 'custom', config: adapter, priority: adapter.priority, markets: ['us'], enabled: true,
+    })) });
+    const pending = service.fetchNews({ market: 'us' });
+    await Promise.resolve();
+    release(result('bloomberg', bloombergItems));
+    const merged = await pending;
+    expect(merged.items).toEqual([...bloombergItems, { title: 'Finnhub unique' }, { title: 'Builtin unique' }]);
+    expect(merged.source).toBe('bloomberg+finnhub+google+builtin');
+  });
+});

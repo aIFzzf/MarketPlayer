@@ -85,18 +85,26 @@ export class NewsService {
       }),
     );
 
-    // 合并并按 externalId/url/title 去重
+    // allSettled 保留输入顺序，因此按已排序的 adapter 优先级合并，与完成时间无关。
+    // 同时比较 externalId、url 和标题，避免不同源的 ID 遮盖相同的 URL/标题。
     const seen = new Set<string>();
-    const allItems: any[] = [];
+    const allItems: NewsResult['items'] = [];
     const sources: string[] = [];
 
     for (const result of results) {
       if (result.status === 'fulfilled' && result.value.items.length > 0) {
         sources.push(result.value.source);
         for (const item of result.value.items) {
-          const key = (item.externalId ?? item.url ?? item.title ?? '') as string;
-          if (key && !seen.has(key)) {
-            seen.add(key);
+          const title = item.title?.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '')
+            .toLowerCase().replace(/\s+/g, ' ').trim();
+          const keys = [
+            item.externalId ? `id:${item.externalId}` : '',
+            item.url ? `url:${item.url}` : '',
+            title ? `title:${title}` : '',
+          ].filter(Boolean);
+          const duplicate = keys.some(key => seen.has(key));
+          keys.forEach(key => seen.add(key));
+          if (keys.length > 0 && !duplicate) {
             allItems.push(item);
           }
         }
@@ -171,11 +179,11 @@ export function createNewsService(): NewsService {
 }
 
 /**
- * 内置默认 adapter — 包装现有 source 函数，priority=100（最低）。
+ * 内置默认 adapter — Bloomberg 优先级 60，其余 source 为 80–100。
  * 若设置 MCP_NEWS_SERVER，自动注册 priority=50 的 MCP adapter，覆盖内置 source。
  * 可被 NEWS_ADAPTERS 中 priority ≤ 10 的外部 adapter 进一步覆盖。
  *
- * 优先级顺序：外部 adapter (1-10) > MCP_NEWS_SERVER (50) > 内置 source (100)
+ * 优先级顺序：外部 (1-10) > MCP (50) > Bloomberg (60) > Finnhub (80) > Google (90) > 其他内置 (100)
  */
 function getDefaultAdapters(): NewsServiceConfig['adapters'] {
   const mcpServer = process.env.MCP_NEWS_SERVER;
@@ -197,6 +205,21 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
   ] : [];
 
   return [...mcpAdapter,
+    {
+      name: 'bloomberg',
+      type: 'custom' as const,
+      config: {
+        name: 'bloomberg',
+        fetchFunction: async (params: NewsFetchParams): Promise<NewsResult> => {
+          const { fetchBloombergNews } = await import('../sources/bloomberg');
+          const items = await fetchBloombergNews(params.market);
+          return { items, source: 'bloomberg', fetchedAt: new Date() };
+        },
+      },
+      markets: ['us', 'hk', 'a', 'btc', 'macro'],
+      priority: 60,
+      enabled: true,
+    },
     {
       name: 'us-stock-builtin',
       type: 'custom' as const,

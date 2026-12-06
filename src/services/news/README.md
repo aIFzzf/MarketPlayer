@@ -6,6 +6,7 @@
 src/services/news/
 ├── sources/          # 各市场直接 API 调用
 │   ├── config.ts     # 各市场抓取频率与交易时段配置
+│   ├── bloomberg.ts  # Bloomberg 官方 RSS（降级：Google News site:bloomberg.com RSS）
 │   ├── us-stock.ts   # 美股：Alpha Vantage NEWS_SENTIMENT API（降级：Yahoo Finance RSS）
 │   ├── hk-stock.ts   # 港股：Yahoo Finance RSS（并发抓取8个标的）
 │   ├── a-stock.ts    # A股：东方财富 DataCenter API（降级：东方财富 WAP API）
@@ -21,6 +22,7 @@ src/services/news/
 
 | 市场 | 主数据源 | 获取方式 | 认证 | 备用方案 | 频率 |
 |------|---------|---------|------|---------|------|
+| 全市场 (us/hk/a/btc/macro) | Bloomberg markets/technology/economics | RSS XML 解析 | 无需 key | Google News site:bloomberg.com，限定最近1天 | 随各市场轮询 |
 | 美股 (us) | Alpha Vantage NEWS_SENTIMENT | REST API + JSON | `ALPHA_VANTAGE_API_KEY` query param | Yahoo Finance RSS（无需 key） | 每5分钟 |
 | 港股 (hk) | Yahoo Finance RSS | RSS XML 解析 | User-Agent 伪造 | 无 | 每5分钟 |
 | A股 (a)   | 东方财富 DataCenter API | REST API + JSON | Referer 伪造 | 东方财富 WAP API | 每5分钟 |
@@ -28,7 +30,11 @@ src/services/news/
 
 ### 关键 URL
 
+Bloomberg 为最高优先级的内置新闻源（60），先于 Finnhub（80）、Google News（90）和其他内置源（100）合并。外部 adapter 和 MCP 仍可使用更高优先级。每个官方 feed 为空或失败时独立降级；所有 Bloomberg 新闻统一标记为 `bloomberg`，按发布时间倒序返回。常见公司名称或代码会映射为 ticker，宏观新闻可保留空 symbols。
+
 ```
+Bloomberg: https://feeds.bloomberg.com/{markets,technology,economics}/news.rss
+Bloomberg备: https://news.google.com/rss/search?q=site%3Abloomberg.com%20%28markets%20OR%20stocks%29%20when%3A1d&hl=en-US&gl=US&ceid=US:en
 美股主: https://www.alphavantage.co/query?function=NEWS_SENTIMENT&tickers=...&apikey=xxx
 美股备: https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL&region=US&lang=en-US
 港股:   https://feeds.finance.yahoo.com/rss/2.0/headline?s=0700.HK&region=HK&lang=zh-Hant-HK
@@ -53,8 +59,8 @@ BTC备:  https://www.coindesk.com/arc/outboundfeeds/rss/
 定时任务 (Cron)
     ↓
 newsService.fetchNews({market, symbols})
-    ├─ 遍历该市场已注册 adapter（按 priority 升序）
-    └─ 返回第一个成功 adapter 的结果
+    ├─ 并发获取该市场已注册 adapter（按 priority 升序注册）
+    └─ 按 priority 升序合并成功结果，以 externalId、URL、标题去重，保留高优先级新闻
     ↓
 preFilter()     ← 规则预筛选（4层，不调用 AI）
     ↓
