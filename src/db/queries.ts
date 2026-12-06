@@ -167,7 +167,7 @@ export async function deleteManualPosition(userId: string, id: string): Promise<
 // ==================== 自选股与交易规则 ====================
 
 export async function getWatchlist(userId: string): Promise<WatchlistItem[]> {
-  return query<WatchlistItem>('SELECT * FROM watchlist WHERE user_id = $1 ORDER BY created_at DESC, id', [userId]);
+  return query<WatchlistItem>('SELECT * FROM user_watchlist WHERE user_id = $1 ORDER BY created_at DESC, id', [userId]);
 }
 
 export async function upsertWatchlistItem(
@@ -175,9 +175,9 @@ export async function upsertWatchlistItem(
   data: Pick<WatchlistItem, 'symbol' | 'market'> & { alias?: string | null },
 ): Promise<WatchlistItem> {
   const result = await queryOne<WatchlistItem>(`
-    INSERT INTO watchlist (user_id, symbol, market, alias) VALUES ($1, $2, $3, $4)
+    INSERT INTO user_watchlist (user_id, symbol, market, alias) VALUES ($1, $2, $3, $4)
     ON CONFLICT (user_id, symbol, market) DO UPDATE
-    SET alias = CASE WHEN $5::boolean THEN EXCLUDED.alias ELSE watchlist.alias END
+    SET alias = CASE WHEN $5::boolean THEN EXCLUDED.alias ELSE user_watchlist.alias END
     RETURNING *
   `, [userId, data.symbol, data.market, data.alias ?? null, data.alias !== undefined]);
   if (!result) throw new Error('Failed to upsert watchlist item');
@@ -185,7 +185,7 @@ export async function upsertWatchlistItem(
 }
 
 export async function deleteWatchlistItem(userId: string, id: string): Promise<boolean> {
-  return (await queryOne('DELETE FROM watchlist WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId])) !== null;
+  return (await queryOne('DELETE FROM user_watchlist WHERE id = $1 AND user_id = $2 RETURNING id', [id, userId])) !== null;
 }
 
 export type CreateTradingRule = Pick<TradingRule, 'name' | 'symbol' | 'market' | 'conditionType'> &

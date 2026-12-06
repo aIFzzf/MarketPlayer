@@ -78,7 +78,7 @@ beforeEach(() => {
   }));
   jest.mocked(queryOne).mockImplementation(async (sql, args = []) => {
     if (sql.includes('FROM users')) return { id: args[0], isActive: true };
-    if (sql.includes('INSERT INTO watchlist')) {
+    if (sql.includes('INSERT INTO user_watchlist')) {
       const [userId, symbol, market, alias, updateAlias] = args;
       let item = watchlist.find(row => row.userId === userId && row.symbol === symbol && row.market === market);
       if (!item) {
@@ -87,7 +87,7 @@ beforeEach(() => {
       } else if (updateAlias) item.alias = alias;
       return item;
     }
-    if (sql.includes('DELETE FROM watchlist')) {
+    if (sql.includes('DELETE FROM user_watchlist')) {
       const index = watchlist.findIndex(row => row.id === args[0] && row.userId === args[1]);
       return index < 0 ? null : watchlist.splice(index, 1)[0];
     }
@@ -100,7 +100,7 @@ beforeEach(() => {
     return null;
   });
   jest.mocked(query).mockImplementation(async (sql, args = []) => {
-    if (sql.includes('FROM watchlist')) return watchlist.filter(row => row.userId === args[0]);
+    if (sql.includes('FROM user_watchlist')) return watchlist.filter(row => row.userId === args[0]);
     if (sql.includes('FROM news_items')) return news.slice().reverse().slice(0, args[0]);
     return [];
   });
