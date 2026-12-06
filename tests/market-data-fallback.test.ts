@@ -110,6 +110,10 @@ describe('Yahoo chart adapter', () => {
     ['005930', 'kr', '005930.KS'], ['005930.ks', 'kr', '005930.KS'], ['247540.kq', 'kr', '247540.KQ'],
     ['ETH', 'crypto', 'ETH-USD'], ['sol-usd', 'crypto', 'SOL-USD'], ['btc', 'crypto', 'BTC-USD'],
     ['^N225', 'jp', '^N225'], ['^GDAXI', 'eu', '^GDAXI'], ['^KS11', 'kr', '^KS11'],
+    ['^tnx', 'macro', '^TNX'], ['IRX', 'macro', '^IRX'], ['dxy', 'macro', 'DX-Y.NYB'],
+    ['dx-y.nyb', 'macro', 'DX-Y.NYB'], ['jpy=x', 'fx', 'JPY=X'], ['USD/JPY', 'fx', 'JPY=X'],
+    ['EUR=X', 'fx', 'EUR=X'], ['USD/EUR', 'fx', 'EUR=X'], ['EUR/USD', 'fx', 'EURUSD=X'],
+    ['EURUSD=X', 'fx', 'EURUSD=X'], ['USD/CNY', 'fx', 'CNY=X'], ['CNY=X', 'fx', 'CNY=X'],
   ] as const)('maps %s in %s to Yahoo %s', async (symbol, market, yahoo) => {
     expect(publicFallback.toYahooSymbol(symbol, market)).toBe(yahoo);
     expect((await publicFallback.quote(symbol, market))?.market).toBe(market);
@@ -172,6 +176,8 @@ describe('provider routing and Redis caching', () => {
   it.each([['BTC', 'btc'], ['^GSPC', 'index'], ['GC=F', 'commodity'],
     ['7203.T', 'jp'], ['SAP.DE', 'eu'], ['005930.KS', 'kr'], ['247540.KQ', 'kr'],
     ['ETH-USD', 'crypto'], ['SOL-USD', 'crypto'],
+    ['^TNX', 'macro'], ['^IRX', 'macro'], ['DX-Y.NYB', 'macro'],
+    ['JPY=X', 'fx'], ['EUR=X', 'fx'], ['EURUSD=X', 'fx'], ['CNY=X', 'fx'],
   ] as const)('routes %s directly to public data, including analysis', async (symbol, market) => {
     const result = await getMarketAnalysis(symbol, market, '1w');
     expect(result.candlesticks).toEqual(expectedBars);
@@ -188,6 +194,8 @@ describe('provider routing and Redis caching', () => {
   it.each([
     ['7203.t', 'jp', '7203.T'], ['sap.de', 'eu', 'SAP.DE'], ['005930.ks', 'kr', '005930.KS'],
     ['247540.kq', 'kr', '247540.KQ'], ['eth', 'crypto', 'ETH-USD'],
+    ['tnx', 'macro', '^TNX'], ['irx', 'macro', '^IRX'], ['dxy', 'macro', 'DX-Y.NYB'],
+    ['USDJPY', 'fx', 'JPY=X'], ['USDEUR', 'fx', 'EUR=X'], ['EURUSD', 'fx', 'EURUSD=X'], ['USDCNY', 'fx', 'CNY=X'],
   ] as const)('shares cache identities and supports every timeframe for %s', async (symbol, market, normalized) => {
     const quote = await getQuote(symbol, market);
     expect(await getQuote(normalized, market)).toEqual(quote);
@@ -236,6 +244,7 @@ describe('benchmark snapshots', () => {
     us: ['^GSPC', '^IXIC', '^DJI'], hk: ['^HSI', '^HSTECH'], a: ['000001.SS', '399001.SZ'],
     jp: ['^N225'], eu: ['^STOXX50E', '^GDAXI', '^FTSE'], kr: ['^KS11', '^KQ11'],
     crypto: ['BTC-USD', 'ETH-USD', 'SOL-USD'], commodity: ['GC=F', 'CL=F', 'SI=F'],
+    macro: ['^TNX', '^IRX', 'DX-Y.NYB', 'JPY=X', 'EUR=X', 'EURUSD=X', 'CNY=X'],
   };
 
   it.each(Object.entries(expectedGroups))('classifies and loads every %s benchmark and chart', async (group, symbols) => {
@@ -265,7 +274,7 @@ describe('benchmark snapshots', () => {
     });
     const snapshots = await getBenchmarks();
     expect(snapshots.map(item => item.id)).toEqual(BENCHMARKS.map(item => item.id));
-    expect(snapshots.filter(item => item.quote)).toHaveLength(17);
+    expect(snapshots.filter(item => item.quote)).toHaveLength(BENCHMARKS.length - 2);
     expect(snapshots[1]).toMatchObject({ quote: null, changePct: null });
     expect(snapshots.find(item => item.id === 'SILVER')).toMatchObject({ quote: null, changePct: null });
     expect(snapshots[0].changePct).toBeCloseTo((111 / 105 - 1) * 100);
@@ -279,8 +288,48 @@ describe('benchmark snapshots', () => {
     expect(await getBenchmarks()).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: 'SPX', quote: null, changePct: null }),
       expect.objectContaining({ id: 'BTC', quote: null, changePct: null }),
+      expect.objectContaining({ id: 'TNX', quote: null, changePct: null, rateSpread: expect.objectContaining({ value: null }) }),
     ]));
     expect(redisClient.setEx).not.toHaveBeenCalled();
+  });
+
+  it.each([[4.25, 4.5, -25], [4.5, 4.25, 25], [0, 0, 0], [-0.1, 0, -10]])(
+    'computes the 10Y-3M spread in basis points from %s%% and %s%% yields', async (long, short, expected) => {
+      const original = publicFallback.quote;
+      jest.spyOn(publicFallback, 'quote').mockImplementation(async (symbol, market) => {
+        const quote = await original(symbol, market);
+        return quote && { ...quote, price: symbol === '^TNX' ? long : symbol === '^IRX' ? short : quote.price };
+      });
+      const snapshot = (await getBenchmarks()).find(item => item.id === 'TNX')!;
+      expect(snapshot.quote?.price).toBe(long); // No provider yield scaling.
+      expect(snapshot.display).toMatchObject({ unit: 'percent', precision: 3 });
+      expect(snapshot.rateSpread).toMatchObject({ label: '10Y-3M 美债利差', longSymbol: '^TNX', shortSymbol: '^IRX', unit: 'bp' });
+      expect(snapshot.rateSpread?.value).toBeCloseTo(expected);
+    },
+  );
+
+  it.each(['^TNX', '^IRX'])('leaves the spread unavailable when %s is missing and recovers on the next read', async missing => {
+    const original = publicFallback.quote;
+    const mock = jest.spyOn(publicFallback, 'quote').mockImplementation(async (symbol, market) =>
+      symbol === missing ? null : original(symbol, market));
+    expect((await getBenchmarks()).find(item => item.id === 'TNX')?.rateSpread?.value).toBeNull();
+    mock.mockImplementation(original);
+    expect((await getBenchmarks()).find(item => item.id === 'TNX')?.rateSpread?.value).toBe(0);
+  });
+
+  it('keeps USD/EUR and EUR/USD directions, quotes and cache keys distinct', async () => {
+    jest.mocked(axios.get).mockImplementation(async url => {
+      const data = chartResponse();
+      data.chart.result[0].meta.regularMarketPrice = String(url).endsWith('EUR%3DX') ? 0.9234 : 1.083;
+      return { data };
+    });
+    const snapshots = await getBenchmarks();
+    expect(snapshots.find(item => item.id === 'USDEUR')).toMatchObject({ symbol: 'EUR=X', quote: { price: 0.9234 },
+      display: { baseCurrency: 'USD', quoteCurrency: 'EUR' } });
+    expect(snapshots.find(item => item.id === 'EURUSD')).toMatchObject({ symbol: 'EURUSD=X', quote: { price: 1.083 },
+      display: { baseCurrency: 'EUR', quoteCurrency: 'USD' } });
+    expect(entries.has('market-data:quote:fx:EUR=X')).toBe(true);
+    expect(entries.has('market-data:quote:fx:EURUSD=X')).toBe(true);
   });
 });
 
@@ -290,6 +339,9 @@ describe('multi-market symbol validation', () => {
     ['SAP', 'eu'], ['^N225', 'kr'], ['^KS11', 'eu'], ['^UNKNOWN', 'index'],
     ['ETH-USD', 'btc'], ['ETH-USDT', 'crypto'], ['../ETH', 'crypto'],
     ['7203.T', 'us'], ['005930.KS', 'us'], ['SAP.DE', 'us'],
+    ['^TNX', 'fx'], ['JPY=X', 'macro'], ['DX-Y.NYB', 'fx'], ['^TNX', 'us'],
+    ['CNY=X', 'us'], ['AAPL', 'macro'], ['GBP=X', 'fx'], ['../../JPY=X', 'fx'],
+    ['EURUSD=X/../CNY=X', 'fx'], ['__proto__', 'fx'], ['^TNX?range=1y', 'macro'],
   ] as const)('rejects cross-market or malformed %s (%s)', (symbol, market) => {
     expect(() => normalizeSymbol(symbol, market)).toThrow();
   });
@@ -298,6 +350,12 @@ describe('multi-market symbol validation', () => {
     [' us.aapl ', 'us', 'AAPL.US'], [' hk.00700 ', 'hk', '700.HK'], [' sh.600519 ', 'a', '600519.SH'],
     [' 7203.t ', 'jp', '7203.T'], [' sap.de ', 'eu', 'SAP.DE'], [' 005930.ks ', 'kr', '005930.KS'],
     [' eth-usd ', 'crypto', 'ETH-USD'],
+    [' ^tnx ', 'macro', '^TNX'], [' tnx ', 'macro', '^TNX'], [' irx ', 'macro', '^IRX'],
+    [' dxy ', 'macro', 'DX-Y.NYB'], [' dx-y.nyb ', 'macro', 'DX-Y.NYB'],
+    [' jpy=x ', 'fx', 'JPY=X'], [' usd/jpy ', 'fx', 'JPY=X'], [' USDJPY ', 'fx', 'JPY=X'],
+    [' eur=x ', 'fx', 'EUR=X'], [' usd/eur ', 'fx', 'EUR=X'], [' USDEUR ', 'fx', 'EUR=X'],
+    [' eurusd=x ', 'fx', 'EURUSD=X'], [' eur/usd ', 'fx', 'EURUSD=X'], [' EURUSD ', 'fx', 'EURUSD=X'],
+    [' cny=x ', 'fx', 'CNY=X'], [' usd/cny ', 'fx', 'CNY=X'], [' USDCNY ', 'fx', 'CNY=X'],
   ] as const)('normalizes %s (%s) idempotently', (symbol, market, expected) => {
     expect(normalizeSymbol(symbol, market)).toBe(expected);
     expect(normalizeSymbol(expected, market)).toBe(expected);
@@ -329,10 +387,14 @@ describe('authenticated market API', () => {
     const response = await fetch(`${base}/market/benchmarks`, { headers });
     expect(response.status).toBe(200);
     const body = await response.json() as Awaited<ReturnType<typeof getBenchmarks>>;
-    expect(body).toHaveLength(19);
+    expect(body).toHaveLength(BENCHMARKS.length);
     expect(body[0]).toMatchObject({ id: 'SPX', symbol: '^GSPC', market: 'index', quote: { price: 111 } });
+    expect(body.filter(item => item.group === 'macro').map(item => item.symbol))
+      .toEqual(['^TNX', '^IRX', 'DX-Y.NYB', 'JPY=X', 'EUR=X', 'EURUSD=X', 'CNY=X']);
+    expect(body.find(item => item.id === 'TNX')).toMatchObject({ marketLabel: '宏观/汇率', display: { unit: 'percent' },
+      rateSpread: { label: '10Y-3M 美债利差', value: 0, unit: 'bp' } });
     expect((await fetch(`${base}/market/benchmarks`, { headers })).status).toBe(200);
-    expect(axios.get).toHaveBeenCalledTimes(19);
+    expect(axios.get).toHaveBeenCalledTimes(BENCHMARKS.length);
     jest.mocked(getUserById).mockResolvedValue({ isActive: false } as User);
     expect((await fetch(`${base}/market/benchmarks`, { headers })).status).toBe(401);
   });
@@ -340,25 +402,31 @@ describe('authenticated market API', () => {
   it.each([['AAPL', 'us'], ['700.HK', 'hk'], ['600519.SH', 'a'], ['BTC', 'btc'],
     ['^HSI', 'index'], ['GC=F', 'commodity'], ['7203.T', 'jp'], ['SAP.DE', 'eu'],
     ['005930.KS', 'kr'], ['247540.KQ', 'kr'], ['ETH-USD', 'crypto'], ['SOL-USD', 'crypto'],
+    ['DXY', 'macro'], ['USD/JPY', 'fx'], ['USD/EUR', 'fx'], ['EUR/USD', 'fx'], ['USD/CNY', 'fx'],
     ...BENCHMARKS.map(item => [item.symbol, item.market] as [string, ChartMarket]),
   ] satisfies [string, ChartMarket][])('serves quote and indicator charts for %s (%s)', async (symbol, market) => {
     for (const endpoint of ['quote', 'candlesticks']) {
       const response = await fetch(`${base}/market/${endpoint}?${new URLSearchParams({ symbol, market })}`, { headers: { Authorization: `Bearer ${token}` } });
       expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ market, ...getMarketClassification(symbol, market) });
+      const body = await response.json();
+      expect(body).toMatchObject({ market, ...getMarketClassification(symbol, market) });
+      if (market === 'macro' || market === 'fx') {
+        expect(body).toMatchObject({ group: 'macro', marketLabel: '宏观/汇率', display: expect.objectContaining({ precision: expect.any(Number) }) });
+      }
     }
   });
 
   it('rejects unsupported chart/order markets', async () => {
     const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     expect((await fetch(`${base}/market/quote?symbol=AAPL&market=macro`, { headers })).status).toBe(400);
-    for (const market of ['index', 'commodity', 'jp', 'eu', 'kr', 'crypto']) {
+    for (const market of ['index', 'commodity', 'jp', 'eu', 'kr', 'crypto', 'macro', 'fx']) {
       expect((await fetch(`${base}/trade/orders`, { method: 'POST', headers,
         body: JSON.stringify({ symbol: 'GC=F', market, direction: 'buy', quantity: 1 }) })).status).toBe(400);
     }
   });
 
   it.each([['7203.KS', 'jp'], ['SAP', 'eu'], ['005930.T', 'kr'], ['ETH-USDT', 'crypto'],
+    ['JPY=X', 'macro'], ['^TNX', 'fx'], ['CNY=X', 'us'], ['../../EUR=X', 'fx'], ['^UNKNOWN', 'macro'],
   ])('rejects invalid symbols on quote and chart endpoints: %s (%s)', async (symbol, market) => {
     for (const endpoint of ['quote', 'candlesticks']) {
       const response = await fetch(`${base}/market/${endpoint}?${new URLSearchParams({ symbol, market })}`,

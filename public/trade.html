@@ -25,9 +25,10 @@
     </div>
   </header>
   <section class="benchmarks" aria-labelledby="benchmarks-title">
-    <div class="panel-heading"><h2 id="benchmarks-title">🌍 全球大盘 &amp; 大宗商品</h2><span id="benchmarks-status" class="muted hint" role="status" aria-live="polite">登录后加载基准行情</span></div>
+    <div class="panel-heading"><h2 id="benchmarks-title">🌍 全球大盘 &amp; 大宗商品 · 宏观/汇率</h2><span id="benchmarks-status" class="muted hint" role="status" aria-live="polite">登录后加载基准行情</span></div>
     <div id="benchmark-filters" class="benchmark-filters" role="group" aria-label="按市场筛选基准行情"></div>
     <div id="benchmark-strip" class="benchmark-strip" role="group" aria-label="基准行情，点击查看图表"></div>
+    <p id="macro-rate-spread" class="muted hint" role="status" aria-live="polite" hidden></p>
   </section>
   <form id="auth-form" class="authbar">
     <label for="login-email">谷歌邮箱登录</label>
@@ -67,7 +68,7 @@
     </aside>
     <section class="panel chart-panel" aria-label="行情图表">
       <form id="symbol-form" class="chart-toolbar">
-        <label>市场<select id="market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A股</option><option value="jp">日股</option><option value="eu">欧洲股市</option><option value="kr">韩国股市</option><option value="crypto">虚拟货币</option><option value="btc">BTC</option><option value="index">大盘指数</option><option value="commodity">大宗商品</option></select></label>
+        <label>市场<select id="market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A股</option><option value="jp">日股</option><option value="eu">欧洲股市</option><option value="kr">韩国股市</option><option value="crypto">虚拟货币</option><option value="btc">BTC</option><option value="index">大盘指数</option><option value="commodity">大宗商品</option><option value="macro">宏观/汇率</option><option value="fx">外汇</option></select></label>
         <label>代码<input id="symbol" value="AAPL" maxlength="32" required spellcheck="false"></label>
         <button type="submit">查看</button>
         <strong id="quote-price">—</strong><span id="quote-change" class="muted">—</span>

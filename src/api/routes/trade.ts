@@ -6,7 +6,7 @@ import { query } from '../../db/postgres';
 import { getMarketAnalysis } from '../../services/market-data/analysis';
 import { getBenchmarks, getQuote } from '../../services/market-data';
 import { normalizeSymbol } from '../../services/market-data/symbol';
-import { getMarketClassification } from '../../services/market-data/benchmarks';
+import { getBenchmarkDisplay, getMarketClassification } from '../../services/market-data/benchmarks';
 import { searchStocks } from '../../services/market-data/search';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { getBrokerAdapter } from '../../services/broker';
@@ -87,7 +87,7 @@ router.get('/market/quote', endpoint(async (req, res) => {
   validateMarketSymbol(symbol, market);
   const quote = await getQuote(symbol, market);
   if (!quote) throw new TradeError(503, 'Quote unavailable');
-  res.json({ ...quote, ...getMarketClassification(symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
+  res.json({ ...quote, ...getMarketClassification(symbol, market), display: getBenchmarkDisplay(quote.symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());

@@ -2,11 +2,11 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const tradingMarkets = ['us', 'hk', 'a', 'btc'];
-  const chartMarkets = [...tradingMarkets, 'index', 'commodity', 'jp', 'eu', 'kr', 'crypto'];
+  const chartMarkets = [...tradingMarkets, 'index', 'commodity', 'jp', 'eu', 'kr', 'crypto', 'macro', 'fx'];
   const readOnly = () => !tradingMarkets.includes(state.market);
-  const marketLabels = { us: '美股', hk: '港股', a: 'A股', jp: '日股', eu: '欧洲股市', kr: '韩国股市', crypto: '虚拟货币', commodity: '大宗商品' };
+  const marketLabels = { us: '美股', hk: '港股', a: 'A股', jp: '日股', eu: '欧洲股市', kr: '韩国股市', crypto: '虚拟货币', commodity: '大宗商品', macro: '宏观/汇率' };
   const indexGroups = { '^GSPC': 'us', '^IXIC': 'us', '^DJI': 'us', '^HSI': 'hk', '^HSTECH': 'hk', '000001.SS': 'a', '399001.SZ': 'a', '^N225': 'jp', '^STOXX50E': 'eu', '^GDAXI': 'eu', '^FTSE': 'eu', '^KS11': 'kr', '^KQ11': 'kr' };
-  const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market;
+  const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market === 'fx' ? 'macro' : item.market;
   let benchmarkFilter = 'all';
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const query = new URLSearchParams(location.search);
@@ -36,6 +36,10 @@
   try { desktopEnabled = localStorage.getItem('mp_desktop_notifications') === 'true'; } catch { /* Optional persistence. */ }
   const number = (value, digits = 2) => value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value).toLocaleString('zh-CN', { maximumFractionDigits: digits }) : '—';
   const price = value => number(value, 6);
+  const benchmarkPrice = (value, display) => {
+    const formatted = display ? number(value, display.precision) : price(value);
+    return formatted !== '—' && display?.unit === 'percent' ? formatted + '%' : formatted;
+  };
   const stamp = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
   const sameSymbol = (a, b, market) => {
     const clean = symbol => {
@@ -175,13 +179,18 @@
       card.setAttribute('aria-pressed', String(current(item)));
       const change = item.changePct;
       const hasChange = change != null && change !== '' && Number.isFinite(Number(change));
-      card.append(node('strong', item.name || item.symbol, 'benchmark-label'), node('span', item.symbol, 'benchmark-symbol muted'), node('strong', price(item.quote?.price)), node('span', hasChange ? (change >= 0 ? '+' : '') + number(change) + '%' : '—', 'benchmark-change ' + (hasChange ? change >= 0 ? 'positive' : 'negative' : 'muted')));
+      card.append(node('strong', item.name || item.symbol, 'benchmark-label'), node('span', item.symbol, 'benchmark-symbol muted'), node('strong', benchmarkPrice(item.quote?.price, item.display)), node('span', hasChange ? (change >= 0 ? '+' : '') + number(change) + '%' : '—', 'benchmark-change ' + (hasChange ? change >= 0 ? 'positive' : 'negative' : 'muted')));
+      if (item.display?.description) card.setAttribute('title', item.display.description);
       card.setAttribute('aria-label', card.dataset.marketLabel + ' · ' + card.textContent);
       card.addEventListener('click', () => {
         newTicket(); changeSymbol(item.symbol, item.market); quoteReceived(item.quote);
       });
       host.append(card);
     });
+    const summary = $('macro-rate-spread');
+    const spread = state.benchmarks.find(item => item.rateSpread)?.rateSpread;
+    summary.hidden = !spread || !['all', 'macro'].includes(benchmarkFilter);
+    summary.textContent = spread ? spread.label + '：' + (Number.isFinite(spread.value) ? (spread.value > 0 ? '+' : '') + number(spread.value) + ' bp' : '—') + '（13周作为3M参考）' : '';
   }
   async function refreshBenchmarks() {
     const session = state.session, revision = ++benchmarkRevision;
@@ -712,11 +721,11 @@
       if (session === state.session) { overviewPending = false; state.overviewEvents = {}; }
     }
   }
-  function quoteReceived(quote) {
-    if (!quote || !current(quote) || !(Number(quote.price) > 0)) return;
+  function quoteReceived(quote, display = state.benchmarks.find(current)?.display) {
+    if (!quote || !current(quote) || !Number.isFinite(quote.price) || (state.market !== 'macro' && quote.price <= 0)) return;
     if (state.quote?.timestamp > quote.timestamp) return;
     state.quote = quote;
-    $('quote-price').textContent = price(quote.price);
+    $('quote-price').textContent = benchmarkPrice(quote.price, display || quote.display);
     const change = Number(quote.prevClose) > 0 ? (quote.price / quote.prevClose - 1) * 100 : quote.changePct;
     $('quote-change').textContent = change == null ? '—' : (change >= 0 ? '+' : '') + number(change) + '%';
     $('quote-change').className = change == null ? 'muted' : change >= 0 ? 'positive' : 'negative';
@@ -740,7 +749,7 @@
       const range = preserveRange ? chart?.priceChart.timeScale().getVisibleLogicalRange() : null;
       chart?.setData(data);
       if (range) chart.priceChart.timeScale().setVisibleLogicalRange(range);
-      quoteReceived(data.quote);
+      quoteReceived(data.quote, data.display);
       $('chart-status').textContent = data.candlesticks.length ? state.symbol + ' · ' + state.timeframe + ' · 更新 ' + new Date().toLocaleTimeString('zh-CN') + ' · 点击图表填价' : '暂无 K 线数据';
       const metrics = $('chip-metrics'); metrics.replaceChildren();
       const chips = data.chipDistribution;

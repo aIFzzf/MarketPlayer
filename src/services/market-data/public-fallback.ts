@@ -27,6 +27,7 @@ export function toYahooSymbol(symbol: string, market: ChartMarket): string {
   if (market === 'us') return normalized.replace(/\.US$/, '').replace(/\./g, '-');
   if (market === 'hk') return `${normalized.slice(0, -3).padStart(4, '0')}.HK`;
   if (market === 'a') return normalized.replace(/\.SH$/, '.SS');
+  // Macro/FX tickers retain Yahoo's ^, =X and .NYB notation, including FX direction.
   return normalized;
 }
 
