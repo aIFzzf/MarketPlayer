@@ -38,7 +38,7 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
   expect(readFileSync(path.join(root, 'public/js/lightweight-charts.js')))
     .toEqual(readFileSync(path.join(root, 'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js')));
   expect(require('lightweight-charts/package.json').version).toBe('4.2.0');
-  for (const id of ['auth-form', 'benchmark-strip', 'benchmark-filters', 'benchmarks-status', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'login-email', 'overlay-ema20', 'overlay-ema120', 'indicator-kdj', 'kdj-pane', 'kdj-chart', 'show-markers', 'chart-legend', 'chart-reset-zoom']) {
+  for (const id of ['auth-form', 'benchmark-strip', 'benchmark-filters', 'benchmarks-status', 'macro-rate-spread', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'login-email', 'overlay-ema20', 'overlay-ema120', 'indicator-kdj', 'kdj-pane', 'kdj-chart', 'show-markers', 'chart-legend', 'chart-reset-zoom']) {
     expect(html).toContain(`id="${id}"`);
   }
   expect(html).toContain('🌍 全球大盘 &amp; 大宗商品');
@@ -46,6 +46,7 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
   expect(html.indexOf('id="benchmark-strip"')).toBeLessThan(html.indexOf('id="auth-form"'));
   expect(html).toContain('<option value="index">大盘指数</option>');
   expect(html).toContain('<option value="commodity">大宗商品</option>');
+  expect(html).toContain('<option value="fx">外汇</option>');
   for (const [market, label] of Object.entries(MARKET_LABELS)) {
     expect(html).toContain(`<option value="${market}">${label}</option>`);
   }
@@ -602,6 +603,8 @@ it.each([['index', '^GSPC', 0], ['commodity', 'GC=F', 1], ['btc', 'BTC-USD', 2]]
 
 it.each([['index', '^GSPC'], ['commodity', 'GC=F'], ['jp', '7203.T'], ['eu', 'SAP.DE'],
   ['kr', '005930.KS'], ['kr', '247540.KQ'], ['crypto', 'ETH-USD'], ['crypto', 'SOL-USD'],
+  ['macro', '^TNX'], ['macro', '^IRX'], ['macro', 'DX-Y.NYB'],
+  ['fx', 'JPY=X'], ['fx', 'EUR=X'], ['fx', 'EURUSD=X'], ['fx', 'CNY=X'],
 ])('guards %s deep links and programmatic order submission, then restores trading', async (market, symbol) => {
   const h = benchmarkHarness('?' + new URLSearchParams({ market, symbol }));
   h.run('trade-app.js'); await settleUI();
@@ -632,7 +635,7 @@ it.each(Object.entries(MARKET_LABELS))('filters %s benchmarks with badges and lo
       marketLabel: MARKET_LABELS[item.group], quote: { symbol: item.symbol, market: item.market, price: 100 }, changePct: 1,
     })) } : original(url, options));
   h.run('trade-app.js'); await settleUI();
-  expect(h.get('benchmark-strip').children).toHaveLength(19);
+  expect(h.get('benchmark-strip').children).toHaveLength(BENCHMARKS.length);
   expect(h.get('benchmark-filters').children.map(filter => filter.textContent)).toEqual(['全部', ...Object.values(MARKET_LABELS)]);
   const filter = h.get('benchmark-filters').children.find(item => item.dataset.group === group)!;
   filter.fire('click');
@@ -660,12 +663,70 @@ it.each(Object.entries(MARKET_LABELS))('filters %s benchmarks with badges and lo
   h.get('refresh').fire('click'); await settleUI();
   expect(h.get('benchmark-strip').children).toHaveLength(definitions.length);
   h.get('benchmark-filters').children[0].fire('click');
-  expect(h.get('benchmark-strip').children).toHaveLength(19);
+  expect(h.get('benchmark-strip').children).toHaveLength(BENCHMARKS.length);
   const subscriptions = h.sockets[0].send.mock.calls.map(([raw]: [string]) => JSON.parse(raw));
   expect(subscriptions.every((item: { market: string }) => ['us', 'hk', 'a', 'btc'].includes(item.market))).toBe(true);
   h.context.MarketAuth.clear();
   expect(h.get('benchmark-strip').children).toHaveLength(0);
   expect(h.get('benchmark-filters').children[0].attributes['aria-pressed']).toBe('true');
+});
+
+it('renders Chinese macro/FX labels, yield units, FX precision and a signed rate spread without changing card structure', async () => {
+  const h = benchmarkHarness();
+  const original = h.fetchMock.getMockImplementation()!;
+  const values: Record<string, number> = { '^TNX': 4.256, '^IRX': 4.5, 'DX-Y.NYB': 104.123,
+    'JPY=X': 150.1234, 'EUR=X': 0.9234, 'EURUSD=X': 1.083, 'CNY=X': 7.1234 };
+  let spreadValue: number | null = -24.4;
+  let missing = false;
+  const snapshots = () => BENCHMARKS.filter(item => item.group === 'macro').map(item => ({ ...item,
+    quote: missing ? null : { symbol: item.symbol, market: item.market, price: values[item.symbol] }, changePct: null,
+    ...(item.symbol === '^TNX' ? { rateSpread: { label: '10Y-3M 美债利差', value: spreadValue, unit: 'bp' } } : {}),
+  }));
+  h.fetchMock.mockImplementation(async (url: string, options?: any) => url === '/api/market/benchmarks'
+    ? { ok: true, status: 200, json: async () => snapshots() } : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  const filter = h.get('benchmark-filters').children.find(item => item.dataset.group === 'macro')!;
+  expect(filter.textContent).toBe('宏观/汇率');
+  filter.fire('click');
+  const cards = h.get('benchmark-strip').children;
+  expect(cards.map(card => card.children[0].textContent)).toEqual(['10Y美债', '13周美债', '美元指数', '美元/日元', '美元/欧元', '欧元/美元', '中美汇率(USD/CNY)']);
+  expect(cards.map(card => card.children[2].textContent)).toEqual(['4.256%', '4.5%', '104.123', '150.1234', '0.9234', '1.083', '7.1234']);
+  for (const card of cards) {
+    expect(card.children).toHaveLength(4);
+    expect(card.attributes['aria-label']).toContain('宏观/汇率');
+    expect(card.attributes.title).toBeTruthy();
+  }
+  expect(h.get('macro-rate-spread').hidden).toBe(false);
+  expect(h.get('macro-rate-spread').textContent).toContain('10Y-3M 美债利差：-24.4 bp');
+  h.get('benchmark-filters').children.find(item => item.dataset.group === 'us')!.fire('click');
+  expect(h.get('macro-rate-spread').hidden).toBe(true);
+  filter.fire('click');
+  spreadValue = 25;
+  h.get('refresh').fire('click'); await settleUI();
+  expect(h.get('macro-rate-spread').textContent).toContain('+25 bp');
+  spreadValue = null; missing = true;
+  h.get('refresh').fire('click'); await settleUI();
+  expect(h.get('macro-rate-spread').textContent).toContain('10Y-3M 美债利差：—');
+  expect(h.get('macro-rate-spread').textContent).not.toContain('null');
+  expect(h.get('benchmark-strip').children.every(card => card.children[2].textContent === '—')).toBe(true);
+  h.context.MarketAuth.clear();
+  expect(h.get('macro-rate-spread').hidden).toBe(true);
+  expect(h.get('macro-rate-spread').textContent).toBe('');
+});
+
+it.each([4.256, 0, -0.125])('formats a %s%% macro yield from chart metadata on a direct link', async value => {
+  const h = benchmarkHarness('?' + new URLSearchParams({ market: 'macro', symbol: '^TNX' }));
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options?: any) => {
+    const response = await original(url, options);
+    if (!url.startsWith('/api/market/candlesticks?')) return response;
+    const data = await response.json();
+    return { ...response, json: async () => ({ ...data, quote: { ...data.quote, price: value },
+      display: { unit: 'percent', precision: 3 } }) };
+  });
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('quote-price').textContent).toBe(value + '%');
+  expect(h.get('ticket-fields').disabled).toBe(true);
 });
 
 it.each(['empty', 'error', 'invalid'])('handles %s benchmark responses independently of overview and chart loading, and recovers on refresh', async mode => {

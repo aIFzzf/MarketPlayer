@@ -14,6 +14,15 @@ export function marketFromSymbol(symbol: string): TradingMarket {
 /** Accept bare symbols, Futu prefixes and Longbridge suffixes; use one cache identity. */
 export function normalizeSymbol(symbol: string, market: ChartMarket): string {
   let input = symbol.trim().toUpperCase();
+  if (market === 'macro' || market === 'fx') {
+    const aliases: Record<string, string> = market === 'macro'
+      ? { TNX: '^TNX', IRX: '^IRX', DXY: 'DX-Y.NYB' }
+      : { USDJPY: 'JPY=X', 'USD/JPY': 'JPY=X', USDEUR: 'EUR=X', 'USD/EUR': 'EUR=X',
+        EURUSD: 'EURUSD=X', 'EUR/USD': 'EURUSD=X', USDCNY: 'CNY=X', 'USD/CNY': 'CNY=X' };
+    input = Object.hasOwn(aliases, input) ? aliases[input] : input;
+    if (!BENCHMARKS.some(item => item.market === market && item.symbol === input)) throw new Error(`Invalid ${market} symbol: ${symbol}`);
+    return input;
+  }
   if (market === 'btc') {
     if (!/^BTC(-USD)?$/.test(input)) throw new Error(`Invalid BTC symbol: ${symbol}`);
     return 'BTC-USD';

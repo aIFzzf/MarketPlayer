@@ -83,10 +83,19 @@ export async function subscribeQuotes(symbols: string[], market: TradingMarket, 
 export async function getBenchmarks(): Promise<BenchmarkSnapshot[]> {
   const benchmarks = BENCHMARKS;
   const results = await Promise.allSettled(benchmarks.map(item => getQuote(item.symbol, item.market)));
-  return benchmarks.map((item, i) => {
+  const snapshots = benchmarks.map((item, i) => {
     const result = results[i];
     const quote = result.status === 'fulfilled' ? result.value : null;
     return { ...item, marketLabel: MARKET_LABELS[item.group], quote,
       changePct: quote?.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null };
   });
+  const long = snapshots.find(item => item.symbol === '^TNX')?.quote;
+  const short = snapshots.find(item => item.symbol === '^IRX')?.quote;
+  // Yahoo publishes these yields in percent. Their difference times 100 is basis points.
+  // IRX (13 weeks) is the short-end proxy; missing legs must never become zero yields.
+  return snapshots.map(item => item.symbol === '^TNX' ? { ...item, rateSpread: {
+    label: '10Y-3M 美债利差', longSymbol: '^TNX', shortSymbol: '^IRX', unit: 'bp' as const,
+    value: long && short && Number.isFinite(long.price) && Number.isFinite(short.price)
+      ? (long.price - short.price) * 100 : null,
+  } } : item);
 }

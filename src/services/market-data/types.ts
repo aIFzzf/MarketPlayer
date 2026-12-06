@@ -45,6 +45,23 @@ export interface CalculatedIndexes {
 export type QuoteListener = (quote: Quote) => void;
 export type UnsubscribeQuotes = () => Promise<void>;
 
+/** Yield quotes are already percentages; FX rates are quote currency per base currency. */
+export interface BenchmarkDisplay {
+  unit: 'percent' | 'points' | 'rate';
+  precision: number;
+  description: string;
+  baseCurrency?: string;
+  quoteCurrency?: string;
+}
+
+export interface BenchmarkRateSpread {
+  label: string;
+  longSymbol: string;
+  shortSymbol: string;
+  value: number | null;
+  unit: 'bp';
+}
+
 export interface BenchmarkSnapshot {
   id: string;
   name: string;
@@ -54,4 +71,6 @@ export interface BenchmarkSnapshot {
   marketLabel: string;
   quote: Quote | null;
   changePct: number | null;
+  display?: BenchmarkDisplay;
+  rateSpread?: BenchmarkRateSpread;
 }
