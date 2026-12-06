@@ -48,7 +48,7 @@ async function fetchChart(symbol: string, interval: string, range: string): Prom
 function parseBars(chart: YahooChart | null): Candlestick[] {
   const values = chart?.indicators?.quote?.[0];
   if (!values || !Array.isArray(chart?.timestamp)) return [];
-  const bars: Candlestick[] = [];
+  const bars = new Map<number, Candlestick>();
   chart.timestamp.forEach((timestamp, i) => {
     const open = values.open?.[i], high = values.high?.[i], low = values.low?.[i], close = values.close?.[i];
     const volume = values.volume?.[i];
@@ -56,9 +56,11 @@ function parseBars(chart: YahooChart | null): Candlestick[] {
     if (!finite(timestamp) || timestamp <= 0 || !finite(open) || !finite(high) || !finite(low) || !finite(close)
       || high < low || open < low || open > high || close < low || close > high) return;
     if (volume != null && (!finite(volume) || volume < 0)) return;
-    bars.push({ timestamp, open, high, low, close, volume: volume ?? 0 });
+    // Live Yahoo responses may repeat a session. Keep the last valid revision,
+    // before indicators/cache consumers see it; v4 requires strictly increasing times.
+    bars.set(timestamp, { timestamp, open, high, low, close, volume: volume ?? 0 });
   });
-  return bars.sort((a, b) => a.timestamp - b.timestamp);
+  return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
 
 export async function candlesticks(symbol: string, market: ChartMarket, timeframe: Timeframe): Promise<Candlestick[]> {

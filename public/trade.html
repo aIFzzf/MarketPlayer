@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MarketPlayer · 交易工作台</title>
   <link rel="stylesheet" href="/dashboard/trade.css">
-  <script defer src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+  <script defer src="/js/lightweight-charts.js"></script>
   <script defer src="/js/auth.js"></script>
   <script defer src="/js/utils.js"></script>
   <script defer src="/js/trade-chart.js"></script>
@@ -68,7 +68,7 @@
       </div>
       <div class="actions"><label class="checkbox"><input id="overlay-ma20" type="checkbox">MA20</label><label class="checkbox"><input id="overlay-boll" type="checkbox">BOLL</label><button id="analyze" type="button" disabled>📊 智能分析</button><label class="checkbox"><input id="analysis-include-ai" type="checkbox">包含 AI 综合解读</label></div>
       <section class="analysis-card" aria-label="智能分析"><p id="analysis-status" class="hint" role="status" aria-live="polite">选择标的后点击智能分析</p><div id="analysis-result"></div><button id="analysis-fill" type="button" class="secondary" disabled>一键带入买卖点</button></section>
-      <p id="chart-status" class="muted hint" role="status">等待行情 · 点击图表可填入价格</p>
+      <p id="chart-status" class="muted hint" role="status" aria-live="polite">等待行情 · 点击图表可填入价格</p>
       <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
       <div class="macd-wrap"><div id="macd-chart"></div><span class="chart-label"><span class="dif">DIF</span> / <span class="dea">DEA</span> / MACD</span></div>
       <div id="chip-metrics" class="chip-metrics" aria-label="筹码分布指标"></div>

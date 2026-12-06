@@ -59,6 +59,18 @@ beforeEach(() => {
 });
 
 describe('Yahoo chart adapter', () => {
+  it.each(['1d', '1m'] as const)('deduplicates unsorted %s sessions using the last valid revision', async timeframe => {
+    const data = chartResponse();
+    Object.assign(data.chart.result[0], {
+      timestamp: [last, first, last, first, last],
+      indicators: { quote: [{ open: [104, 100, 105, null, 999], high: [115, 110, 115, null, 115],
+        low: [100, 95, 100, null, 100], close: [109, 105, 110, null, 110], volume: [1900, 1000, 2000, null, 2000] }] },
+    });
+    jest.mocked(axios.get).mockResolvedValue({ data });
+    expect(await publicFallback.candlesticks('AAPL', 'us', timeframe)).toEqual(expectedBars);
+    expect(await publicFallback.quote('AAPL', 'us')).toMatchObject({ open: 105, low: 100, high: 116 });
+  });
+
   it.each([
     ['1d', '1d', '1y'], ['1w', '1wk', '3y'], ['1m', '1mo', '10y'],
   ] as const)('parses %s OHLCV without null sessions', async (timeframe, interval, range) => {

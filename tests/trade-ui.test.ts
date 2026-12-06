@@ -1,10 +1,12 @@
 import { once } from 'events';
 import { AddressInfo } from 'net';
-import { execFileSync } from 'child_process';
-import { existsSync, readdirSync, readFileSync } from 'fs';
+import { execFileSync, spawn } from 'child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
 import path from 'path';
 import vm from 'vm';
-import { httpServer } from '../src/api/server';
+import WebSocket from 'ws';
+import { app, httpServer } from '../src/api/server';
 
 // Exercise the production static mounts without external brokers, databases or queues.
 jest.mock('../src/config', () => ({ config: {} }));
@@ -30,7 +32,11 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
   expect(response.status).toBe(200);
   expect(response.headers.get('content-type')).toMatch(/text\/html/);
   const html = await response.text();
-  expect(html).toContain('https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js');
+  expect(html).toContain('src="/js/lightweight-charts.js"');
+  expect(html).not.toContain('unpkg.com');
+  expect(readFileSync(path.join(root, 'public/js/lightweight-charts.js')))
+    .toEqual(readFileSync(path.join(root, 'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js')));
+  expect(require('lightweight-charts/package.json').version).toBe('4.2.0');
   for (const id of ['auth-form', 'benchmark-strip', 'benchmarks-status', 'ticket-readonly', 'signal-feed', 'news-feed', 'price-chart', 'macd-chart', 'chip-overlay', 'order-form', 'active-orders', 'active-protections', 'order-tabs', 'discord-user-id']) {
     expect(html).toContain(`id="${id}"`);
   }
@@ -67,7 +73,7 @@ it('adds trading navigation while retaining every existing admin panel', async (
   }
 });
 
-it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
+function chartHarness(width = 700, height = 420) {
   const series = () => ({ applyOptions: jest.fn(), setData: jest.fn(), setMarkers: jest.fn(), createPriceLine: jest.fn(() => ({ applyOptions: jest.fn() })), removePriceLine: jest.fn(), priceScale: () => ({ applyOptions: jest.fn() }), priceToCoordinate: (price: number) => 400 - price, coordinateToPrice: () => 123 });
   const candles = series();
   const volume = series();
@@ -81,18 +87,26 @@ it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
   const priceChart = { addLineSeries: jest.fn().mockImplementation(() => overlaySeries[priceChart.addLineSeries.mock.calls.length - 1]), addCandlestickSeries: () => candles, addHistogramSeries: () => volume, timeScale: () => priceTime, subscribeClick: jest.fn(), resize: jest.fn(), remove: jest.fn(), priceScale: () => ({ width: () => 72 }) };
   const macdChart = { addLineSeries: jest.fn().mockReturnValueOnce(dif).mockReturnValueOnce(dea), addHistogramSeries: () => histogram, timeScale: () => macdTime, resize: jest.fn(), remove: jest.fn() };
   const ctx = { scale: jest.fn(), fillRect: jest.fn(), fillStyle: '' };
-  const host = { clientWidth: 700, clientHeight: 420 };
+  const host = { clientWidth: width, clientHeight: height };
+  const macdHost = { clientWidth: width, clientHeight: height ? 165 : 0 };
+  const status = { textContent: '' };
   const canvas = { style: {}, getContext: () => ctx };
-  const windowObject: Record<string, unknown> = { devicePixelRatio: 1 };
+  const windowObject: Record<string, unknown> = { devicePixelRatio: 1, addEventListener: jest.fn(), removeEventListener: jest.fn() };
   const library = { createChart: jest.fn().mockReturnValueOnce(priceChart).mockReturnValueOnce(macdChart), CrosshairMode: { Normal: 0 } };
   windowObject.LightweightCharts = library;
-  const context = vm.createContext({ window: windowObject, document: { getElementById: (id: string) => id === 'chip-overlay' ? canvas : host }, LightweightCharts: library, ResizeObserver: class { observe() {} disconnect() {} }, requestAnimationFrame: jest.fn(), cancelAnimationFrame: jest.fn() });
+  let resize!: () => void;
+  const context = vm.createContext({ window: windowObject, document: { getElementById: (id: string) => ({ 'chip-overlay': canvas, 'price-chart': host, 'macd-chart': macdHost, 'chart-status': status }[id]) }, LightweightCharts: library, ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} }, requestAnimationFrame: jest.fn(), cancelAnimationFrame: jest.fn() });
   vm.runInContext(readFileSync(path.join(root, 'public/js/trade-chart.js'), 'utf8'), context);
   const TradeChart = windowObject.TradeChart as new (onPrice: (price: number) => void) => {
     setOverlays(options: unknown): void; setData(data: unknown): void; setQuote(quote: unknown): void; setLevels(levels: unknown, protections: unknown[]): void; setActivity(orders: unknown[], signals: unknown[]): void; drawChips(): void; clear(): void;
   };
   const onPrice = jest.fn();
   const chart = new TradeChart(onPrice);
+  return { chart, candles, volume, dif, dea, histogram, overlaySeries, priceChart, macdChart, priceTime, macdTime, ctx, onPrice, library, host, macdHost, status, resize, windowObject, TradeChart, context };
+}
+
+it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
+  const { chart, candles, volume, dif, dea, histogram, overlaySeries, priceChart, priceTime, macdTime, ctx, onPrice } = chartHarness();
   chart.setData({ candlesticks: [{ timestamp: 1704067200, open: 100, high: 110, low: 95, close: 105, volume: 500 }], macd: { series: [{ timestamp: 1704067200, dif: 2, dea: 1, histogram: 2 }] }, chipDistribution: { bins: [{ price: 100, weight: .6 }, { price: 110, weight: .4 }] } });
   expect(candles.setData).toHaveBeenLastCalledWith([{ time: 1704067200, open: 100, high: 110, low: 95, close: 105 }]);
   expect(volume.setData).toHaveBeenCalledWith([{ time: 1704067200, value: 500, color: '#4bd9ac55' }]);
@@ -128,6 +142,124 @@ it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
   expect(candles.setData).toHaveBeenLastCalledWith([]);
   expect(candles.setMarkers).toHaveBeenLastCalledWith([]);
 });
+
+it('sorts and deduplicates candles and every indicator before calling v4 setData', () => {
+  const { chart, candles, volume, dif, dea, histogram, overlaySeries } = chartHarness();
+  const bar = { timestamp: 1704067200, open: 100, high: 110, low: 95, close: 105, volume: 500 };
+  const indicator = { timestamp: bar.timestamp, dif: 2, dea: 1, histogram: 2, value: 102, middle: 102, upper: 112, lower: 92 };
+  const candlesticks = [
+    { ...bar, timestamp: bar.timestamp + 86400 }, { ...bar, close: 101 }, bar,
+    { ...bar, open: 999 }, { ...bar, timestamp: null }, { ...bar, timestamp: NaN },
+  ];
+  const points = [
+    { ...indicator, timestamp: bar.timestamp + 86400 }, { ...indicator, dif: 99 }, indicator,
+    { ...indicator, timestamp: NaN }, { ...indicator, timestamp: bar.timestamp + 1, dif: null, value: null, upper: null },
+  ];
+  const before = JSON.stringify({ candlesticks, points });
+  chart.setData({ candlesticks, macd: { series: points }, ma: { 20: { series: points } }, bollinger: { series: points } });
+  for (const series of [candles, volume, dif, dea, histogram, ...overlaySeries]) {
+    expect(series.setData.mock.calls.at(-1)![0].map((point: any) => point.time)).toEqual([bar.timestamp, bar.timestamp + 86400]);
+  }
+  expect(candles.setData.mock.calls.at(-1)![0][0].close).toBe(105);
+  expect(dif.setData.mock.calls.at(-1)![0][0].value).toBe(2);
+  expect(JSON.stringify({ candlesticks, points })).toBe(before);
+});
+
+it('creates independent sized options and resizes both panes after a hidden host becomes visible', () => {
+  const { library, host, macdHost, resize, priceChart, macdChart } = chartHarness(0, 0);
+  const priceOptions = library.createChart.mock.calls[0][1];
+  const macdOptions = library.createChart.mock.calls[1][1];
+  expect(priceOptions).toMatchObject({ width: 640, height: 420 });
+  expect(macdOptions).toMatchObject({ width: 640, height: 165 });
+  for (const key of ['layout', 'grid', 'rightPriceScale', 'timeScale', 'crosshair']) expect(priceOptions[key]).not.toBe(macdOptions[key]);
+  resize();
+  expect(priceChart.resize).not.toHaveBeenCalled(); expect(macdChart.resize).not.toHaveBeenCalled();
+  Object.assign(host, { clientWidth: 800, clientHeight: 330 });
+  Object.assign(macdHost, { clientWidth: 800, clientHeight: 165 });
+  resize();
+  expect(priceChart.resize).toHaveBeenCalledWith(800, 330);
+  expect(macdChart.resize).toHaveBeenCalledWith(800, 165);
+});
+
+it('surfaces initialization, data, resize, overlay and asynchronous library errors in chart-status', () => {
+  const h = chartHarness();
+  h.candles.setData.mockImplementationOnce(() => { throw new Error('bad series'); });
+  expect(() => h.chart.setData({ candlesticks: [] })).toThrow('bad series');
+  expect(h.status.textContent).toContain('bad series');
+  h.priceChart.resize.mockImplementationOnce(() => { throw new Error('bad size'); });
+  h.resize(); expect(h.status.textContent).toContain('bad size');
+  h.chart.drawChips = () => { throw new Error('bad overlay'); };
+  h.context.requestAnimationFrame.mock.calls[0][0]();
+  expect(h.status.textContent).toContain('bad overlay');
+  const listener = (h.windowObject.addEventListener as jest.Mock).mock.calls[0][1];
+  listener({ filename: 'http://localhost/js/lightweight-charts.js', error: new Error('canvas failed') });
+  expect(h.status.textContent).toContain('canvas failed');
+  h.library.createChart.mockImplementationOnce(() => { throw new Error('init failed'); });
+  expect(() => new h.TradeChart(() => {})).toThrow('init failed');
+  expect(h.status.textContent).toContain('init failed');
+});
+
+// Run the real production library and CSS when Chrome/Chromium is installed.
+// Inspect actual candle-colored pixels, rather than only checking canvas existence.
+const chrome = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'].find((file): file is string => !!file && existsSync(file));
+(chrome ? it : it.skip)('paints real candles, MACD and transparent chips in headless Chrome and survives resizing', async () => {
+  const fixture = readFileSync(path.join(root, 'public/trade.html'), 'utf8')
+    .replace(/<script defer src="\/js\/(?:auth|utils|trade-app)\.js"><\/script>/g, '')
+    .replace('</body>', `<script>${readFileSync(path.join(__dirname, 'fixtures/trade-chart-browser.js'), 'utf8')}</script></body>`);
+  app.get('/__trade-chart-render-test', (_req, res) => { res.type('html').send(fixture); });
+  const profile = mkdtempSync(path.join(tmpdir(), 'market-player-chart-'));
+  const browser = spawn(chrome!, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    '--window-size=1440,1400', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`,
+    '--remote-debugging-port=0', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  let socket: WebSocket | undefined;
+  try {
+    const debugUrl = await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Chrome DevTools startup timed out')), 5000);
+      browser.once('error', error => { clearTimeout(timer); reject(error); });
+      browser.once('exit', code => { clearTimeout(timer); reject(new Error(`Chrome exited: ${code}`)); });
+      browser.stderr.on('data', chunk => {
+        const url = String(chunk).match(/DevTools listening on (ws:\/\/\S+)/)?.[1];
+        if (url) { clearTimeout(timer); resolve(url); }
+      });
+    });
+    socket = new WebSocket(debugUrl);
+    await once(socket, 'open');
+    let nextId = 0;
+    const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
+    socket.on('message', raw => {
+      const message = JSON.parse(String(raw));
+      const request = pending.get(message.id);
+      if (!request) return;
+      pending.delete(message.id);
+      if (message.error) request.reject(new Error(message.error.message)); else request.resolve(message.result);
+    });
+    const send = (method: string, params: object, sessionId?: string): Promise<any> => new Promise((resolve, reject) => {
+      const id = ++nextId;
+      pending.set(id, { resolve, reject });
+      socket!.send(JSON.stringify({ id, method, params, sessionId }));
+    });
+    const { targetId } = await send('Target.createTarget', { url: `${base}/__trade-chart-render-test` });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    let result = '';
+    const deadline = Date.now() + 10000;
+    // Use real frames: virtual-time dump-dom can run timers before ResizeObserver/RAF.
+    while (!result && Date.now() < deadline) {
+      const evaluation = await send('Runtime.evaluate', {
+        expression: "document.getElementById('render-result')?.textContent || ''", returnByValue: true,
+      }, sessionId);
+      result = evaluation.result?.value || '';
+      if (!result) await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    expect(result).toBe('PASS: candles, MACD, chips, resize, clear/reload');
+  } finally {
+    socket?.close();
+    const exited = once(browser, 'exit');
+    browser.kill();
+    if (browser.exitCode === null && browser.signalCode === null) await exited;
+    rmSync(profile, { recursive: true, force: true });
+  }
+}, 25000);
 
 
 it('shares auth and removes legacy pages, credentials and root clutter', async () => {
@@ -225,6 +357,27 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   return { get, context, run, storage, events, sockets, fetchMock, chart };
 }
 const settleUI = () => new Promise(resolve => setImmediate(resolve));
+
+it('keeps initialization errors visible through sign-in, refresh and logout', async () => {
+  const h = benchmarkHarness();
+  h.context.TradeChart = class { constructor() { throw new Error('library unavailable'); } };
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('chart-status').textContent).toContain('library unavailable');
+  h.get('refresh').fire('click'); await settleUI();
+  expect(h.get('chart-status').textContent).toContain('library unavailable');
+  expect(h.fetchMock.mock.calls.some(([url]) => url.startsWith('/api/market/candlesticks'))).toBe(false);
+  h.context.MarketAuth.clear();
+  expect(h.get('chart-status').textContent).toContain('library unavailable');
+});
+
+it('reports chart setData errors without replacing them with a successful refresh status', async () => {
+  const h = benchmarkHarness();
+  h.chart.setData.mockImplementationOnce(() => { throw new Error('series rejected'); });
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('chart-status').textContent).toContain('series rejected');
+  h.get('refresh').fire('click'); await settleUI();
+  expect(h.get('chart-status').textContent).not.toContain('series rejected');
+});
 
 const benchmarkSnapshots = () => [
   { id: 'SPX', name: 'S&P 500', symbol: '^GSPC', market: 'index', quote: { market: 'index', symbol: '^GSPC', price: 6100, prevClose: 6000 }, changePct: 100 / 60 },

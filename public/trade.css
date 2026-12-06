@@ -332,6 +332,7 @@ h1,h2 {
 }
 .price-chart-wrap,.macd-wrap {
   position:relative;
+  isolation:isolate;
 }
 .price-chart-wrap {
   height:420px;
@@ -341,17 +342,22 @@ h1,h2 {
   border-top:1px solid var(--border);
 }
 #price-chart,#macd-chart {
+  position:relative;
+  z-index:0;
   height:100%;
   width:100%;
+  opacity:1;
 }
 #chip-overlay {
   position:absolute;
   inset:0;
   pointer-events:none;
   z-index:2;
+  background:transparent;
 }
 .chart-label {
   position:absolute;
+  z-index:3;
   top:6px;
   left:9px;
   font-size:10px;

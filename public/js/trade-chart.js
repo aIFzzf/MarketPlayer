@@ -2,9 +2,38 @@
 (function () {
   'use strict';
 
+  const reportError = error => {
+    const status = document.getElementById('chart-status');
+    if (status) status.textContent = '图表渲染失败 · ' + (error?.message || String(error));
+  };
+
+  // Also protect cached/other-provider data and each independently supplied indicator.
+  // A Map keeps the last valid revision without mutating the response arrays.
+  const orderedPoints = (points, fields, valid = () => true) => {
+    const unique = new Map();
+    for (const point of points || []) {
+      if (!point || point.timestamp == null) continue;
+      const timestamp = Number(point.timestamp);
+      if (!Number.isFinite(timestamp) || timestamp <= 0) continue;
+      const normalized = { ...point, timestamp };
+      if (!fields.every(key => point[key] != null && Number.isFinite(normalized[key] = Number(point[key])))) continue;
+      if (!valid(normalized)) continue;
+      unique.set(timestamp, normalized);
+    }
+    return [...unique.values()].sort((a, b) => a.timestamp - b.timestamp);
+  };
+
   // v4 uses separate charts for panes. Keep their logical time ranges in sync.
   window.TradeChart = class TradeChart {
     constructor(onPrice) {
+      try { this.initialize(onPrice); } catch (error) {
+        this.destroy();
+        reportError(error);
+        throw error;
+      }
+    }
+
+    initialize(onPrice) {
       if (!window.LightweightCharts) throw new Error('图表库加载失败，请刷新页面重试。');
       this.host = document.getElementById('price-chart');
       this.macdHost = document.getElementById('macd-chart');
@@ -16,15 +45,19 @@
       this.chips = null;
       this.technicalMarkers = [];
       this.overlayOptions = { ma20: false, boll: false };
-      const options = {
+      // v4 may mutate options. Give each chart its own nested options and size;
+      // hidden/not-yet-laid-out hosts must never create a zero-sized canvas.
+      const options = (host, height) => ({
+        width: host.clientWidth || host.parentElement?.clientWidth || 640,
+        height: host.clientHeight || height,
         layout: { background: { color: '#131d2b' }, textColor: '#94a6bd', fontSize: 11 },
         grid: { vertLines: { color: '#1d2a3c' }, horzLines: { color: '#1d2a3c' } },
         rightPriceScale: { borderColor: '#263548', minimumWidth: 72 },
         timeScale: { borderColor: '#263548', rightOffset: 5 },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
-      };
-      this.priceChart = LightweightCharts.createChart(this.host, options);
-      this.macdChart = LightweightCharts.createChart(this.macdHost, options);
+      });
+      this.priceChart = LightweightCharts.createChart(this.host, options(this.host, 420));
+      this.macdChart = LightweightCharts.createChart(this.macdHost, options(this.macdHost, 165));
       this.candles = this.priceChart.addCandlestickSeries({ upColor: '#4bd9ac', downColor: '#ff7c8b', borderVisible: false, wickUpColor: '#4bd9ac', wickDownColor: '#ff7c8b' });
       this.candles.priceScale().applyOptions({ scaleMargins: { top: .08, bottom: .25 } });
       const overlayLine = color => this.priceChart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false });
@@ -40,7 +73,7 @@
       const sync = (source, target) => source.timeScale().subscribeVisibleLogicalRangeChange(range => {
         if (!range || syncing) return;
         syncing = true;
-        try { target.timeScale().setVisibleLogicalRange(range); } finally { syncing = false; }
+        try { target.timeScale().setVisibleLogicalRange(range); } catch (error) { reportError(error); } finally { syncing = false; }
       });
       sync(this.priceChart, this.macdChart);
       sync(this.macdChart, this.priceChart);
@@ -50,31 +83,55 @@
         if (price > 0) onPrice(Number(price.toFixed(6)));
       });
       this.resizeObserver = new ResizeObserver(() => {
-        this.priceChart.resize(this.host.clientWidth, this.host.clientHeight);
-        this.macdChart.resize(this.macdHost.clientWidth, this.macdHost.clientHeight);
+        try {
+          for (const [chart, host] of [[this.priceChart, this.host], [this.macdChart, this.macdHost]]) {
+            // Retain the last usable size while hidden; the observer retries on reveal.
+            if (host.clientWidth > 0 && host.clientHeight > 0) chart.resize(host.clientWidth, host.clientHeight);
+          }
+          this.chipSignature = '';
+        } catch (error) { reportError(error); }
       });
       this.resizeObserver.observe(this.host);
       this.resizeObserver.observe(this.macdHost);
       // There is no price-scale-change event in v4. Sample coordinates each frame,
       // repainting only when scaling, scrolling, data or the container changes.
-      const frame = () => { this.drawChips(); this.frameId = requestAnimationFrame(frame); };
+      const frame = () => {
+        try { this.drawChips(); } catch (error) { reportError(error); }
+        this.frameId = requestAnimationFrame(frame);
+      };
       this.frameId = requestAnimationFrame(frame);
+      // Canvas painting inside the library happens asynchronously, outside setData.
+      this.onChartError = event => {
+        if (/\/(?:lightweight-charts|trade-chart)\.js(?:[?:]|$)/.test(event.filename || '')
+          || /lightweight-charts\.js/.test(event.error?.stack || '')) reportError(event.error || event.message);
+      };
+      window.addEventListener('error', this.onChartError);
     }
 
     setData(data) {
-      this.bars = data.candlesticks || [];
+      try { this.applyData(data); } catch (error) {
+        reportError(error);
+        throw error;
+      }
+    }
+
+    applyData(data) {
+      this.bars = orderedPoints(data.candlesticks, ['open', 'high', 'low', 'close'],
+        bar => bar.high >= bar.low && bar.open >= bar.low && bar.open <= bar.high && bar.close >= bar.low && bar.close <= bar.high);
       this.candles.setData(this.bars.map(bar => ({ time: bar.timestamp, open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close) })));
-      this.volume.setData(this.bars.map(bar => ({ time: bar.timestamp, value: Number(bar.volume), color: bar.close >= bar.open ? '#4bd9ac55' : '#ff7c8b55' })));
-      const macd = data.macd?.series || [];
+      this.volume.setData(this.bars.map(bar => ({ time: bar.timestamp, value: Number.isFinite(Number(bar.volume)) ? Math.max(0, Number(bar.volume)) : 0, color: bar.close >= bar.open ? '#4bd9ac55' : '#ff7c8b55' })));
+      const macd = orderedPoints(data.macd?.series, ['dif', 'dea', 'histogram']);
       this.dif.setData(macd.map(point => ({ time: point.timestamp, value: point.dif })));
       this.dea.setData(macd.map(point => ({ time: point.timestamp, value: point.dea })));
       this.histogram.setData(macd.map(point => ({ time: point.timestamp, value: point.histogram, color: point.histogram >= 0 ? '#4bd9ac99' : '#ff7c8b99' })));
-      this.ma20.setData((data.ma?.[20]?.series || []).map(point => ({ time: point.timestamp, value: point.value })));
-      Object.entries(this.boll).forEach(([key, series]) => series.setData((data.bollinger?.series || []).map(point => ({ time: point.timestamp, value: point[key] }))));
+      this.ma20.setData(orderedPoints(data.ma?.[20]?.series, ['value']).map(point => ({ time: point.timestamp, value: point.value })));
+      const boll = orderedPoints(data.bollinger?.series, ['middle', 'upper', 'lower']);
+      Object.entries(this.boll).forEach(([key, series]) => series.setData(boll.map(point => ({ time: point.timestamp, value: point[key] }))));
       this.technicalMarkers = data.technicalSignal?.chartMarkers || [];
       this.chips = data.chipDistribution;
       this.chipSignature = '';
       this.priceChart.timeScale().fitContent();
+      this.macdChart.timeScale().fitContent();
       this.renderMarkers();
     }
 
@@ -191,9 +248,10 @@
 
     destroy() {
       cancelAnimationFrame(this.frameId);
-      this.resizeObserver.disconnect();
-      this.priceChart.remove();
-      this.macdChart.remove();
+      this.resizeObserver?.disconnect();
+      if (this.onChartError) window.removeEventListener('error', this.onChartError);
+      this.priceChart?.remove();
+      this.macdChart?.remove();
     }
   };
 })();

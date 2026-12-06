@@ -40,6 +40,7 @@
     "express": "^4.18.0",
     "futu-api": "^9.6.5608",
     "jsonwebtoken": "^9.0.3",
+    "lightweight-charts": "4.2.0",
     "longport": "^3.0.22",
     "luxon": "^3.4.0",
     "node-cron": "^3.0.0",

@@ -11,6 +11,7 @@
   if (query.get('symbol')?.trim() && query.get('symbol').trim().length <= 32) state.symbol = query.get('symbol').trim().toUpperCase();
   let orderView = 'active';
   let chart;
+  let chartError;
   let sessionAbort = new AbortController();
   let chartAbort;
   let chartRevision = 0;
@@ -626,7 +627,7 @@
     updatePreview();
   }
   async function loadChart(preserveRange = false) {
-    if (!state.token) return;
+    if (!state.token || !chart) return;
     chartAbort?.abort(); chartAbort = new AbortController();
     const abort = chartAbort;
     const session = state.session;
@@ -793,7 +794,8 @@
     state.overviewEvents = {}; state.requested.clear(); state.selected = null; state.quote = null; state.pendingLevels = null;
     $('auth-status').textContent = '尚未连接'; $('ws-status').textContent = '未连接';
     ['net-assets', 'available-cash', 'position-pct', 'quote-price', 'quote-change'].forEach(id => { $(id).textContent = '—'; });
-    $('account-source').textContent = '等待账户快照'; $('chip-metrics').replaceChildren(); $('chart-status').textContent = '等待行情';
+    $('account-source').textContent = '等待账户快照'; $('chip-metrics').replaceChildren();
+    $('chart-status').textContent = chartError ? '图表初始化失败 · ' + chartError : '等待行情';
     chart?.clear(); newTicket(); render(); renderNews();
   }
   function startSession(token) {
@@ -807,7 +809,7 @@
 
   try {
     chart = new window.TradeChart(value => { const target = $('chart-price-target').value; $(target).value = value; state.pendingLevels = null; updatePreview(); });
-  } catch (error) { $('chart-status').textContent = error.message; }
+  } catch (error) { chartError = error.message; $('chart-status').textContent = '图表初始化失败 · ' + chartError; }
   window.MarketAuth.mount($('auth-form'));
   window.MarketAuth.subscribe(token => { if (token) startSession(token); else { endSession(); notice('请重新登录账户。'); } });
   $('watchlist-add').addEventListener('click', () => { if (!$('watchlist-add').disabled) void updateWatchlist(); });
