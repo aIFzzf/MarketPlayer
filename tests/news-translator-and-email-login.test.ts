@@ -139,7 +139,7 @@ it('normalizes email lookups and uses the partial unique index for atomic activa
   await upsertUserByEmail('  NEOZHENG2336@GMAIL.COM  ');
   expect(queryOne).toHaveBeenLastCalledWith(expect.stringContaining('ON CONFLICT (LOWER(email)) WHERE email IS NOT NULL'), ['neozheng2336@gmail.com']);
   expect(jest.mocked(queryOne).mock.calls.at(-1)![0]).toContain('is_active = true');
-  expect(jest.mocked(queryOne).mock.calls.at(-1)![0]).toContain("ARRAY['email']::text[]");
+  expect(jest.mocked(queryOne).mock.calls.at(-1)![0]).toContain("'[\"email\"]'::jsonb");
   jest.mocked(queryOne).mockResolvedValue(null);
   await expect(upsertUserByEmail('admin@example.com')).rejects.toThrow('Unable to provision');
 });

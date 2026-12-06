@@ -185,9 +185,10 @@ it('persists only notification fields, JSONB and the authenticated user using SQ
   await db.updateNotificationSettings(owner, { notificationChannels: ['ntfy'], ntfyTopic: 'safe-topic',
     notificationPreferences: { events: { news: false } }, webhookUrl: null });
   const [sql, args] = jest.mocked(queryOne).mock.calls[0];
+  expect(sql).toContain('notification_channels = $1::jsonb');
   expect(sql).toContain('notification_preferences = $4::jsonb');
   expect(sql).toContain('WHERE id = $5 RETURNING *');
-  expect(args).toEqual([['ntfy'], 'safe-topic', null, '{"events":{"news":false}}', owner]);
+  expect(args).toEqual(['["ntfy"]', 'safe-topic', null, '{"events":{"news":false}}', owner]);
   expect(sql).not.toContain('safe-topic');
 });
 it('registers idempotent migration 008 on repeated migration runs', async () => {
@@ -260,7 +261,7 @@ it.each([
 });
 it('supports clearing destinations and disabling all channels', async () => {
   expect((await api('settings', 'PUT', { barkUrl: null, email: null, notificationChannels: [] })).status).toBe(200);
-  expect(jest.mocked(queryOne).mock.calls[0][1]).toEqual([[], null, null, owner]);
+  expect(jest.mocked(queryOne).mock.calls[0][1]).toEqual(['[]', null, null, owner]);
 });
 it('POST tests selected channels and returns isolated per-channel results', async () => {
   post.mockImplementation(async url => {

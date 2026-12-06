@@ -12,7 +12,7 @@ export async function getUserByEmail(email: string): Promise<User | null> {
 /** Used only for configured-admin login; ordinary email logins never provision users. */
 export async function upsertUserByEmail(email: string): Promise<User> {
   const user = await queryOne<User>(`INSERT INTO users (email, notification_channels)
-    VALUES ($1, ARRAY['email']::text[]) ON CONFLICT (LOWER(email)) WHERE email IS NOT NULL
+    VALUES ($1, '["email"]'::jsonb) ON CONFLICT (LOWER(email)) WHERE email IS NOT NULL
     DO UPDATE SET is_active = true, updated_at = NOW() RETURNING *`, [email.trim().toLowerCase()]);
   if (!user?.isActive) throw new Error('Unable to provision active email user');
   return user;
@@ -61,8 +61,9 @@ export async function updateNotificationSettings(userId: string, data: Partial<N
   const fields: string[] = [];
   for (const key of Object.keys(columns) as (keyof NotificationSettings)[]) {
     if (data[key] === undefined) continue;
-    values.push(key === 'notificationPreferences' ? JSON.stringify(data[key]) : data[key]);
-    fields.push(`${columns[key]} = $${values.length}${key === 'notificationPreferences' ? '::jsonb' : ''}`);
+    const isJsonb = key === 'notificationPreferences' || key === 'notificationChannels';
+    values.push(isJsonb ? JSON.stringify(data[key]) : data[key]);
+    fields.push(`${columns[key]} = $${values.length}${isJsonb ? '::jsonb' : ''}`);
   }
   if (!fields.length) return getUserById(userId);
   values.push(userId);
