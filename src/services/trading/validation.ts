@@ -7,6 +7,7 @@ import * as marketData from '../market-data';
 const positive = z.number().finite().positive();
 const pct = positive.lt(100);
 export const orderOptionsSchema = z.object({
+  broker: z.enum(['longbridge', 'futu', 'binance']).optional(),
   entryPrice: positive.optional(),
   stopLossPrice: positive.optional(), takeProfitPrice: positive.optional(),
   stopLossPct: pct.optional(), takeProfitPct: pct.optional(), trailingStopPct: pct.optional(),

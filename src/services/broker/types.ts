@@ -2,7 +2,7 @@ import { Order, OrderStatus, FailureType } from '../../models/order';
 import { User } from '../../models/user';
 import { AccountSnapshot } from '../../models/position';
 
-export type Broker = 'longbridge' | 'futu';
+export type Broker = 'longbridge' | 'futu' | 'binance';
 
 export interface BrokerOrderResult {
   success: boolean;
@@ -24,6 +24,8 @@ export interface BrokerOrderUpdate {
 }
 
 export interface BrokerAdapter {
+  /** Validate the binding and return a request-scoped direct execution adapter. */
+  prepareOrder?(userId: string): Promise<BrokerAdapter>;
   executeOrder(user: User, order: Order): Promise<BrokerOrderResult>;
   cancelOrder(user: User, brokerOrderId: string): Promise<BrokerOrderResult>;
   orderDetail?(brokerOrderId: string, userId?: string): Promise<BrokerOrderUpdate>;

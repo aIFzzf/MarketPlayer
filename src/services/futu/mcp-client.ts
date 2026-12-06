@@ -86,6 +86,9 @@ export class FutuMcpClient {
     }
     return this.ready;
   }
+  async listTools(): Promise<{ name: string }[]> {
+    return [...await this.initialize()].map(name => ({ name }));
+  }
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
     try { return await this.callReadyTool(name, args); }
     catch (error) {
