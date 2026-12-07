@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#090e17">
+  <meta name="theme-color" content="#0b1018">
   <title>MarketPlayer · 交易工作台</title>
   <link rel="stylesheet" href="/dashboard/trade.css">
   <script defer src="/js/lightweight-charts.js"></script>
@@ -39,7 +39,7 @@
   <form id="auth-form" class="authbar">
     <label for="login-email">谷歌邮箱登录</label>
     <input id="login-email" name="email" type="email" maxlength="254" placeholder="neozheng2336@gmail.com" value="neozheng2336@gmail.com" autocomplete="email" required>
-    <button type="submit">登录账户</button>
+    <button type="submit" class="primary">登录账户</button>
     <button id="logout" data-auth-logout type="button" class="secondary">退出</button>
     <span id="auth-status" data-auth-status role="status">尚未连接</span>
   </form>
@@ -169,7 +169,7 @@
         </fieldset>
       </fieldset>
       <p id="notification-settings-status" class="hint" role="status" aria-live="polite"></p>
-      <div class="actions notification-actions"><button id="notification-settings-save" type="submit" disabled>保存设置</button><button id="notification-test" type="button" class="secondary" disabled>发送测试通知</button></div>
+      <div class="actions notification-actions"><button id="notification-settings-save" type="submit" class="primary" disabled>保存设置</button><button id="notification-test" type="button" class="secondary" disabled>发送测试通知</button></div>
       <p class="muted hint">请先保存修改；测试使用已保存的渠道和地址。桌面弹窗仅在此工作台保持打开并连接时接收信号、订单和保护事件。</p>
       <div id="notification-test-results" role="status" aria-live="polite"></div>
     </form>
@@ -179,14 +179,14 @@
     <p id="broker-status" class="hint" role="status" aria-live="polite"></p>
     <section class="broker-oauth" aria-label="长桥 OAuth 登录">
       <label>授权区域<select id="broker-oauth-region"><option value="global">全球 · Global</option><option value="cn">中国内地 · CN</option></select></label>
-      <button id="broker-oauth-start" type="button">一键长桥 OAuth 授权登录</button>
+      <button id="broker-oauth-start" type="button" class="primary">一键长桥 OAuth 授权登录</button>
       <label class="broker-auto-redirect"><input id="broker-auto-redirect" type="checkbox">打开页面时若未授权自动跳转长桥登录</label>
       <p class="hint muted">授权后自动加载账户余额和持仓。OAuth 账户通过券商跳转下单。</p>
     </section>
     <section class="broker-oauth broker-binance" aria-labelledby="broker-binance-title">
       <h2 id="broker-binance-title" class="section-title">币安 (Binance MCP)</h2>
       <p id="broker-binance-status" class="hint muted" role="status" aria-live="polite">登录后查看币安连接状态</p>
-      <button id="broker-binance-oauth-start" type="button" disabled>一键币安 OAuth 授权登录</button>
+      <button id="broker-binance-oauth-start" type="button" class="primary" disabled>一键币安 OAuth 授权登录</button>
       <button id="broker-binance-disconnect" type="button" class="danger" disabled>断开币安绑定</button>
       <p class="hint muted">授权后读取 Agentic 子账户的现货、合约及钱包余额和持仓。</p>
     </section>
@@ -197,12 +197,12 @@
       <label>App Secret<input id="broker-appSecret" type="password" autocomplete="new-password" required></label>
       <label>Access Token<input id="broker-accessToken" type="password" autocomplete="new-password" required></label>
       <label>下单模式<select id="broker-orderMode"><option value="A">A · API 下单</option><option value="B" selected>B · 券商跳转</option><option value="C">C · 仅记录</option></select></label>
-      <div class="actions"><button type="submit">登录 / 绑定</button><button id="broker-disconnect" type="button" class="danger">断开绑定</button></div>
+      <div class="actions"><button type="submit" class="primary">登录 / 绑定</button><button id="broker-disconnect" type="button" class="danger">断开绑定</button></div>
     </fieldset></form>
     <section class="broker-oauth broker-futu" aria-labelledby="broker-futu-title">
       <h2 id="broker-futu-title" class="section-title">富途牛牛 (Futu MCP)</h2>
       <p id="broker-futu-status" class="hint muted" role="status" aria-live="polite"></p>
-      <button id="broker-futu-oauth-start" type="button" disabled>一键富途 OAuth 授权登录</button>
+      <button id="broker-futu-oauth-start" type="button" class="primary" disabled>一键富途 OAuth 授权登录</button>
       <button id="broker-futu-disconnect" type="button" class="danger" disabled>断开富途绑定</button>
       <p class="hint muted">授权后可读取富途账户余额和持仓。</p>
     </section>
@@ -212,7 +212,7 @@
     <form id="manual-position-form"><fieldset id="manual-position-fields" disabled><div class="form-grid">
       <label>代码<input id="manual-symbol" maxlength="20" required></label><label>市场<select id="manual-market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A 股</option><option value="btc">BTC</option></select></label>
       <label>数量<input id="manual-quantity" type="number" min="0.000001" step="any" required></label><label>平均成本<input id="manual-avgCost" type="number" min="0" step="any"></label>
-    </div><button type="submit">添加 / 更新手动持仓</button></fieldset></form>
+    </div><button type="submit" class="primary">添加 / 更新手动持仓</button></fieldset></form>
   </dialog>
   <dialog id="risk-modal" class="management-modal" aria-labelledby="risk-title">
     <div class="panel-heading"><h2 id="risk-title">🛡️ 风控与规则</h2><button id="risk-close" type="button" class="secondary">关闭 ✕</button></div>
@@ -226,7 +226,7 @@
 <label>默认止损 %<input id="risk-defaultStopLossPct" type="number" min="0.01" max="99.99" step="any"></label>
 <label>默认止盈 %<input id="risk-defaultTakeProfitPct" type="number" min="0.01" max="99.99" step="any"></label>
 <label>最大持仓数<input id="risk-maxOpenPositions" type="number" min="1" max="10000" step="1"></label>
-    </div><p class="muted hint">自定义值留空使用默认限制。</p><p id="risk-limits" class="muted hint"></p><button type="submit">保存风控</button></fieldset></form>
+    </div><p class="muted hint">自定义值留空使用默认限制。</p><p id="risk-limits" class="muted hint"></p><button type="submit" class="primary">保存风控</button></fieldset></form>
     <div class="panel-heading section-title"><h2>自定义交易规则</h2><button id="rules-evaluate-all" type="button" class="secondary" disabled>全部评估</button></div>
     <p id="rules-status" class="hint" role="status" aria-live="polite"></p><div id="rules-list"></div>
     <h2 class="section-title">创建规则</h2>
@@ -244,7 +244,7 @@
       <label>仓位 %<input id="rule-positionPct" type="number" min="0.01" max="100" step="any" value="10" required></label>
       <label>止损 %<input id="rule-stopLossPct" type="number" min="0.01" max="99.99" step="any"></label><label>止盈 %<input id="rule-takeProfitPct" type="number" min="0.01" max="99.99" step="any"></label>
       <label>移动止损 %<input id="rule-trailingStopPct" type="number" min="0.01" max="99.99" step="any"></label>
-    </div><label class="checkbox"><input id="rule-dryRun" type="checkbox" checked>模拟执行 dryRun（关闭后自动下单规则可能产生真实委托）</label><button type="submit">创建规则</button></fieldset></form>
+    </div><label class="checkbox"><input id="rule-dryRun" type="checkbox" checked>模拟执行 dryRun（关闭后自动下单规则可能产生真实委托）</label><button type="submit" class="primary">创建规则</button></fieldset></form>
   </dialog>
   <noscript>请启用 JavaScript 以使用交易工作台。</noscript>
 </body>
