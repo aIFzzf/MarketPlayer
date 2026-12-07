@@ -184,8 +184,11 @@
     });
     const account = data.aggregatedAccount || data.accountSnapshot;
     if (account) {
-      $('net-assets').textContent = number(account.totalAssets) + ' ' + (account.currency || '');
-      $('available-cash').textContent = number(account.availableCash) + ' ' + (account.currency || '');
+      const assets = account.totalNetAssets ?? account.totalAssets;
+      const cash = account.totalAvailableCash ?? account.availableCash;
+      const cur = account.baseCurrency ?? account.currency ?? '';
+      $('net-assets').textContent = number(assets) + ' ' + cur;
+      $('available-cash').textContent = number(cash) + ' ' + cur;
       $('position-pct').textContent = number(account.totalPositionPct) + '%';
       $('account-source').textContent = (data.aggregatedAccount ? '多账户汇总' : account.broker || '账户') + ' · ' + (account.source || 'live') + ' · ' + stamp(account.fetchedAt);
     }
