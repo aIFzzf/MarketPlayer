@@ -25,7 +25,8 @@ const configSchema = z.object({
   FEISHU_ENCRYPT_KEY: z.string().optional(),
   FEISHU_VERIFICATION_TOKEN: z.string().optional(),
 
-  // Email / SMTP
+  // Email / Resend or SMTP
+  RESEND_API_KEY: z.string().trim().optional(),
   EMAIL_SMTP_HOST: z.string().optional(),
   EMAIL_SMTP_PORT: z.coerce.number().default(465),
   EMAIL_SMTP_SECURE: z.preprocess(v => v === 'true', z.boolean()).default(true),

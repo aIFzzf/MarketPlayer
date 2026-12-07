@@ -1,6 +1,6 @@
 import { config } from '../../../config';
 import { isEmailConfigured, sendEmail } from '../../email/mailer';
-import { escapeHtml } from '../formatting';
+import { renderNotificationEmail } from '../../email/notification-template';
 import { NotificationChannel } from '../types';
 
 export const discordChannel: NotificationChannel = {
@@ -15,5 +15,5 @@ export const feishuChannel: NotificationChannel = {
 export const emailChannel: NotificationChannel = {
   name: 'email', isConfigured: user => Boolean(user.email && isEmailConfigured()),
   send: (user, payload) => sendEmail({ to: user.email!, subject: payload.title,
-    html: `${escapeHtml(payload.body).replaceAll('\n', '<br>')}<p><a href="${escapeHtml(payload.workbenchUrl)}">Open Workbench</a></p>` }),
+    html: renderNotificationEmail(payload) }),
 };

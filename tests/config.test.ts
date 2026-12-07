@@ -1,6 +1,23 @@
 import { config } from '../src/config';
+import dotenv from 'dotenv';
 
 describe('Configuration', () => {
+  it.each([undefined, '', 're_test', '  re_test  '])('accepts optional RESEND_API_KEY %j', key => {
+    const original = process.env.RESEND_API_KEY;
+    const loadEnv = jest.spyOn(dotenv, 'config').mockReturnValue({ parsed: {} });
+    try {
+      if (key === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = key;
+      jest.isolateModules(() => {
+        expect(require('../src/config').config.RESEND_API_KEY).toBe(key?.trim());
+      });
+    } finally {
+      loadEnv.mockRestore();
+      if (original === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = original;
+    }
+  });
+
   it('should load environment variables', () => {
     expect(config).toBeDefined();
     expect(config.NODE_ENV).toBeDefined();
