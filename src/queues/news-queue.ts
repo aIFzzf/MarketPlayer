@@ -12,6 +12,7 @@ import { config } from '../config';
 import { redisClient } from '../db/redis';
 import { enqueueSignalDeliveries, enqueueNewsOnlyDeliveries } from './delivery-queue';
 import { publishTradingEvent } from '../services/notification/events';
+import { pushRawNewsToSubscribers } from '../services/notification/pusher';
 
 function parseRedisConnection(url: string) {
   const u = new URL(url);
@@ -57,6 +58,7 @@ export async function processNewsItem(newsItemId: string): Promise<void> {
     const newsItem = await getNewsItem(newsItemId);
     if (!newsItem) throw new Error(`News item ${newsItemId} not found`);
     publishTradingEvent('news', { newsItem });
+    await pushRawNewsToSubscribers(newsItem).catch(err => logger.warn('News push failed', err));
     return;
   }
   const analysis = await processAnalysis(newsItemId);

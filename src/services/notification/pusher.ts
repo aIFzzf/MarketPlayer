@@ -1,5 +1,6 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
-import { getUserById, getOrder, getSignal } from '../../db/queries';
+import { getUserById, getOrder, getSignal, getAllUsers } from '../../db/queries';
+import { redisClient } from '../../db/redis';
 import { Order, PositionProtection } from '../../models/order';
 import { NotificationChannelName, User } from '../../models/user';
 import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/signal';
@@ -109,6 +110,24 @@ export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysi
     feishu: () => sendFeishuMessage(user.feishuOpenId!, { card: buildNewsOnlyCard(newsItem, analysis) }),
     email: () => sendEmail({ to: user.email!, ...buildNewsOnlyEmailHtml(newsItem, analysis) }),
   });
+}
+
+export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void> {
+  try {
+    const acquired = await redisClient.set(`news:pushed:${newsItem.id}`, '1', { NX: true, EX: 86400 });
+    if (!acquired) return;
+  } catch { /* Best-effort deduplication when Redis is unavailable. */ }
+  const users = await getAllUsers().catch(() => [] as User[]);
+  const targets = users.filter(user =>
+    user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
+    && user.notificationPreferences?.events?.news !== false);
+  if (!targets.length) return;
+  const body = [newsItem.source ? `来源: ${newsItem.source}` : '', newsItem.content ? newsItem.content.slice(0, 180) : '']
+    .filter(Boolean).join('\n');
+  const payload = createNotificationPayload('news', newsItem.title, body || newsItem.title, {
+    market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+  });
+  await Promise.allSettled(targets.map(user => pushNotification(user, payload)));
 }
 
 export async function sendTextToUser(user: User, text: string, payload = createNotificationPayload('order', 'MarketPlayer 通知', text)): Promise<PushResult> {
