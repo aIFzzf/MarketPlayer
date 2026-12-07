@@ -80,6 +80,53 @@
     state.activeBroker = broker;
     try { localStorage.setItem(activeBrokerKey, broker); } catch { /* Optional preference. */ }
     renderBrokerAccounts();
+    renderMainPositions();
+  }
+  function renderMainPositions() {
+    const body = $('main-positions-body');
+    const statusEl = $('main-positions-status');
+    if (!body) return;
+    const rows = [];
+    const accounts = state.accountData?.aggregatedAccount?.accounts;
+    if (accounts) {
+      for (const [broker, snap] of Object.entries(accounts)) {
+        if (!snap || !Array.isArray(snap.positions)) continue;
+        for (const p of snap.positions) rows.push({ ...p, _broker: brokerLabels[broker] || broker });
+      }
+    } else if (state.accountData?.accountSnapshot?.positions) {
+      for (const p of state.accountData.accountSnapshot.positions) rows.push({ ...p, _broker: brokerLabels[state.accountData.accountSnapshot.broker] || '长桥' });
+    }
+    body.replaceChildren();
+    if (!rows.length) {
+      const tr = node('tr'); const td = node('td', state.token ? '暂无实时持仓' : '登录后加载持仓', 'empty'); td.colSpan = 8;
+      tr.append(td); body.append(tr);
+      if (statusEl) statusEl.textContent = state.token ? '暂无持仓' : '登录后加载持仓';
+      return;
+    }
+    if (statusEl) statusEl.textContent = '共 ' + rows.length + ' 笔持仓 · 点击代码查看 K 线';
+    rows.forEach(item => {
+      const tr = node('tr');
+      tr.append(node('td', item._broker));
+      const symTd = node('td');
+      const symBtn = node('button', item.symbol + (item.currency ? ' · ' + item.currency : ''), 'link-btn');
+      symBtn.type = 'button';
+      symBtn.addEventListener('click', () => {
+        if (item.market) state.market = item.market;
+        state.symbol = item.symbol;
+        $('symbol').value = item.symbol;
+        if ($('market').querySelector(`option[value="${item.market}"]`)) $('market').value = item.market;
+        void loadChart();
+      });
+      symTd.append(symBtn); tr.append(symTd);
+      tr.append(node('td', number(item.quantity)));
+      tr.append(node('td', price(item.costPrice)));
+      tr.append(node('td', price(item.currentPrice)));
+      tr.append(node('td', price(item.marketValue)));
+      const pnlTd = node('td', (Number(item.unrealizedPnl) > 0 ? '+' : '') + number(item.unrealizedPnl), Number(item.unrealizedPnl) >= 0 ? 'positive' : 'negative');
+      tr.append(pnlTd);
+      tr.append(node('td', number(item.positionPct) + '%'));
+      body.append(tr);
+    });
   }
   function currencyBalances(cashByCurrency) {
     if (Array.isArray(cashByCurrency)) return cashByCurrency;
@@ -143,6 +190,53 @@
       $('account-source').textContent = (data.aggregatedAccount ? '多账户汇总' : account.broker || '账户') + ' · ' + (account.source || 'live') + ' · ' + stamp(account.fetchedAt);
     }
     renderBrokerAccounts();
+    renderMainPositions();
+  }
+  function renderMainPositions() {
+    const body = $('main-positions-body');
+    const statusEl = $('main-positions-status');
+    if (!body) return;
+    const rows = [];
+    const accounts = state.accountData?.aggregatedAccount?.accounts;
+    if (accounts) {
+      for (const [broker, snap] of Object.entries(accounts)) {
+        if (!snap || !Array.isArray(snap.positions)) continue;
+        for (const p of snap.positions) rows.push({ ...p, _broker: brokerLabels[broker] || broker });
+      }
+    } else if (state.accountData?.accountSnapshot?.positions) {
+      for (const p of state.accountData.accountSnapshot.positions) rows.push({ ...p, _broker: brokerLabels[state.accountData.accountSnapshot.broker] || '长桥' });
+    }
+    body.replaceChildren();
+    if (!rows.length) {
+      const tr = node('tr'); const td = node('td', state.token ? '暂无实时持仓' : '登录后加载持仓', 'empty'); td.colSpan = 8;
+      tr.append(td); body.append(tr);
+      if (statusEl) statusEl.textContent = state.token ? '暂无持仓' : '登录后加载持仓';
+      return;
+    }
+    if (statusEl) statusEl.textContent = '共 ' + rows.length + ' 笔持仓 · 点击代码查看 K 线';
+    rows.forEach(item => {
+      const tr = node('tr');
+      tr.append(node('td', item._broker));
+      const symTd = node('td');
+      const symBtn = node('button', item.symbol + (item.currency ? ' · ' + item.currency : ''), 'link-btn');
+      symBtn.type = 'button';
+      symBtn.addEventListener('click', () => {
+        if (item.market) state.market = item.market;
+        state.symbol = item.symbol;
+        $('symbol').value = item.symbol;
+        if ($('market').querySelector(`option[value="${item.market}"]`)) $('market').value = item.market;
+        void loadChart();
+      });
+      symTd.append(symBtn); tr.append(symTd);
+      tr.append(node('td', number(item.quantity)));
+      tr.append(node('td', price(item.costPrice)));
+      tr.append(node('td', price(item.currentPrice)));
+      tr.append(node('td', price(item.marketValue)));
+      const pnlTd = node('td', (Number(item.unrealizedPnl) > 0 ? '+' : '') + number(item.unrealizedPnl), Number(item.unrealizedPnl) >= 0 ? 'positive' : 'negative');
+      tr.append(pnlTd);
+      tr.append(node('td', number(item.positionPct) + '%'));
+      body.append(tr);
+    });
   }
   function button(text, action, id, disabled = false) {
     const el = node('button', text, 'secondary');

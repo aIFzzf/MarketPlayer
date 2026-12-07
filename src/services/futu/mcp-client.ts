@@ -69,7 +69,7 @@ export class FutuMcpClient {
         const initialized = z.object({ protocolVersion: z.string() }).parse(await this.rpc('initialize', {
           protocolVersion: this.protocolVersion, capabilities: {}, clientInfo: { name: 'MarketPlayer', version: '1.0.0' },
         }));
-        if (!['2024-11-05', '2025-03-26', '2025-06-18'].includes(initialized.protocolVersion)) throw new Error('Unsupported MCP protocol');
+        if (!['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(initialized.protocolVersion)) throw new Error('Unsupported MCP protocol');
         this.protocolVersion = initialized.protocolVersion;
         await this.rpc('notifications/initialized', {}, true);
         const names = new Set<string>(), cursors = new Set<string>();

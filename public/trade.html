@@ -48,6 +48,8 @@
   <section id="broker-accounts-breakdown" aria-labelledby="broker-accounts-title">
     <div class="panel-heading"><h2 id="broker-accounts-title">各平台账户资金明细</h2><span class="muted hint">选择用于提交委托的交易账户</span></div>
     <div id="broker-account-cards" class="broker-account-cards"></div>
+    <div class="panel-heading section-title"><h3>📊 实时持仓明细</h3><span id="main-positions-status" class="muted hint">登录后加载持仓</span></div>
+    <div class="table-scroll"><table class="positions-table"><thead><tr><th>平台</th><th>代码 / 币种</th><th>数量</th><th>成本价</th><th>现价</th><th>市值</th><th>浮动盈亏</th><th>仓位 %</th></tr></thead><tbody id="main-positions-body"><tr><td colspan="8" class="empty">暂无持仓数据</td></tr></tbody></table></div>
   </section>
   <p id="notice" class="notice" role="status" aria-live="polite">连接账户后加载信号、行情和订单。</p>
   <section class="watchlist" aria-label="自选股">
