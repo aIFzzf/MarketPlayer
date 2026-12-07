@@ -96,56 +96,133 @@ input:focus,select:focus,textarea:focus,button:focus-visible {
 }
 .benchmarks .panel-heading {
   flex-wrap:wrap;
+  justify-content:flex-start;
 }
 .benchmarks .hint {
   margin:0;
 }
+.benchmarks #benchmarks-status {
+  margin-left:auto;
+}
+#benchmarks-toggle {
+  flex-shrink:0;
+  min-height:28px;
+  padding:3px 9px;
+  font-size:11px;
+}
+#benchmarks-toggle::after {
+  content:"";
+  display:inline-block;
+  width:5px;
+  height:5px;
+  margin-left:8px;
+  border-top:1px solid currentColor;
+  border-right:1px solid currentColor;
+  transform:translateY(2px) rotate(-45deg);
+}
+#benchmarks-toggle[aria-expanded="false"]::after {
+  transform:translateY(-1px) rotate(135deg);
+}
 .benchmark-strip {
   display:grid;
-  grid-template-columns:repeat(auto-fill,minmax(170px,1fr));
-  gap:10px;
+  grid-auto-flow:column;
+  grid-auto-columns:210px;
+  gap:6px;
   overflow-x:auto;
-  padding:10px 2px 4px;
+  overscroll-behavior-x:contain;
+  scroll-behavior:smooth;
+  scroll-snap-type:x proximity;
+  scroll-padding-inline:2px;
+  padding:8px 2px 6px;
+}
+.benchmark-strip:empty {
+  display:none;
+}
+.benchmark-strip:focus-visible {
+  outline:2px solid var(--blue);
+  outline-offset:2px;
+  border-radius:6px;
 }
 .benchmark-filters {
   display:flex;
-  flex-wrap:wrap;
-  gap:6px;
-  padding-top:8px;
+  width:fit-content;
+  max-width:100%;
+  gap:2px;
+  margin-top:8px;
+  padding:3px;
+  border:1px solid var(--border);
+  border-radius:999px;
+  background:#090e1780;
+  overflow-x:auto;
+  scroll-behavior:smooth;
 }
-.benchmark-card::after {
-  content:attr(data-market-label);
-  grid-column:1 / -1;
-  justify-self:start;
-  padding:2px 6px;
-  border-radius:4px;
-  background:var(--bg);
+.benchmark-filters button.secondary {
+  flex-shrink:0;
+  min-height:28px;
+  padding:3px 12px;
+  border-color:transparent;
+  border-radius:999px;
+  background:transparent;
   color:var(--muted);
-  font-size:11px;
+  box-shadow:none;
+  font-size:12px;
+  line-height:20px;
+}
+.benchmark-filters button::after {
+  content:attr(data-compact-label);
+}
+/* Keep full market names available to assistive technology and existing consumers. */
+.benchmark-filter-label {
+  position:absolute;
+  width:1px;
+  height:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+  white-space:nowrap;
+}
+.benchmark-filters button.secondary:hover:not(:disabled) {
+  background:#ffffff0b;
+  color:var(--text);
+}
+.benchmark-filters button.secondary[aria-pressed="true"] {
+  background:#82adff20;
+  border-color:#82adff30;
+  color:#d4e4ff;
+}
+.benchmark-filters button:focus-visible {
+  outline-offset:-2px;
 }
 .benchmark-card {
   display:grid;
-  grid-template-columns:1fr auto;
-  gap:4px 8px;
-  padding:10px 12px;
+  grid-template-columns:minmax(0,1fr) auto;
+  grid-template-rows:18px 20px;
+  align-items:center;
+  height:58px;
+  gap:2px 8px;
+  padding:8px 10px;
   background:var(--panel);
   text-align:left;
   font-variant-numeric:tabular-nums;
+  scroll-snap-align:start;
 }
 .benchmark-label,.benchmark-symbol {
-  grid-column:1 / -1;
-  overflow-wrap:anywhere;
-  white-space:normal;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  line-height:18px;
 }
 .benchmark-symbol {
-  font-size:11px;
+  justify-self:end;
+  max-width:80px;
+  font-size:10px;
 }
 .benchmark-change {
-  align-self:center;
-  padding:2px 5px;
+  justify-self:end;
+  padding:0 5px;
   border:1px solid currentColor;
   border-radius:4px;
   font-size:11px;
+  line-height:18px;
 }
 .ticket-readonly {
   padding:10px;
@@ -611,21 +688,20 @@ input[type="checkbox"] { accent-color:var(--blue); width:15px; height:15px; flex
 .header-actions { gap:8px; font-size:12px; }
 .header-actions button { font-size:12px; }
 .header-actions>a { margin-left:8px; }
-.benchmarks { padding-top:16px; padding-bottom:14px; background:#0e172459; }
+.benchmarks { padding-top:10px; padding-bottom:8px; background:#0e172459; }
 h1,h2 { font-weight:650; letter-spacing:.2px; }
 .benchmarks h2,.watchlist h2 { font-size:13px; }
-.benchmark-strip { gap:10px; padding-top:12px; padding-bottom:6px; }
 .benchmark-card {
-  flex-basis:184px; padding:12px 14px; gap:5px 10px; border-radius:9px;
+  border-radius:6px;
   background:linear-gradient(135deg,#182638c9,#111a29);
   border-color:#ffffff12; box-shadow:var(--hairline);
 }
 .benchmark-card:hover:not(:disabled) { background:#1b2b40; }
 .benchmark-card[aria-pressed="true"] { background:#82adff0c; border-color:#82adff70; }
-.benchmark-label { font-size:12px; color:#c4d1e3; font-weight:500; }
-.benchmark-symbol { letter-spacing:.5px; }
-.benchmark-card>strong:not(.benchmark-label) { font-size:18px; letter-spacing:-.4px; }
-.benchmark-change { border-color:transparent; border-radius:5px; padding:2px 6px; }
+.benchmark-label { font-size:11px; color:#c4d1e3; font-weight:500; }
+.benchmark-symbol { letter-spacing:.2px; }
+.benchmark-card>strong:not(.benchmark-label) { font-size:15px; letter-spacing:-.3px; line-height:20px; }
+.benchmark-change { border-color:transparent; border-radius:4px; }
 .benchmark-change.positive { background:#4bd9ac12; }
 .benchmark-change.negative { background:#ff7c8b12; }
 .authbar { padding-top:16px; padding-bottom:16px; gap:10px; font-size:12px; }
