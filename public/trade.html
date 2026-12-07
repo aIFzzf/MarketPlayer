@@ -25,10 +25,16 @@
     </div>
   </header>
   <section class="benchmarks" aria-labelledby="benchmarks-title">
-    <div class="panel-heading"><h2 id="benchmarks-title">🌍 全球大盘 &amp; 大宗商品 · 宏观/汇率</h2><span id="benchmarks-status" class="muted hint" role="status" aria-live="polite">登录后加载基准行情</span></div>
-    <div id="benchmark-filters" class="benchmark-filters" role="group" aria-label="按市场筛选基准行情"></div>
-    <div id="benchmark-strip" class="benchmark-strip" role="group" aria-label="基准行情，点击查看图表"></div>
-    <p id="macro-rate-spread" class="muted hint" role="status" aria-live="polite" hidden></p>
+    <div class="panel-heading">
+      <h2 id="benchmarks-title">🌍 全球大盘 &amp; 大宗商品 · 宏观/汇率</h2>
+      <span id="benchmarks-status" class="muted hint" role="status" aria-live="polite">登录后加载基准行情</span>
+      <button id="benchmarks-toggle" class="secondary" type="button" aria-expanded="true" aria-controls="benchmarks-content">收起行情</button>
+    </div>
+    <div id="benchmarks-content">
+      <div id="benchmark-filters" class="benchmark-filters" role="group" aria-label="按市场筛选基准行情"></div>
+      <div id="benchmark-strip" class="benchmark-strip" role="group" aria-label="基准行情，横向滚动浏览，点击查看图表" tabindex="0"></div>
+      <p id="macro-rate-spread" class="muted hint" role="status" aria-live="polite" hidden></p>
+    </div>
   </section>
   <form id="auth-form" class="authbar">
     <label for="login-email">谷歌邮箱登录</label>

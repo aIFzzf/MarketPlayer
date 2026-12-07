@@ -8,6 +8,7 @@
   const indexGroups = { '^GSPC': 'us', '^IXIC': 'us', '^DJI': 'us', '^HSI': 'hk', '^HSTECH': 'hk', '000001.SS': 'a', '399001.SZ': 'a', '^N225': 'jp', '^STOXX50E': 'eu', '^GDAXI': 'eu', '^FTSE': 'eu', '^KS11': 'kr', '^KQ11': 'kr' };
   const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market === 'fx' ? 'macro' : item.market;
   let benchmarkFilter = 'all';
+  let benchmarksCollapsed = false;
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const brokerLabels = { longbridge: '长桥', futu: '富途牛牛', binance: '币安' };
   const brokerNames = { longbridge: 'Longbridge', futu: 'Futu', binance: 'Binance' };
@@ -351,9 +352,12 @@
     const filters = $('benchmark-filters');
     if (!filters.children.length) {
       Object.entries({ all: '全部', ...marketLabels }).forEach(([group, label]) => {
-        const filter = node('button', label, 'secondary'); filter.type = 'button'; filter.dataset.group = group;
+        const filter = node('button', null, 'secondary'); filter.type = 'button'; filter.dataset.group = group;
+        filter.append(node('span', label, 'benchmark-filter-label'));
+        filter.dataset.compactLabel = { eu: '欧股', kr: '韩股' }[group] || label;
+        filter.setAttribute('aria-label', label);
         filter.setAttribute('aria-controls', 'benchmark-strip');
-        filter.addEventListener('click', () => { benchmarkFilter = group; renderBenchmarks(); });
+        filter.addEventListener('click', () => { benchmarkFilter = group; $('benchmark-strip').scrollLeft = 0; renderBenchmarks(); });
         filters.append(filter);
       });
     }
@@ -368,7 +372,7 @@
       const change = item.changePct;
       const hasChange = change != null && change !== '' && Number.isFinite(Number(change));
       card.append(node('strong', item.name || item.symbol, 'benchmark-label'), node('span', item.symbol, 'benchmark-symbol muted'), node('strong', benchmarkPrice(item.quote?.price, item.display)), node('span', hasChange ? (change >= 0 ? '+' : '') + number(change) + '%' : '—', 'benchmark-change ' + (hasChange ? change >= 0 ? 'positive' : 'negative' : 'muted')));
-      if (item.display?.description) card.setAttribute('title', item.display.description);
+      card.setAttribute('title', [item.name || item.symbol, item.symbol, card.dataset.marketLabel, item.display?.description].filter(Boolean).join(' · '));
       card.setAttribute('aria-label', card.dataset.marketLabel + ' · ' + card.textContent);
       card.addEventListener('click', () => {
         newTicket(); changeSymbol(item.symbol, item.market); quoteReceived(item.quote);
@@ -1396,6 +1400,12 @@
   });
   window.addEventListener('pagehide', () => { cancelStockSearch(); sessionAbort.abort(); chartAbort?.abort(); clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer); clearTimeout(newsTimer); state.session++; state.socket?.close(); chart?.destroy(); });
   $('market').value = state.market; $('symbol').value = state.symbol;
+  $('benchmarks-toggle').addEventListener('click', () => {
+    benchmarksCollapsed = !benchmarksCollapsed;
+    $('benchmarks-content').hidden = benchmarksCollapsed;
+    $('benchmarks-toggle').setAttribute('aria-expanded', String(!benchmarksCollapsed));
+    $('benchmarks-toggle').textContent = benchmarksCollapsed ? '展开行情' : '收起行情';
+  });
   renderBenchmarks();
   const savedToken = window.MarketAuth.getToken();
   state.overviewEvents = {};
