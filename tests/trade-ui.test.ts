@@ -1901,6 +1901,43 @@ it('connects Futu from its own button and disconnects without changing Longbridg
   expect(h.get('broker-futu-status').textContent).toBe('');
 });
 
+it.each(['success', 'failure'])('starts Futu OAuth while status is pending and ignores its late %s', async outcome => {
+  const h = futuOAuthHarness(), original = h.fetchMock.getMockImplementation()!;
+  let finish!: (value: any) => void;
+  let linkAtNavigation: UIElement | undefined;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/account/broker/futu'
+    ? new Promise(resolve => { finish = resolve; }) : original(url, options));
+  h.context.location.assign.mockImplementation((destination: string) => {
+    linkAtNavigation = h.get('broker-futu-status').children.find(child => child.tagName === 'a' && child.href === destination);
+    throw new Error('Webview blocked navigation');
+  });
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('broker-futu-oauth-start').disabled).toBe(false);
+  h.get('broker-futu-oauth-start').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/account/broker/futu/oauth/start', 'POST')).toEqual({});
+  expect(h.context.location.assign).toHaveBeenCalledTimes(1);
+  const link = h.get('broker-futu-status').children.find(child => child.tagName === 'a');
+  expect(link).toBe(linkAtNavigation);
+  expect(link).toMatchObject({ textContent: '打开富途授权页 ↗', href: 'https://webapi.futunn.com/oauth2/authorize/confirm?state=futu', target: '_blank', rel: 'noopener noreferrer' });
+  finish({ ok: outcome === 'success', status: outcome === 'success' ? 200 : 502,
+    json: async () => outcome === 'success' ? { connected: false } : { error: 'Status unavailable' } });
+  await settleUI();
+  expect(h.get('broker-futu-status').children).toContain(link);
+  expect(h.get('broker-futu-oauth-start').disabled).toBe(false);
+});
+
+it('allows Futu OAuth after a failed status read', async () => {
+  const h = futuOAuthHarness(), original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/account/broker/futu'
+    ? { ok: false, status: 502, json: async () => ({ error: 'Status unavailable' }) } : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('broker-futu-status').textContent).toContain('Status unavailable');
+  expect(h.get('broker-futu-oauth-start').disabled).toBe(false);
+  h.get('broker-futu-oauth-start').fire('click'); await settleUI();
+  expect(h.context.location.assign).toHaveBeenCalledWith('https://webapi.futunn.com/oauth2/authorize/confirm?state=futu');
+  expect(h.get('broker-futu-status').children.find(child => child.tagName === 'a')?.textContent).toBe('打开富途授权页 ↗');
+});
+
 it.each(['success', 'error'])('handles Futu OAuth %s feedback and prevents Longbridge auto-redirect on callback', async result => {
   const h = futuOAuthHarness('?futu_oauth=' + result + '&reason=authorization_failed');
   h.run('trade-app.js'); await settleUI();

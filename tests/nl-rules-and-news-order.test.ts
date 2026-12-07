@@ -34,6 +34,8 @@ jest.mock('../src/services/rules/engine', () => ({ evaluateTradingRule: jest.fn(
 jest.mock('../src/services/news/adapters/service', () => ({ newsService: { fetchNews: jest.fn() } }));
 jest.mock('../src/services/news/filter', () => ({ preFilter: jest.fn(), markAsProcessed: jest.fn() }));
 jest.mock('../src/services/notification/events', () => ({ publishTradingEvent: jest.fn() }));
+// Keep ingestion tests independent of push deduplication and notification workers.
+jest.mock('../src/services/notification/pusher', () => ({ pushRawNewsToSubscribers: jest.fn(async () => {}) }));
 jest.mock('../src/queues/delivery-queue', () => ({ enqueueNewsOnlyDeliveries: jest.fn(), enqueueSignalDeliveries: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('bullmq', () => ({ Queue: jest.fn(() => ({ add: jest.fn() })), Worker: jest.fn(() => ({ on: jest.fn() })) }));

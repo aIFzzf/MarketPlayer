@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { config } from '../../config';
 import { NOTIFICATION_CHANNELS, User } from '../../models/user';
 import { isEmailConfigured } from '../email/mailer';
+import { normalizeBarkUrl } from './bark-url';
 
 const httpUrl = z.string().trim().max(2048).url().refine(value => {
   try {
@@ -25,8 +26,9 @@ export const notificationSettingsSchema = z.object({
   email: z.string().trim().email().max(254).nullable().optional(),
   feishuOpenId: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,64}$/).nullable().optional(),
   telegramChatId: z.string().trim().regex(/^(?:-?\d{1,32}|@[a-zA-Z0-9_]{5,32})$/).nullable().optional(),
-  // Accept a complete Bark endpoint or a key resolved against BARK_SERVER_URL.
-  barkUrl: z.union([httpUrl, z.string().regex(/^[a-zA-Z0-9_-]{1,256}$/)]).nullable().optional(),
+  // Accept endpoints and app sample URLs, or a key resolved against BARK_SERVER_URL.
+  barkUrl: z.union([httpUrl, z.string().trim().regex(/^[a-zA-Z0-9_-]{1,256}$/)])
+    .transform(normalizeBarkUrl).nullable().optional(),
   ntfyTopic: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/).nullable().optional(),
   webhookUrl: httpUrl.nullable().optional(),
   notificationPreferences: notificationPreferencesSchema.optional(),

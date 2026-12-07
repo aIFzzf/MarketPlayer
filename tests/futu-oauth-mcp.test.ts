@@ -86,6 +86,9 @@ async function request(path: string, options: RequestInit = {}) { return fetch(o
 async function start() {
   const response = await request('/broker/futu/oauth/start', { method: 'POST', headers: { Authorization: 'Bearer ' + jwt.sign({ userId }, config.JWT_SECRET), 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
   expect(response.status).toBe(200);
+  expect(response.headers.get('content-type')).toContain('application/json');
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(response.headers.get('set-cookie')).toMatch(/mp_futu_oauth=[\w-]{43};.*HttpOnly; SameSite=Lax/);
   return { url: new URL((await response.json() as any).authorizeUrl), cookie: response.headers.get('set-cookie')!.split(';')[0] };
 }
 beforeAll(async () => {
@@ -120,6 +123,11 @@ it('protects start and leaves the callback reachable without a Bearer token', as
 });
 it('discovers metadata, registers a public client, validates PKCE S256 and encrypts a one-use callback binding', async () => {
   const { url, cookie } = await start();
+  expect(url.origin + url.pathname).toBe(origin + '/authorize');
+  expect(url.searchParams.get('response_type')).toBe('code');
+  expect(url.searchParams.get('client_id')).toBe('dynamic-public-client');
+  expect(url.searchParams.get('redirect_uri')).toBe(origin + '/api/account/broker/futu/oauth/callback');
+  expect(url.searchParams.get('resource')).toBe(origin + '/mcp');
   const registration = requests.find(item => item.path === '/register')!;
   expect(requests.some(item => item.path === '/.well-known/oauth-authorization-server')).toBe(true);
   expect(db.upsertBrokerAccount).not.toHaveBeenCalled();

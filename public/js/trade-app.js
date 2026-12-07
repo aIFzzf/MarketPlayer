@@ -688,21 +688,31 @@
     featureControls();
   }
   async function loadFutu(active) {
+    if (featureBusy.has('futu')) return;
     const status = await api('/api/account/broker/futu');
     if (active()) showFutuStatus(status);
   }
   async function beginFutuOAuth() {
     await featureTask('futu', 'broker-futu-status', async active => {
+      // A slow status read must neither block login nor overwrite its fallback link.
+      featureBusy.delete('futu-status');
+      featureStatus('broker-futu-status', '正在打开富途授权页…');
       const result = await api('/api/account/broker/futu/oauth/start', {});
       if (!active()) return;
       const destination = new URL(result.authorizeUrl);
       if (destination.username || destination.password || (destination.protocol !== 'https:' &&
         !(destination.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(destination.hostname)))) throw new Error('授权地址无效');
-      window.location.assign(destination.toString());
+      const message = node('span', '正在跳转，也可点击：');
+      const link = node('a', '打开富途授权页 ↗');
+      link.href = destination.toString(); link.target = '_blank'; link.rel = 'noopener noreferrer';
+      $('broker-futu-status').replaceChildren(message, link);
+      try { window.location.assign(destination.toString()); }
+      catch { message.textContent = '自动跳转未完成，请点击：'; }
     });
   }
   async function disconnectFutu() {
     await featureTask('futu', 'broker-futu-status', async active => {
+      featureBusy.delete('futu-status');
       const result = await api('/api/account/broker/futu', undefined, sessionAbort.signal, 'DELETE');
       if (active()) { showFutuStatus(result.futuStatus); void refreshOverview(); }
     });
@@ -1225,7 +1235,7 @@
     settingsControls(); featureControls(); void loadWatchlist();
     $('auth-status').textContent = '验证中'; notice('正在加载交易数据…');
     render(); void refreshOverview(); void loadChart(); connectSocket(); void reconnectBroker();
-    void featureTask('futu', 'broker-futu-status', loadFutu);
+    void featureTask('futu-status', 'broker-futu-status', loadFutu);
     const binanceSession = state.session; void loadBinanceStatus(() => state.session === binanceSession);
     if (query.get('longbridge_oauth') === 'error') notice('长桥授权未完成，请点击一键 OAuth 登录重试。', true);
     if (query.get('futu_oauth') === 'error') notice('富途授权未完成，请点击一键富途 OAuth 登录重试。', true);
@@ -1269,7 +1279,7 @@
     if (!state.token) return;
     clearBrokerSecrets(); $('broker-modal').showModal();
     void featureTask('broker', 'broker-status', loadBroker);
-    void featureTask('futu', 'broker-futu-status', loadFutu);
+    void featureTask('futu-status', 'broker-futu-status', loadFutu);
   });
   $('broker-close').addEventListener('click', () => { clearBrokerSecrets(); $('broker-modal').close(); });
   $('broker-modal').addEventListener('close', clearBrokerSecrets);

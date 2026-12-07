@@ -86,6 +86,41 @@ it('accepts a full self-hosted Bark endpoint and rejects a provider error', asyn
   await expect(barkChannel.send({ ...user, barkUrl: 'https://self.example/key' }, payload)).rejects.toThrow('Bark');
   expect(post.mock.calls[0][0]).toBe('https://self.example/key');
 });
+const barkEndpoints = [
+  ['https://api.day.app/device/title/body', 'https://api.day.app/device'],
+  ['https://api.day.app/device/这里改成你自己的推送内容', 'https://api.day.app/device'],
+  ['http://self.example:8080/device/title/subtitle/body', 'http://self.example:8080/device'],
+  ['https://self.example/device/title/body?sound=alarm', 'https://self.example/device?sound=alarm'],
+  ['https://self.example/device', 'https://self.example/device'],
+  ['https://self.example/push', 'https://self.example/push'],
+  ['https://self.example/device/push', 'https://self.example/device/push'],
+  ['http://self.example:8080/api/push/', 'http://self.example:8080/api/push/'],
+];
+it.each(barkEndpoints)('posts JSON content to normalized Bark endpoint %s', async (barkUrl, endpoint) => {
+  await barkChannel.send({ ...user, barkUrl }, payload);
+  expect(post).toHaveBeenCalledWith(endpoint, expect.objectContaining({
+    title: payload.title, body: payload.body, url: payload.workbenchUrl,
+  }), expect.any(Object));
+});
+it.each([
+  'http://localhost:3000/trade.html', 'http://127.0.0.1:8080/trade.html',
+  'https://LOCALHOST/trade.html', 'http://[::1]:3000/trade.html', '', undefined,
+])('prefers an external Bark article link for local or missing workbench %s', async workbenchUrl => {
+  const article = 'https://news.example/article?id=123';
+  await barkChannel.send(user, { ...payload, workbenchUrl: workbenchUrl!, metadata: { url: article } });
+  expect(post.mock.calls[0][1]).toMatchObject({ url: article });
+});
+it('keeps a public workbench link even when an external article is available', async () => {
+  await barkChannel.send(user, { ...payload, metadata: { url: 'http://news.example/article' } });
+  expect(post.mock.calls[0][1]).toMatchObject({ url: payload.workbenchUrl });
+});
+it.each([undefined, '', 'invalid', 'javascript:alert(1)', 'file:///tmp/article',
+  'https://localhost/article', 'http://127.0.0.1/article', 'https://user:pass@news.example/article'])
+('keeps the workbench link for an invalid or local article %s', async article => {
+  const workbenchUrl = 'http://localhost:3000/trade.html';
+  await barkChannel.send(user, { ...payload, workbenchUrl, metadata: { url: article } });
+  expect(post.mock.calls[0][1]).toMatchObject({ url: workbenchUrl });
+});
 it.each([['low', 1], ['normal', 3], ['high', 4], ['critical', 5]] as const)('posts ntfy %s priority %s with view action', async (urgency, priority) => {
   await expect(ntfyChannel.send(user, { ...payload, urgency })).resolves.toEqual({ messageId: 'ntfy-id' });
   expect(post).toHaveBeenCalledWith('https://ntfy.example/private-topic', expect.stringContaining(payload.body), expect.objectContaining({
@@ -247,6 +282,10 @@ it('PUT saves settings for the current user and returns masked values', async ()
   expect(args?.at(-1)).toBe(owner);
   expect(args).toContain(settings.barkUrl);
   expect(result.body.barkUrl).toBe('********');
+});
+it.each(barkEndpoints)('PUT stores normalized Bark endpoint %s', async (barkUrl, endpoint) => {
+  expect((await api('settings', 'PUT', { barkUrl })).status).toBe(200);
+  expect(jest.mocked(queryOne).mock.calls[0][1]).toContain(endpoint);
 });
 it.each([
   {}, { notificationChannels: ['sms'] }, { notificationChannels: ['bark', 'bark'] }, { userId: 'another-user' },
