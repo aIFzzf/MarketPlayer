@@ -836,8 +836,9 @@
     $('notification-settings-status').className = 'hint ' + (error ? 'negative' : 'muted');
   }
   function settingsControls() {
-    const disabled = !state.token || !notificationSettings || notificationBusy;
-    $('notification-settings-fields').disabled = disabled;
+    const busyOrLoggedOut = !state.token || notificationBusy;
+    const disabled = busyOrLoggedOut || !notificationSettings;
+    $('notification-settings-fields').disabled = busyOrLoggedOut;
     $('notification-settings-save').disabled = disabled;
     $('notification-test').disabled = disabled;
     $('notification-settings-open').disabled = !state.token;
@@ -879,13 +880,25 @@
     clearSettings(); $('notification-settings').showModal();
     const session = state.session, revision = notificationRevision;
     settingsStatus('正在加载通知设置…');
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const onSessionAbort = () => controller?.abort();
+    sessionAbort.signal?.addEventListener?.('abort', onSessionAbort, { once: true });
+    let timedOut = false;
+    const timer = controller ? setTimeout(() => { timedOut = true; controller.abort(); }, 8000) : null;
     try {
-      const settings = await api('/api/trade/notifications/settings');
+      const settings = await api('/api/trade/notifications/settings', undefined, controller ? controller.signal : sessionAbort.signal);
       if (session !== state.session || revision !== notificationRevision) return;
       displaySettings(settings); settingsStatus('已加载设置。');
     } catch (error) {
-      if (session === state.session && revision === notificationRevision && error.name !== 'AbortError') settingsStatus(error.message + ' · 关闭后重新打开可重试。', true);
-    } finally { if (session === state.session && revision === notificationRevision) settingsControls(); }
+      if (session === state.session && revision === notificationRevision) {
+        if (timedOut) settingsStatus('加载设置超时，可直接填写并保存新设置。', true);
+        else if (error.name !== 'AbortError') settingsStatus(error.message + ' · 可直接填写并保存新设置。', true);
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      sessionAbort.signal?.removeEventListener?.('abort', onSessionAbort);
+      if (session === state.session && revision === notificationRevision) settingsControls();
+    }
   }
   async function saveSettings() {
     if (!state.token || !notificationSettings || notificationBusy) return;
