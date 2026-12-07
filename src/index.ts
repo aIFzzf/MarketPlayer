@@ -43,12 +43,8 @@ export async function bootstrap() {
     try {
       await startDiscordBot();
     } catch (error: any) {
-      if (config.COLD_START_MODE) {
-        logger.warn('Discord Bot failed to start in Cold Start Mode, continuing without it...');
-        logger.warn(`Discord error: ${error.message}`);
-      } else {
-        throw error;
-      }
+      logger.warn('Discord Bot failed to start, continuing without Discord...');
+      logger.warn(`Discord error: ${error.message}`);
     }
     
     // 4. 启动 BullMQ Workers
