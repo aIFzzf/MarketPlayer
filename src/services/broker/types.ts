@@ -1,6 +1,7 @@
 import { Order, OrderStatus, FailureType } from '../../models/order';
 import { User } from '../../models/user';
 import { AccountSnapshot } from '../../models/position';
+import type { McpExecutionConfirmation } from './order-confirmation';
 
 export type Broker = 'longbridge' | 'futu' | 'binance';
 
@@ -26,7 +27,7 @@ export interface BrokerOrderUpdate {
 export interface BrokerAdapter {
   /** Validate the binding and return a request-scoped direct execution adapter. */
   prepareOrder?(userId: string): Promise<BrokerAdapter>;
-  executeOrder(user: User, order: Order): Promise<BrokerOrderResult>;
+  executeOrder(user: User, order: Order, confirmation?: McpExecutionConfirmation): Promise<BrokerOrderResult>;
   cancelOrder(user: User, brokerOrderId: string): Promise<BrokerOrderResult>;
   orderDetail?(brokerOrderId: string, userId?: string): Promise<BrokerOrderUpdate>;
   subscribeOrderUpdates?(callback: (update: BrokerOrderUpdate) => void, userId?: string): Promise<() => Promise<void>>;

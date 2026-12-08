@@ -4,6 +4,8 @@ import type { BrokerOrderUpdate } from '../broker/types';
 import type { Quote } from '../market-data/types';
 import { marketFromSymbol } from '../market-data/symbol';
 import { proxyAwareFetch, safeOAuthUrl } from './oauth';
+import { orderPayload } from '../broker/mcp-order';
+import { consumeMcpOrderConfirmation, McpExecutionConfirmation } from '../broker/order-confirmation';
 
 class McpSessionExpired extends Error {}
 
@@ -95,6 +97,7 @@ export class LongbridgeMcpClient {
       // Portfolio reads are safe to replay once after a new initialize handshake.
       if (!(error instanceof McpSessionExpired)) throw error;
       this.ready = undefined; this.sessionId = undefined;
+      if (!['account_balance', 'stock_positions', 'quote', 'today_orders', 'order_detail'].includes(name)) throw error;
       return this.callReadyTool(name, args);
     }
   }
@@ -109,10 +112,10 @@ export class LongbridgeMcpClient {
   }
 }
 
-/** Read-only portfolio adapter. SDK order execution never receives OAuth tokens. */
+/** OAuth tools execute only with authority from a confirmed, single-use preview. */
 export class LongbridgeMcpContext implements LongbridgeTradeContext {
   private readonly client: LongbridgeMcpClient;
-  constructor(mcpUrl: string, accessToken: string) { this.client = new LongbridgeMcpClient(mcpUrl, accessToken); }
+  constructor(mcpUrl: string, accessToken: string, private readonly userId?: string) { this.client = new LongbridgeMcpClient(mcpUrl, accessToken); }
   async accountBalance(currency?: string): Promise<LongbridgeFundsInfo[]> {
     const raw = await this.client.callTool('account_balance', currency ? { currency } : {});
     return rows(raw).map(item => ({ currency: z.string().parse(item.currency), netAssets: numeric.parse(item.net_assets ?? item.netAssets),
@@ -139,10 +142,46 @@ export class LongbridgeMcpContext implements LongbridgeTradeContext {
       open: optionalNumber(item.open) ?? 0, high: optionalNumber(item.high) ?? 0, low: optionalNumber(item.low) ?? 0, volume: optionalNumber(item.volume) ?? 0,
     }));
   }
-  async submitOrder(_req: LongbridgePlaceOrderRequest): Promise<LongbridgeOrderResult> { throw new Error('OAuth MCP supports portfolio access; use broker redirect mode for orders'); }
-  async cancelOrder(_id: string): Promise<void> { throw new Error('OAuth MCP order cancellation unavailable'); }
-  async todayOrders(): Promise<unknown[]> { throw new Error('OAuth MCP order monitoring unavailable'); }
-  async orderDetail(_id: string): Promise<BrokerOrderUpdate> { throw new Error('OAuth MCP order monitoring unavailable'); }
+  async submitOrder(req: LongbridgePlaceOrderRequest, confirmation?: McpExecutionConfirmation): Promise<LongbridgeOrderResult> {
+    if (!confirmation?.preview.confirmationCode?.trim()) throw new Error('Confirmed order preview with confirmationCode is required');
+    // OAuth previews currently support only ordinary day limit orders. Reject
+    // extra terms rather than silently changing the officially previewed order.
+    if (req.orderType !== 'LO' || (req.timeInForce ?? 'Day') !== 'Day'
+      || [req.triggerPrice, req.outsideRth, req.trailingAmount, req.trailingPercent, req.limitOffset].some(value => value != null)) {
+      throw new Error('Order does not match the confirmed preview');
+    }
+    const preview = consumeMcpOrderConfirmation(this.userId, { broker: 'longbridge', symbol: req.symbol,
+      direction: req.side === 'Buy' ? 'buy' : 'sell', normalizedQuantity: req.quantity, price: req.price! }, confirmation);
+    const result = orderPayload(await this.client.callTool('submit_order', {
+      symbol: req.symbol, side: req.side, order_type: req.orderType,
+      submitted_quantity: String(req.quantity), submitted_price: String(req.price), time_in_force: 'Day',
+      execute: preview.confirmationCode,
+    }));
+    return { orderId: z.string().min(1).parse(result.order_id ?? result.orderId) };
+  }
+  async cancelOrder(id: string): Promise<void> {
+    const order_id = z.string().min(1).parse(id);
+    const result = await this.client.callTool('cancel_order', { order_id });
+    if (result != null) orderPayload(result);
+  }
+  async todayOrders(opts?: { symbol?: string }): Promise<unknown[]> {
+    const result = await this.client.callTool('today_orders', opts?.symbol ? { symbol: opts.symbol } : {});
+    if (Array.isArray(result)) return rows(result);
+    const payload = orderPayload(result);
+    return rows(payload.orders ?? payload.list);
+  }
+  async orderDetail(id: string): Promise<BrokerOrderUpdate> {
+    const item = orderPayload(await this.client.callTool('order_detail', { order_id: z.string().min(1).parse(id) }));
+    const status = String(item.status ?? '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+    const statuses: Record<string, BrokerOrderUpdate['status']> = {
+      filled: 'filled', '5': 'filled', partialfilled: 'partial_filled', '11': 'partial_filled',
+      rejected: 'failed', '14': 'failed', canceled: 'cancelled', cancelled: 'cancelled', '15': 'cancelled',
+      expired: 'cancelled', '16': 'cancelled', partialwithdrawal: 'cancelled', '17': 'cancelled',
+    };
+    return { orderId: z.string().min(1).parse(item.order_id ?? item.orderId), status: statuses[status] ?? 'submitted',
+      executedPrice: optionalNumber(item.executed_price ?? item.executedPrice),
+      filledQuantity: optionalNumber(item.executed_quantity ?? item.executedQuantity) ?? 0 };
+  }
   async subscribeOrderUpdates(_callback: (update: BrokerOrderUpdate) => void): Promise<() => Promise<void>> { throw new Error('OAuth MCP order updates unavailable'); }
   close(): void {}
 }

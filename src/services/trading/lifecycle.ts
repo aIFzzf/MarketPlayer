@@ -2,7 +2,7 @@ import { transaction } from '../../db/postgres';
 import * as db from '../../db/queries';
 import { Order } from '../../models/order';
 import { Signal, SignalDelivery, DeliveryStatus, RiskCheckResult } from '../../models/signal';
-import { getLongbridgeOrderMode } from '../longbridge/connection';
+import { getLongbridgeCredentials, getLongbridgeOrderMode } from '../longbridge/connection';
 import { acquireDistributedLock, releaseDistributedLock } from '../../utils/idempotency';
 import { logger } from '../../utils/logger';
 import { slTpEngine } from '../sl-tp/engine';
@@ -33,7 +33,9 @@ export async function setDeliveryStatus(delivery: Pick<SignalDelivery, 'id' | 'u
 }
 
 export async function createEntryProtection(order: Order, signal: Signal): Promise<boolean> {
-  const automatic = order.broker === 'longbridge' && await getLongbridgeOrderMode(order.userId) === 'A';
+  const credentials = order.broker === 'longbridge' ? await getLongbridgeCredentials(order.userId) : null;
+  const oauth = credentials && 'authType' in credentials && credentials.authType === 'oauth_mcp';
+  const automatic = order.broker === 'longbridge' && !oauth && await getLongbridgeOrderMode(order.userId) === 'A';
   if (automatic) await slTpEngine.createProtection(order, signal);
   return automatic;
 }

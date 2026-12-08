@@ -96,6 +96,7 @@ export class FutuMcpClient {
       // Portfolio reads are safe to replay once after a new initialize handshake.
       if (!(error instanceof McpSessionExpired)) throw error;
       this.ready = undefined; this.sessionId = undefined;
+      if (!['account_authorized_trd_accs', 'account_funds', 'account_positions'].includes(name)) throw error;
       return this.callReadyTool(name, args);
     }
   }
