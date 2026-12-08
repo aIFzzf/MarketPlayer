@@ -10,8 +10,10 @@ import { requireAuth, requireTradingAuth, resolveTokenUser, issueTradingToken, A
 import tradeRoutes from './trade';
 import accountRoutes from './account';
 import rulesRoutes from './rules';
+import quantRoutes from './quant';
 
 const router = express.Router();
+router.use('/trade/quant', quantRoutes);
 router.use(tradeRoutes);
 router.use('/account', accountRoutes);
 router.use('/rules', rulesRoutes);
