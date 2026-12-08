@@ -44,7 +44,12 @@
   let backtest = null;
   let backtestRevision = 0;
   let backtestBusy = false;
-  const quantConditions = { ema: 'ema_cross', kdj: 'kdj_golden_cross', macd: 'macd_golden_cross', rsi: 'rsi_oversold' };
+  let scanBusy = false, scanRevision = 0;
+  const quantConditions = { ema: { type: 'ema_cross', direction: 'golden' },
+    kdj: { type: 'kdj_cross', direction: 'golden' }, macd: { type: 'macd_cross', direction: 'golden' },
+    rsi: { type: 'rsi_range', mode: 'oversold' }, boll: { type: 'boll_breakout', band: 'upper', operator: 'cross_above' } };
+  const selectedQuantStrategy = () => ({ operator: $('quant-backtest-mode').value,
+    conditions: Object.entries(quantConditions).filter(([key]) => $('quant-condition-' + key).checked).map(([, value]) => value) });
   let sessionAbort = new AbortController();
   let chartAbort;
   let chartRevision = 0;
@@ -433,8 +438,9 @@
   }
   function featureControls() {
     const auth = !!state.token;
-    $('quant-backtest-fields').disabled = !auth || backtestBusy;
-    $('quant-backtest-run').disabled = !auth || backtestBusy;
+    $('quant-backtest-fields').disabled = !auth || backtestBusy || scanBusy;
+    $('quant-backtest-run').disabled = !auth || backtestBusy || scanBusy;
+    $('quant-scan-run').disabled = !auth || backtestBusy || scanBusy;
     $('quant-backtest-plot').disabled = !auth || backtestBusy || !backtest || !current(backtest) || !chart;
     $('broker-binance-oauth-start').disabled = !auth || featureBusy.has('binance');
     $('broker-binance-disconnect').disabled = !auth || !binanceBound || featureBusy.has('binance');
@@ -842,6 +848,7 @@
   }
   function resetFeatures() {
     clearBacktest();
+    scanRevision++; scanBusy = false; $('quant-scan-results').replaceChildren(); featureStatus('quant-scan-status', '');
     cancelStockSearch(); stockSearchResults = []; $('stock-search').value = ''; featureStatus('stock-search-status', '');
     featureBusy.clear(); watchlistSaving = null; watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false; futuStatus = null; binanceBound = false;
     newsReadyAt = 0; clearTimeout(newsTimer); clearAnalysis(); clearBrokerSecrets();
@@ -1285,15 +1292,20 @@
     chart?.setBacktestTrades([]);
   }
   async function runBacktest() {
-    if (!state.token || backtestBusy) return;
-    const conditions = Object.entries(quantConditions).filter(([key]) => $('quant-condition-' + key).checked).map(([, value]) => value);
-    const body = { symbol: state.symbol, market: state.market, conditions, mode: $('quant-backtest-mode').value,
+    if (!state.token || backtestBusy || scanBusy) return;
+    const strategy = selectedQuantStrategy();
+    const body = { symbol: state.symbol, market: state.market, timeframe: state.timeframe, strategy,
+      commissionBps: Number($('quant-commission-bps').value), slippageBps: Number($('quant-slippage-bps').value),
       initialCapital: Number($('quant-initial-capital').value), stopLossPct: Number($('quant-stop-loss').value), takeProfitPct: Number($('quant-take-profit').value) };
-    if (!conditions.length || !['AND', 'OR'].includes(body.mode) || !Number.isFinite(body.initialCapital) || body.initialCapital <= 0 ||
+    if (!strategy.conditions.length || !['AND', 'OR'].includes(strategy.operator) || !Number.isFinite(body.initialCapital) || body.initialCapital <= 0 ||
+      ![body.commissionBps, body.slippageBps].every(value => Number.isFinite(value) && value >= 0 && value < 10000) ||
+      ['quant-commission-bps', 'quant-slippage-bps'].some(id => $(id).value === '') || body.stopLossPct >= 100 ||
       ![body.stopLossPct, body.takeProfitPct].every(value => Number.isFinite(value) && value >= 0 && value <= 100) ||
       ['quant-stop-loss', 'quant-take-profit'].some(id => $(id).value === '')) {
       featureStatus('quant-backtest-status', '请选择策略条件并填写有效的资金、止损和止盈比例。', true); return;
     }
+    if (body.stopLossPct === 0) delete body.stopLossPct;
+    if (body.takeProfitPct === 0) delete body.takeProfitPct;
     clearBacktest();
     const session = state.session, revision = backtestRevision;
     backtestBusy = true; featureControls(); featureStatus('quant-backtest-status', '正在运行 ' + body.symbol + ' 历史回测…');
@@ -1304,8 +1316,9 @@
       backtest = { symbol: body.symbol, market: body.market, trades: data.markers ?? data.trades ?? [] };
       const metrics = data.metrics || data;
       const host = $('quant-backtest-results');
-      [['总收益率', 'totalReturnPct', '%'], ['胜率', 'winRate', '%'], ['最大回撤', 'maxDrawdownPct', '%'],
-        ['夏普比率', 'sharpeRatio', ''], ['交易次数', 'tradeCount', ''], ['最终权益', 'finalEquity', '']].forEach(([label, key, unit]) => {
+      [['总收益率', 'totalReturnPct', '%'], ['胜率', 'winRatePct', '%'], ['最大回撤', 'maxDrawdownPct', '%'],
+        ['夏普比率', 'sharpeRatio', ''], ['基准收益率', 'benchmarkReturnPct', '%'], ['超额收益 Alpha', 'alphaPct', '%'],
+        ['年化收益率', 'annualizedReturnPct', '%'], ['交易次数', 'tradeCount', '']].forEach(([label, key, unit]) => {
         const card = node('div', null, 'quant-metric'); card.append(node('span', label, 'muted'), node('strong', number(metrics[key]) + (metrics[key] == null ? '' : unit))); host.append(card);
       });
       featureStatus('quant-backtest-status', body.symbol + ' · ' + body.market.toUpperCase() + ' · 回测完成');
@@ -1313,6 +1326,33 @@
       if (session === state.session && revision === backtestRevision && error.name !== 'AbortError') featureStatus('quant-backtest-status', '回测失败 · ' + error.message, true);
     } finally {
       if (session === state.session && revision === backtestRevision) { backtestBusy = false; featureControls(); }
+    }
+  }
+  async function scanWatchlist() {
+    if (!state.token || scanBusy || backtestBusy) return;
+    const strategy = selectedQuantStrategy();
+    if (!strategy.conditions.length || !['AND', 'OR'].includes(strategy.operator)) {
+      featureStatus('quant-scan-status', '请选择策略条件。', true); return;
+    }
+    const session = state.session, revision = ++scanRevision;
+    scanBusy = true; featureControls(); $('quant-scan-results').replaceChildren();
+    featureStatus('quant-scan-status', '正在扫描自选股…');
+    try {
+      const data = await api('/api/trade/quant/scan', { strategy, timeframe: state.timeframe });
+      if (session !== state.session || revision !== scanRevision) return;
+      if (!Array.isArray(data?.results)) throw new Error('扫描响应无效');
+      const labels = { no_signal: '无新信号', insufficient_data: '行情不足', duplicate: '已提醒', error: '行情或策略不可用' };
+      data.results.forEach(item => {
+        const signals = (item.signals || []).map(signal => signal.side === 'exit' ? '退出信号 · 需手动确认' : '入场信号 · 需手动确认');
+        const deliveries = Object.entries(item.notifications || {}).map(([channel, result]) => channel + ': ' + result.status);
+        $('quant-scan-results').append(node('li', [item.symbol, item.market, ...signals,
+          labels[item.status], ...deliveries, item.error].filter(Boolean).join(' · ')));
+      });
+      featureStatus('quant-scan-status', data.results.length ? '扫描完成 · ' + data.scannedCount + ' 个标的，' + data.signalCount + ' 个新信号；不会自动下单。' : '自选股为空，请先添加标的。');
+    } catch (error) {
+      if (session === state.session && revision === scanRevision && error.name !== 'AbortError') featureStatus('quant-scan-status', '扫描失败 · ' + error.message, true);
+    } finally {
+      if (session === state.session && revision === scanRevision) { scanBusy = false; featureControls(); }
     }
   }
   function plotBacktest() {
@@ -1474,6 +1514,7 @@
   $('rule-nl-parse').addEventListener('click', () => { void parseNaturalRule(); });
   $('risk-close').addEventListener('click', () => $('risk-modal').close());
   $('quant-backtest-run').addEventListener('click', () => { void runBacktest(); });
+  $('quant-scan-run').addEventListener('click', () => { void scanWatchlist(); });
   $('quant-backtest-plot').addEventListener('click', plotBacktest);
   $('risk-form').addEventListener('submit', event => {
     event.preventDefault();

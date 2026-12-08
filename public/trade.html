@@ -264,10 +264,13 @@
           <label class="checkbox"><input id="quant-condition-kdj" type="checkbox" value="kdj_golden_cross">KDJ 金叉/超卖</label>
           <label class="checkbox"><input id="quant-condition-macd" type="checkbox" value="macd_golden_cross">MACD 金叉</label>
           <label class="checkbox"><input id="quant-condition-rsi" type="checkbox" value="rsi_oversold">RSI 阈值</label>
+          <label class="checkbox"><input id="quant-condition-boll" type="checkbox" value="boll_breakout">BOLL 上轨突破</label>
         </div>
         <div class="form-grid">
           <label>组合模式<select id="quant-backtest-mode"><option value="AND">AND · 全部满足</option><option value="OR">OR · 任一满足</option></select></label>
           <label>初始资金<input id="quant-initial-capital" type="number" min="0.01" step="any" value="100000"></label>
+          <label>单边佣金 bp<input id="quant-commission-bps" type="number" min="0" max="9999" step="any" value="5"></label>
+          <label>单边滑点 bp<input id="quant-slippage-bps" type="number" min="0" max="9999" step="any" value="5"></label>
           <label>止损 %<input id="quant-stop-loss" type="number" min="0" max="100" step="any" value="3"></label>
           <label>止盈 %<input id="quant-take-profit" type="number" min="0" max="100" step="any" value="8"></label>
         </div>
@@ -276,6 +279,10 @@
       <p id="quant-backtest-status" class="hint" role="status" aria-live="polite"></p>
       <div id="quant-backtest-results" class="quant-backtest-results" aria-live="polite"></div>
       <button id="quant-backtest-plot" type="button" class="secondary" disabled>在图表显示回测买卖点</button>
+      <p class="hint muted">扫描全部自选股的当前周期最新 K 线。仅生成信号并推送已启用的 Bark/Email；交易需要手动预览并确认，不会自动买卖。</p>
+      <button id="quant-scan-run" type="button" class="secondary" disabled>🔍 扫描自选股策略</button>
+      <p id="quant-scan-status" class="hint" role="status" aria-live="polite"></p>
+      <ul id="quant-scan-results" aria-live="polite"></ul>
     </section>
   </dialog>
   <noscript>请启用 JavaScript 以使用交易工作台。</noscript>
