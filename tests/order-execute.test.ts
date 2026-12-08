@@ -21,7 +21,7 @@ jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.
 
 const user = { id: 'user', isActive: true } as User;
 const signal = { id: 'signal', symbol: '700.HK', market: 'hk', direction: 'long', suggestedPositionPct: 20, status: 'sent', expiresAt: new Date(Date.now() + 3600_000) } as Signal;
-const delivery = { id: 'delivery', userId: 'user' } as SignalDelivery;
+const delivery = { id: 'delivery', userId: 'user', status: 'confirmed' } as SignalDelivery;
 const snapshot = { totalAssets: 100000 } as AccountSnapshot;
 const risk = { status: 'pass' } as RiskCheckResult;
 const adapter = { broker: 'longbridge' as const, executeOrder: jest.fn(), cancelOrder: jest.fn(),
@@ -34,7 +34,7 @@ beforeEach(() => {
   jest.mocked(queryOne).mockResolvedValue(null);
   jest.mocked(getBrokerAdapter).mockReturnValue(adapter);
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(32);
-  jest.mocked(marketData.getSecurityInfo).mockResolvedValue(null);
+  jest.mocked(marketData.getSecurityInfo).mockResolvedValue({ lotSize: 100 } as marketData.SecurityInfo);
   jest.mocked(db.createOrder).mockImplementation(async data => ({ ...data, id: 'entry', status: 'pending', retryCount: 0 } as Order));
   adapter.executeOrder.mockResolvedValue({ success: true, mode: 'B', orderStatus: 'submitted', brokerOrderId: 'broker', deepLink: 'longbridge://order' });
 });
@@ -63,7 +63,7 @@ it.each([0, -1, NaN, Infinity, null])('fails before creating/submitting an order
 });
 
 it('rejects quantities below a lot', async () => {
-  await expect(stepExecuteOrder(user, signal, delivery, { ...snapshot, totalAssets: 100 }, risk)).rejects.toThrow('lot size');
+  await expect(stepExecuteOrder(user, signal, delivery, { ...snapshot, totalAssets: 100 }, risk)).rejects.toThrow('lot limits');
   expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
 
@@ -73,19 +73,23 @@ it('persists deepLink in its dedicated column', async () => {
   expect(db.updateOrderStatus).not.toHaveBeenCalledWith('entry', 'submitted', expect.objectContaining({ failureMessage: expect.anything() }));
 });
 
-it('leaves delivery confirmed during retryable failures and reuses the entry on retry', async () => {
+it('requires a fresh confirmation after a broker failure and never retries automatically', async () => {
   adapter.executeOrder.mockResolvedValueOnce({ success: false, failureType: 'retryable', failureMessage: 'network' });
   await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 1, maxAttempts: 3 })).rejects.toThrow('network');
-  expect(db.updateDeliveryStatus).not.toHaveBeenCalled();
+  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'order_failed');
   jest.mocked(queryOne).mockResolvedValue({ id: 'entry', broker: 'longbridge', status: 'failed', failureType: 'retryable' });
-  await stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 2, maxAttempts: 3 });
-  expect(db.createOrder).toHaveBeenCalledTimes(1);
-  expect(db.updateOrderRetryCount).toHaveBeenLastCalledWith('entry', 1);
+  await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 2, maxAttempts: 3 })).rejects.toThrow('fresh user confirmation');
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+});
+
+it('rejects unconfirmed queue deliveries before any broker call', async () => {
+  await expect(stepExecuteOrder(user, signal, { ...delivery, status: 'pending' }, snapshot, risk)).rejects.toThrow('confirmation');
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
 
 it.each(['retryable', 'insufficient_funds'])('marks terminal %s failures after the allowed attempt', async failureType => {
   adapter.executeOrder.mockResolvedValue({ success: false, failureType, failureMessage: 'failed' });
-  await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 3, maxAttempts: 3 })).rejects.toThrow('failed');
+  await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 1, maxAttempts: 3 })).rejects.toThrow('failed');
   expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'order_failed');
 });
 

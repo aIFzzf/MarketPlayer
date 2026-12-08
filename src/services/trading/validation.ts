@@ -3,15 +3,21 @@ import { User } from '../../models/user';
 import { Signal } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import * as marketData from '../market-data';
+import { getQuantityRule, normalizeQuantity } from './quantity';
+import { TradeError } from './errors';
+export { TradeError } from './errors';
 
 const positive = z.number().finite().positive();
 const pct = positive.lt(100);
 export const orderOptionsSchema = z.object({
   broker: z.enum(['longbridge', 'futu', 'binance']).optional(),
-  entryPrice: positive.optional(),
+  entryPrice: positive.optional(), price: positive.optional(),
   stopLossPrice: positive.optional(), takeProfitPrice: positive.optional(),
   stopLossPct: pct.optional(), takeProfitPct: pct.optional(), trailingStopPct: pct.optional(),
-  positionPct: positive.max(100).optional(), quantity: positive.int().optional(),
+  positionPct: positive.max(100).optional(), quantity: positive.optional(),
+  orderType: z.enum(['LO']).optional(),
+  previewToken: z.string().min(1).max(256).optional(),
+  confirmed: z.boolean().optional(),
   overrideWarning: z.boolean().optional(),
 }).strict();
 export const directOrderSchema = orderOptionsSchema.extend({
@@ -22,10 +28,6 @@ export const directOrderSchema = orderOptionsSchema.extend({
 });
 export type OrderOptions = z.infer<typeof orderOptionsSchema>;
 export type DirectOrderInput = z.infer<typeof directOrderSchema>;
-
-export class TradeError extends Error {
-  constructor(public status: number, message: string, public details?: unknown) { super(message); }
-}
 
 export function validateActiveUser(user: User | null): asserts user is User {
   if (!user?.isActive) throw new TradeError(403, 'Active trading user required');
@@ -72,20 +74,21 @@ export function validateTradingContext(user: User, signal: Signal, positionPct: 
   if (snapshot) validateAccount(snapshot);
 }
 
-export async function sizeOrder(symbol: string, market: Signal['market'], snapshot: AccountSnapshot, input: OrderOptions) {
+export async function sizeOrder(symbol: string, market: Signal['market'], snapshot: AccountSnapshot, input: OrderOptions, userId = '') {
   validateAccount(snapshot);
   if (input.positionPct !== undefined) validatePositionPct(input.positionPct);
-  const referencePrice = input.entryPrice ?? await marketData.getLatestPrice(symbol, market);
+  if (input.price !== undefined && input.entryPrice !== undefined && input.price !== input.entryPrice) {
+    throw new TradeError(400, 'price and entryPrice must agree');
+  }
+  const referencePrice = input.entryPrice ?? input.price ?? await marketData.getLatestPrice(symbol, market);
   if (referencePrice == null || !Number.isFinite(referencePrice) || referencePrice <= 0) {
     throw new TradeError(503, 'Reference price must be positive; quote unavailable');
   }
-  const info = await marketData.getSecurityInfo(symbol, market).catch(() => null);
-  const lotSize = info && Number.isInteger(info.lotSize) && info.lotSize > 0 ? info.lotSize : market === 'hk' || market === 'a' ? 100 : 1;
-  const quantity = input.quantity ?? Math.floor(snapshot.totalAssets * Number(input.positionPct) / 100 / referencePrice / lotSize) * lotSize;
-  if (!Number.isSafeInteger(quantity) || quantity < lotSize || quantity % lotSize !== 0) {
-    throw new TradeError(400, 'Quantity must be a positive multiple of the market lot size');
-  }
+  const rule = await getQuantityRule(userId, input.broker ?? 'longbridge', symbol, market);
+  const requestedQuantity = input.quantity ?? snapshot.totalAssets * Number(input.positionPct) / 100 / referencePrice;
+  const normalized = normalizeQuantity(requestedQuantity, rule);
+  const quantity = normalized.normalizedQuantity;
   const positionPct = quantity * referencePrice / snapshot.totalAssets * 100;
   validatePositionPct(positionPct);
-  return { referencePrice, quantity, positionPct };
+  return { referencePrice, quantity, positionPct, requestedQuantity, ...normalized };
 }

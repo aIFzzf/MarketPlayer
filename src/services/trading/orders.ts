@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { consumeOrderPreview, runPreTradeRisk, reserveOrderSubmission } from './order-preview';
 import * as db from '../../db/queries';
 import { queryOne } from '../../db/postgres';
 import { Order } from '../../models/order';
@@ -41,6 +42,8 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
   return withUserTradingLock(userId, async () => {
     const user = await db.getUserById(userId);
     validateActiveUser(user);
+    const preview = !deliveryId ? consumeOrderPreview(userId, input as DirectOrderInput) : undefined;
+    if (deliveryId && input.previewToken) throw new TradeError(400, 'Preview tokens must be confirmed through the direct orders endpoint');
     let delivery: SignalDelivery | null = null;
     let signal: Signal | null = null;
     if (deliveryId) {
@@ -54,7 +57,7 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       // An ambiguous or failed submission requires reconciliation before another confirmation.
       if (existing) throw new TradeError(409, 'Delivery already has an order', { orderId: existing.id });
     }
-    const symbol = signal?.symbol ?? input.symbol!;
+    const symbol = signal?.symbol ?? preview!.symbol;
     const market = signal?.market ?? input.market!;
     const direction = signal ? (signal.direction === 'long' ? 'buy' : 'sell') : input.direction!;
     const broker = input.broker ?? 'longbridge';
@@ -71,11 +74,17 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     const rawPct = input.positionPct ?? delivery?.adjustedPositionPct ?? signal?.suggestedPositionPct;
     const requestedPct = rawPct == null ? undefined : Number(rawPct);
     if (requestedPct !== undefined) validatePositionPct(requestedPct);
-    const { referencePrice, quantity, positionPct } = await sizeOrder(symbol, market, snapshot, { ...input, positionPct: requestedPct });
+    const { referencePrice, quantity, positionPct } = preview
+      ? await sizeOrder(symbol, market, snapshot, { ...input, broker, quantity: preview.normalizedQuantity, entryPrice: preview.price, price: preview.price }, userId)
+      : await sizeOrder(symbol, market, snapshot, { ...input, broker, positionPct: requestedPct }, userId);
+    if (preview && quantity !== preview.normalizedQuantity) throw new TradeError(409, 'Lot rules changed; request a fresh preview');
     const protection = resolveProtection(signal ?? { direction: direction === 'buy' ? 'long' : 'short' }, input, referencePrice);
-    const risk = await checkRisk({ user, symbol, market, suggestedPositionPct: positionPct,
+    const risk = preview
+      ? await runPreTradeRisk(user, preview, snapshot, positionPct)
+      : await checkRisk({ user, symbol, market, direction, suggestedPositionPct: positionPct,
       accountSnapshot: snapshot, manualPositions: await db.getManualPositions(userId) });
     requireAcceptedRisk(risk, input.overrideWarning);
+    if (preview) reserveOrderSubmission(userId, preview);
     if (!signal) signal = await db.createSignal({ symbol, market, direction: direction === 'buy' ? 'long' : 'short',
       confidence: 100, suggestedPositionPct: positionPct, reasoning: 'Direct order',
       expiresAt: new Date(), ...protection });
@@ -98,7 +107,7 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       return claimed;
     }
     let order = await db.createOrder({ deliveryId: delivery.id, userId, broker: adapter.broker,
-      symbol, market, direction, quantity, referencePrice, limitPrice: input.entryPrice,
+      symbol, market, direction, quantity, referencePrice, limitPrice: preview?.price ?? input.entryPrice ?? input.price,
       orderType: 'LO', orderRole: 'entry', preOrderRiskCheck: risk });
     const automatic = await createEntryProtection(order, { ...signal, ...protection });
     const result = await adapter.executeOrder(user, order);

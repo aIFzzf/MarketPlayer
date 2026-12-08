@@ -81,8 +81,13 @@ beforeEach(() => {
 
 afterEach(async () => { await engine.stop(); });
 
-async function activate(): Promise<void> {
+async function activate(legacyStop = true): Promise<void> {
   await engine.handleOrderUpdate({ orderId: 'broker-entry', status: 'filled', executedPrice: 100, filledQuantity: 100 });
+  // Model a pre-existing broker stop from a legacy account, never a new automatic submission.
+  if (legacyStop) {
+    protection.stopLossOrderId = 'local-stop_loss';
+    orders.set('local-stop_loss', { ...entry, id: 'local-stop_loss', orderRole: 'stop_loss', brokerOrderId: 'broker-stop_loss', status: 'submitted' });
+  }
 }
 
 it('creates pending entry protection without submitting an SL before the entry fills', async () => {
@@ -93,29 +98,26 @@ it('creates pending entry protection without submitting an SL before the entry f
   expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
 
-it('activates on entry fill, anchors percentages to the fill price, and submits a GTC MIT SL', async () => {
+it('activates advisory protection anchored to the fill price without submitting a stop', async () => {
   await engine.handleOrderUpdate({ orderId: 'broker-entry', status: 'filled', executedPrice: 110, filledQuantity: 100 });
-  expect(protection).toMatchObject({ status: 'active', entryPrice: 110, stopLossPrice: 99, takeProfitPrice: 132, stopLossOrderId: 'local-stop_loss' });
-  expect(adapter.executeOrder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-    orderRole: 'stop_loss', orderType: 'MIT', timeInForce: 'GTC', triggerPrice: 99, quantity: 100, direction: 'sell', parentOrderId: 'entry',
-  }));
+  expect(protection).toMatchObject({ status: 'active', entryPrice: 110, stopLossPrice: 99, takeProfitPrice: 132 });
+  expect(protection.stopLossOrderId).toBeUndefined();
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
   expect(marketData.subscribeQuotes).toHaveBeenCalledWith(['700.HK'], 'hk', expect.any(Function));
   expect(notifyProtectionUpdate).toHaveBeenCalledWith(expect.objectContaining({ entryPrice: 110, stopLossPrice: 99, takeProfitPrice: 132 }), 'activated', undefined);
-  await activate();
-  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
 });
 
-it('cancels the broker SL, verifies final cancellation, then submits the TP exit', async () => {
+it('notifies on TP and SL quotes without cancelling or submitting any broker order', async () => {
   await activate();
   calls.length = 0;
-  adapter.orderDetail.mockResolvedValueOnce({ orderId: 'broker-stop_loss', status: 'submitted', filledQuantity: 0 });
   await engine.handleQuote('protection', 121);
-  expect(calls).toEqual(['cancel:stop', 'detail:stop', 'submit:exit']);
-  expect(protection).toMatchObject({ status: 'triggered', takeProfitOrderId: 'local-exit' });
+  expect(calls).toEqual([]);
+  expect(protection.status).toBe('active');
   expect(notifyProtectionUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ id: protection.id }), 'take_profit', 121);
-  expect(adapter.executeOrder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ direction: 'sell', quantity: 100, orderType: 'MO' }));
-  await engine.handleQuote('protection', 122);
-  expect(adapter.executeOrder).toHaveBeenCalledTimes(2);
+  await engine.handleQuote('protection', 89);
+  expect(notifyProtectionUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ id: protection.id }), 'stop_loss', 89);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+  expect(adapter.cancelOrder).not.toHaveBeenCalled();
 });
 
 it('uses the same cancel-before-exit barrier for manual closes', async () => {
@@ -130,8 +132,8 @@ it('withholds the exit if cancellation fails', async () => {
   await activate();
   adapter.orderDetail.mockResolvedValue({ orderId: 'broker-stop_loss', status: 'submitted', filledQuantity: 0 });
   adapter.cancelOrder.mockResolvedValueOnce({ success: false, failureMessage: 'cancel failed' });
-  await expect(engine.handleQuote('protection', 121)).rejects.toThrow('cancel failed');
-  expect(calls).toEqual(['submit:stop_loss']);
+  await expect(engine.closePosition('protection')).rejects.toThrow('cancel failed');
+  expect(calls).toEqual([]);
   expect(protection.status).toBe('active');
 });
 
@@ -154,7 +156,7 @@ it('handles a broker SL fill cleanly and never submits a competing exit', async 
   expect(orders.get('local-stop_loss')).toMatchObject({ status: 'filled', filledQuantity: 100, executedPrice: 89 });
   await engine.handleQuote('protection', 121);
   await engine.closePosition('protection');
-  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
   expect(adapter.cancelOrder).not.toHaveBeenCalled();
 });
 
@@ -162,9 +164,9 @@ it('recognizes an SL fill during the cancellation race and withholds the exit', 
   await activate();
   adapter.orderDetail.mockResolvedValueOnce({ orderId: 'broker-stop_loss', status: 'submitted', filledQuantity: 0 })
     .mockResolvedValueOnce({ orderId: 'broker-stop_loss', status: 'filled', filledQuantity: 100, executedPrice: 90 });
-  await engine.handleQuote('protection', 121);
+  await engine.closePosition('protection');
   expect(protection.status).toBe('triggered');
-  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
 
 it('subtracts partial SL fills from the close quantity after cancellation', async () => {
@@ -174,15 +176,15 @@ it('subtracts partial SL fills from the close quantity after cancellation', asyn
   expect(adapter.executeOrder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ quantity: 70 }));
 });
 
-it('tracks the trailing high-water mark and closes on a retracement', async () => {
+it('tracks the trailing high-water mark and notifies on a retracement', async () => {
   await activate();
   protection.trailingStopPct = 10;
   protection.takeProfitPrice = null;
   await engine.handleQuote('protection', 110);
   expect(protection.highWaterMark).toBe(110);
-  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
   await engine.handleQuote('protection', 98);
-  expect(adapter.executeOrder).toHaveBeenCalledTimes(2);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
   expect(notifyProtectionUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ id: protection.id }), 'trailing_stop', 98);
 });
 
@@ -192,8 +194,10 @@ it('supports short protections and reverses the closing side', async () => {
   protection.stopLossPrice = 110;
   protection.takeProfitPrice = 80;
   await activate();
-  expect(adapter.executeOrder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ direction: 'buy', triggerPrice: 110 }));
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
   await engine.handleQuote('protection', 79);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+  await engine.closePosition('protection');
   expect(adapter.executeOrder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ direction: 'buy' }));
 });
 
@@ -215,13 +219,14 @@ it('recovers pending entry fills and active protections through fallback polling
 
 it('protects a partially filled entry that is then cancelled, using only the executed quantity', async () => {
   await engine.handleOrderUpdate({ orderId: 'broker-entry', status: 'cancelled', executedPrice: 100, filledQuantity: 40 });
-  expect(adapter.executeOrder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ quantity: 40 }));
+  expect(protection.quantity).toBe(40);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
 
 it('serializes simultaneous manual/quote closes into one exit', async () => {
   await activate();
   await Promise.all([engine.closePosition('protection'), engine.handleQuote('protection', 121)]);
-  expect(adapter.executeOrder).toHaveBeenCalledTimes(2); // One SL plus one exit.
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1); // Only the explicitly requested manual exit.
 });
 
 it('accepts PostgreSQL numeric percentage strings', async () => {
@@ -252,7 +257,8 @@ it('drains an in-flight quote subscription during shutdown and immediately relea
   expect(unsubscribe).toHaveBeenCalledTimes(1);
 });
 
-it('drains an in-flight protected trade before shutdown resolves', async () => {
+it('drains an in-flight manual close before shutdown resolves', async () => {
+  await activate(false);
   let release!: () => void;
   let entered!: () => void;
   const submitting = new Promise<void>(resolve => { entered = resolve; });
@@ -262,7 +268,7 @@ it('drains an in-flight protected trade before shutdown resolves', async () => {
     await pending;
     return { success: true, mode: 'A', brokerOrderId: 'broker-stop_loss', orderStatus: 'submitted' };
   });
-  const activating = activate();
+  const activating = engine.closePosition('protection');
   await submitting;
   let finished = false;
   const stopping = engine.stop().then(() => { finished = true; });
@@ -270,6 +276,5 @@ it('drains an in-flight protected trade before shutdown resolves', async () => {
   expect(finished).toBe(false);
   release();
   await Promise.all([activating, stopping]);
-  expect(protection.status).toBe('active');
-  expect(marketData.subscribeQuotes).not.toHaveBeenCalled();
+  expect(protection.status).toBe('triggered');
 });

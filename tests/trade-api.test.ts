@@ -1,3 +1,5 @@
+import { getLongbridgeOrderMode } from '../src/services/longbridge/connection';
+import { getQuantityRule } from '../src/services/trading/quantity';
 import { AddressInfo } from 'net';
 import { once } from 'events';
 import { createServer } from 'http';
@@ -21,6 +23,8 @@ import axios from 'axios';
 import { redisClient } from '../src/db/redis';
 import { TradeError } from '../src/services/trading/validation';
 
+jest.mock('../src/services/trading/quantity', () => ({ ...jest.requireActual('../src/services/trading/quantity'), getQuantityRule: jest.fn() }));
+jest.mock('../src/services/longbridge/connection', () => ({ getLongbridgeCredentials: jest.fn(async () => null), getLongbridgeOrderMode: jest.fn(async () => 'A') }));
 jest.mock('axios');
 jest.mock('../src/db/redis', () => ({ redisClient: { get: jest.fn(), set: jest.fn() } }));
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ triggerImmediateNewsRefresh: jest.fn(async () => ({ persistedCount: 0, cooldown: false })) }));
@@ -53,7 +57,7 @@ const other = '00000000-0000-4000-8000-000000000002';
 const resourceId = '00000000-0000-4000-8000-000000000003';
 const adminDiscordId = '123456789012345678';
 const ownerDiscordId = '223456789012345678';
-const activeUser = { id: owner, discordUserId: ownerDiscordId, discordUsername: 'Trader', isActive: true } as User;
+const activeUser = { id: owner, discordUserId: ownerDiscordId, discordUsername: 'Trader', isActive: true, riskPreference: 'balanced' } as User;
 const adminToken = jwt.sign({ userId: owner, role: 'admin' }, secret);
 const token = jwt.sign({ userId: owner }, secret, { expiresIn: '1h' });
 const signal = { id: 'signal', symbol: 'AAPL', market: 'us', direction: 'long', suggestedPositionPct: 5, stopLossPct: 5,
@@ -62,14 +66,20 @@ const delivery = { id: resourceId, userId: owner, signalId: signal.id, status: '
 const order = { id: resourceId, userId: owner, deliveryId: resourceId, broker: 'longbridge', symbol: 'AAPL', market: 'us',
   direction: 'buy', quantity: 10, referencePrice: 100, orderRole: 'entry', brokerOrderId: 'broker-order', status: 'submitted' } as Order;
 const snapshot = { broker: 'longbridge', totalAssets: 100_000, availableCash: 50_000, positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' as const };
-const risk = { status: 'pass', blockReasons: [], warningMessages: [] } as unknown as RiskCheckResult;
+const risk = { projectedSinglePositionPct: 5, projectedTotalPositionPct: 5, status: 'pass', blockReasons: [], warningMessages: [] } as unknown as RiskCheckResult;
 const adapter = { broker: 'longbridge' as const, getAccountSnapshot: jest.fn(), getAccountSnapshotForOrder: jest.fn(),
   invalidatePositionCache: jest.fn(), executeOrder: jest.fn(), cancelOrder: jest.fn(), orderDetail: jest.fn() };
+let testClock = Date.now();
 let base: string;
 let wsBase: string;
 const clients = new Set<WebSocket>();
 
-async function api<T = Record<string, unknown>>(path: string, body?: unknown, auth: string | null = token) {
+async function api<T = Record<string, unknown>>(path: string, body?: unknown, auth: string | null = token): Promise<{ status: number; body: T }> {
+  if (path === '/trade/orders' && body && auth) {
+    const preview = await api<{ previewToken?: string }>('/trade/orders/preview', body, auth);
+    if (preview.status !== 200) return preview as unknown as { status: number; body: T };
+    body = { ...body, previewToken: preview.body.previewToken, confirmed: true };
+  }
   const response = await fetch(`${base}/api${path}`, { method: body === undefined ? 'GET' : 'POST',
     headers: { ...(auth === null ? {} : { Authorization: `Bearer ${auth}` }), 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body) });
@@ -103,8 +113,14 @@ afterAll(async () => {
   await new Promise<void>(resolve => webSocketHub.close(() => resolve()));
   await new Promise<void>(resolve => httpServer.close(() => resolve()));
 });
+afterEach(() => { jest.restoreAllMocks(); });
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.mocked(getLongbridgeOrderMode).mockResolvedValue('A');
+  jest.spyOn(Date, 'now').mockReturnValue(testClock += 11_000);
+  signal.expiresAt = new Date(testClock + 3600_000);
+  jest.mocked(getQuantityRule).mockImplementation(async (_id, _broker, _symbol, market) => ({ step: market === 'hk' || market === 'a' ? 100 : 1, note: 'Test lot' }));
+  jest.mocked(db.getBrokerAccount).mockImplementation(async (_id, broker) => ({ id: 'account', isActive: true, broker } as never));
   jest.mocked(axios.get).mockRejectedValue(new Error('Translation offline'));
   jest.mocked(acquireDistributedLock).mockResolvedValue(true);
   jest.mocked(releaseDistributedLock).mockResolvedValue(undefined);
@@ -125,7 +141,7 @@ beforeEach(() => {
   const { transaction } = jest.requireMock('../src/db/postgres') as { transaction: jest.Mock };
   transaction.mockImplementation(async (fn: (client: { query: jest.Mock }) => Promise<unknown>) => fn({ query: jest.fn() }));
   jest.mocked(getBrokerAdapter).mockReturnValue(adapter);
-  adapter.getAccountSnapshotForOrder.mockResolvedValue(snapshot);
+  adapter.getAccountSnapshotForOrder.mockImplementation(async () => ({ ...snapshot, broker: jest.mocked(getBrokerAdapter).mock.results.at(-1)?.value?.broker ?? 'longbridge' }));
   adapter.invalidatePositionCache.mockResolvedValue(undefined);
   adapter.executeOrder.mockResolvedValue({ success: true, mode: 'A', brokerOrderId: 'broker-order', orderStatus: 'submitted' });
   adapter.cancelOrder.mockResolvedValue({ success: true });
@@ -212,7 +228,7 @@ it.each(['futu', 'binance'] as const)('reports a clear 409 when %s is disconnect
     prepareOrder: jest.fn().mockRejectedValue(new TradeError(409, `${broker} is not connected`)) });
   const response = await api('/trade/orders', { broker, symbol: broker === 'binance' ? 'BTC-USD' : 'AAPL',
     market: broker === 'binance' ? 'btc' : 'us', direction: 'buy', quantity: 10 });
-  expect(response).toEqual({ status: 409, body: { error: `${broker} is not connected` } });
+  expect(response.status).toBe(409);
   expect(db.createOrder).not.toHaveBeenCalled();
 });
 

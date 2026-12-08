@@ -1,0 +1,277 @@
+import express from 'express';
+import { Server } from 'http';
+import { AddressInfo } from 'net';
+import jwt from 'jsonwebtoken';
+import tradeRoutes from '../src/api/routes/trade';
+import * as db from '../src/db/queries';
+import { queryOne, transaction } from '../src/db/postgres';
+import { getSecurityInfo } from '../src/services/market-data';
+import { BinanceMcpClient } from '../src/services/binance/mcp-client';
+import { decrypt } from '../src/utils/encryption';
+import { getBrokerAdapter } from '../src/services/broker';
+import { getQuantityRule, normalizeQuantity } from '../src/services/trading/quantity';
+import { previewOrder, consumeOrderPreview, PREVIEW_TTL_MS, ORDER_DEBOUNCE_MS } from '../src/services/trading/order-preview';
+import { placeDirectOrder } from '../src/services/trading/orders';
+import { DirectOrderInput } from '../src/services/trading/validation';
+import { getLongbridgeCredentials } from '../src/services/longbridge/connection';
+import { LongbridgeMcpClient } from '../src/services/longbridge/mcp-client';
+import { User, BrokerAccount } from '../src/models/user';
+import { AccountSnapshot } from '../src/models/position';
+import { acquireDistributedLock } from '../src/utils/idempotency';
+
+jest.mock('../src/services/binance/mcp-client');
+jest.mock('../src/utils/encryption', () => ({ decrypt: jest.fn(), encrypt: jest.fn() }));
+jest.mock('../src/services/binance/oauth', () => ({ ...jest.requireActual('../src/services/binance/oauth'), ensureBinanceOAuth: jest.fn(async (_user, credentials) => credentials) }));
+jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'preview-test-secret', COLD_START_MODE: false } }));
+jest.mock('../src/db/queries');
+jest.mock('../src/db/postgres', () => ({ queryOne: jest.fn(), query: jest.fn(), transaction: jest.fn() }));
+jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
+jest.mock('../src/services/market-data', () => ({ getLatestPrice: jest.fn(async () => 100), getSecurityInfo: jest.fn() }));
+jest.mock('../src/services/trading/quantity', () => ({ ...jest.requireActual('../src/services/trading/quantity'), getQuantityRule: jest.fn() }));
+jest.mock('../src/services/longbridge/connection', () => ({ getLongbridgeCredentials: jest.fn(), getLongbridgeOrderMode: jest.fn(async () => 'B') }));
+jest.mock('../src/services/longbridge/oauth', () => ({ ...jest.requireActual('../src/services/longbridge/oauth'), ensureLongbridgeOAuth: jest.fn(async (_user, credentials) => credentials) }));
+jest.mock('../src/services/longbridge/mcp-client');
+jest.mock('../src/utils/idempotency', () => ({ acquireDistributedLock: jest.fn(), releaseDistributedLock: jest.fn(async () => {}) }));
+jest.mock('../src/services/notification/events', () => ({ publishTradingEvent: jest.fn() }));
+jest.mock('../src/services/sl-tp/engine', () => ({ slTpEngine: { createProtection: jest.fn(), poll: jest.fn() } }));
+
+const owner = '00000000-0000-4000-8000-000000000001';
+const other = '00000000-0000-4000-8000-000000000002';
+const input: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10, entryPrice: 100 };
+let user: User;
+let snapshot: AccountSnapshot;
+const adapter = { broker: 'longbridge' as const, getAccountSnapshotForOrder: jest.fn(), executeOrder: jest.fn(),
+  invalidatePositionCache: jest.fn(async () => {}) };
+let clock = Date.now();
+let server: Server;
+let base: string;
+
+beforeAll(async () => {
+  const app = express(); app.use(express.json()); app.use('/api', tradeRoutes);
+  await new Promise<void>(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/trade/orders`;
+});
+afterAll(async () => { await new Promise<void>(resolve => server.close(() => resolve())); });
+beforeEach(() => {
+  jest.clearAllMocks();
+  clock += PREVIEW_TTL_MS * 2;
+  jest.spyOn(Date, 'now').mockImplementation(() => clock);
+  user = { id: owner, isActive: true, riskPreference: 'balanced', riskAgreementSigned: true } as User;
+  snapshot = { broker: 'longbridge', totalAssets: 100000, availableCash: 100000, positions: [], totalPositionPct: 0,
+    fetchedAt: new Date(clock), source: 'live' };
+  jest.mocked(db.getUserById).mockImplementation(async id => ({ ...user, id }));
+  jest.mocked(db.getManualPositions).mockResolvedValue([]);
+  jest.mocked(db.getBrokerAccount).mockImplementation(async (userId, broker) => ({ id: 'account', userId, broker, isActive: true } as BrokerAccount));
+  jest.mocked(getBrokerAdapter).mockReturnValue(adapter as unknown as ReturnType<typeof getBrokerAdapter>);
+  adapter.getAccountSnapshotForOrder.mockImplementation(async () => snapshot);
+  adapter.executeOrder.mockResolvedValue({ success: true, mode: 'A', brokerOrderId: 'broker-id', orderStatus: 'submitted' });
+  jest.mocked(getQuantityRule).mockImplementation(async (_user, _broker, _symbol, market) => ({ step: market === 'a' ? 100 : market === 'btc' ? 0.00001 : 1, note: 'Market lot rule' }));
+  jest.mocked(getLongbridgeCredentials).mockResolvedValue(null);
+  jest.mocked(queryOne).mockImplementation(async sql => sql.startsWith('UPDATE signal_deliveries') ? { id: 'delivery', userId: owner, status: 'confirmed' } : null);
+  jest.mocked(db.createSignal).mockResolvedValue({ id: 'signal' } as never);
+  jest.mocked(db.createSignalDelivery).mockResolvedValue({ id: 'delivery', userId: owner, orderToken: 'token', status: 'pending' } as never);
+  jest.mocked(db.createOrder).mockImplementation(async order => ({ ...order, id: 'order', status: 'pending', retryCount: 0 } as never));
+  jest.mocked(acquireDistributedLock).mockResolvedValue(true);
+  jest.mocked(transaction).mockImplementation(async run => run({ query: jest.fn() } as never));
+});
+afterEach(() => { jest.restoreAllMocks(); });
+async function api(suffix: string, body: unknown, identity: string | null = owner) {
+  const response = await fetch(base + suffix, { method: 'POST', headers: { 'Content-Type': 'application/json',
+    ...(identity ? { Authorization: `Bearer ${jwt.sign({ userId: identity, role: 'user' }, 'preview-test-secret')}` } : {}) }, body: JSON.stringify(body) });
+  return { status: response.status, body: await response.json() as { previewToken: string }, cache: response.headers.get('cache-control') };
+}
+async function confirmed(terms = input) {
+  const preview = await previewOrder(owner, terms);
+  return { ...terms, previewToken: preview.previewToken, confirmed: true };
+}
+
+it.each([
+  [255, 100, 200], [101, 100, 100], [10.9, 1, 10], [0.123456789, 0.00001, 0.12345],
+  [0.3, 0.1, 0.3], [0.000000039, 1e-8, 0.00000003], [0.0003, 0.0001, 0.0003],
+])('normalizes %s downward to step %s without floating point lot loss', (quantity, step, expected) => {
+  const result = normalizeQuantity(quantity, { step, note: 'lot' });
+  expect(result.normalizedQuantity).toBe(expected);
+  expect(result.adjustmentWarnings.length).toBe(quantity === expected ? 0 : 1);
+});
+it.each([0, -1, NaN, Infinity, 0.000001])('rejects invalid/below-minimum quantity %s', quantity => {
+  expect(() => normalizeQuantity(quantity, { step: 1, note: 'lot' })).toThrow();
+});
+it('rejects quantities above exchange limits', () => {
+  expect(() => normalizeQuantity(11, { step: 1, maximum: 10, note: 'lot' })).toThrow();
+});
+it('previews adjusted A-share quantities and never writes orders or executes a broker tool', async () => {
+  const result = await previewOrder(owner, { ...input, symbol: '600519', market: 'a', quantity: 255 });
+  expect(result).toMatchObject({ requestedQuantity: 255, normalizedQuantity: 200, estimatedNotional: 20000, orderType: 'LO' });
+  expect(result.adjustmentWarnings).toHaveLength(1);
+  expect(Object.keys(result.riskCheck.gates)).toHaveLength(5);
+  expect(Date.parse(result.expiresAt)).toBe(clock + PREVIEW_TTL_MS);
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+  expect(db.createOrder).not.toHaveBeenCalled();
+});
+it('freezes the preview price and normalized quantity for percentage and decimal orders', async () => {
+  const terms: DirectOrderInput = { symbol: 'BTC-USD', market: 'btc', direction: 'buy', broker: 'binance', positionPct: 0.1234567, price: 100 };
+  snapshot.broker = 'binance';
+  jest.mocked(getBrokerAdapter).mockReturnValue({ ...adapter, broker: 'binance' } as never);
+  const preview = await previewOrder(owner, terms);
+  snapshot.totalAssets = 200000;
+  await placeDirectOrder(owner, { ...terms, confirmed: true, previewToken: preview.previewToken });
+  expect(adapter.executeOrder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ quantity: preview.normalizedQuantity, referencePrice: 100, limitPrice: 100 }));
+});
+it('requests official OAuth MCP confirmation_code with no execute argument', async () => {
+  jest.mocked(getLongbridgeCredentials).mockResolvedValue({ authType: 'oauth_mcp', accessToken: 'secret', mcpUrl: 'https://mcp.longbridge.com' } as never);
+  jest.mocked(LongbridgeMcpClient.prototype.callTool).mockResolvedValue({ confirmation_code: 'official-code' });
+  expect((await previewOrder(owner, input)).confirmationCode).toBe('official-code');
+  expect(LongbridgeMcpClient.prototype.callTool).toHaveBeenCalledTimes(1);
+  const [name, args] = jest.mocked(LongbridgeMcpClient.prototype.callTool).mock.calls[0];
+  expect(name).toBe('submit_order');
+  expect(args).toMatchObject({ symbol: 'AAPL.US', submitted_quantity: '10', submitted_price: '100' });
+  expect(args).not.toHaveProperty('execute');
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+it('fails closed if official preview lacks a confirmation code', async () => {
+  jest.mocked(getLongbridgeCredentials).mockResolvedValue({ authType: 'oauth_mcp' } as never);
+  jest.mocked(LongbridgeMcpClient.prototype.callTool).mockResolvedValue({ order_id: 'unexpected' });
+  await expect(previewOrder(owner, input)).rejects.toMatchObject({ status: 502 });
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+it.each(['singlePosition', 'totalPosition', 'dailyLoss', 'duplicateOrder', 'brokerConnection'] as const)('blocks the %s risk gate and prevents submission', async gate => {
+  if (gate === 'singlePosition') user.customSinglePositionLimit = 0.5;
+  if (gate === 'totalPosition') user.customTotalPositionLimit = 0.5;
+  if (gate === 'dailyLoss') { user.maxDailyLossPct = 3; snapshot.dailyLossPct = 3; }
+  if (gate === 'duplicateOrder') jest.mocked(queryOne).mockResolvedValue({ id: 'recent' });
+  if (gate === 'brokerConnection') jest.mocked(db.getBrokerAccount).mockResolvedValue(null);
+  const result = await previewOrder(owner, input);
+  expect(result.riskCheck.gates[gate].passed).toBe(false);
+  await expect(placeDirectOrder(owner, { ...input, previewToken: result.previewToken, confirmed: true, overrideWarning: true })).rejects.toMatchObject({ status: 409 });
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+it('fails closed when daily loss is configured but unavailable or account data is cached', async () => {
+  user.maxDailyLossPct = 3;
+  snapshot.source = 'cache';
+  const result = await previewOrder(owner, input);
+  expect(result.riskCheck.gates.dailyLoss.passed).toBe(false);
+  expect(result.riskCheck.gates.brokerConnection.passed).toBe(false);
+});
+it('requires both a preview and explicit confirmation', async () => {
+  await expect(placeDirectOrder(owner, input)).rejects.toMatchObject({ status: 409 });
+  const preview = await previewOrder(owner, input);
+  await expect(placeDirectOrder(owner, { ...input, previewToken: preview.previewToken })).rejects.toMatchObject({ status: 409 });
+  await expect(placeDirectOrder(owner, { ...input, confirmed: true })).rejects.toMatchObject({ status: 409 });
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+it.each([{ quantity: 11 }, { symbol: 'MSFT' }, { market: 'hk' }, { direction: 'sell' }, { entryPrice: 101 },
+  { broker: 'futu' }, { stopLossPct: 5 }, { takeProfitPct: 5 }, { positionPct: 5 }, { overrideWarning: true }])('binds the token to exact order parameters %j', async patch => {
+  const terms = await confirmed();
+  await expect(placeDirectOrder(owner, { ...terms, ...patch } as DirectOrderInput)).rejects.toMatchObject({ status: 409 });
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+it('rejects forged, expired, reused and cross-user tokens', async () => {
+  const terms = await confirmed();
+  expect(() => consumeOrderPreview(other, terms)).toThrow();
+  expect(() => consumeOrderPreview(owner, { ...terms, previewToken: 'forged' })).toThrow();
+  clock += PREVIEW_TTL_MS;
+  expect(() => consumeOrderPreview(owner, terms)).toThrow();
+  const fresh = await confirmed();
+  await placeDirectOrder(owner, fresh);
+  await expect(placeDirectOrder(owner, fresh)).rejects.toMatchObject({ status: 409 });
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+});
+it('rechecks live risk and connection after confirmation and never bypasses a changed limit', async () => {
+  const terms = await confirmed();
+  user.customSinglePositionLimit = 0.1;
+  await expect(placeDirectOrder(owner, terms)).rejects.toMatchObject({ status: 409 });
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+it('rejects changed lot rules and a preview expiring during the live check', async () => {
+  const terms = await confirmed();
+  jest.mocked(getQuantityRule).mockResolvedValueOnce({ step: 3, note: 'new lot' });
+  await expect(placeDirectOrder(owner, terms)).rejects.toMatchObject({ status: 409 });
+  const fresh = await confirmed();
+  adapter.getAccountSnapshotForOrder.mockImplementationOnce(async () => { clock += PREVIEW_TTL_MS; return snapshot; });
+  await expect(placeDirectOrder(owner, fresh)).rejects.toMatchObject({ status: 409 });
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+it('debounces independent previews and ambiguous failures until the window elapses', async () => {
+  const a = await confirmed(); const b = await confirmed();
+  adapter.executeOrder.mockResolvedValueOnce({ success: false, failureType: 'system_error' });
+  await expect(placeDirectOrder(owner, a)).rejects.toMatchObject({ status: 502 });
+  await expect(placeDirectOrder(owner, b)).rejects.toMatchObject({ status: 409 });
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+  clock += ORDER_DEBOUNCE_MS;
+  await placeDirectOrder(owner, await confirmed());
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(2);
+});
+it('exposes an authenticated, non-cached preview API followed by one explicit order submission', async () => {
+  expect((await api('/preview', input, null)).status).toBe(401);
+  expect((await api('', input)).status).toBe(409);
+  const preview = await api('/preview', input);
+  expect(preview.status).toBe(200); expect(preview.cache).toBe('no-store');
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+  expect((await api('', { ...input, confirmed: true, previewToken: preview.body.previewToken }, other)).status).toBe(409);
+  const submitted = await api('', { ...input, confirmed: true, previewToken: preview.body.previewToken });
+  expect(submitted.status).toBe(201);
+  expect((await api('', { ...input, confirmed: true, previewToken: preview.body.previewToken })).status).toBe(409);
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+});
+it('rejects invalid inputs and inactive users at the preview API', async () => {
+  expect((await api('/preview', { ...input, quantity: 0 })).status).toBe(400);
+  expect((await api('/preview', { ...input, orderType: 'MO' })).status).toBe(400);
+  user.isActive = false;
+  expect((await api('/preview', input)).status).toBe(401);
+});
+
+const actualQuantityRule = jest.requireActual<typeof import('../src/services/trading/quantity')>('../src/services/trading/quantity').getQuantityRule;
+it('uses fixed A-share and whole-share US rules, and actual HK board lots', async () => {
+  expect((await actualQuantityRule(owner, 'longbridge', '600519.SH', 'a')).step).toBe(100);
+  expect((await actualQuantityRule(owner, 'futu', 'AAPL.US', 'us')).step).toBe(1);
+  jest.mocked(getSecurityInfo).mockResolvedValue({ lotSize: 500 } as never);
+  expect((await actualQuantityRule(owner, 'longbridge', '700.HK', 'hk')).step).toBe(500);
+  expect(normalizeQuantity(999, await actualQuantityRule(owner, 'futu', '700.HK', 'hk')).normalizedQuantity).toBe(500);
+});
+it('fails closed when HK board-lot metadata is unavailable', async () => {
+  jest.mocked(getSecurityInfo).mockResolvedValue(null);
+  await expect(actualQuantityRule(owner, 'longbridge', '700.HK', 'hk')).rejects.toMatchObject({ status: 409 });
+});
+it('loads Binance decimal precision and quantity bounds from the exchange LOT_SIZE filter', async () => {
+  jest.mocked(decrypt).mockReturnValue(JSON.stringify({ authType: 'oauth_mcp', mcpUrl: 'https://binance.example/mcp',
+    clientId: 'client', accessToken: 'token', expiresAt: clock + 3600000 }));
+  jest.mocked(BinanceMcpClient.prototype.listTools).mockResolvedValue([{ name: 'binance_spot_exchange_info' }]);
+  jest.mocked(BinanceMcpClient.prototype.callTool).mockResolvedValue({ symbols: [{ symbol: 'BTCUSDT', status: 'TRADING',
+    filters: [{ filterType: 'LOT_SIZE', stepSize: '0.00001000', minQty: '0.00001000', maxQty: '1000.00000000' }] }] });
+  const rule = await actualQuantityRule(owner, 'binance', 'BTC-USD', 'btc');
+  expect(rule).toMatchObject({ step: 0.00001, minimum: 0.00001, maximum: 1000 });
+  expect(normalizeQuantity(0.123456789, rule).normalizedQuantity).toBe(0.12345);
+  expect(BinanceMcpClient.prototype.callTool).toHaveBeenCalledWith('binance_spot_exchange_info', { symbol: 'BTCUSDT' });
+});
+it('rejects missing Binance filters and mismatched broker/market combinations', async () => {
+  jest.mocked(decrypt).mockReturnValue(JSON.stringify({ authType: 'oauth_mcp', mcpUrl: 'https://binance.example/mcp',
+    clientId: 'client', accessToken: 'token', expiresAt: clock + 3600000 }));
+  jest.mocked(BinanceMcpClient.prototype.listTools).mockResolvedValue([{ name: 'exchange_info' }]);
+  jest.mocked(BinanceMcpClient.prototype.callTool).mockResolvedValue({ symbols: [] });
+  await expect(actualQuantityRule(owner, 'binance', 'BTC-USD', 'btc')).rejects.toMatchObject({ status: 409 });
+  await expect(actualQuantityRule(owner, 'binance', 'AAPL', 'us')).rejects.toMatchObject({ status: 400 });
+  await expect(actualQuantityRule(owner, 'longbridge', 'BTC-USD', 'btc')).rejects.toMatchObject({ status: 400 });
+});
+it('uses absolute exposure when a sell closes a long position', async () => {
+  snapshot.positions = [{ symbol: 'AAPL.US', market: 'us', quantity: 10, marketValue: 1000, positionPct: 1 }];
+  const result = await previewOrder(owner, { ...input, direction: 'sell' });
+  expect(result.riskCheck.projectedSinglePositionPct).toBe(0);
+  expect(result.riskCheck.projectedTotalPositionPct).toBe(0);
+});
+
+it('permits only one concurrent confirmation of the same preview', async () => {
+  const terms = await confirmed();
+  const results = await Promise.allSettled([placeDirectOrder(owner, terms), placeDirectOrder(owner, terms)]);
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+});
+it('blocks nonfinite account cash and disconnection between preview and confirmation', async () => {
+  snapshot.availableCash = NaN;
+  expect((await previewOrder(owner, input)).riskCheck.gates.brokerConnection.passed).toBe(false);
+  snapshot.availableCash = 100000;
+  const terms = await confirmed();
+  jest.mocked(db.getBrokerAccount).mockResolvedValue(null);
+  await expect(placeDirectOrder(owner, terms)).rejects.toMatchObject({ status: 409 });
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});

@@ -93,12 +93,13 @@ export function parseNaturalLanguageRule(text: string, defaults: Partial<Rule> =
     actionType: alert || noAuto ? 'signal_only' : auto ? 'auto_order' : defaults.actionType ?? 'signal_only',
     dryRun: simulation ? true : live ? false : defaults.dryRun ?? true,
   });
-  if (!auto && !alert) warnings.push(rule.actionType === 'signal_only' ? '未明确要求自动下单，默认仅生成信号。' : '未指定执行动作，使用默认自动下单。');
+  if (auto) warnings.push('自动下单已禁用；规则仅生成信号，每笔委托需用户手动确认。');
+  if (!auto && !alert) warnings.push('默认仅生成信号，每笔委托需用户手动确认。');
   if (positionPct === undefined) warnings.push(`未指定仓位，使用 ${rule.positionPct}%。`);
   if (rule.dryRun) warnings.push('当前为模拟执行；保存后可点击评估。');
   const target = Object.values(condition.conditionParams).join('');
   const protection = [['止损', rule.stopLossPct], ['止盈', rule.takeProfitPct], ['移动止损', rule.trailingStopPct]]
     .filter(([, value]) => value != null).map(([label, value]) => `${label} ${value}%`).join('，');
-  const explanation = `${rule.symbol} / ${rule.market.toUpperCase()}：${condition.label}${target ? ' ' + target : ''} 时${rule.direction === 'buy' ? '买入/做多' : '卖出/做空'} ${rule.positionPct}% 仓位；${rule.actionType === 'auto_order' ? '自动下单' : '仅信号提醒'}；${rule.dryRun ? '模拟执行' : '实际执行'}${protection ? '；' + protection : ''}。`;
+  const explanation = `${rule.symbol} / ${rule.market.toUpperCase()}：${condition.label}${target ? ' ' + target : ''} 时${rule.direction === 'buy' ? '买入/做多' : '卖出/做空'} ${rule.positionPct}% 仓位；${rule.actionType === 'auto_order' ? '自动下单' : '仅信号提醒'}；${rule.dryRun ? '模拟标记' : '信号提醒，委托需手动确认'}${protection ? '；' + protection : ''}。`;
   return { rule, explanation, warnings };
 }

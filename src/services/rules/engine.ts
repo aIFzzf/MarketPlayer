@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import * as db from '../../db/queries';
 import { TradingRule } from '../../models/user';
 import { getMarketAnalysis } from '../market-data/analysis';
-import { placeDirectOrder, TradeError } from '../trading';
+import { TradeError } from '../trading';
 import { validateActiveUser } from '../trading/validation';
 import { publishTradingEvent } from '../notification/events';
 import { notificationRegistry } from '../notification/registry';
@@ -74,12 +74,8 @@ export async function evaluateTradingRule(userId: string, id: string): Promise<R
     takeProfitPct: parsed.takeProfitPct ?? (user.defaultTakeProfitPct == null ? undefined : Number(user.defaultTakeProfitPct)),
     trailingStopPct: parsed.trailingStopPct ?? undefined,
   };
-  // Retain the claim after any downstream failure, including ambiguous broker responses.
-  if (!parsed.dryRun && parsed.actionType === 'auto_order') {
-    const order = await placeDirectOrder(userId, { symbol: parsed.symbol, market: parsed.market,
-      direction: parsed.direction, positionPct: parsed.positionPct, ...protection });
-    return { ...result, matched: true, status: 'order_placed', orderId: order.id };
-  }
+  // Every match is informational, including legacy auto_order rows. A rule
+  // evaluation can never confer the user's per-order confirmation.
   const reasoning = `${parsed.dryRun ? '[模拟] ' : ''}交易规则「${rule.name}」触发: ${rule.conditionType}`;
   const signal = await db.createSignal({ symbol: parsed.symbol, market: parsed.market,
     direction: parsed.direction === 'buy' ? 'long' : 'short', confidence: analysis.technicalSignal.confidence,
@@ -97,7 +93,7 @@ export async function evaluateTradingRule(userId: string, id: string): Promise<R
 export async function evaluateAllTradingRules(userId: string): Promise<RuleEvaluation[]> {
   const rules = await db.getTradingRules(userId);
   const results: RuleEvaluation[] = [];
-  // Orders are sequential so subsequent rules observe the latest account risk state.
+  // Evaluate sequentially to preserve notification and cooldown ordering.
   for (const rule of rules) {
     try { results.push(await evaluateTradingRule(userId, rule.id)); }
     catch (error) {

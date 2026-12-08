@@ -9,6 +9,7 @@ export interface RiskCheckInput {
   symbol: string;
   market: string;
   suggestedPositionPct: number;
+  direction?: 'buy' | 'sell';
   accountSnapshot: AccountSnapshot;
   manualPositions: ManualPosition[];
   /** Positive percentage points lost today; omitted when daily P&L is unavailable. */
@@ -89,19 +90,18 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
     : 0;
   
   // 计算下单后预计占比
-  const orderValue = totalAssets * (suggestedPositionPct / 100);
-  const projectedSinglePositionPct = currentSinglePositionPct +
-    (orderValue / totalAssets * 100);
+  const delta = (input.direction === 'sell' ? -1 : 1) * suggestedPositionPct;
+  const projectedSinglePositionPct = Math.abs(currentSinglePositionPct + delta);
   
   // 当前总仓位
   const currentTotalPositionPct = allPositions.reduce(
-    (sum, p) => sum + (p.marketValue / totalAssets * 100), 0
+    (sum, p) => sum + (Math.abs(p.marketValue) / totalAssets * 100), 0
   );
-  const projectedTotalPositionPct = currentTotalPositionPct + suggestedPositionPct;
+  const projectedTotalPositionPct = currentTotalPositionPct - Math.abs(currentSinglePositionPct) + projectedSinglePositionPct;
   
   // 可用资金
   const availableCash = accountSnapshot.availableCash;
-  const requiredCash = totalAssets * (suggestedPositionPct / 100);
+  const requiredCash = input.direction === 'sell' ? 0 : totalAssets * (suggestedPositionPct / 100);
   
   // ---- 风控规则检查 ----
   // Count held symbols before netting: opposite holdings at different brokers
