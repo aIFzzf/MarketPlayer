@@ -132,6 +132,15 @@
       <h2 class="section-title">OCO 持仓保护</h2><div id="active-protections"><p class="empty">暂无活动保护</p></div>
     </aside>
   </main>
+  <dialog id="order-confirm-modal" class="management-modal" aria-labelledby="order-confirm-title">
+    <div class="panel-heading"><h2 id="order-confirm-title">确认委托详情</h2></div>
+    <dl id="order-confirm-details" class="order-confirm-details"></dl>
+    <p id="order-confirm-lot-note" class="muted hint"></p>
+    <h3>5 道风控检查</h3>
+    <ul id="order-confirm-risk-gates" class="risk-gates"></ul>
+    <p id="order-confirm-status" class="hint" role="status" aria-live="polite"></p>
+    <div class="actions"><button id="order-confirm-submit" type="button" class="primary" disabled>确认下单购买</button><button id="order-confirm-cancel" type="button" class="secondary">取消</button></div>
+  </dialog>
   <dialog id="notification-settings" aria-labelledby="notification-settings-title" aria-describedby="notification-settings-hint">
     <div class="panel-heading"><h2 id="notification-settings-title">🔔 通知设置</h2><button id="notification-settings-close" type="button" class="secondary" aria-label="关闭通知设置">关闭 ✕</button></div>
     <p id="notification-settings-hint" class="muted hint">选择通知渠道与事件。已保存的地址已隐藏；留空保留原值，填写新值后保存即可替换。</p>
@@ -245,6 +254,29 @@
       <label>止损 %<input id="rule-stopLossPct" type="number" min="0.01" max="99.99" step="any"></label><label>止盈 %<input id="rule-takeProfitPct" type="number" min="0.01" max="99.99" step="any"></label>
       <label>移动止损 %<input id="rule-trailingStopPct" type="number" min="0.01" max="99.99" step="any"></label>
     </div><label class="checkbox"><input id="rule-dryRun" type="checkbox" checked>模拟执行 dryRun（关闭后自动下单规则可能产生真实委托）</label><button type="submit" class="primary">创建规则</button></fieldset></form>
+    <section class="quant-backtest-panel" aria-labelledby="quant-backtest-title">
+      <h2 id="quant-backtest-title" class="section-title">📊 量化策略回测</h2>
+      <p class="muted hint">使用当前图表标的的历史行情模拟交易。</p>
+      <fieldset id="quant-backtest-fields" disabled>
+        <legend>策略条件</legend>
+        <div class="quant-conditions">
+          <label class="checkbox"><input id="quant-condition-ema" type="checkbox" value="ema_cross" checked>EMA20/120 均线交叉</label>
+          <label class="checkbox"><input id="quant-condition-kdj" type="checkbox" value="kdj_golden_cross">KDJ 金叉/超卖</label>
+          <label class="checkbox"><input id="quant-condition-macd" type="checkbox" value="macd_golden_cross">MACD 金叉</label>
+          <label class="checkbox"><input id="quant-condition-rsi" type="checkbox" value="rsi_oversold">RSI 阈值</label>
+        </div>
+        <div class="form-grid">
+          <label>组合模式<select id="quant-backtest-mode"><option value="AND">AND · 全部满足</option><option value="OR">OR · 任一满足</option></select></label>
+          <label>初始资金<input id="quant-initial-capital" type="number" min="0.01" step="any" value="100000"></label>
+          <label>止损 %<input id="quant-stop-loss" type="number" min="0" max="100" step="any" value="3"></label>
+          <label>止盈 %<input id="quant-take-profit" type="number" min="0" max="100" step="any" value="8"></label>
+        </div>
+        <button id="quant-backtest-run" type="button" class="primary">运行历史回测</button>
+      </fieldset>
+      <p id="quant-backtest-status" class="hint" role="status" aria-live="polite"></p>
+      <div id="quant-backtest-results" class="quant-backtest-results" aria-live="polite"></div>
+      <button id="quant-backtest-plot" type="button" class="secondary" disabled>在图表显示回测买卖点</button>
+    </section>
   </dialog>
   <noscript>请启用 JavaScript 以使用交易工作台。</noscript>
 </body>

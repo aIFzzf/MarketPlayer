@@ -47,6 +47,7 @@
       this.signals = [];
       this.chips = null;
       this.technicalMarkers = [];
+      this.backtestMarkers = [];
       this.markersVisible = true;
       this.overlayOptions = { ma20: false, boll: false, ema20: false, ema120: false };
       // v4 may mutate options. Give each chart its own nested options and size;
@@ -238,6 +239,28 @@
       this.renderMarkers();
     }
 
+    setBacktestTrades(trades) {
+      const markers = [];
+      const add = (value, direction) => {
+        if (value == null || value === '') return;
+        let timestamp = typeof value === 'number' ? value : /^\d+(\.\d+)?$/.test(value) ? Number(value) : Date.parse(value) / 1000;
+        if (timestamp > 1e12) timestamp /= 1000;
+        if (Number.isFinite(timestamp) && timestamp > 0 && ['buy', 'sell'].includes(direction)) markers.push({ timestamp, direction });
+      };
+      for (const trade of Array.isArray(trades) ? trades : []) {
+        if (!trade) continue;
+        // Accept individual fills/markers as well as completed entry/exit trades.
+        const entry = trade.entryTime ?? trade.entryTimestamp ?? trade.buyTime;
+        const exit = trade.exitTime ?? trade.exitTimestamp ?? trade.sellTime;
+        if (entry != null || exit != null) {
+          const short = trade.direction === 'short' || trade.direction === 'sell';
+          add(entry, short ? 'sell' : 'buy'); add(exit, short ? 'buy' : 'sell');
+        } else add(trade.timestamp ?? trade.time ?? trade.createdAt, trade.action ?? trade.side ?? trade.direction);
+      }
+      this.backtestMarkers = markers;
+      this.renderMarkers();
+    }
+
     renderMarkers() {
       if (!this.markersVisible || !this.bars.length) { this.candles.setMarkers([]); return; }
       const last = this.bars[this.bars.length - 1].timestamp;
@@ -259,6 +282,12 @@
         const time = this.bars.slice().reverse().find(bar => bar.timestamp <= item.timestamp).timestamp;
         const buy = item.action === 'buy';
         markers.push({ time, position: buy ? 'belowBar' : 'aboveBar', color: buy ? '#edbb6b' : '#c49aff', shape: buy ? 'arrowUp' : 'arrowDown', text: buy ? 'tech_buy' : 'tech_sell' });
+      });
+      this.backtestMarkers.forEach(item => {
+        if (item.timestamp < this.bars[0].timestamp || item.timestamp > last) return;
+        const time = this.bars.slice().reverse().find(bar => bar.timestamp <= item.timestamp).timestamp;
+        const buy = item.direction === 'buy';
+        markers.push({ time, position: buy ? 'belowBar' : 'aboveBar', color: buy ? '#f5c66e' : '#c49aff', shape: buy ? 'arrowUp' : 'arrowDown', text: buy ? '回测买入' : '回测卖出' });
       });
       this.signals.forEach(item => add(item, true));
       this.orders.filter(item => ['filled', 'partial_filled', 'submitted'].includes(item.status)).forEach(item => add(item, false));
@@ -298,6 +327,7 @@
     }
 
     clear() {
+      this.backtestMarkers = [];
       this.setData({ candlesticks: [] });
       this.lastPrice = null;
       this.quoteLine.applyOptions({ lineVisible: false, axisLabelVisible: false });

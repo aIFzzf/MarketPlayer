@@ -113,7 +113,7 @@ function chartHarness(width = 700, height = 420) {
   vm.runInContext(readFileSync(path.join(root, 'public/js/trade-chart.js'), 'utf8'), context);
   const TradeChart = windowObject.TradeChart as new (onPrice: (price: number) => void) => {
     setOverlays(options: unknown): void; setData(data: unknown): void; setQuote(quote: unknown): void; setLevels(levels: unknown, protections: unknown[]): void; setActivity(orders: unknown[], signals: unknown[]): void; drawChips(): void; clear(): void;
-    setKDJVisible(visible: boolean): void; setMarkerVisibility(visible: boolean): void; resetZoom(): void; destroy(): void;
+    setBacktestTrades(trades: unknown[]): void; setKDJVisible(visible: boolean): void; setMarkerVisibility(visible: boolean): void; resetZoom(): void; destroy(): void;
   };
   const onPrice = jest.fn();
   const chart = new TradeChart(onPrice);
@@ -448,6 +448,8 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
     const el = new UIElement(); el.attributes.selector = selector; form.append(el);
   }
   get('rule-conditionType').value = 'price_above'; get('rule-dryRun').checked = true; get('rule-positionPct').value = '10';
+  get('quant-condition-ema').checked = true; get('quant-backtest-mode').value = 'AND';
+  get('quant-initial-capital').value = '100000'; get('quant-stop-loss').value = '3'; get('quant-take-profit').value = '8';
   get('direction').value = 'buy'; get('size-mode').value = 'positionPct'; get('order-size').value = '5';
   const storage = new Map(Object.entries(initial));
   const localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) };
@@ -463,7 +465,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
     constructor(public url: URL, public protocols: string[]) { sockets.push(this); }
   }
   const fetchMock = jest.fn(async (_url: string, _options?: any): Promise<any> => ({ ok: true, status: 200, json: async () => ({}) }));
-  const chart = { setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
+  const chart = { setBacktestTrades: jest.fn(), setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
   const context = vm.createContext({
     document: { getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false },
     location: { search, href: 'http://localhost/dashboard/trade.html' + search, protocol: 'http:', reload: jest.fn(), assign: jest.fn() },
@@ -626,6 +628,7 @@ it.each([['index', '^GSPC'], ['commodity', 'GC=F'], ['jp', '7203.T'], ['eu', 'SA
   expect(h.get('ticket-fields').disabled).toBe(false);
   expect(h.get('place-order').disabled).toBe(false);
   h.get('order-form').fire('submit'); await settleUI();
+  h.get('order-confirm-submit').fire('click'); await settleUI();
   expect(h.fetchMock).toHaveBeenCalledWith('/api/trade/orders', expect.objectContaining({ body: expect.stringContaining('"market":"us"') }));
 });
 
@@ -1135,6 +1138,7 @@ it('loads an admin dashboard signal outside personal deliveries without routing 
   expect(h.get('take-profit').value).toBe(110);
   expect(h.get('confirm-delivery').hidden).toBe(true);
   h.get('order-form').fire('submit'); await settleUI();
+  h.get('order-confirm-submit').fire('click'); await settleUI();
   const calls = h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/orders');
   expect(calls).toHaveLength(1);
   expect(JSON.parse(calls[0][1].body)).toMatchObject({ market: 'us', symbol: 'AAPL', direction: 'buy', positionPct: 5, stopLossPrice: 97, takeProfitPrice: 110 });
@@ -1187,6 +1191,155 @@ function clickAction(h: ReturnType<typeof uiHarness>, host: string, action: stri
   expect(target).toBeDefined(); target!.fire('click');
 }
 const requestBody = (h: ReturnType<typeof uiHarness>, url: string, method: string) => JSON.parse(h.fetchMock.mock.calls.find(([path, options]) => path === url && options.method === method)![1].body);
+
+function confirmationHarness(preview: any = {}) {
+  const h = benchmarkHarness();
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    if (url === '/api/trade/orders/preview') return { ok: true, status: 200, json: async () => preview };
+    if (url === '/api/trade/orders') return { ok: true, status: 200, json: async () => ({ id: 'confirmed-order', status: 'submitted', ...JSON.parse(options.body) }) };
+    return original(url, options);
+  });
+  return h;
+}
+const placedOrders = (h: ReturnType<typeof uiHarness>) => h.fetchMock.mock.calls.filter(([url, options]) => url === '/api/trade/orders' && options.method === 'POST');
+
+it('requires preview and explicit confirmation, discards canceled previews and submits the captured ticket once', async () => {
+  const h = confirmationHarness({ previewToken: 'preview-1', quantity: 20, referencePrice: 100, estimatedNotional: 2000, lotSize: 10,
+    riskCheck: { status: 'pass', gates: Array.from({ length: 5 }, (_, i) => ({ label: '检查 ' + i, status: 'pass' })) } });
+  h.run('trade-app.js'); await settleUI();
+  h.get('size-mode').value = 'quantity'; h.get('order-size').value = '23'; h.get('entry-price').value = '100';
+  h.get('order-form').fire('submit'); h.get('order-form').fire('submit'); await settleUI();
+  expect(requestBody(h, '/api/trade/orders/preview', 'POST')).toEqual({ broker: 'longbridge', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100 });
+  expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/orders/preview')).toHaveLength(1);
+  expect(h.get('order-confirm-modal').open).toBe(true);
+  expect(h.get('order-confirm-details').textContent).toContain('longbridge');
+  expect(h.get('order-confirm-details').textContent).toContain('2,000');
+  expect(h.get('order-confirm-details').textContent).toContain('20');
+  expect(h.get('order-confirm-lot-note').textContent).toContain('每手 10');
+  expect(h.get('order-confirm-risk-gates').children).toHaveLength(5);
+  expect(h.get('order-confirm-risk-gates').textContent).toContain('通过');
+  expect(placedOrders(h)).toHaveLength(0);
+  h.get('order-confirm-cancel').fire('click'); h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(h.get('order-confirm-modal').open).toBe(false); expect(placedOrders(h)).toHaveLength(0);
+  h.get('order-form').fire('submit'); await settleUI();
+  h.get('order-size').value = '99'; h.get('direction').value = 'sell';
+  h.get('order-confirm-submit').fire('click'); h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(placedOrders(h)).toHaveLength(1);
+  expect(requestBody(h, '/api/trade/orders', 'POST')).toEqual({ broker: 'longbridge', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100, confirmed: true, previewToken: 'preview-1' });
+  expect(h.get('order-confirm-modal').open).toBe(false);
+});
+
+it('renders partial previews with client values and unknown gates, and treats Escape as cancellation', async () => {
+  const h = confirmationHarness({ previewToken: 'partial' }); h.run('trade-app.js'); await settleUI();
+  h.get('size-mode').value = 'quantity'; h.get('order-size').value = '7';
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.get('order-confirm-details').textContent).toContain('AAPL');
+  expect(h.get('order-confirm-details').textContent).toContain('105');
+  expect(h.get('order-confirm-details').textContent).toContain('735');
+  expect(h.get('order-confirm-risk-gates').children.every(gate => gate.textContent.includes('未提供'))).toBe(true);
+  h.get('order-confirm-modal').fire('cancel'); h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(placedOrders(h)).toHaveLength(0);
+});
+
+it('prevents blocked confirmations and shows preview and submission failures without automatic retries', async () => {
+  const h = confirmationHarness({ riskCheck: { status: 'blocked', blockReasons: ['资金不足'] } }); h.run('trade-app.js'); await settleUI();
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.get('order-confirm-submit').disabled).toBe(true);
+  expect(h.get('order-confirm-status').textContent).toContain('资金不足');
+  h.get('order-confirm-submit').fire('click'); await settleUI(); expect(placedOrders(h)).toHaveLength(0);
+  h.get('order-confirm-cancel').fire('click');
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/orders/preview'
+    ? { ok: false, status: 503, json: async () => ({ error: '预览不可用' }) } : original(url, options));
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.get('notice').textContent).toContain('预览不可用'); expect(h.get('order-confirm-modal').open).toBe(false);
+  expect(placedOrders(h)).toHaveLength(0);
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/orders/preview'
+    ? { ok: true, status: 200, json: async () => ({}) } : url === '/api/trade/orders'
+      ? { ok: false, status: 409, json: async () => ({ error: '预览已过期' }) } : original(url, options));
+  h.get('order-form').fire('submit'); await settleUI(); h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(h.get('order-confirm-status').textContent).toContain('预览已过期');
+  expect(h.get('order-confirm-modal').open).toBe(true); expect(placedOrders(h)).toHaveLength(1);
+});
+
+it('discards previews that complete after logout and clears an open confirmation on logout', async () => {
+  const h = confirmationHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('order-form').fire('submit'); await settleUI();
+  h.context.MarketAuth.clear(); h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(h.get('order-confirm-modal').open).toBe(false); expect(placedOrders(h)).toHaveLength(0);
+  const late = confirmationHarness(); const original = late.fetchMock.getMockImplementation()!;
+  let finish!: (value: any) => void;
+  late.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/orders/preview' ? new Promise(resolve => { finish = resolve; }) : original(url, options));
+  late.run('trade-app.js'); await settleUI(); late.get('order-form').fire('submit'); await settleUI();
+  late.context.MarketAuth.clear(); finish({ ok: true, status: 200, json: async () => ({ previewToken: 'late' }) }); await settleUI();
+  expect(late.get('order-confirm-modal').open).toBe(false); expect(placedOrders(late)).toHaveLength(0);
+});
+
+function backtestHarness() {
+  const h = benchmarkHarness(), original = h.fetchMock.getMockImplementation()!;
+  const trades = [{ entryTime: 1704067200, exitTime: 1704153600, entryPrice: 100, exitPrice: 110 }];
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/quant/backtest'
+    ? { ok: true, status: 200, json: async () => ({ metrics: { totalReturnPct: 12.5, winRate: 60, maxDrawdownPct: 4.2, sharpeRatio: 1.8, tradeCount: 10, finalEquity: 112500 }, trades }) }
+    : original(url, options));
+  return { ...h, trades };
+}
+
+it.each(['AND', 'OR'])('runs a %s quant backtest, renders metrics and plots simulated trades', async mode => {
+  const h = backtestHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('risk-modal').showModal(); h.get('quant-condition-macd').checked = true; h.get('quant-backtest-mode').value = mode;
+  h.get('quant-initial-capital').value = '100000'; h.get('quant-stop-loss').value = '2.5'; h.get('quant-take-profit').value = '10';
+  expect(h.get('quant-backtest-plot').disabled).toBe(true);
+  h.get('quant-backtest-run').fire('click'); h.get('quant-backtest-run').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/trade/quant/backtest', 'POST')).toEqual({ symbol: 'AAPL', market: 'us', conditions: ['ema_cross', 'macd_golden_cross'], mode, initialCapital: 100000, stopLossPct: 2.5, takeProfitPct: 10 });
+  expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/quant/backtest')).toHaveLength(1);
+  for (const metric of ['12.5%', '60%', '4.2%', '1.8', '10', '112,500']) expect(h.get('quant-backtest-results').textContent).toContain(metric);
+  expect(h.get('quant-backtest-plot').disabled).toBe(false);
+  h.get('quant-backtest-plot').fire('click');
+  expect(h.chart.setBacktestTrades).toHaveBeenLastCalledWith(h.trades);
+  expect(h.chart.setMarkerVisibility).toHaveBeenLastCalledWith(true);
+  expect(h.get('show-markers').checked).toBe(true); expect(h.get('risk-modal').open).toBe(false);
+  expect(h.get('notice').textContent).toContain('回测买卖点');
+  h.get('symbol').value = 'TSLA'; h.get('market').value = 'us'; h.get('symbol-form').fire('submit'); await settleUI();
+  expect(h.get('quant-backtest-plot').disabled).toBe(true); expect(h.get('quant-backtest-results').textContent).toBe('');
+  expect(h.chart.setBacktestTrades).toHaveBeenLastCalledWith([]);
+});
+
+it('validates backtest inputs, reports failures and ignores results after logout', async () => {
+  const h = backtestHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('quant-condition-ema').checked = false; h.get('quant-backtest-run').fire('click'); await settleUI();
+  expect(h.get('quant-backtest-status').textContent).toContain('请选择策略条件');
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/quant/backtest')).toBe(false);
+  h.get('quant-condition-ema').checked = true;
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/quant/backtest'
+    ? { ok: false, status: 503, json: async () => ({ error: '历史行情不可用' }) } : original(url, options));
+  h.get('quant-backtest-run').fire('click'); await settleUI();
+  expect(h.get('quant-backtest-status').textContent).toContain('历史行情不可用'); expect(h.get('quant-backtest-plot').disabled).toBe(true);
+  let finish!: (value: any) => void;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/quant/backtest' ? new Promise(resolve => { finish = resolve; }) : original(url, options));
+  h.get('quant-backtest-run').fire('click'); await settleUI(); h.context.MarketAuth.clear();
+  finish({ ok: true, status: 200, json: async () => ({ totalReturnPct: 99, trades: [] }) }); await settleUI();
+  expect(h.get('quant-backtest-results').textContent).toBe(''); expect(h.get('quant-backtest-plot').disabled).toBe(true);
+});
+
+it('merges sorted backtest markers with existing activity and technical markers and clears them on symbol reset', () => {
+  const h = chartHarness();
+  const start = 1704067200;
+  const bars = [0, 1, 2].map(i => ({ timestamp: start + i * 86400, open: 100, high: 110, low: 90, close: 105 }));
+  const data = { candlesticks: bars, technicalSignal: { chartMarkers: [{ timestamp: start, action: 'buy' }] } };
+  h.chart.setData(data);
+  h.chart.setActivity([{ createdAt: new Date(start * 1000).toISOString(), direction: 'buy', status: 'filled' }], []);
+  h.chart.setBacktestTrades([{ entryTime: start + 86400 + 60, exitTime: (start + 172800) * 1000 },
+    { time: new Date(start * 1000).toISOString(), side: 'buy' }, { time: 'bad date', side: 'sell' }, { timestamp: start - 1, action: 'buy' }]);
+  const markers = h.candles.setMarkers.mock.calls.at(-1)![0];
+  expect(markers.map((marker: any) => marker.text)).toEqual(['tech_buy', '回测买入', '买入', '回测买入', '回测卖出']);
+  expect(markers.map((marker: any) => marker.time)).toEqual([start, start, start, start + 86400, start + 172800]);
+  h.chart.setMarkerVisibility(false); expect(h.candles.setMarkers).toHaveBeenLastCalledWith([]);
+  h.chart.setMarkerVisibility(true); expect(h.candles.setMarkers).toHaveBeenLastCalledWith(markers);
+  h.chart.setData(data); expect(h.candles.setMarkers).toHaveBeenLastCalledWith(markers);
+  h.chart.clear(); h.chart.setData({ candlesticks: bars }); expect(h.candles.setMarkers).toHaveBeenLastCalledWith([]);
+});
 
 const legacyAccount = { broker: 'longbridge', totalAssets: 1000, availableCash: 400, totalPositionPct: 60, currency: 'USD', source: 'cache', fetchedAt: '2026-12-06' };
 const multiAccountSummary = () => ({
@@ -1303,6 +1456,7 @@ it('syncs the selector, ticket, storage and quick-switch highlight and sends the
   expectBroker('longbridge', '长桥');
   descendants(brokerCard(h, 'binance')).find(el => el.className.includes('broker-quick-switch'))!.fire('click');
   h.get('order-form').fire('submit'); await settleUI();
+  h.get('order-confirm-submit').fire('click'); await settleUI();
   expect(requestBody(h, '/api/trade/orders', 'POST')).toMatchObject({ broker: 'binance', symbol: 'AAPL', market: 'us', direction: 'buy', positionPct: 5 });
   expectBroker('binance', '币安');
   const reloaded = multiAccountHarness(undefined, Object.fromEntries(h.storage)); reloaded.run('trade-app.js'); await settleUI();
