@@ -464,13 +464,14 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
     send = jest.fn(); close = jest.fn();
     constructor(public url: URL, public protocols: string[]) { sockets.push(this); }
   }
-  const fetchMock = jest.fn(async (_url: string, _options?: any): Promise<any> => ({ ok: true, status: 200, json: async () => ({}) }));
   const previewMock = jest.fn(async (_url: string, options?: any) => {
     const body = JSON.parse(options.body);
     return { ok: true, status: 200, json: async () => ({ ...body, previewToken: 'test-preview',
       requestedQuantity: body.quantity || 10, normalizedQuantity: body.quantity || 10, price: body.entryPrice || 100,
       estimatedNotional: 1000, riskCheck: { status: 'pass' }, expiresAt: new Date(Date.now() + 300000).toISOString() }) };
   });
+  const fetchMock = jest.fn(async (url: string, options?: any): Promise<any> =>
+    url === '/api/trade/orders/preview' ? previewMock(url, options) : { ok: true, status: 200, json: async () => ({}) });
   const chart = { setBacktestTrades: jest.fn(), setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
   const context = vm.createContext({
     document: { getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false },
@@ -479,7 +480,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
     localStorage, sessionStorage: { getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value), removeItem: (key: string) => session.delete(key) },
     addEventListener: (type: string, handler: (event: any) => unknown) => { events[type] = handler; },
     setTimeout: jest.fn(), clearTimeout: jest.fn(), setInterval: jest.fn(), clearInterval: jest.fn(),
-    fetch: (url: string, options?: any) => url === '/api/trade/orders/preview' ? previewMock(url, options) : fetchMock(url, options), confirm: jest.fn(() => true), Headers, URL, URLSearchParams, AbortController, WebSocket: Socket,
+    fetch: (url: string, options?: any) => fetchMock(url, options), confirm: jest.fn(() => true), Headers, URL, URLSearchParams, AbortController, WebSocket: Socket,
     TradeChart: class { constructor() { return chart; } }, console,
   });
   context.window = context;
@@ -2169,15 +2170,21 @@ it('ignores Binance OAuth results that arrive after logout', async () => {
 
 
 it('previews normalized order terms and requires a second explicit user confirmation', async () => {
-  const h = multiAccountHarness(); h.run('trade-app.js'); await settleUI();
-  h.previewMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ previewToken: 'bound-preview',
-    broker: 'longbridge', symbol: 'AAPL.US', direction: 'buy', requestedQuantity: 10.9, normalizedQuantity: 10,
-    price: 100, estimatedNotional: 1000, lotRuleNote: 'Whole shares', adjustmentWarnings: ['Rounded down'],
-    riskCheck: { status: 'pass' }, expiresAt: '2026-12-08T01:00:00Z' }) });
+  const h = multiAccountHarness(); const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/orders/preview'
+    ? { ok: true, status: 200, json: async () => ({ previewToken: 'bound-preview',
+      broker: 'longbridge', symbol: 'AAPL.US', direction: 'buy', requestedQuantity: 10.9, normalizedQuantity: 10,
+      price: 100, estimatedNotional: 1000, lotRuleNote: 'Whole shares', adjustmentWarnings: ['Rounded down'],
+      riskCheck: { status: 'pass' }, expiresAt: '2026-12-08T01:00:00Z' }) }
+    : original(url, options));
+  h.run('trade-app.js'); await settleUI();
   h.get('order-form').fire('submit'); await settleUI();
-  expect(h.previewMock).toHaveBeenCalledTimes(1);
-  expect(h.context.confirm).toHaveBeenCalledWith(expect.stringContaining('Rounded down'));
-  expect(h.context.confirm).toHaveBeenCalledWith(expect.stringContaining('10（请求：10.9）'));
+  expect(h.fetchMock).toHaveBeenCalledWith('/api/trade/orders/preview', expect.objectContaining({ method: 'POST' }));
+  expect(h.get('order-confirm-modal').open).toBe(true);
+  expect(h.get('order-confirm-details').textContent).toContain('10');
+  expect(h.get('order-confirm-lot-note').textContent).toContain('数量按券商每手单位调整');
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/orders')).toBe(false);
+  h.get('order-confirm-submit').fire('click'); await settleUI();
   expect(requestBody(h, '/api/trade/orders', 'POST')).toMatchObject({ previewToken: 'bound-preview', confirmed: true });
 });
 it.each(['cancelled', 'blocked', 'invalid'])('never submits a direct order when its preview is %s', async scenario => {
