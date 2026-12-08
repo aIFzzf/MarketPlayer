@@ -289,6 +289,23 @@ button.feed-title:hover:not(:disabled) { background:transparent; color:var(--blu
 .management-modal .form-grid { gap:0 16px; }
 .management-modal label input,.management-modal label select,#notification-settings label input,#rule-nl-modal label input { margin-bottom:12px; }
 .management-modal .checkbox input,#notification-settings .checkbox input { margin:0; }
+
+#order-confirm-modal { width:min(580px,calc(100% - 32px)); }
+.order-confirm-details { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px 20px; padding:16px; border:1px solid var(--border); border-radius:6px; }
+.order-confirm-details dt { color:var(--muted); }
+.order-confirm-details dd { margin:0; text-align:right; font-weight:600; overflow-wrap:anywhere; }
+.risk-gates { list-style:none; padding:0; display:grid; gap:8px; }
+.risk-gate { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px 12px; padding:10px 12px; background:#82adff06; border:1px solid var(--border); border-radius:6px; font-size:12px; }
+.risk-gate small { flex-basis:100%; color:var(--muted); }
+.risk-gate[data-status="pass"] strong { color:var(--green); }
+.risk-gate[data-status="blocked"] strong { color:var(--red); }
+.risk-gate[data-status="warning"] strong { color:#edbb6b; }
+#order-confirm-modal .actions { justify-content:flex-end; margin-top:18px; }
+.quant-backtest-panel { border-top:1px solid var(--border); margin-top:24px; padding-top:4px; }
+.quant-conditions { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:12px 0 20px; }
+.quant-backtest-results { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:14px 0; }
+.quant-metric { display:flex; flex-direction:column; gap:8px; padding:14px; border:1px solid var(--border); border-radius:6px; background:#82adff06; font-size:12px; }
+.quant-metric strong { font-size:18px; font-variant-numeric:tabular-nums; }
 #broker-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 16px; }
 #broker-fields>.actions { grid-column:1 / -1; }
 .broker-oauth { display:grid; gap:10px; margin:12px 0 16px; padding:14px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
