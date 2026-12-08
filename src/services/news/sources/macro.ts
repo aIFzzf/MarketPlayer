@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 import { parseRSSItems } from '../utils/rss';
 /**
  * 宏观经济数据源（新市场分类：'macro'）
@@ -19,7 +20,7 @@ async function fetchMacroRSS(
   limit: number = 15,
 ): Promise<Partial<NewsItem>[]> {
   try {
-    const res = await fetch(feedUrl, {
+    const res = await proxyAwareFetch(feedUrl, {
       headers: {
         'User-Agent': 'Mozilla/5.0',
         'Accept': 'application/rss+xml, application/xml, text/xml, */*',

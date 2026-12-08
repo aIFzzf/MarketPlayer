@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 import { parseRSSItems } from '../utils/rss';
 /**
  * Google News RSS 数据源
@@ -22,7 +23,7 @@ async function fetchGoogleNewsRSS(
 ): Promise<Partial<NewsItem>[]> {
   const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${hl}&gl=${gl}&ceid=${gl}:${hl.split('-')[0]}`;
   try {
-    const res = await fetch(url, {
+    const res = await proxyAwareFetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Accept': 'application/rss+xml, application/xml, text/xml, */*',

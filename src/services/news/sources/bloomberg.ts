@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { logger } from '../../../utils/logger';
@@ -30,7 +31,7 @@ export function extractBloombergSymbols(title: string, content = ''): string[] {
 
 async function fetchFeed(url: string, market: Market): Promise<Partial<NewsItem>[]> {
   try {
-    const response = await fetch(url, {
+    const response = await proxyAwareFetch(url, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         'Accept': 'application/rss+xml, application/xml, text/xml, */*',

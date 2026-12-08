@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 import { parseRSSItems } from '../utils/rss';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
@@ -29,7 +30,7 @@ export async function fetchBTCNews(): Promise<Partial<NewsItem>[]> {
   if (apiKey) headers['x-cg-demo-api-key'] = apiKey;
 
   try {
-    const res = await fetch('https://api.coingecko.com/api/v3/news?page=1', {
+    const res = await proxyAwareFetch('https://api.coingecko.com/api/v3/news?page=1', {
       headers,
       signal: AbortSignal.timeout(15000),
     });
@@ -62,7 +63,7 @@ export async function fetchBTCNews(): Promise<Partial<NewsItem>[]> {
 
 async function fetchBTCNewsFallback(): Promise<Partial<NewsItem>[]> {
   try {
-    const res = await fetch('https://www.coindesk.com/arc/outboundfeeds/rss/', {
+    const res = await proxyAwareFetch('https://www.coindesk.com/arc/outboundfeeds/rss/', {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(10000),
     });
@@ -100,7 +101,7 @@ export async function getBTCPrice(): Promise<number | null> {
   if (apiKey) headers['x-cg-demo-api-key'] = apiKey;
 
   try {
-    const res = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd', {
+    const res = await proxyAwareFetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd', {
       headers,
       signal: AbortSignal.timeout(10000),
     });

@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 import { parseRSSItems } from '../utils/rss';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
@@ -27,7 +28,7 @@ function parseSymbolRSS(xml: string, symbol: string): Partial<NewsItem>[] {
 async function fetchSymbolRSS(symbol: string): Promise<Partial<NewsItem>[]> {
   const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(symbol)}&region=HK&lang=zh-Hant-HK`;
   try {
-    const res = await fetch(url, {
+    const res = await proxyAwareFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(10000),
     });
@@ -70,7 +71,7 @@ export async function getHKStockPrice(symbol: string): Promise<number | null> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1m&range=1d`;
 
   try {
-    const res = await fetch(url, {
+    const res = await proxyAwareFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(10000),
     });

@@ -60,6 +60,33 @@ beforeEach(() => {
 });
 
 describe('Yahoo chart adapter', () => {
+  it.each(['404', 'empty', 'invalid-quote'])('falls back from an HSTECH %s to the ETF price and session change', async failure => {
+    jest.mocked(axios.get).mockImplementation(async url => {
+      if (String(url).endsWith('%5EHSTECH')) {
+        if (failure === '404') throw Object.assign(new Error('HTTP 404'), { response: { status: 404 } });
+        return { data: { chart: { result: failure === 'empty' ? [] : [{ meta: {} }] } } };
+      }
+      const data = chartResponse();
+      Object.assign(data.chart.result[0].meta, { regularMarketPrice: 5.5, chartPreviousClose: 5 });
+      return { data };
+    });
+    const snapshots = await getBenchmarks();
+    expect(snapshots.find(item => item.id === 'HSTECH')).toMatchObject({ symbol: '^HSTECH', market: 'index',
+      quote: { symbol: '^HSTECH', sourceSymbol: '3033.HK', price: 5.5, prevClose: 5, timestamp: last + 100 },
+      changePct: expect.any(Number) });
+    expect(snapshots.find(item => item.id === 'HSTECH')?.changePct).toBeCloseTo(10);
+    expect(axios.get).toHaveBeenCalledWith(expect.stringContaining('/3033.HK'),
+      expect.objectContaining({ params: { interval: '1d', range: '1d' } }));
+  });
+
+  it('prefers a valid HSTECH quote and returns null if both HSTECH and the ETF are unavailable', async () => {
+    expect(await publicFallback.quote('^HSTECH', 'index')).toMatchObject({ symbol: '^HSTECH', price: 111 });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    jest.mocked(axios.get).mockClear().mockResolvedValue({ data: { chart: { result: null } } });
+    expect(await publicFallback.quote('^HSTECH', 'index')).toBeNull();
+    expect(axios.get).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['1d', '1m'] as const)('deduplicates unsorted %s sessions using the last valid revision', async timeframe => {
     const data = chartResponse();
     Object.assign(data.chart.result[0], {

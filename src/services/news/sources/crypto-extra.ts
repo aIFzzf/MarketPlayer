@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 import { parseRSSItems } from '../utils/rss';
 /**
  * 加密货币扩展数据源
@@ -14,7 +15,7 @@ async function fetchCryptoRSS(
   limit: number = 20,
 ): Promise<Partial<NewsItem>[]> {
   try {
-    const res = await fetch(feedUrl, {
+    const res = await proxyAwareFetch(feedUrl, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(10000),
     });

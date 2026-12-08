@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 
@@ -26,7 +27,7 @@ function extractAStockCodes(text: string): string[] {
 }
 
 async function fetchEastMoneyNews(url: string): Promise<EastMoneyNewsItem[]> {
-  const res = await fetch(url, {
+  const res = await proxyAwareFetch(url, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       'Accept': 'application/json, text/plain, */*',
@@ -102,7 +103,7 @@ export async function getAStockPrice(symbol: string): Promise<number | null> {
   const url = `https://push2.eastmoney.com/api/qt/stock/get?secid=${secid}&fields=f43`;
 
   try {
-    const res = await fetch(url, {
+    const res = await proxyAwareFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.eastmoney.com' },
       signal: AbortSignal.timeout(10000),
     });

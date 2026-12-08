@@ -7,6 +7,7 @@ import { Order, PositionProtection } from '../src/models/order';
 import { User } from '../src/models/user';
 import { Signal } from '../src/models/signal';
 import { notifyProtectionUpdate } from '../src/services/notification/pusher';
+import { logger } from '../src/utils/logger';
 
 jest.mock('../src/config', () => ({ config: { LONGBRIDGE_ORDER_MODE: 'A' } }));
 jest.mock('../src/db/queries', () => ({
@@ -38,6 +39,7 @@ const adapter = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  adapter.subscribeOrderUpdates.mockReset();
   engine = new SlTpEngine();
   calls = [];
   orders = new Map([['entry', { ...entry }]]);
@@ -96,6 +98,32 @@ it('creates pending entry protection without submitting an SL before the entry f
   expect(adapter.executeOrder).not.toHaveBeenCalled();
   await engine.handleOrderUpdate({ orderId: 'broker-entry', status: 'partial_filled', executedPrice: 100, filledQuantity: 20 });
   expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+
+it('warns once per push failure state while OAuth MCP accounts continue polling', async () => {
+  const unavailable = new Error('Longbridge API credentials not configured');
+  adapter.subscribeOrderUpdates.mockRejectedValue(unavailable);
+  for (let i = 0; i < 4; i++) await engine.poll();
+  // Environment and user subscriptions have independent state, even with identical reasons.
+  expect(logger.warn).toHaveBeenCalledTimes(2);
+  expect(logger.warn).toHaveBeenCalledWith('SL/TP push unavailable; polling remains enabled', unavailable);
+  expect(query).toHaveBeenCalledTimes(4);
+  expect(adapter.orderDetail).toHaveBeenCalled();
+
+  const changed = new Error('Push connection timed out');
+  adapter.subscribeOrderUpdates.mockRejectedValue(changed);
+  await engine.poll();
+  await engine.poll();
+  expect(logger.warn).toHaveBeenCalledTimes(4);
+
+  // A recovered subscription allows a later failure to be reported again.
+  adapter.subscribeOrderUpdates.mockResolvedValue(async () => {});
+  await engine.poll();
+  await engine.disconnectUserOrderUpdates('user');
+  adapter.subscribeOrderUpdates.mockRejectedValue(unavailable);
+  await engine.poll();
+  await engine.poll();
+  expect(logger.warn).toHaveBeenCalledTimes(5);
 });
 
 it('activates advisory protection anchored to the fill price without submitting a stop', async () => {

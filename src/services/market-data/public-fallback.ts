@@ -74,6 +74,15 @@ export async function quote(symbol: string, market: ChartMarket): Promise<Quote 
   const normalized = normalizeSymbol(symbol, market);
   // A one-session chart supplies previous close relative to the current session, not a year ago.
   const chart = await fetchChart(toYahooSymbol(normalized, market), '1d', '1d');
+  const result = parseQuote(chart, normalized, market);
+  if (result || normalized !== '^HSTECH' || market !== 'index') return result;
+  // Yahoo does not consistently serve this index. Use the ETF's actual price and
+  // previous close together, never a mixture of ETF and index levels.
+  const fallback = parseQuote(await fetchChart('3033.HK', '1d', '1d'), normalized, market);
+  return fallback ? { ...fallback, sourceSymbol: '3033.HK' } : null;
+}
+
+function parseQuote(chart: YahooChart | null, symbol: string, market: ChartMarket): Quote | null {
   if (!chart) return null;
   const meta = chart.meta ?? {};
   const bars = parseBars(chart);
@@ -84,7 +93,7 @@ export async function quote(symbol: string, market: ChartMarket): Promise<Quote 
   const prevClose = finite(meta.previousClose) ? meta.previousClose
     : finite(meta.chartPreviousClose) ? meta.chartPreviousClose : undefined;
   return {
-    symbol: normalized, market, price, timestamp, prevClose,
+    symbol, market, price, timestamp, prevClose,
     open: latest?.open ?? price,
     high: finite(meta.regularMarketDayHigh) ? meta.regularMarketDayHigh : latest?.high ?? price,
     low: finite(meta.regularMarketDayLow) ? meta.regularMarketDayLow : latest?.low ?? price,

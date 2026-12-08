@@ -5,6 +5,7 @@
 ```
 src/utils/
 ├── logger.ts        # 日志工具
+├── http.ts          # 代理感知 HTTP fetch（本地 sidecar 直连）
 ├── encryption.ts    # AES-256 加密
 ├── idempotency.ts   # 幂等性控制
 └── market-hours.ts  # 市场时间判断

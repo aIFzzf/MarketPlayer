@@ -110,6 +110,13 @@ NEWS_ADAPTERS='[
 | `mcp` | Model Context Protocol（`/tools/fetch_news`） |
 | `custom` | 直接传入 `fetchFunction` 函数引用 |
 
+内置 HTTP/RSS 数据源与 API、Skill、MCP 适配器统一使用 `src/utils/http.ts` 的
+`proxyAwareFetch`，通过 axios 支持 `https_proxy` / `http_proxy`（及大写形式）。
+本地 `localhost`、`127.0.0.1`、`[::1]` sidecar 直连，无需额外配置 `NO_PROXY`。
+本地适配器连续两次 `ECONNREFUSED` 后暂停请求 5 分钟，到期自动重试；
+连接成功或其他错误会重置连续拒绝计数。暂停期间继续聚合其他来源，
+连接拒绝仅记录 warn，跳过请求仅记录 debug，不写入 error.log。
+
 ## 扩展新数据源
 
 1. 在 `sources/` 下创建新文件，实现 `fetchXxxNews()` 并返回 `Partial<NewsItem>[]`

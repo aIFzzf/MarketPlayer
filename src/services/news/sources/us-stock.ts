@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 import { parseRSSItems } from '../utils/rss';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
@@ -50,7 +51,7 @@ async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
   await Promise.allSettled(symbols.map(async (symbol) => {
     const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(symbol)}&region=US&lang=en-US`;
     try {
-      const res = await fetch(url, {
+      const res = await proxyAwareFetch(url, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
         signal: AbortSignal.timeout(10000),
       });
@@ -91,7 +92,7 @@ export async function fetchUSStockNews(): Promise<Partial<NewsItem>[]> {
   const url = `https://www.alphavantage.co/query?function=NEWS_SENTIMENT&tickers=${tickers}&time_from=${timeFrom}&limit=20&apikey=${apiKey}`;
 
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    const res = await proxyAwareFetch(url, { signal: AbortSignal.timeout(15000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const data = await res.json() as AlphaVantageNewsResponse;
@@ -129,7 +130,7 @@ export async function getUSStockPrice(symbol: string): Promise<number | null> {
 
   try {
     const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${encodeURIComponent(symbol)}&apikey=${apiKey}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    const res = await proxyAwareFetch(url, { signal: AbortSignal.timeout(10000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const data = await res.json() as AlphaVantageQuoteResponse;

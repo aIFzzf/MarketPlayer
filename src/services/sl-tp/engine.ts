@@ -13,6 +13,7 @@ import type { ProtectionNotificationEvent } from '../notification/pusher';
 export class SlTpEngine {
   private timer?: ReturnType<typeof setInterval>;
   private orderSubscriptions = new Map<string, () => Promise<void>>();
+  private pushFailures = new Map<string, string>();
   private quoteSubscriptions = new Map<string, () => Promise<void>>();
   private polling = false;
   private pollTask?: Promise<void>;
@@ -69,13 +70,23 @@ export class SlTpEngine {
         void this.handleOrderUpdate(update, userId).catch(error => logger.error('SL/TP order update failed', error));
       }, userId);
       if (this.stopped) await unsubscribe?.();
-      else if (unsubscribe) this.orderSubscriptions.set(key, unsubscribe);
-    } catch (error) { logger.warn('SL/TP push unavailable; polling remains enabled', error); }
+      else if (unsubscribe) {
+        this.orderSubscriptions.set(key, unsubscribe);
+        this.pushFailures.delete(key);
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      if (this.pushFailures.get(key) !== reason) {
+        this.pushFailures.set(key, reason);
+        logger.warn('SL/TP push unavailable; polling remains enabled', error);
+      }
+    }
   }
 
   async disconnectUserOrderUpdates(userId: string): Promise<void> {
     const unsubscribe = this.orderSubscriptions.get(userId);
     this.orderSubscriptions.delete(userId);
+    this.pushFailures.delete(userId);
     await unsubscribe?.();
   }
 
@@ -88,6 +99,7 @@ export class SlTpEngine {
     this.quoteSubscriptions.clear();
     cleanup.push(...this.orderSubscriptions.values());
     this.orderSubscriptions.clear();
+    this.pushFailures.clear();
     results.push(...await Promise.allSettled(cleanup.map(unsubscribe => unsubscribe())));
     results.push(...await Promise.allSettled([this.pollTask, this.operationQueue]));
     const failure = results.find(result => result.status === 'rejected');

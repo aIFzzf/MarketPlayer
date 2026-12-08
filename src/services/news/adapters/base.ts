@@ -6,6 +6,8 @@
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { callMCP, MCPCallParams } from './mcp';
+import { proxyAwareFetch } from '../../../utils/http';
+import { SidecarCircuitBreaker, SidecarUnavailableError } from './sidecar';
 
 /**
  * 资讯获取结果
@@ -154,16 +156,18 @@ export class NewsAdapterFactory {
  */
 class APINewsAdapter implements NewsAdapter {
   private config: APIAdapterConfig;
+  private circuit: SidecarCircuitBreaker;
 
   constructor(config: APIAdapterConfig) {
     this.config = config;
+    this.circuit = new SidecarCircuitBreaker(config.endpoint);
   }
 
   async fetchNews(params: NewsFetchParams): Promise<NewsResult> {
     const timeout = this.config.timeout ?? 15000;
     let response: Response;
     try {
-      response = await fetch(this.config.endpoint, {
+      response = await this.circuit.run(() => proxyAwareFetch(this.config.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -171,10 +175,12 @@ class APINewsAdapter implements NewsAdapter {
         },
         body: JSON.stringify(params),
         signal: AbortSignal.timeout(timeout),
-      });
+      }));
     } catch (error) {
+      if (error instanceof SidecarUnavailableError) throw error;
       throw new Error(
         `APINewsAdapter: HTTP request failed for endpoint "${this.config.endpoint}": ${(error as Error).message}`,
+        { cause: error },
       );
     }
 
@@ -205,9 +211,9 @@ class APINewsAdapter implements NewsAdapter {
 
   async healthCheck(): Promise<boolean> {
     try {
-      const response = await fetch(`${this.config.endpoint}/health`, {
+      const response = await this.circuit.run(() => proxyAwareFetch(`${this.config.endpoint}/health`, {
         signal: AbortSignal.timeout(5000),
-      });
+      }));
       return response.ok;
     } catch {
       return false;
@@ -220,9 +226,11 @@ class APINewsAdapter implements NewsAdapter {
  */
 class SkillNewsAdapter implements NewsAdapter {
   private config: SkillAdapterConfig;
+  private circuit: SidecarCircuitBreaker;
 
   constructor(config: SkillAdapterConfig) {
     this.config = config;
+    this.circuit = new SidecarCircuitBreaker(config.skillEndpoint ?? config.endpoint ?? '');
   }
 
   async fetchNews(params: NewsFetchParams): Promise<NewsResult> {
@@ -259,17 +267,19 @@ class SkillNewsAdapter implements NewsAdapter {
 
     let response: Response;
     try {
-      response = await fetch(endpoint, {
+      response = await this.circuit.run(() => proxyAwareFetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body,
         signal: AbortSignal.timeout(timeout),
-      });
+      }));
     } catch (error) {
+      if (error instanceof SidecarUnavailableError) throw error;
       throw new Error(
         `SkillNewsAdapter: HTTP request failed for skill "${params.skillName}" at ${endpoint}: ${(error as Error).message}`,
+        { cause: error },
       );
     }
 

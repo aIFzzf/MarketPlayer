@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from 'crypto';
-import { Readable } from 'stream';
-import axios from 'axios';
 import { z } from 'zod';
 import { config } from '../../config';
 import * as db from '../../db/queries';
 import { redisClient } from '../../db/redis';
 import { decrypt, encrypt } from '../../utils/encryption';
+import { proxyAwareFetch } from '../../utils/http';
+export { proxyAwareFetch } from '../../utils/http';
 
 export const oauthCredentialsSchema = z.object({
   authType: z.literal('oauth_mcp'), region: z.enum(['global', 'cn']), mcpUrl: z.string().url(),
@@ -55,24 +55,6 @@ export function longbridgeMcpUrl(region: LongbridgeRegion): string {
 export function longbridgeCallbackUrl(): string {
   return safeOAuthUrl(config.LONGBRIDGE_OAUTH_CALLBACK_URL ??
     new URL('/api/account/broker/longbridge/oauth/callback', config.PUBLIC_BASE_URL).toString());
-}
-export async function proxyAwareFetch(url: string, init?: RequestInit): Promise<Response> {
-  const hasProxy = Boolean(process.env.https_proxy || process.env.HTTPS_PROXY || process.env.http_proxy || process.env.HTTP_PROXY);
-  if (process.env.NODE_ENV === 'test' || !hasProxy) return fetch(url, init);
-  const res = await axios.request<NodeJS.ReadableStream>({
-    url, method: (init?.method ?? 'GET') as 'GET' | 'POST',
-    headers: init?.headers as Record<string, string> | undefined,
-    data: init?.body, responseType: 'stream', maxRedirects: 0,
-    validateStatus: () => true, timeout: 20000,
-  });
-  const stream = res.data;
-  const webBody = Readable.toWeb(stream as Readable) as ReadableStream<Uint8Array>;
-  const headers = new Headers();
-  for (const [key, value] of Object.entries(res.headers)) {
-    if (typeof value === 'string') headers.set(key, value);
-    else if (Array.isArray(value)) headers.set(key, value.join(', '));
-  }
-  return new Response(webBody, { status: res.status, headers });
 }
 
 export async function discoverLongbridgeOAuth(mcpUrl: string) {

@@ -18,6 +18,8 @@ export interface Candlestick {
 
 export interface Quote {
   symbol: string;
+  /** Present when a benchmark is represented by a tracking ETF's actual quote. */
+  sourceSymbol?: string;
   market: ChartMarket;
   price: number;
   timestamp: number;

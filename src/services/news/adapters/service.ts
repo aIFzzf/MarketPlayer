@@ -5,6 +5,7 @@
 
 import { NewsAdapter, NewsAdapterFactory, NewsFetchParams, NewsResult } from './base';
 import { logger } from '../../../utils/logger';
+import { SidecarUnavailableError } from './sidecar';
 
 /**
  * 资讯服务配置
@@ -109,7 +110,8 @@ export class NewsService {
           }
         }
       } else if (result.status === 'rejected') {
-        logger.error('Adapter failed:', result.reason);
+        if (result.reason instanceof SidecarUnavailableError) logger.debug('Local adapter skipped:', result.reason.message);
+        else logger.error('Adapter failed:', result.reason);
       }
     }
 
