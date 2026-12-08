@@ -42,6 +42,9 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
     expect(html).toContain(`id="${id}"`);
   }
   expect(html).toContain('🌍 全球大盘 &amp; 大宗商品');
+  const riskPanel = html.slice(html.indexOf('id="risk-modal"'), html.lastIndexOf('</dialog>'));
+  for (const id of ['quant-backtest-results', 'quant-scan-run', 'quant-scan-results']) expect(riskPanel).toContain(`id="${id}"`);
+  expect(riskPanel).toContain('🔍 扫描自选股策略');
   expect(html.indexOf('id="benchmark-strip"')).toBeGreaterThan(html.indexOf('</header>'));
   expect(html.indexOf('id="benchmark-strip"')).toBeLessThan(html.indexOf('id="auth-form"'));
   expect(html).toContain('<option value="index">大盘指数</option>');
@@ -450,6 +453,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   get('rule-conditionType').value = 'price_above'; get('rule-dryRun').checked = true; get('rule-positionPct').value = '10';
   get('quant-condition-ema').checked = true; get('quant-backtest-mode').value = 'AND';
   get('quant-initial-capital').value = '100000'; get('quant-stop-loss').value = '3'; get('quant-take-profit').value = '8';
+  get('quant-commission-bps').value = '5'; get('quant-slippage-bps').value = '5';
   get('direction').value = 'buy'; get('size-mode').value = 'positionPct'; get('order-size').value = '5';
   const storage = new Map(Object.entries(initial));
   const localStorage = { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) };
@@ -1287,7 +1291,8 @@ function backtestHarness() {
   const h = benchmarkHarness(), original = h.fetchMock.getMockImplementation()!;
   const trades = [{ entryTime: 1704067200, exitTime: 1704153600, entryPrice: 100, exitPrice: 110 }];
   h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/quant/backtest'
-    ? { ok: true, status: 200, json: async () => ({ metrics: { totalReturnPct: 12.5, winRate: 60, maxDrawdownPct: 4.2, sharpeRatio: 1.8, tradeCount: 10, finalEquity: 112500 }, trades }) }
+    ? { ok: true, status: 200, json: async () => ({ metrics: { totalReturnPct: 12.5, winRatePct: 60, maxDrawdownPct: 4.2,
+      sharpeRatio: 1.8, benchmarkReturnPct: 8.1, alphaPct: 4.4, annualizedReturnPct: 15.6, tradeCount: 10 }, trades }) }
     : original(url, options));
   return { ...h, trades };
 }
@@ -1298,9 +1303,11 @@ it.each(['AND', 'OR'])('runs a %s quant backtest, renders metrics and plots simu
   h.get('quant-initial-capital').value = '100000'; h.get('quant-stop-loss').value = '2.5'; h.get('quant-take-profit').value = '10';
   expect(h.get('quant-backtest-plot').disabled).toBe(true);
   h.get('quant-backtest-run').fire('click'); h.get('quant-backtest-run').fire('click'); await settleUI();
-  expect(requestBody(h, '/api/trade/quant/backtest', 'POST')).toEqual({ symbol: 'AAPL', market: 'us', conditions: ['ema_cross', 'macd_golden_cross'], mode, initialCapital: 100000, stopLossPct: 2.5, takeProfitPct: 10 });
+  expect(requestBody(h, '/api/trade/quant/backtest', 'POST')).toEqual({ symbol: 'AAPL', market: 'us', timeframe: '1d',
+    strategy: { operator: mode, conditions: [{ type: 'ema_cross', direction: 'golden' }, { type: 'macd_cross', direction: 'golden' }] },
+    commissionBps: 5, slippageBps: 5, initialCapital: 100000, stopLossPct: 2.5, takeProfitPct: 10 });
   expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/quant/backtest')).toHaveLength(1);
-  for (const metric of ['12.5%', '60%', '4.2%', '1.8', '10', '112,500']) expect(h.get('quant-backtest-results').textContent).toContain(metric);
+  for (const metric of ['12.5%', '60%', '4.2%', '夏普比率', '1.8', '基准收益率', '8.1%', '超额收益 Alpha', '4.4%', '15.6%', '10']) expect(h.get('quant-backtest-results').textContent).toContain(metric);
   expect(h.get('quant-backtest-plot').disabled).toBe(false);
   h.get('quant-backtest-plot').fire('click');
   expect(h.chart.setBacktestTrades).toHaveBeenLastCalledWith(h.trades);
@@ -1328,6 +1335,83 @@ it('validates backtest inputs, reports failures and ignores results after logout
   h.get('quant-backtest-run').fire('click'); await settleUI(); h.context.MarketAuth.clear();
   finish({ ok: true, status: 200, json: async () => ({ totalReturnPct: 99, trades: [] }) }); await settleUI();
   expect(h.get('quant-backtest-results').textContent).toBe(''); expect(h.get('quant-backtest-plot').disabled).toBe(true);
+});
+
+it('sends explicit zero costs and omits disabled stops/targets in the API strategy format', async () => {
+  const h = backtestHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('quant-commission-bps').value = '0'; h.get('quant-slippage-bps').value = '0';
+  h.get('quant-stop-loss').value = '0'; h.get('quant-take-profit').value = '0';
+  h.get('quant-backtest-run').fire('click'); await settleUI();
+  const body = requestBody(h, '/api/trade/quant/backtest', 'POST');
+  expect(body).toMatchObject({ commissionBps: 0, slippageBps: 0, strategy: { conditions: [{ type: 'ema_cross', direction: 'golden' }] } });
+  expect(body).not.toHaveProperty('stopLossPct'); expect(body).not.toHaveProperty('takeProfitPct');
+});
+
+function scanHarness(results: any[] = [
+  { symbol: 'AAPL.US', market: 'us', status: 'signal', signals: [{ side: 'entry' }], notifications: { bark: { status: 'sent' } } },
+  { symbol: '700.HK', market: 'hk', status: 'signal', signals: [{ side: 'exit' }] },
+  { symbol: '<img onerror=alert(1)>', market: 'us', status: 'error', signals: [], error: 'Market data unavailable' },
+  { symbol: 'MSFT.US', market: 'us', status: 'no_signal', signals: [] },
+]) {
+  const h = backtestHarness(), original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/quant/scan'
+    ? { ok: true, status: 200, json: async () => ({ signalOnly: true, scannedCount: results.length, signalCount: 2, results }) }
+    : original(url, options));
+  return h;
+}
+
+it.each(['AND', 'OR'])('scans the watchlist using %s conditions and renders signal-only results safely', async operator => {
+  const h = scanHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('quant-backtest-mode').value = operator; h.get('quant-condition-boll').checked = true;
+  h.get('quant-scan-run').fire('click'); h.get('quant-scan-run').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/trade/quant/scan', 'POST')).toEqual({ timeframe: '1d', strategy: { operator,
+    conditions: [{ type: 'ema_cross', direction: 'golden' }, { type: 'boll_breakout', band: 'upper', operator: 'cross_above' }] } });
+  expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/quant/scan')).toHaveLength(1);
+  const host = h.get('quant-scan-results');
+  for (const text of ['AAPL.US', '入场信号', '700.HK', '退出信号', '需手动确认', '无新信号', 'bark: sent', '<img onerror=alert(1)>']) expect(host.textContent).toContain(text);
+  expect(host.innerHTML).toBe('');
+  expect(h.get('quant-scan-status').textContent).toContain('不会自动下单');
+  expect(h.get('quant-scan-run').disabled).toBe(false);
+  expect(h.fetchMock.mock.calls.some(([url]) => /\/api\/trade\/orders/.test(url))).toBe(false);
+  expect(h.context.confirm).not.toHaveBeenCalled();
+  h.context.MarketAuth.clear();
+  expect(h.get('quant-scan-results').textContent).toBe('');
+  expect(h.get('quant-scan-run').disabled).toBe(true);
+  h.get('quant-scan-run').fire('click'); await settleUI();
+  expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/quant/scan')).toHaveLength(1);
+});
+
+it('handles an empty scan and validates selected strategy before requesting', async () => {
+  const h = scanHarness([]); h.run('trade-app.js'); await settleUI();
+  h.get('quant-condition-ema').checked = false; h.get('quant-scan-run').fire('click'); await settleUI();
+  expect(h.get('quant-scan-status').textContent).toContain('请选择策略条件');
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/quant/scan')).toBe(false);
+  h.get('quant-condition-ema').checked = true; h.get('quant-scan-run').fire('click'); await settleUI();
+  expect(h.get('quant-scan-status').textContent).toContain('自选股为空');
+});
+
+it('reports scan failures, prevents conflicting operations, and discards a late scan after logout', async () => {
+  const h = scanHarness(), original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/quant/scan'
+    ? { ok: false, status: 503, json: async () => ({ error: 'Scanner unavailable' }) } : original(url, options));
+  h.run('trade-app.js'); await settleUI();
+  h.get('quant-scan-run').fire('click'); await settleUI();
+  expect(h.get('quant-scan-status').textContent).toContain('Scanner unavailable');
+  expect(h.get('quant-scan-run').disabled).toBe(false);
+  let finish!: (value: any) => void;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/quant/scan'
+    ? new Promise(resolve => { finish = resolve; }) : original(url, options));
+  h.get('quant-scan-run').fire('click'); await settleUI();
+  expect(h.get('quant-scan-run').disabled).toBe(true);
+  expect(h.get('quant-backtest-fields').disabled).toBe(true);
+  h.get('quant-backtest-run').fire('click'); await settleUI();
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/quant/backtest')).toBe(false);
+  h.context.MarketAuth.clear();
+  finish({ ok: true, status: 200, json: async () => ({ results: [{ symbol: 'LATE', status: 'signal', signals: [] }] }) });
+  await settleUI();
+  expect(h.get('quant-scan-results').textContent).toBe('');
+  expect(h.get('quant-scan-status').textContent).toBe('');
+  expect(h.get('quant-scan-run').disabled).toBe(true);
 });
 
 it('merges sorted backtest markers with existing activity and technical markers and clears them on symbol reset', () => {

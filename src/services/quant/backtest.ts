@@ -38,6 +38,9 @@ export const quantConditionGroupSchema = z.object({
   conditions: z.array(quantConditionSchema).min(1).max(50),
 }).strict();
 
+export const quantStrategySchema = quantConditionGroupSchema.extend({ exit: quantConditionGroupSchema.optional() }).strict();
+const basisPoints = z.number().finite().min(0).lt(10000).default(5);
+
 /**
  * POST /api/trade/quant/backtest (Bearer trading JWT).
  * Entry conditions are required; optional strategy.exit uses the same group format.
@@ -52,7 +55,9 @@ export const backtestRequestSchema = z.object({
   symbol: z.string().trim().min(1).max(32),
   market: z.enum(CHART_MARKETS),
   timeframe: z.enum(['1d', '1w', '1m']).default('1d'),
-  strategy: quantConditionGroupSchema.extend({ exit: quantConditionGroupSchema.optional() }).strict(),
+  strategy: quantStrategySchema,
+  commissionBps: basisPoints,
+  slippageBps: basisPoints,
   stopLossPct: z.number().finite().positive().lt(100).optional(),
   takeProfitPct: z.number().finite().positive().optional(),
   initialCapital: z.number().finite().positive().default(100000),
@@ -81,6 +86,7 @@ export interface BacktestResult {
   metrics: {
     totalReturnPct: number; annualizedReturnPct: number | null; maxDrawdownPct: number;
     winRatePct: number; profitFactor: number | null; tradeCount: number;
+    sharpeRatio: number; benchmarkReturnPct: number; alphaPct: number;
   };
   trades: BacktestTrade[]; markers: BacktestMarker[];
 }
@@ -141,7 +147,7 @@ export function evaluateStrategy(group: QuantConditionGroup, index: number, bars
   return group.operator === 'AND' ? group.conditions.every(evaluate) : group.conditions.some(evaluate);
 }
 
-function validateBars(bars: readonly Candlestick[]): void {
+export function validateBars(bars: readonly Candlestick[]): void {
   bars.forEach((bar, index) => {
     if (!Number.isFinite(bar.timestamp) || bar.timestamp < 0 ||
         (index > 0 && bar.timestamp <= bars[index - 1].timestamp) ||
@@ -153,13 +159,17 @@ function validateBars(bars: readonly Candlestick[]): void {
 }
 
 /**
- * Simulation only: one long position, fractional units, all cash reinvested, no fees/slippage.
+ * Simulation only: one long position, fractional units, all cash reinvested.
+ * Commission is charged on each side's notional; slippage raises buys and lowers sells.
  * Close signals fill at the NEXT open. Stops/targets apply from that open, including entry bars.
  * Gaps fill at open; if both levels are touched intrabar, the stop wins conservatively.
  * Remaining positions close at the final close. Drawdown samples close/realized equity.
  * Annualization uses elapsed calendar seconds (365.25 days/year), including warm-up.
  * Profit factor is null for profits without losses, zero for no profits; annualization
  * is null only when its mathematical result exceeds the finite number range.
+ * Sharpe uses close-to-close equity returns, zero risk-free rate and sample deviation;
+ * annual periods are 252 (365 for crypto), 52 or 12. Insufficient/constant returns give 0.
+ * Benchmark is gross first-close to last-close buy-and-hold, including warm-up bars.
  */
 export function backtestCandlesticks(input: BacktestRequest, bars: readonly Candlestick[]): BacktestResult {
   const request = backtestRequestSchema.parse(input);
@@ -169,22 +179,27 @@ export function backtestCandlesticks(input: BacktestRequest, bars: readonly Cand
   let cash = request.initialCapital, peak = cash, maxDrawdownPct = 0;
   let position: { entryTime: number; entryPrice: number; quantity: number; capital: number } | undefined;
   let pendingEntry = false, pendingExit = false;
+  const commission = request.commissionBps / 10000, slippage = request.slippageBps / 10000;
+  const returns: number[] = [];
+  let previousEquity = cash;
 
   function close(price: number, timestamp: number, reason: ExitReason): void {
     if (!position) return;
-    cash = position.quantity * price;
+    price *= 1 - slippage;
+    cash = position.quantity * price * (1 - commission);
     trades.push({ entryTime: position.entryTime, exitTime: timestamp, entryPrice: position.entryPrice,
       exitPrice: price, quantity: position.quantity, pnl: cash - position.capital,
-      returnPct: (price / position.entryPrice - 1) * 100, exitReason: reason });
+      returnPct: (cash / position.capital - 1) * 100, exitReason: reason });
     markers.push({ time: timestamp, price, side: 'sell', reason });
     position = undefined;
   }
 
   bars.forEach((bar, index) => {
     if (!position && pendingEntry && cash > 0) {
-      position = { entryTime: bar.timestamp, entryPrice: bar.open, quantity: cash / bar.open, capital: cash };
+      const entryPrice = bar.open * (1 + slippage);
+      position = { entryTime: bar.timestamp, entryPrice, quantity: cash / (entryPrice * (1 + commission)), capital: cash };
       cash = 0;
-      markers.push({ time: bar.timestamp, price: bar.open, side: 'buy', reason: 'signal' });
+      markers.push({ time: bar.timestamp, price: entryPrice, side: 'buy', reason: 'signal' });
     }
     if (position) {
       const stop = request.stopLossPct === undefined ? undefined : position.entryPrice * (1 - request.stopLossPct / 100);
@@ -197,6 +212,8 @@ export function backtestCandlesticks(input: BacktestRequest, bars: readonly Cand
     }
     if (position && index === bars.length - 1) close(bar.close, bar.timestamp, 'end_of_data');
     const equity = position ? position.quantity * bar.close : cash;
+    if (index > 0) returns.push(previousEquity > 0 ? equity / previousEquity - 1 : 0);
+    previousEquity = equity;
     peak = Math.max(peak, equity);
     if (peak > 0) maxDrawdownPct = Math.max(maxDrawdownPct, (peak - equity) / peak * 100);
     pendingEntry = !position && evaluateStrategy(request.strategy, index, bars, indicators);
@@ -208,9 +225,15 @@ export function backtestCandlesticks(input: BacktestRequest, bars: readonly Cand
   const totalReturnPct = (cash / request.initialCapital - 1) * 100;
   const elapsed = bars.length > 1 ? bars[bars.length - 1].timestamp - bars[0].timestamp : 0;
   const annualized = elapsed > 0 ? Math.expm1(Math.log(cash / request.initialCapital) * 31557600 / elapsed) * 100 : 0;
+  const mean = returns.length ? returns.reduce((sum, value) => sum + value, 0) / returns.length : 0;
+  const variance = returns.length > 1 ? returns.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (returns.length - 1) : 0;
+  const periods = request.timeframe === '1m' ? 12 : request.timeframe === '1w' ? 52 : ['btc', 'crypto'].includes(request.market) ? 365 : 252;
+  const sharpeRatio = variance > 0 ? mean / Math.sqrt(variance) * Math.sqrt(periods) : 0;
+  const benchmarkReturnPct = bars.length > 1 ? (bars[bars.length - 1].close / bars[0].close - 1) * 100 : 0;
   return {
     symbol: request.symbol, market: request.market, timeframe: request.timeframe, barCount: bars.length,
     metrics: { totalReturnPct, annualizedReturnPct: Number.isFinite(annualized) ? annualized : null,
+      sharpeRatio, benchmarkReturnPct, alphaPct: totalReturnPct - benchmarkReturnPct,
       maxDrawdownPct, winRatePct: trades.length ? trades.filter(trade => trade.pnl > 0).length / trades.length * 100 : 0,
       profitFactor: losses > 0 ? gains / losses : gains > 0 ? null : 0, tradeCount: trades.length },
     trades, markers,

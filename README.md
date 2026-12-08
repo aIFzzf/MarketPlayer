@@ -393,6 +393,47 @@ curl -X POST http://localhost:3001/tools/get_broker_balance \
   -d '{"broker":"longbridge"}'
 ```
 
+## 量化回测与自选股策略扫描
+
+交易工作台的“风控与规则”弹窗提供历史回测和“🔍 扫描自选股策略”。两者均需交易 JWT；回测使用当前图表标的及周期，扫描使用全部自选股及当前周期。支持 EMA、KDJ、MACD 交叉、RSI 区间/阈值、BOLL 突破和 AND/OR 组合。
+
+`POST /api/trade/quant/backtest` 请求示例：
+
+```json
+{
+  "symbol": "AAPL", "market": "us", "timeframe": "1d",
+  "initialCapital": 100000, "commissionBps": 5, "slippageBps": 5,
+  "strategy": {
+    "operator": "AND", "conditions": [{ "type": "ema_cross", "direction": "golden" }],
+    "exit": { "operator": "OR", "conditions": [{ "type": "macd_cross", "direction": "death" }] }
+  }
+}
+```
+
+佣金和滑点默认各为单边 5 bp（0.05%），允许 `0 <= bp < 10000`。买入价格加滑点，卖出价格减滑点，双边按成交额扣佣金；资金不足时按含佣金价格计算可买数量。交易盈亏及总收益包含这些成本。信号在下一根开盘模拟成交，最终持仓在最后收盘平仓。
+
+返回的 `metrics.sharpeRatio` 使用包含空仓期的逐根收盘权益收益、样本标准差、零无风险利率，按日线 252 次（加密资产 365 次）、周线 52 次、月线 12 次年化；样本不足或波动为零时为 0。`benchmarkReturnPct` 为同一批 K 线首尾收盘价的买入持有毛收益（含指标预热期），`alphaPct` 为策略净收益率减该基准收益率，单位均为百分点。
+
+`POST /api/trade/quant/scan` 接受同样的 `strategy`（可含 `exit`）及 `timeframe`，默认读取当前用户自选股。可用 `symbols: [{ "symbol": "AAPL", "market": "us" }]` 指定扫描子集（最多 100 个）；结果包含逐标的状态、信号和通知渠道投递结果，单个行情失败不会中断其他标的。最新 K 线满足条件且前一根不满足时视为新信号；行情源的最新 K 线可能尚未收盘。相同用户/策略/周期/标的/方向的重复或更旧信号在当前进程内抑制，最多缓存 10000 项；重启、缓存淘汰或多实例可能重复提醒。
+
+扫描只发布用户范围的 WebSocket `signal` 事件，并通过 `pushNotification` 向用户已配置、已启用且允许信号事件的 Bark/Email 发送“需确认”通知。未配置或被偏好过滤的渠道返回 `skipped`。通知打开对应标的的工作台，用户需手动预览并确认委托。扫描不创建可执行交付记录、不进入订单队列、不调用券商下单；退出信号同样只提醒。
+
+## 家庭服务器的手机远程确认链接
+
+`PUBLIC_BASE_URL` 是通知中的工作台/确认链接和默认 OAuth 回调使用的外部访问源地址。默认 `http://localhost:3000` 指向打开链接的设备本身；手机离开家庭 Wi-Fi 后也无法直接使用家庭内网 IP。把 `.env` 中的值设为手机可访问的 HTTPS 源地址（仅协议、主机及可选端口，无 `/trade.html` 路径），然后重启 MarketPlayer。
+
+**Cloudflare Tunnel：** 在家庭服务器安装 `cloudflared`，先启动 MarketPlayer，再运行以下命令验证访问。命令会打印临时 HTTPS 地址，将该地址填入 `PUBLIC_BASE_URL`。临时地址会变化，长期使用应建立带固定域名的 Tunnel，将域名转发到 `http://localhost:3000`，并让连接器持续运行。参见 [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) 和 [Tunnel 设置](https://developers.cloudflare.com/tunnel/get-started/)。
+
+```bash
+cloudflared tunnel --url http://localhost:3000
+# .env 示例，替换为实际分配的源地址
+# PUBLIC_BASE_URL=https://your-tunnel.trycloudflare.com
+```
+
+**Tailscale 私有访问：** 在家庭服务器和手机安装 Tailscale 并登录同一 tailnet，在服务器运行 `tailscale serve --bg 3000`，按提示启用 HTTPS，复制输出的 HTTPS 源地址，例如 `https://home-server.your-tailnet.ts.net`，作为 `PUBLIC_BASE_URL`。手机在外使用移动网络时须保持 Tailscale 已连接，并有访问该服务器的权限；Serve 地址只在 tailnet 内可用。详见 [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)。
+
+切换手机到移动网络，打开 `PUBLIC_BASE_URL/trade.html` 并登录，再从 Bark/Email 测试通知打开链接，确认能看到对应标的并完成正常的人工预览/确认流程。反向代理应转发整个应用，包括 `/api` 与 WebSocket 升级。保留应用登录和每笔委托确认；通过 Cloudflare 公开访问时可进一步配置 Access 访问控制。修改源地址只影响新生成的链接，旧通知仍保留旧地址。
+
 ## 长桥一键 OAuth 登录
 
 在交易工作台打开“长桥账户”，选择全球或中国内地区域，点击“一键长桥 OAuth 授权登录”。MarketPlayer 根据[长桥官方 MCP 文档](https://open.longbridge.com/docs/mcp)动态发现授权服务并注册公共客户端，使用 OAuth + PKCE S256；无需填写券商 API Key。余额、股票持仓及估值经官方 MCP 工具加载，令牌加密保存在已有的 `broker_accounts` 中，临近到期时自动续期。
