@@ -11,6 +11,7 @@ import { getLongbridgeCredentials } from '../longbridge/connection';
 import { ensureLongbridgeOAuth } from '../longbridge/oauth';
 import { LongbridgeMcpClient } from '../longbridge/mcp-client';
 import { orderPayload } from '../broker/mcp-order';
+import { authorizeMcpOrderPreview } from '../broker/order-confirmation';
 import { normalizeSymbol } from '../market-data/symbol';
 import { directOrderSchema, DirectOrderInput, sizeOrder, TradeError, validateActiveUser, resolveProtection } from './validation';
 export { normalizeQuantity } from './quantity';
@@ -104,8 +105,9 @@ export async function previewOrder(userId: string, orderInput: DirectOrderInput)
           symbol, side: input.direction === 'buy' ? 'Buy' : 'Sell', order_type: 'LO',
           submitted_quantity: String(sized.quantity), submitted_price: String(sized.referencePrice), time_in_force: 'Day',
         }));
-        if (typeof result.confirmation_code !== 'string' || !result.confirmation_code.trim()) throw new Error('Missing confirmation code');
-        confirmationCode = result.confirmation_code;
+        const code = result.confirmation_code ?? result.confirmationCode;
+        if (typeof code !== 'string' || !code.trim()) throw new Error('Missing confirmation code');
+        confirmationCode = code;
       } catch { throw new TradeError(502, 'Longbridge official order preview unavailable'); }
     }
   }
@@ -130,6 +132,7 @@ export function consumeOrderPreview(userId: string, input: DirectOrderInput): Or
   }
   if (item.preview.riskCheck.status === 'blocked') throw new TradeError(409, 'Preview risk check blocked this order', item.preview.riskCheck);
   previews.delete(input.previewToken!);
+  authorizeMcpOrderPreview(userId, item.preview);
   return item.preview;
 }
 

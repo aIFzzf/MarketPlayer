@@ -204,7 +204,7 @@ it.each([undefined, 'longbridge', 'futu', 'binance'] as const)('routes direct or
     expect(prepareOrder).toHaveBeenCalledWith(user.id);
     expect(placed.broker).toBe(selected);
     expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ broker: selected }));
-    expect(adapter.executeOrder).toHaveBeenCalledWith(user, expect.objectContaining({ broker: selected }));
+    expect(adapter.executeOrder).toHaveBeenCalledWith(user, expect.objectContaining({ broker: selected }), expect.objectContaining({ confirmed: true }));
     expect(checkRisk).toHaveBeenCalledWith(expect.objectContaining({ accountSnapshot: expect.objectContaining({ ...snapshot, broker: selected }) }));
     if (selected !== 'longbridge') expect(slTpEngine.createProtection).not.toHaveBeenCalled();
   } finally { config.PREFERRED_BROKER = 'longbridge'; }

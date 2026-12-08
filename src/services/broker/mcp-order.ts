@@ -1,5 +1,23 @@
 import { z } from 'zod';
-import { BrokerOrderResult } from './types';
+import type { BrokerAdapter, BrokerOrderResult } from './types';
+import { logger } from '../../utils/logger';
+
+/** Reconciliation failures must never turn an accepted submission into a retry. */
+export async function reconcileMcpOrder(adapter: Pick<BrokerAdapter, 'invalidatePositionCache' | 'getAccountSnapshot'>,
+  userId: string, result: BrokerOrderResult, readOrder?: () => Promise<BrokerOrderResult>): Promise<BrokerOrderResult> {
+  await Promise.resolve().then(() => adapter.invalidatePositionCache(userId))
+    .catch(error => logger.warn('MCP order cache invalidation deferred', error));
+  const [position, detail] = await Promise.allSettled([
+    Promise.resolve().then(() => adapter.getAccountSnapshot(userId, true)),
+    Promise.resolve().then(() => readOrder?.()),
+  ]);
+  if (position.status === 'rejected') logger.warn('MCP position reconciliation deferred', position.reason);
+  if (detail.status === 'rejected') logger.warn('MCP order reconciliation deferred', detail.reason);
+  if (detail.status === 'fulfilled' && detail.value?.brokerOrderId === result.brokerOrderId) {
+    return { ...result, ...detail.value };
+  }
+  return result;
+}
 
 /** Unwrap the REST/SDK envelopes returned by broker MCP tools. */
 export function orderPayload(value: unknown): Record<string, unknown> {

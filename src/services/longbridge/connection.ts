@@ -9,6 +9,7 @@ import { BrokerAccount } from '../../models/user';
 import { decrypt } from '../../utils/encryption';
 import { oauthCredentialsSchema, LongbridgeOAuthCredentials, ensureLongbridgeOAuth } from './oauth';
 import { LongbridgeMcpContext } from './mcp-client';
+import type { McpExecutionConfirmation } from '../broker/order-confirmation';
 
 // ─── 公共接口（对标 futu/connection.ts 的 FutuTradeConnection）────────────────
 
@@ -52,7 +53,7 @@ export interface LongbridgeOrderResult {
 export interface LongbridgeTradeContext {
   accountBalance(currency?: string): Promise<LongbridgeFundsInfo[]>;
   stockPositions(symbols?: string[]): Promise<LongbridgePositionItem[]>;
-  submitOrder(req: LongbridgePlaceOrderRequest): Promise<LongbridgeOrderResult>;
+  submitOrder(req: LongbridgePlaceOrderRequest, confirmation?: McpExecutionConfirmation): Promise<LongbridgeOrderResult>;
   cancelOrder(orderId: string): Promise<void>;
   todayOrders(opts?: { symbol?: string }): Promise<unknown[]>;
   orderDetail(orderId: string): Promise<BrokerOrderUpdate>;
@@ -250,7 +251,7 @@ export async function getLongbridgeContext(userId?: string): Promise<LongbridgeT
   if (cached) void cached.promise.then(ctx => ctx.close()).catch(() => undefined);
   const promise: Promise<LongbridgeTradeContext> = (async () => {
     if (credentials && 'authType' in credentials) {
-      return new LongbridgeMcpContext(credentials.mcpUrl, credentials.accessToken);
+      return new LongbridgeMcpContext(credentials.mcpUrl, credentials.accessToken, userId);
     }
     const { Config, TradeContext } = await import('longport');
     const cfg = credentials ? new Config(buildLongbridgeSdkConfigParams(credentials)) : Config.fromEnv();

@@ -110,7 +110,8 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       symbol, market, direction, quantity, referencePrice, limitPrice: preview?.price ?? input.entryPrice ?? input.price,
       orderType: 'LO', orderRole: 'entry', preOrderRiskCheck: risk });
     const automatic = await createEntryProtection(order, { ...signal, ...protection });
-    const result = await adapter.executeOrder(user, order);
+    const result = preview ? await adapter.executeOrder(user, order, { confirmed: true, preview })
+      : await adapter.executeOrder(user, order);
     if (!result.success) {
       await db.updateOrderStatus(order.id, 'failed', { failureType: result.failureType, failureMessage: result.failureMessage });
       publishTradingEvent('order', { ...order, status: 'failed', failureMessage: result.failureMessage }, userId);

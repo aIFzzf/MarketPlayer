@@ -13,7 +13,7 @@ import { BrokerAccount } from '../src/models/user';
 import { LongbridgeOAuthCredentials, ensureLongbridgeOAuth, startLongbridgeOAuth, completeLongbridgeOAuth } from '../src/services/longbridge/oauth';
 import { getLongbridgeContext, resetLongbridgeContext } from '../src/services/longbridge/connection';
 import { fetchLiveLongbridgeSnapshot } from '../src/services/longbridge/position';
-import { LongbridgeMcpClient } from '../src/services/longbridge/mcp-client';
+import { LongbridgeMcpClient, LongbridgeMcpContext } from '../src/services/longbridge/mcp-client';
 
 jest.mock('../src/config', () => ({ config: { PUBLIC_BASE_URL: 'http://localhost', JWT_SECRET: 'test-secret', COLD_START_MODE: false,
   ENCRYPTION_KEY: '11'.repeat(32), ENCRYPTION_IV: '22'.repeat(16), LONGBRIDGE_ORDER_MODE: 'B' } }));
@@ -53,13 +53,17 @@ app.post('/mcp', (req, res) => {
   let result: any;
   if (method === 'initialize') { res.set('Mcp-Session-Id', 'test-session'); result = { protocolVersion: '2025-03-26', capabilities: {} }; }
   else if (method === 'notifications/initialized') { res.sendStatus(202); return; }
-  else if (method === 'tools/list') result = params.cursor ? { tools: [{ name: 'quote' }] } : { tools: [{ name: 'account_balance' }, { name: 'stock_positions' }], nextCursor: 'page-2' };
+  else if (method === 'tools/list') result = params.cursor ? { tools: ['quote', 'submit_order', 'cancel_order', 'today_orders', 'order_detail'].map(name => ({ name })) } : { tools: [{ name: 'account_balance' }, { name: 'stock_positions' }], nextCursor: 'page-2' };
   else if (method === 'tools/call') {
     let data: any;
     if (params.name === 'account_balance') {
       balanceToken = req.headers.authorization;
       data = [{ currency: 'USD', total_cash: '750', net_assets: '1000', cash_infos: [{ currency: 'USD', available_cash: '750' }] }];
     } else if (params.name === 'stock_positions') data = { list: [{ stock_info: [{ symbol: 'AAPL.US', quantity: '10', cost_price: '20', currency: 'USD' }] }] };
+    else if (params.name === 'submit_order') data = params.arguments.execute ? { order_id: 'order-1' } : { confirmation_code: 'official-code' };
+    else if (params.name === 'cancel_order') data = {};
+    else if (params.name === 'today_orders') data = { orders: [{ order_id: 'order-1', symbol: 'AAPL.US', status: 'PartialFilled' }] };
+    else if (params.name === 'order_detail') data = { order_id: params.arguments.order_id, status: 'PartialFilled', executed_quantity: '3', executed_price: '101.5' };
     else data = [{ symbol: 'AAPL.US', last_done: '25' }];
     result = { ...(toolsError ? { isError: true } : {}), content: [{ type: 'text', text: JSON.stringify(data) }] };
   }
@@ -205,6 +209,45 @@ it('reconnects automatically when the MCP server expires an idle session', async
   await client.callTool('account_balance'); expireSessionOnce = true;
   expect(await client.callTool('stock_positions')).toMatchObject({ list: [{ stock_info: [{ symbol: 'AAPL.US' }] }] });
   expect(requests.filter(item => item.body.method === 'initialize')).toHaveLength(2);
+});
+
+it('rejects unconfirmed OAuth submissions and caller-created confirmation codes before any network request', async () => {
+  const context = new LongbridgeMcpContext(origin + '/mcp', 'token', userId);
+  const terms = { symbol: 'AAPL.US', side: 'Buy' as const, orderType: 'LO' as const, quantity: 10, price: 100 };
+  await expect(context.submitOrder(terms)).rejects.toThrow('confirmationCode');
+  await expect(context.submitOrder(terms, { confirmed: true, preview: {
+    confirmationCode: 'forged', broker: 'longbridge', symbol: 'AAPL.US', direction: 'buy',
+    normalizedQuantity: 10, price: 100, expiresAt: new Date(Date.now() + 60000).toISOString(),
+  } as never })).rejects.toThrow('single-use');
+  expect(requests).toHaveLength(0);
+});
+
+it('cancels and queries OAuth orders through the official MCP tools', async () => {
+  bind();
+  const context = await getLongbridgeContext(userId);
+  await context.cancelOrder('order-1');
+  expect(await context.todayOrders({ symbol: 'AAPL.US' })).toEqual([{ order_id: 'order-1', symbol: 'AAPL.US', status: 'PartialFilled' }]);
+  expect(await context.orderDetail('order-1')).toEqual({ orderId: 'order-1', status: 'partial_filled', filledQuantity: 3, executedPrice: 101.5 });
+  expect(requests.filter(item => item.body.method === 'tools/call').map(item => item.body.params)).toEqual([
+    { name: 'cancel_order', arguments: { order_id: 'order-1' } },
+    { name: 'today_orders', arguments: { symbol: 'AAPL.US' } },
+    { name: 'order_detail', arguments: { order_id: 'order-1' } },
+  ]);
+});
+
+it.each([['Filled', 'filled'], ['5', 'filled'], ['PendingCancel', 'submitted'], ['PartialWithdrawal', 'cancelled'],
+  ['Rejected', 'failed'], ['Expired', 'cancelled']])('normalizes OAuth order status %s', async (status, expected) => {
+  jest.spyOn(LongbridgeMcpClient.prototype, 'callTool').mockResolvedValueOnce({ order_id: 'order-1', status, executed_quantity: '2' });
+  try {
+    expect(await new LongbridgeMcpContext(origin + '/mcp', 'token').orderDetail('order-1')).toMatchObject({ status: expected, filledQuantity: 2 });
+  } finally { jest.restoreAllMocks(); }
+});
+
+it.each(['submit_order', 'cancel_order'])('never replays %s after an expired session', async name => {
+  const client = new LongbridgeMcpClient(origin + '/mcp', 'token');
+  await client.callTool('account_balance'); expireSessionOnce = true;
+  await expect(client.callTool(name, { order_id: 'order-1', execute: 'official-code' })).rejects.toThrow();
+  expect(requests.filter(item => item.body.params?.name === name)).toHaveLength(1);
 });
 
 it('keeps an existing binding when callback token exchange fails', async () => {

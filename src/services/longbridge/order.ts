@@ -2,26 +2,26 @@ import { Order } from '../../models/order';
 import { User } from '../../models/user';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
-import { getLongbridgeContext, getLongbridgeOrderMode, LongbridgePlaceOrderRequest } from './connection';
-import { invalidateLongbridgeCache } from './position';
+import { getLongbridgeContext, getLongbridgeCredentials, getLongbridgeOrderMode, LongbridgePlaceOrderRequest } from './connection';
+import { getLongbridgeSnapshot, invalidateLongbridgeCache } from './position';
+import type { McpExecutionConfirmation } from '../broker/order-confirmation';
+import { reconcileMcpOrder, mcpOrderFailure } from '../broker/mcp-order';
+import type { BrokerOrderResult } from '../broker/types';
 
-export interface LongbridgeOrderResult {
-  success: boolean;
-  mode: 'A' | 'B' | 'C';
-  brokerOrderId?: string;
-  executedPrice?: number;
-  orderStatus?: 'submitted' | 'filled' | 'partial_filled' | 'failed' | 'cancelled';
-  failureType?: 'retryable' | 'price_deviation' | 'insufficient_funds' | 'system_error';
-  failureMessage?: string;
-  deepLink?: string;
-}
+export type LongbridgeOrderResult = BrokerOrderResult;
 
 // ─── 主入口：根据 LONGBRIDGE_ORDER_MODE 选择方案 ──────────────────────────────
 
 export async function executeLongbridgeOrder(
   user: User,
-  order: Order
+  order: Order,
+  confirmation?: McpExecutionConfirmation
 ): Promise<LongbridgeOrderResult> {
+  const credentials = await getLongbridgeCredentials(user.id);
+  if (credentials && 'authType' in credentials && credentials.authType === 'oauth_mcp') {
+    if (config.COLD_START_MODE || !confirmation || order.userId !== user.id) return mcpOrderFailure('Longbridge');
+    return executePlanA(user, order, confirmation);
+  }
   const mode = await getLongbridgeOrderMode(user.id);
 
   switch (mode) {
@@ -36,21 +36,27 @@ export async function executeLongbridgeOrder(
 }
 
 // 方案 A：全自动下单（需要 LongBridge API 交易权限）
-async function executePlanA(user: User, order: Order): Promise<LongbridgeOrderResult> {
+async function executePlanA(user: User, order: Order, confirmation?: McpExecutionConfirmation): Promise<LongbridgeOrderResult> {
   try {
     const ctx = await getLongbridgeContext(user.id);
     const req = buildPlaceOrderRequest(order);
-    const res = await ctx.submitOrder(req);
+    const res = await ctx.submitOrder(req, confirmation);
 
     logger.info(`LongBridge order placed: orderId=${res.orderId} user=${user.id}`);
-    await invalidateLongbridgeCache(user.id).catch(error => logger.warn('Longbridge cache invalidation failed', error));
-
-    return {
+    const result = {
       success: true,
-      mode: 'A',
+      mode: 'A' as const,
       brokerOrderId: res.orderId,
-      orderStatus: 'submitted',
+      orderStatus: 'submitted' as const,
     };
+    if (confirmation) return reconcileMcpOrder({ invalidatePositionCache: invalidateLongbridgeCache,
+      getAccountSnapshot: getLongbridgeSnapshot }, user.id, result, async () => {
+      const detail = await ctx.orderDetail(res.orderId);
+      return { success: detail.status !== 'failed', mode: 'A', brokerOrderId: detail.orderId,
+        orderStatus: detail.status, executedPrice: detail.executedPrice, executedQty: detail.filledQuantity };
+    });
+    await invalidateLongbridgeCache(user.id).catch(error => logger.warn('Longbridge cache invalidation failed', error));
+    return result;
   } catch (err: unknown) {
     return classifyError(err);
   }

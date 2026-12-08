@@ -13,13 +13,24 @@ import { getQuantityRule, normalizeQuantity } from '../src/services/trading/quan
 import { previewOrder, consumeOrderPreview, PREVIEW_TTL_MS, ORDER_DEBOUNCE_MS } from '../src/services/trading/order-preview';
 import { placeDirectOrder } from '../src/services/trading/orders';
 import { DirectOrderInput } from '../src/services/trading/validation';
-import { getLongbridgeCredentials } from '../src/services/longbridge/connection';
+import { getLongbridgeCredentials, getLongbridgeContext } from '../src/services/longbridge/connection';
+import { executeLongbridgeOrder } from '../src/services/longbridge/order';
+import { invalidateLongbridgeCache, getLongbridgeSnapshot } from '../src/services/longbridge/position';
+import { FutuAdapter } from '../src/services/futu/adapter';
+import { FutuMcpClient } from '../src/services/futu/mcp-client';
+import { BinanceAdapter } from '../src/services/binance/adapter';
+import { Order } from '../src/models/order';
+import { BrokerAdapter } from '../src/services/broker/types';
+import { McpExecutionConfirmation } from '../src/services/broker/order-confirmation';
 import { LongbridgeMcpClient } from '../src/services/longbridge/mcp-client';
 import { User, BrokerAccount } from '../src/models/user';
 import { AccountSnapshot } from '../src/models/position';
 import { acquireDistributedLock } from '../src/utils/idempotency';
 
 jest.mock('../src/services/binance/mcp-client');
+jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+jest.mock('../src/services/futu/oauth', () => ({ ...jest.requireActual('../src/services/futu/oauth'), ensureFutuOAuth: jest.fn(async (_user, credentials) => credentials) }));
+jest.mock('../src/services/longbridge/position', () => ({ invalidateLongbridgeCache: jest.fn(async () => {}), getLongbridgeSnapshot: jest.fn() }));
 jest.mock('../src/utils/encryption', () => ({ decrypt: jest.fn(), encrypt: jest.fn() }));
 jest.mock('../src/services/binance/oauth', () => ({ ...jest.requireActual('../src/services/binance/oauth'), ensureBinanceOAuth: jest.fn(async (_user, credentials) => credentials) }));
 jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'preview-test-secret', COLD_START_MODE: false } }));
@@ -28,7 +39,7 @@ jest.mock('../src/db/postgres', () => ({ queryOne: jest.fn(), query: jest.fn(), 
 jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
 jest.mock('../src/services/market-data', () => ({ getLatestPrice: jest.fn(async () => 100), getSecurityInfo: jest.fn() }));
 jest.mock('../src/services/trading/quantity', () => ({ ...jest.requireActual('../src/services/trading/quantity'), getQuantityRule: jest.fn() }));
-jest.mock('../src/services/longbridge/connection', () => ({ getLongbridgeCredentials: jest.fn(), getLongbridgeOrderMode: jest.fn(async () => 'B') }));
+jest.mock('../src/services/longbridge/connection', () => ({ getLongbridgeCredentials: jest.fn(), getLongbridgeContext: jest.fn(), getLongbridgeOrderMode: jest.fn(async () => 'B') }));
 jest.mock('../src/services/longbridge/oauth', () => ({ ...jest.requireActual('../src/services/longbridge/oauth'), ensureLongbridgeOAuth: jest.fn(async (_user, credentials) => credentials) }));
 jest.mock('../src/services/longbridge/mcp-client');
 jest.mock('../src/utils/idempotency', () => ({ acquireDistributedLock: jest.fn(), releaseDistributedLock: jest.fn(async () => {}) }));
@@ -115,7 +126,8 @@ it('freezes the preview price and normalized quantity for percentage and decimal
   const preview = await previewOrder(owner, terms);
   snapshot.totalAssets = 200000;
   await placeDirectOrder(owner, { ...terms, confirmed: true, previewToken: preview.previewToken });
-  expect(adapter.executeOrder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ quantity: preview.normalizedQuantity, referencePrice: 100, limitPrice: 100 }));
+  expect(adapter.executeOrder).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ quantity: preview.normalizedQuantity, referencePrice: 100, limitPrice: 100 }),
+    expect.objectContaining({ confirmed: true, preview: expect.objectContaining({ previewToken: preview.previewToken }) }));
 });
 it('requests official OAuth MCP confirmation_code with no execute argument', async () => {
   jest.mocked(getLongbridgeCredentials).mockResolvedValue({ authType: 'oauth_mcp', accessToken: 'secret', mcpUrl: 'https://mcp.longbridge.com' } as never);
@@ -274,4 +286,126 @@ it('blocks nonfinite account cash and disconnection between preview and confirma
   jest.mocked(db.getBrokerAccount).mockResolvedValue(null);
   await expect(placeDirectOrder(owner, terms)).rejects.toMatchObject({ status: 409 });
   expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+
+const actualLongbridgeMcp = jest.requireActual<typeof import('../src/services/longbridge/mcp-client')>('../src/services/longbridge/mcp-client');
+function oauthLongbridge() {
+  jest.mocked(getLongbridgeCredentials).mockResolvedValue({ authType: 'oauth_mcp', accessToken: 'secret', mcpUrl: 'https://mcp.longbridge.com', orderMode: 'B' } as never);
+  jest.mocked(LongbridgeMcpClient.prototype.callTool).mockResolvedValue({ data: { confirmation_code: 'official-code' } });
+  jest.mocked(getLongbridgeContext).mockResolvedValue(new actualLongbridgeMcp.LongbridgeMcpContext('https://mcp.longbridge.com', 'secret', owner));
+  jest.mocked(getLongbridgeSnapshot).mockResolvedValue(snapshot);
+  adapter.executeOrder.mockImplementation(executeLongbridgeOrder);
+  return jest.spyOn(actualLongbridgeMcp.LongbridgeMcpClient.prototype, 'callTool').mockImplementation(async name => {
+    if (name === 'submit_order') return { order_id: 'oauth-order' };
+    if (name === 'order_detail') return { order_id: 'oauth-order', status: 'Filled', executed_quantity: '10', executed_price: '100' };
+    throw new Error('Unexpected tool');
+  });
+}
+
+it('executes the consumed OAuth preview with its stored code, invalidates positions and reconciles the order', async () => {
+  const call = oauthLongbridge();
+  const preview = await previewOrder(owner, input);
+  // Mutating the client copy cannot replace the code bound to the token.
+  preview.confirmationCode = 'client-forgery';
+  const terms = { ...input, confirmed: true, previewToken: preview.previewToken };
+  const order = await placeDirectOrder(owner, terms);
+  expect(call).toHaveBeenCalledWith('submit_order', {
+    symbol: 'AAPL.US', side: 'Buy', order_type: 'LO', submitted_quantity: '10', submitted_price: '100',
+    time_in_force: 'Day', execute: 'official-code',
+  });
+  expect(invalidateLongbridgeCache).toHaveBeenCalledWith(owner);
+  expect(getLongbridgeSnapshot).toHaveBeenCalledWith(owner, true);
+  expect(call).toHaveBeenCalledWith('order_detail', { order_id: 'oauth-order' });
+  expect(order).toMatchObject({ status: 'filled', brokerOrderId: 'oauth-order', filledQuantity: 10, executedPrice: 100 });
+  expect(db.updateOrderStatus).toHaveBeenCalledWith('order', 'filled', expect.objectContaining({ filledQuantity: 10 }));
+  await expect(placeDirectOrder(owner, terms)).rejects.toMatchObject({ status: 409 });
+  expect(call.mock.calls.filter(([name]) => name === 'submit_order')).toHaveLength(1);
+});
+
+it('keeps an accepted OAuth order when position and order reconciliation fail', async () => {
+  const call = oauthLongbridge();
+  call.mockImplementation(async name => { if (name === 'submit_order') return { order_id: 'oauth-order' }; throw new Error('offline'); });
+  jest.mocked(invalidateLongbridgeCache).mockRejectedValueOnce(new Error('redis offline'));
+  jest.mocked(getLongbridgeSnapshot).mockRejectedValueOnce(new Error('offline'));
+  expect(await placeDirectOrder(owner, await confirmed())).toMatchObject({ status: 'submitted', brokerOrderId: 'oauth-order' });
+  expect(call.mock.calls.filter(([name]) => name === 'submit_order')).toHaveLength(1);
+});
+
+it('requires a verified capability even when confirmed and an official code are supplied directly', async () => {
+  const call = oauthLongbridge();
+  const preview = await previewOrder(owner, input);
+  const context = await getLongbridgeContext(owner);
+  const req = { symbol: 'AAPL.US', side: 'Buy' as const, orderType: 'LO' as const, quantity: 10, price: 100 };
+  await expect(context.submitOrder(req, { confirmed: true, preview })).rejects.toThrow('single-use');
+  const authority = consumeOrderPreview(owner, { ...input, previewToken: preview.previewToken, confirmed: true });
+  await expect(context.submitOrder({ ...req, quantity: 11 }, { confirmed: true, preview: authority })).rejects.toThrow('single-use');
+  await expect(context.submitOrder(req, { confirmed: false, preview: authority } as never)).rejects.toThrow('single-use');
+  await context.submitOrder(req, { confirmed: true, preview: authority });
+  await expect(context.submitOrder(req, { confirmed: true, preview: authority })).rejects.toThrow('single-use');
+  expect(call.mock.calls.filter(([name]) => name === 'submit_order')).toHaveLength(1);
+});
+
+it('consumes the capability before an ambiguous OAuth execution failure', async () => {
+  const call = oauthLongbridge();
+  call.mockRejectedValue(new Error('network timeout'));
+  const preview = await previewOrder(owner, input);
+  const authority = consumeOrderPreview(owner, { ...input, previewToken: preview.previewToken, confirmed: true });
+  const context = await getLongbridgeContext(owner);
+  const req = { symbol: 'AAPL.US', side: 'Buy' as const, orderType: 'LO' as const, quantity: 10, price: 100 };
+  await expect(context.submitOrder(req, { confirmed: true, preview: authority })).rejects.toThrow('network timeout');
+  await expect(context.submitOrder(req, { confirmed: true, preview: authority })).rejects.toThrow('single-use');
+  expect(call).toHaveBeenCalledTimes(1);
+});
+
+it.each(['futu', 'binance'] as const)('guards %s MCP execution and reconciles cache, positions and order after confirmation', async broker => {
+  snapshot.broker = broker;
+  const terms: DirectOrderInput = broker === 'binance'
+    ? { symbol: 'BTC-USD', market: 'btc', broker, direction: 'buy', quantity: 0.01, price: 100 }
+    : { ...input, broker };
+  jest.mocked(decrypt).mockReturnValue(JSON.stringify({ authType: 'oauth_mcp', mcpUrl: `https://${broker}.example/mcp`,
+    clientId: 'client', accessToken: 'token', expiresAt: clock + 3600000, ...(broker === 'futu' ? { orderMode: 'B' } : {}) }));
+  const instance: BrokerAdapter = broker === 'futu' ? new FutuAdapter() : new BinanceAdapter();
+  jest.spyOn(instance, 'getAccountSnapshotForOrder').mockResolvedValue(snapshot);
+  const refresh = jest.spyOn(instance, 'getAccountSnapshot').mockResolvedValue(snapshot);
+  const invalidate = jest.spyOn(instance, 'invalidatePositionCache').mockResolvedValue();
+  const submit = broker === 'futu' ? 'trade_place_order' : 'spot_new_order';
+  const query = broker === 'futu' ? 'order_detail' : 'spot_get_order';
+  const response = { order_id: 'mcp-order', status: 'SUBMITTED' };
+  const detail = broker === 'futu' ? { order_id: 'mcp-order', status: 'FILLED_ALL', dealt_qty: 10, dealt_avg_price: 100 }
+    : { orderId: 'mcp-order', status: 'FILLED', executedQty: '0.01', cummulativeQuoteQty: '1' };
+  let call: jest.SpyInstance;
+  if (broker === 'futu') {
+    jest.spyOn(FutuMcpClient.prototype, 'listTools').mockResolvedValue([{ name: submit }, { name: query }]);
+    call = jest.spyOn(FutuMcpClient.prototype, 'callTool').mockImplementation(async name =>
+      name === 'account_authorized_trd_accs' ? { accounts: [{ acc_id: 'account-1' }] } : name === submit ? response : detail);
+  } else {
+    jest.mocked(BinanceMcpClient.prototype.listTools).mockResolvedValue([{ name: submit }, { name: query }]);
+    call = jest.mocked(BinanceMcpClient.prototype.callTool).mockImplementation(async name => name === submit ? response : detail);
+  }
+  jest.mocked(getBrokerAdapter).mockReturnValue(instance);
+  const prepared = await instance.prepareOrder!(owner);
+  const preview = await previewOrder(owner, terms);
+  const order = { id: 'order', userId: owner, broker, symbol: preview.symbol, market: terms.market, direction: terms.direction,
+    quantity: preview.normalizedQuantity, limitPrice: 100, referencePrice: 100, orderType: 'LO' } as Order;
+  expect(await prepared.executeOrder(user, order)).toMatchObject({ success: false });
+  expect(await prepared.executeOrder(user, order, { confirmed: true, preview })).toMatchObject({ success: false });
+  expect(call.mock.calls.filter(([name]) => name === submit)).toHaveLength(0);
+  const result = await placeDirectOrder(owner, { ...terms, previewToken: preview.previewToken, confirmed: true });
+  expect(result).toMatchObject({ brokerOrderId: 'mcp-order', status: 'filled', executedPrice: 100 });
+  expect(invalidate).toHaveBeenCalledWith(owner);
+  expect(refresh).toHaveBeenCalledWith(owner, true);
+  expect(call.mock.calls.filter(([name]) => name === submit)).toHaveLength(1);
+  expect(call.mock.calls.filter(([name]) => name === query)).toHaveLength(1);
+  const verified = consumeOrderPreview(owner, await confirmed({ ...terms, direction: 'sell' }));
+  const confirmation: McpExecutionConfirmation = { confirmed: true, preview: verified };
+  refresh.mockRejectedValueOnce(new Error('positions offline'));
+  invalidate.mockRejectedValueOnce(new Error('cache offline'));
+  if (broker === 'futu') jest.spyOn(FutuMcpClient.prototype, 'callTool').mockImplementation(async name => {
+    if (name === submit) return response; throw new Error('query offline');
+  });
+  else jest.mocked(BinanceMcpClient.prototype.callTool).mockImplementation(async name => {
+    if (name === submit) return response; throw new Error('query offline');
+  });
+  expect(await prepared.executeOrder(user, { ...order, direction: 'sell' }, confirmation)).toMatchObject({ success: true, brokerOrderId: 'mcp-order' });
+  expect(await prepared.executeOrder(user, { ...order, direction: 'sell' }, confirmation)).toMatchObject({ success: false });
 });

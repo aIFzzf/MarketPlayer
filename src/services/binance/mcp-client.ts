@@ -91,6 +91,16 @@ export class BinanceMcpClient {
       // Portfolio reads are safe to replay once after a new initialize handshake.
       if (!(error instanceof McpSessionExpired)) throw error;
       this.ready = undefined; this.sessionId = undefined;
+      // Only known portfolio reads may be replayed. Unknown tools fail closed.
+      const normalized = name.replace(/^binance[_-]/i, '').toLowerCase();
+      if (!['spot_account', 'get_spot_account', 'get_account', 'account_information', 'get_account_information',
+        'spot_account_information', 'get_spot_account_info', 'futures_account', 'get_futures_account',
+        'futures_account_information', 'get_futures_account_info', 'get_futures_balance', 'futures_account_balance',
+        'get_futures_account_balance', 'usdm_account', 'futures_positions', 'get_futures_positions', 'get_position_risk',
+        'futures_position_information', 'get_futures_position_risk', 'get_futures_position_information', 'position_risk',
+        'wallet_balance', 'wallet_balances', 'get_wallet_balance', 'get_wallet_balances', 'get_account_balance',
+        'account_balance', 'get_user_asset', 'get_user_assets', 'ticker_price', 'get_ticker_price', 'get_symbol_price_ticker',
+        'symbol_price_ticker', 'get_price', 'get_spot_price', 'get_symbol_price'].includes(normalized)) throw error;
       return this.callReadyTool(name, args);
     }
   }
