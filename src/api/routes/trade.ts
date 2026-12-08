@@ -18,6 +18,8 @@ import { createNotificationPayload } from '../../services/notification/payload';
 import { directOrderSchema, orderOptionsSchema, placeDirectOrder, confirmDeliveryOrder, ignoreDelivery,
   cancelEntryOrder, closeProtection, TradeError } from '../../services/trading';
 
+import { previewOrder } from '../../services/trading/order-preview';
+
 const router = Router();
 router.use(['/market', '/trade'], requireTradingAuth);
 const marketQuery = z.object({ symbol: z.string().trim().min(1).max(32), market: z.enum(CHART_MARKETS) });
@@ -139,6 +141,9 @@ router.get('/trade/overview', endpoint(async (_req, res) => {
   ]);
   res.set('Cache-Control', 'no-store').json({ accountSnapshot, signals, deliveries, orders, protections,
     recentNews: await translateNewsItemsToChinese(recentNews) });
+}));
+router.post('/trade/orders/preview', endpoint(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await previewOrder(userId(res), directOrderSchema.parse(req.body)));
 }));
 router.post('/trade/orders', endpoint(async (req, res) => {
   res.status(201).json(await placeDirectOrder(userId(res), directOrderSchema.parse(req.body)));

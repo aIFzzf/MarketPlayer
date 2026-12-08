@@ -9,7 +9,7 @@ import { config } from '../../config';
 import { publishTradingEvent } from '../notification/events';
 import type { ProtectionNotificationEvent } from '../notification/pusher';
 
-/** Broker SL is the offline backstop; quotes implement TP/trailing exits. */
+/** Advisory SL/TP tracking. Only a manual close can submit a new exit. */
 export class SlTpEngine {
   private timer?: ReturnType<typeof setInterval>;
   private orderSubscriptions = new Map<string, () => Promise<void>>();
@@ -191,29 +191,8 @@ export class SlTpEngine {
     const ratio = fillPrice / Number(p.entryPrice);
     const stopLossPrice = p.stopLossPrice == null ? undefined : Number((Number(p.stopLossPrice) * ratio).toFixed(6));
     const takeProfitPrice = p.takeProfitPrice == null ? undefined : Number((Number(p.takeProfitPrice) * ratio).toFixed(6));
-    let stop = p.stopLossOrderId ? await db.getOrder(p.stopLossOrderId) : null;
-    if (stopLossPrice != null && (!stop || stop.status === 'failed')) {
-      stop = await db.createOrder({
-        deliveryId: entry.deliveryId, userId: entry.userId, broker: 'longbridge', symbol: entry.symbol,
-        market: entry.market, direction: entry.direction === 'buy' ? 'sell' : 'buy', quantity: Number(entry.filledQuantity),
-        orderRole: 'stop_loss', parentOrderId: entry.id, ocoGroupId: p.ocoGroupId,
-        orderType: 'MIT', triggerPrice: stopLossPrice, timeInForce: 'GTC', referencePrice: fillPrice,
-      });
-      // Persist the local leg before submitting it. An ambiguous submission is not blindly retried.
-      await this.updateProtectionState(p.id, { stopLossOrderId: stop.id });
-      const user = await db.getUserById(p.userId);
-      if (!user) throw new Error('Protection user not found');
-      const result = await getBrokerAdapter('longbridge').executeOrder(user, stop);
-      if (!result.success || result.mode !== 'A' || !result.brokerOrderId) {
-        // A timeout may mean the broker accepted the stop. Keep an unresolved leg
-        // pending so recovery cannot place a second stop without reconciliation.
-        if (result.failureType !== 'retryable') await this.updateOrderState(stop.id, 'failed', { failureMessage: result.failureMessage });
-        throw new Error(result.failureMessage ?? 'Broker stop placement failed');
-      }
-      await this.updateOrderState(stop.id, result.orderStatus ?? 'submitted', { brokerOrderId: result.brokerOrderId });
-    } else if (stop && !stop.brokerOrderId) {
-      throw new Error(`Stop ${stop.id} submission unresolved; refusing duplicate protection`);
-    }
+    // Protection tracking is advisory. Never submit broker stops from fills,
+    // polling, or quote events: each new order requires user confirmation.
     const activated: PositionProtection = { ...p, status: 'active', entryPrice: fillPrice, quantity: Number(entry.filledQuantity),
       stopLossPrice, takeProfitPrice, highWaterMark: fillPrice };
     await this.updateProtectionState(p.id, { status: activated.status, entryPrice: fillPrice, quantity: activated.quantity,
@@ -249,8 +228,9 @@ export class SlTpEngine {
       if (previous !== highWaterMark) await this.updateProtectionState(id, { highWaterMark });
       const tp = p.takeProfitPrice == null ? false : long ? price >= Number(p.takeProfitPrice) : price <= Number(p.takeProfitPrice);
       const trailing = p.trailingStopPct == null ? undefined : highWaterMark * (1 + (long ? -1 : 1) * Number(p.trailingStopPct) / 100);
-      if (tp || (trailing != null && (long ? price <= trailing : price >= trailing))) {
-        await this.closeLocked(p, tp ? 'take_profit' : 'trailing_stop', price);
+      const sl = p.stopLossPrice == null ? false : long ? price <= Number(p.stopLossPrice) : price >= Number(p.stopLossPrice);
+      if (sl || tp || (trailing != null && (long ? price <= trailing : price >= trailing))) {
+        await this.notify(p, sl ? 'stop_loss' : tp ? 'take_profit' : 'trailing_stop', price);
       }
     });
   }

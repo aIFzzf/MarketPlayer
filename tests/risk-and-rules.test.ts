@@ -281,19 +281,19 @@ describe('rule actions and cooldown', () => {
     expect(publishTradingEvent).toHaveBeenCalledWith('signal', expect.objectContaining({ ruleId: id, dryRun }), owner);
     expect(notificationRegistry.dispatch).toHaveBeenCalledWith(user, expect.objectContaining({ eventType: 'signal' }));
   });
-  it.each(['buy', 'sell'] as const)('delegates live %s orders with risk and all protection parameters', async direction => {
+  it.each(['buy', 'sell'] as const)('turns legacy live %s rules into informational signals', async direction => {
     rules[0] = { ...baseRule, dryRun: false, direction };
-    expect(await evaluateTradingRule(owner, id)).toMatchObject({ matched: true, status: 'order_placed', orderId: 'order' });
-    expect(placeOrder).toHaveBeenCalledWith(owner, { symbol: 'AAPL.US', market: 'us', direction, positionPct: 5,
-      stopLossPct: 3, takeProfitPct: 8, trailingStopPct: 2 });
-    expect(queryOne).not.toHaveBeenCalledWith(expect.stringContaining('INSERT INTO signals'), expect.anything());
+    expect(await evaluateTradingRule(owner, id)).toMatchObject({ matched: true, status: 'signal_created', signalId: 'signal' });
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(executeOrder).not.toHaveBeenCalled();
   });
-  it('uses numeric PostgreSQL decimals and user default SL/TP when omitted', async () => {
+  it('uses numeric PostgreSQL decimals and default protection in informational signals', async () => {
     user.defaultStopLossPct = '4.50' as unknown as number;
     user.defaultTakeProfitPct = 9;
     rules[0] = { ...baseRule, dryRun: false, positionPct: '5.00' as unknown as number, stopLossPct: null, takeProfitPct: null };
     await evaluateTradingRule(owner, id);
-    expect(placeOrder).toHaveBeenCalledWith(owner, expect.objectContaining({ positionPct: 5, stopLossPct: 4.5, takeProfitPct: 9 }));
+    expect(placeOrder).not.toHaveBeenCalled();
+    expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO signals'), expect.arrayContaining([5, 4.5, 9]));
   });
   it('prevents repeated and concurrent matches, permitting another trigger at exactly 15 minutes', async () => {
     const results = await Promise.all([evaluateTradingRule(owner, id), evaluateTradingRule(owner, id)]);
@@ -316,40 +316,28 @@ describe('rule actions and cooldown', () => {
     expect(placeOrder).not.toHaveBeenCalled();
     expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
   });
-  it('retains cooldown after an ambiguous order failure', async () => {
+  it('retains cooldown after a live-rule alert without ever invoking order placement', async () => {
     rules[0].dryRun = false;
     placeOrder.mockRejectedValue(new trading.TradeError(502, 'Broker unavailable'));
-    await expect(evaluateTradingRule(owner, id)).rejects.toMatchObject({ status: 502 });
+    expect((await evaluateTradingRule(owner, id)).status).toBe('signal_created');
     expect((await evaluateTradingRule(owner, id)).status).toBe('cooldown');
-    expect(placeOrder).toHaveBeenCalledTimes(1);
+    expect(placeOrder).not.toHaveBeenCalled();
   });
-  it.each(['positions', 'daily_loss', 'warning'])('blocks live rule orders through the actual RiskEngine (%s)', async constraint => {
+  it.each(['positions', 'daily_loss', 'warning'])('keeps rule evaluation informational regardless of account risk (%s)', async constraint => {
     rules[0].dryRun = false;
     user.maxOpenPositions = constraint === 'positions' ? 1 : null;
     user.maxDailyLossPct = constraint === 'daily_loss' ? 3 : null;
-    if (constraint === 'warning') user.customSinglePositionLimit = 1;
-    placeOrder.mockImplementation(actualPlaceDirectOrder);
-    jest.mocked(transaction).mockImplementation(async fn => fn({ query: jest.fn() } as unknown as Parameters<Parameters<typeof transaction>[0]>[0]));
-    jest.mocked(acquireDistributedLock).mockResolvedValue(true);
-    jest.mocked(releaseDistributedLock).mockResolvedValue(undefined);
-    jest.mocked(getLatestPrice).mockResolvedValue(100);
-    jest.mocked(getSecurityInfo).mockResolvedValue(null);
-    const account = { ...snapshot, dailyLossPct: 3, positions: constraint === 'positions' ? [
-      { symbol: 'MSFT.US', market: 'us' as const, quantity: 10, marketValue: 1000, positionPct: 1 },
-    ] : [] };
-    jest.mocked(getBrokerAdapter).mockReturnValue({ broker: 'longbridge',
-      getAccountSnapshotForOrder: jest.fn(async () => account), executeOrder } as unknown as ReturnType<typeof getBrokerAdapter>);
-    expect((await api(`/rules/${id}/evaluate`, 'POST')).status).toBe(409);
+    expect((await api(`/rules/${id}/evaluate`, 'POST')).body.status).toBe('signal_created');
+    expect(placeOrder).not.toHaveBeenCalled();
     expect(executeOrder).not.toHaveBeenCalled();
-    expect(rules[0].lastTriggeredAt).not.toBeNull();
   });
-  it('evaluate-all continues after individual failures and only loads the owner rules', async () => {
+  it('evaluate-all only creates alerts for the owner, including legacy auto_order rows', async () => {
     rules[0].dryRun = false;
     rules.push({ ...baseRule, id: other }, { ...baseRule, id: owner, userId: other });
-    placeOrder.mockRejectedValueOnce(new trading.TradeError(409, 'Risk check requires attention'));
     expect(await evaluateAllTradingRules(owner)).toEqual([
-      expect.objectContaining({ ruleId: id, status: 'failed' }), expect.objectContaining({ ruleId: other, status: 'signal_created' }),
+      expect.objectContaining({ ruleId: id, status: 'signal_created' }), expect.objectContaining({ ruleId: other, status: 'signal_created' }),
     ]);
+    expect(placeOrder).not.toHaveBeenCalled();
   });
 });
 

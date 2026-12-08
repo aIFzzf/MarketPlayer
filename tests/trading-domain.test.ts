@@ -1,4 +1,7 @@
-import { confirmDeliveryOrder, placeDirectOrder, ignoreDelivery, abandonDelivery, cancelEntryOrder, closeProtection } from '../src/services/trading/orders';
+import { previewOrder } from '../src/services/trading/order-preview';
+import { getLongbridgeOrderMode } from '../src/services/longbridge/connection';
+import { getQuantityRule } from '../src/services/trading/quantity';
+import { confirmDeliveryOrder, placeDirectOrder as submitDirectOrder, ignoreDelivery, abandonDelivery, cancelEntryOrder, closeProtection } from '../src/services/trading/orders';
 import * as db from '../src/db/queries';
 import { queryOne, transaction } from '../src/db/postgres';
 import { config } from '../src/config';
@@ -13,12 +16,14 @@ import { User } from '../src/models/user';
 import { Signal, SignalDelivery, RiskCheckResult } from '../src/models/signal';
 import { Order, PositionProtection } from '../src/models/order';
 
+jest.mock('../src/services/longbridge/connection', () => ({ getLongbridgeCredentials: jest.fn(async () => null), getLongbridgeOrderMode: jest.fn(async () => config.LONGBRIDGE_ORDER_MODE) }));
 jest.mock('../src/config', () => ({ config: { PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false } }));
 jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), getUserById: jest.fn(), getDelivery: jest.fn(), getSignal: jest.fn(), getManualPositions: jest.fn(),
   createSignal: jest.fn(), createSignalDelivery: jest.fn(), createOrder: jest.fn(), updateDeliveryStatus: jest.fn(), updateOrderStatus: jest.fn(),
   getOrder: jest.fn(), getPositionProtection: jest.fn(),
 }));
 jest.mock('../src/db/postgres', () => ({ queryOne: jest.fn(), transaction: jest.fn() }));
+jest.mock('../src/services/trading/quantity', () => ({ ...jest.requireActual('../src/services/trading/quantity'), getQuantityRule: jest.fn() }));
 jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
 jest.mock('../src/services/market-data', () => ({ getLatestPrice: jest.fn(), getSecurityInfo: jest.fn() }));
 jest.mock('../src/services/risk/engine', () => ({ checkRisk: jest.fn() }));
@@ -27,11 +32,18 @@ jest.mock('../src/services/notification/events', () => ({ publishTradingEvent: j
 jest.mock('../src/utils/idempotency', () => ({ acquireDistributedLock: jest.fn(), releaseDistributedLock: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ logger: { warn: jest.fn() } }));
 
-const user = { id: 'user', isActive: true } as User;
+async function placeDirectOrder(userId: string, input: Parameters<typeof submitDirectOrder>[1]) {
+  const preview = await previewOrder(userId, input);
+  return submitDirectOrder(userId, { ...input, previewToken: preview.previewToken, confirmed: true });
+}
+
+let testClock = Date.now();
+afterEach(() => { jest.restoreAllMocks(); });
+const user = { id: 'user', isActive: true, riskPreference: 'balanced' } as User;
 const signal = { id: 'signal', symbol: 'AAPL', market: 'us', direction: 'long', suggestedPositionPct: 5,
   stopLossPct: 4, takeProfitPct: 10, trailingStopPct: 2, status: 'sent', expiresAt: new Date(Date.now() + 3600_000) } as Signal;
 const delivery = { id: 'delivery', userId: user.id, signalId: signal.id, status: 'pending', orderToken: 'token' } as SignalDelivery;
-const risk = { status: 'pass', warningMessages: [], blockReasons: [] } as unknown as RiskCheckResult;
+const risk = { projectedSinglePositionPct: 5, projectedTotalPositionPct: 5, status: 'pass', warningMessages: [], blockReasons: [] } as unknown as RiskCheckResult;
 const snapshot = { broker: 'longbridge', totalAssets: 100000, availableCash: 50000, positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' as const };
 const entry = { id: 'entry', deliveryId: delivery.id, userId: user.id, broker: 'longbridge', symbol: 'AAPL', market: 'us',
   direction: 'buy', quantity: 50, referencePrice: 100, status: 'pending', orderRole: 'entry', retryCount: 0 } as Order;
@@ -41,6 +53,11 @@ const lockQuery = jest.fn();
 
 beforeEach(() => {
   jest.resetAllMocks();
+  jest.mocked(getLongbridgeOrderMode).mockImplementation(async () => config.LONGBRIDGE_ORDER_MODE);
+  jest.spyOn(Date, 'now').mockReturnValue(testClock += 11_000);
+  signal.expiresAt = new Date(testClock + 3600_000);
+  jest.mocked(getQuantityRule).mockResolvedValue({ step: 1, note: 'Test lot' });
+  jest.mocked(db.getBrokerAccount).mockImplementation(async (_id, broker) => ({ id: 'account', isActive: true, broker, encryptedCredentials: '' } as never));
   config.LONGBRIDGE_ORDER_MODE = 'A'; config.COLD_START_MODE = false;
   jest.mocked(transaction).mockImplementation(async fn => fn({ query: lockQuery } as unknown as Parameters<Parameters<typeof transaction>[0]>[0]));
   jest.mocked(acquireDistributedLock).mockResolvedValue(true);
@@ -54,7 +71,7 @@ beforeEach(() => {
   jest.mocked(db.createOrder).mockImplementation(async input => ({ ...entry, ...input }));
   jest.mocked(queryOne).mockImplementation(async sql => sql.startsWith('UPDATE') ? { ...delivery, status: 'confirmed' } : null);
   jest.mocked(getBrokerAdapter).mockReturnValue(adapter);
-  adapter.getAccountSnapshotForOrder.mockResolvedValue(snapshot);
+  adapter.getAccountSnapshotForOrder.mockImplementation(async () => ({ ...snapshot, broker: jest.mocked(getBrokerAdapter).mock.results.at(-1)?.value?.broker ?? 'longbridge' }));
   adapter.invalidatePositionCache.mockResolvedValue(undefined);
   adapter.executeOrder.mockResolvedValue({ success: true, mode: 'A', brokerOrderId: 'broker-entry', orderStatus: 'submitted' });
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(100);
@@ -188,7 +205,7 @@ it.each([undefined, 'longbridge', 'futu', 'binance'] as const)('routes direct or
     expect(placed.broker).toBe(selected);
     expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ broker: selected }));
     expect(adapter.executeOrder).toHaveBeenCalledWith(user, expect.objectContaining({ broker: selected }));
-    expect(checkRisk).toHaveBeenCalledWith(expect.objectContaining({ accountSnapshot: snapshot }));
+    expect(checkRisk).toHaveBeenCalledWith(expect.objectContaining({ accountSnapshot: expect.objectContaining({ ...snapshot, broker: selected }) }));
     if (selected !== 'longbridge') expect(slTpEngine.createProtection).not.toHaveBeenCalled();
   } finally { config.PREFERRED_BROKER = 'longbridge'; }
 });
@@ -202,9 +219,9 @@ it.each(['longbridge', 'futu', 'binance'] as const)('uses %s for immediate deliv
 
 it.each(['futu', 'binance'] as const)('does not claim or persist orders when %s is disconnected', async broker => {
   const prepareOrder = jest.fn().mockRejectedValue(new TradeError(409, `${broker} is not connected`));
-  jest.mocked(getBrokerAdapter).mockReturnValue({ ...adapter, broker, prepareOrder });
+  jest.mocked(getBrokerAdapter).mockReturnValue({ ...adapter, broker, prepareOrder, getAccountSnapshotForOrder: jest.fn().mockRejectedValue(new TradeError(409, `${broker} is not connected`)) });
   await expect(placeDirectOrder(user.id, { broker, symbol: 'BTC-USD', market: broker === 'binance' ? 'btc' : 'us',
-    direction: 'buy', quantity: 1 })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('not connected') });
+    direction: 'buy', quantity: 1 })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('reconnect') });
   expect(db.createSignal).not.toHaveBeenCalled();
   expect(queryOne).not.toHaveBeenCalled();
   expect(db.createOrder).not.toHaveBeenCalled();

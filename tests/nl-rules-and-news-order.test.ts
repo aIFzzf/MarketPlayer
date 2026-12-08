@@ -52,7 +52,7 @@ describe('local natural language rules', () => {
     const parsed = parseNaturalLanguageRule('当AAPL RSI低于30且止损3%止盈8%自动买入10%');
     expect(parsed.rule).toMatchObject({ symbol: 'AAPL.US', market: 'us', conditionType: 'rsi_oversold',
       conditionParams: { threshold: 30 }, stopLossPct: 3, takeProfitPct: 8, positionPct: 10,
-      direction: 'buy', actionType: 'auto_order', dryRun: true });
+      direction: 'buy', actionType: 'signal_only', dryRun: true });
     expect(parsed.explanation).toContain('RSI 低于或等于 30');
     expect(parsed.warnings.join()).toContain('模拟');
   });
@@ -78,7 +78,7 @@ describe('local natural language rules', () => {
     const parsed = parseNaturalLanguageRule('When TSLA price below 200 automatically sell 5% stop loss 3% take profit 8% trailing stop 2% live trading');
     expect(parsed.rule).toMatchObject({ symbol: 'TSLA.US', market: 'us', conditionType: 'price_below',
       conditionParams: { price: 200 }, direction: 'sell', positionPct: 5, stopLossPct: 3,
-      takeProfitPct: 8, trailingStopPct: 2, actionType: 'auto_order', dryRun: false });
+      takeProfitPct: 8, trailingStopPct: 2, actionType: 'signal_only', dryRun: false });
     expect(parseNaturalLanguageRule('When Nvidia RSI below 30 buy 5% stop-loss 3%').rule.symbol).toBe('NVDA.US');
     expect(parseNaturalLanguageRule('When Apple price crosses above 200 buy 5%').rule.conditionParams).toEqual({ price: 200 });
     expect(parseNaturalLanguageRule('When Apple RSI is below 30 buy 5%').rule.conditionParams).toEqual({ threshold: 30 });
@@ -102,7 +102,7 @@ describe('local natural language rules', () => {
     expect(parseNaturalLanguageRule('苹果 RSI低于30，不要自动下单，不要实盘，移动止损2%').rule)
       .toMatchObject({ actionType: 'signal_only', dryRun: true, stopLossPct: null, trailingStopPct: 2 });
     expect(parseNaturalLanguageRule('苹果 RSI低于30自动买入5%关闭模拟').rule)
-      .toMatchObject({ actionType: 'auto_order', dryRun: false });
+      .toMatchObject({ actionType: 'signal_only', dryRun: false });
   });
   it.each(['', '随便买点', 'AAPL 买入5%', 'AAPL RSI低于300', 'AAPL价格突破0',
     'AAPL RSI低于30止损100%', 'AAPL RSI低于30买入101%', 'AAPL RSI低于30买入-1%',

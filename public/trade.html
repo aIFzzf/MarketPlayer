@@ -123,11 +123,11 @@
           <label>移动止损 %<input id="trailing-stop" type="number" min="0.000001" max="99.999999" step="any" placeholder="可选"></label>
           <p id="rr-preview" class="rr" aria-live="polite">R:R —</p>
           <label class="checkbox"><input id="override-warning" type="checkbox">确认覆盖风控警告（无法覆盖拦截）</label>
-          <button id="place-order" type="submit" class="primary">提交委托</button>
+          <button id="place-order" type="submit" class="primary">预览并确认委托</button>
           <button id="confirm-delivery" type="button" class="secondary" hidden>确认推送并下单</button>
         </fieldset>
       </form>
-      <p class="muted hint">Confirm 与 Adjust 均会立即下单。自动 SL/TP 保护需长桥 Mode A 且关闭冷启动；入场限价与保护价由后端按实际成交处理。</p>
+      <p class="muted hint">直接委托须先预览，再确认提交。Confirm 与 Adjust 是手动下单操作。SL/TP 仅跟踪并提醒，每笔新委托均需用户确认。</p>
       <div id="order-tabs" class="actions section-title" role="group" aria-label="委托视图"><button type="button" data-order-view="active" aria-pressed="true">活动委托</button><button type="button" data-order-view="history" aria-pressed="false">Order History · 全部订单</button></div><div id="active-orders"><p class="empty">暂无活动委托</p></div>
       <h2 class="section-title">OCO 持仓保护</h2><div id="active-protections"><p class="empty">暂无活动保护</p></div>
     </aside>
@@ -239,12 +239,12 @@
       <label>市场<select id="rule-market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A 股</option><option value="btc">BTC</option></select></label>
       <label>触发条件<select id="rule-conditionType"><option value="price_above">价格高于</option><option value="price_below">价格低于</option><option value="rsi_oversold">RSI 超卖</option><option value="rsi_overbought">RSI 超买</option><option value="tech_score_above">技术评分高于</option><option value="macd_golden_cross">MACD 金叉</option><option value="macd_death_cross">MACD 死叉</option><option value="boll_lower_touch">触及 BOLL 下轨</option><option value="boll_upper_touch">触及 BOLL 上轨</option></select></label>
       <label>阈值 / 价格<input id="rule-threshold" type="number" step="any" required></label>
-      <label>执行动作<select id="rule-actionType"><option value="signal_only">仅信号</option><option value="auto_order">自动下单</option></select></label>
+      <label>执行动作<select id="rule-actionType"><option value="signal_only">仅信号</option></select></label>
       <label>方向<select id="rule-direction"><option value="buy">买入</option><option value="sell">卖出</option></select></label>
       <label>仓位 %<input id="rule-positionPct" type="number" min="0.01" max="100" step="any" value="10" required></label>
       <label>止损 %<input id="rule-stopLossPct" type="number" min="0.01" max="99.99" step="any"></label><label>止盈 %<input id="rule-takeProfitPct" type="number" min="0.01" max="99.99" step="any"></label>
       <label>移动止损 %<input id="rule-trailingStopPct" type="number" min="0.01" max="99.99" step="any"></label>
-    </div><label class="checkbox"><input id="rule-dryRun" type="checkbox" checked>模拟执行 dryRun（关闭后自动下单规则可能产生真实委托）</label><button type="submit" class="primary">创建规则</button></fieldset></form>
+    </div><label class="checkbox"><input id="rule-dryRun" type="checkbox" checked>模拟标记 dryRun（所有规则均仅生成信号，委托需手动确认）</label><button type="submit" class="primary">创建规则</button></fieldset></form>
   </dialog>
   <noscript>请启用 JavaScript 以使用交易工作台。</noscript>
 </body>

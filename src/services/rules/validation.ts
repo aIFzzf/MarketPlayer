@@ -37,5 +37,6 @@ export function parseTradingRule(value: unknown) {
   catch {
     throw new z.ZodError([{ code: z.ZodIssueCode.custom, path: ['symbol'], message: 'Invalid symbol for market' }]);
   }
+  rule.actionType = 'signal_only';
   return rule;
 }

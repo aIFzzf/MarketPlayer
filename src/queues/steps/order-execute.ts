@@ -11,7 +11,7 @@ import { createEntryProtection, requireAcceptedRisk, setDeliveryStatus } from '.
 import { publishTradingEvent } from '../../services/notification/events';
 import { slTpEngine } from '../../services/sl-tp/engine';
 import { config } from '../../config';
-import { notifyOrderRetry, notifyOrderFailed, notifyOrderSucceeded } from '../../services/notification/pusher';
+import { notifyOrderFailed, notifyOrderSucceeded } from '../../services/notification/pusher';
 import { logger } from '../../utils/logger';
 
 export { notifyOrderRetry, notifyOrderFailed, notifyOrderSucceeded } from '../../services/notification/pusher';
@@ -23,10 +23,12 @@ export async function stepExecuteOrder(
   liveSnapshot: AccountSnapshot, riskCheck: RiskCheckResult,
   { attempt, maxAttempts }: OrderAttempt = { attempt: 1, maxAttempts: 1 },
 ): Promise<void> {
+  if (delivery.status !== 'confirmed') throw new UnrecoverableError('Explicit user confirmation is required');
   const adapter = getBrokerAdapter(config.PREFERRED_BROKER);
-  // BullMQ retries reuse the same local entry instead of creating another order.
+  // Resumed workers may reconcile accepted entries, but may not resubmit an order.
   let order = await queryOne<Order>(`SELECT * FROM orders WHERE delivery_id = $1 AND order_role = 'entry'
     ORDER BY created_at DESC LIMIT 1`, [delivery.id]);
+  if (!order?.brokerOrderId && attempt > 1) throw new UnrecoverableError('A fresh user confirmation is required before retrying an order');
   if (!order?.brokerOrderId) {
     validateTradingContext(user, signal, Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct), liveSnapshot);
     requireAcceptedRisk(riskCheck, delivery.overrideRiskWarning);
@@ -36,8 +38,8 @@ export async function stepExecuteOrder(
   }
   if (!order) {
     const { referencePrice, quantity } = await sizeOrder(signal.symbol, signal.market, liveSnapshot, {
-      positionPct: Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
-    });
+      broker: config.PREFERRED_BROKER, positionPct: Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
+    }, user.id);
     order = await createOrder({
       deliveryId: delivery.id, userId: user.id, broker: config.PREFERRED_BROKER,
       symbol: signal.symbol, market: signal.market, direction: signal.direction === 'long' ? 'buy' : 'sell',
@@ -51,13 +53,8 @@ export async function stepExecuteOrder(
     await updateOrderRetryCount(order.id, attempt - 1);
     const result = await adapter.executeOrder(user, order);
     if (!result.success) {
-      const retryable = result.failureType === 'retryable';
       await updateOrderStatus(order.id, 'failed', { failureType: result.failureType, failureMessage: result.failureMessage });
       publishTradingEvent('order', { ...order, status: 'failed', failureType: result.failureType, failureMessage: result.failureMessage }, user.id);
-      if (retryable && attempt < maxAttempts) {
-        await notifyOrderRetry(delivery, order.id, attempt, maxAttempts - 1, result.failureMessage);
-        throw new Error(result.failureMessage ?? 'Retryable broker failure');
-      }
       await setDeliveryStatus(delivery, 'order_failed');
       await notifyOrderFailed(delivery, order.id, result.failureType, result.failureMessage);
       throw new UnrecoverableError(result.failureMessage ?? 'Broker order failed');

@@ -82,6 +82,7 @@
     try { localStorage.setItem(activeBrokerKey, broker); } catch { /* Optional preference. */ }
     renderBrokerAccounts();
     renderMainPositions();
+    updateSizeMode();
   }
   function renderMainPositions() {
     const body = $('main-positions-body');
@@ -777,7 +778,7 @@
     if (!rules.length) host.append(node('p', '暂无交易规则', 'empty'));
     rules.forEach(rule => {
       const card = node('article', null, 'monitor-card');
-      card.append(node('strong', rule.name + ' · ' + rule.symbol + ' / ' + rule.market), node('p', (rule.enabled ? '已启用' : '已停用') + ' · ' + (rule.dryRun ? '模拟' : '实际执行') + ' · ' + rule.conditionType + ' ' + Object.values(rule.conditionParams || {}).join(' / ')), node('p', rule.actionType + ' · ' + rule.direction + ' · ' + number(rule.positionPct) + '% · SL ' + number(rule.stopLossPct) + '% / TP ' + number(rule.takeProfitPct) + '%'));
+      card.append(node('strong', rule.name + ' · ' + rule.symbol + ' / ' + rule.market), node('p', (rule.enabled ? '已启用' : '已停用') + ' · ' + (rule.dryRun ? '模拟' : '信号提醒') + ' · ' + rule.conditionType + ' ' + Object.values(rule.conditionParams || {}).join(' / ')), node('p', 'signal_only · ' + rule.direction + ' · ' + number(rule.positionPct) + '% · SL ' + number(rule.stopLossPct) + '% / TP ' + number(rule.takeProfitPct) + '%'));
       const actions = node('div', null, 'actions');
       [['评估', 'evaluate'], [rule.enabled ? '停用' : '启用', 'toggle'], ['删除', 'delete']].forEach(([label, action]) => {
         const control = button(label, 'rule-' + action, rule.id, featureBusy.has('rules'));
@@ -1173,7 +1174,8 @@
   }
   function updateSizeMode() {
     const quantity = $('size-mode').value === 'quantity';
-    $('order-size').min = quantity ? '1' : '0.01'; $('order-size').step = quantity ? '1' : '0.01';
+    const crypto = state.activeBroker === 'binance';
+    $('order-size').min = quantity ? (crypto ? '0.00000001' : '1') : '0.01'; $('order-size').step = quantity ? (crypto ? 'any' : '1') : '0.01';
     if (quantity) $('order-size').removeAttribute('max'); else $('order-size').max = '100';
   }
   function orderOptions() {
@@ -1190,6 +1192,19 @@
     const session = state.session;
     state.busy = true; render();
     try {
+      if (path === '/api/trade/orders') {
+        const preview = await api('/api/trade/orders/preview', body);
+        if (session !== state.session) return;
+        if (!preview.previewToken || !(preview.normalizedQuantity > 0) || !(preview.price > 0) || !preview.riskCheck) throw new Error('委托预览无效，请重试');
+        if (preview.riskCheck?.status === 'blocked') throw new Error((preview.riskCheck.blockReasons || []).join('；') || '风控未通过');
+        const details = [preview.broker + ' · ' + preview.symbol + ' · ' + preview.direction,
+          '委托数量：' + preview.normalizedQuantity + '（请求：' + preview.requestedQuantity + '）',
+          '限价：' + preview.price + ' · 预计金额：' + preview.estimatedNotional,
+          preview.lotRuleNote, preview.riskCheck.coverageNote, preview.confirmationCode ? '券商预览确认码：' + preview.confirmationCode : '', ...(preview.adjustmentWarnings || []), ...(preview.riskCheck?.warningMessages || []),
+          '有效期至：' + preview.expiresAt, '确认提交此委托？'].filter(Boolean).join('\n');
+        if (!window.confirm(details)) { notice('已取消委托'); return; }
+        body = { ...body, previewToken: preview.previewToken, confirmed: true };
+      }
       const result = await api(path, body);
       if (session !== state.session) return;
       if (pendingKey) state.requested.add(pendingKey);
