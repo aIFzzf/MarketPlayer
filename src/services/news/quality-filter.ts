@@ -7,6 +7,7 @@ export interface NewsQualityResult {
 }
 
 // Use the browser-safe implementation on both sides, including in packaged builds.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
 };
