@@ -790,6 +790,85 @@ function notificationHarness() {
   return h;
 }
 
+const dailyReviewFixture = {
+  generatedAt: '2026-12-10T00:00:00.000Z', title: '每日市场复盘 · 2026-12-10', benchmarksCount: 20,
+  sections: ['全球大盘', '大宗商品', '美元与美债', '主要汇率', '重点快讯摘要'].map(title => ({ title,
+    items: [title === '重点快讯摘要' ? '<img src=x onerror=alert(1)>' : title + '行情摘要'] })),
+};
+function dailyReviewHarness() {
+  const h = notificationHarness(), original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    if (url === '/api/trade/market-review' || url === '/api/trade/market-review/push') return {
+      ok: true, status: 200, json: async () => options.method === 'POST'
+        ? { review: dailyReviewFixture, results: { bark: { status: 'sent' }, email: { status: 'failed' }, discord: { status: 'skipped' } } }
+        : dailyReviewFixture,
+    };
+    return original(url, options);
+  });
+  return h;
+}
+
+it('opens the daily review modal, safely renders all sections and pushes once with channel results', async () => {
+  const html = readFileSync(path.join(root, 'public/trade.html'), 'utf8');
+  expect(html.slice(html.indexOf('<section class="benchmarks"'), html.indexOf('id="benchmarks-content"'))).toContain('id="daily-review-open"');
+  expect(html).toContain('<dialog id="daily-review-modal" class="management-modal" aria-labelledby="daily-review-title">');
+  const h = dailyReviewHarness(); h.run('trade-app.js'); await settleUI();
+  expect(h.get('daily-review-open').disabled).toBe(false);
+  h.get('daily-review-open').fire('click');
+  expect(h.get('daily-review-modal').open).toBe(true); expect(h.get('daily-review-push').disabled).toBe(true);
+  await settleUI();
+  const content = h.get('daily-review-sections');
+  expect(content.children).toHaveLength(5);
+  for (const section of dailyReviewFixture.sections) expect(content.textContent).toContain(section.title);
+  expect(content.textContent).toContain('<img src=x onerror=alert(1)>'); expect(content.innerHTML).toBe('');
+  expect(h.get('daily-review-generated').textContent).toContain('20');
+  expect(h.get('daily-review-push').disabled).toBe(false);
+  h.get('daily-review-push').fire('click'); h.get('daily-review-push').fire('click');
+  await settleUI();
+  expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/market-review/push')).toHaveLength(1);
+  expect(h.fetchMock).toHaveBeenCalledWith('/api/trade/market-review/push', expect.objectContaining({ method: 'POST', body: '{}' }));
+  expect(h.get('daily-review-status').textContent).toBe('bark：已发送 · email：失败 · discord：已跳过');
+  h.get('daily-review-close').fire('click'); expect(h.get('daily-review-modal').open).toBe(false);
+  expect(content.children).toHaveLength(0);
+});
+
+it('loads daily review enabled by default and saves an explicit opt-out with other preferences intact', async () => {
+  const h = notificationHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('notification-settings-open').fire('click'); await settleUI();
+  expect(h.get('notification-event-daily_review').checked).toBe(true);
+  h.get('notification-event-daily_review').checked = false;
+  h.get('notification-settings-form').fire('submit'); await settleUI();
+  const put = h.fetchMock.mock.calls.find(([url, options]) => url.endsWith('/notifications/settings') && options.method === 'PUT')!;
+  expect(JSON.parse(put[1].body).notificationPreferences).toMatchObject({ events: { daily_review: false, news: false, protection: true }, minUrgency: 'high', bark: { group: 'Trades' } });
+});
+
+it('reports review fetch failures and supports closing and retrying', async () => {
+  const h = dailyReviewHarness(); h.run('trade-app.js'); await settleUI();
+  h.fetchMock.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: 'Review unavailable' }) });
+  h.get('daily-review-open').fire('click'); await settleUI();
+  expect(h.get('daily-review-status').textContent).toContain('Review unavailable');
+  expect(h.get('daily-review-push').disabled).toBe(true);
+  h.get('daily-review-close').fire('click'); h.get('daily-review-open').fire('click'); await settleUI();
+  expect(h.get('daily-review-push').disabled).toBe(false);
+});
+
+it.each(['load', 'push'] as const)('clears private review data on logout and ignores late %s responses', async phase => {
+  const h = dailyReviewHarness(); h.run('trade-app.js'); await settleUI();
+  if (phase === 'push') { h.get('daily-review-open').fire('click'); await settleUI(); }
+  let finish!: (response: any) => void;
+  const original = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/market-review' + (phase === 'push' ? '/push' : '')
+    ? new Promise(resolve => { finish = resolve; }) : original(url, options));
+  h.get(phase === 'push' ? 'daily-review-push' : 'daily-review-open').fire('click'); await settleUI();
+  h.context.MarketAuth.clear();
+  finish({ ok: true, status: 200, json: async () => phase === 'push' ? { review: dailyReviewFixture, results: { bark: { status: 'sent' } } } : dailyReviewFixture });
+  await settleUI();
+  expect(h.get('daily-review-modal').open).toBe(false);
+  expect(h.get('daily-review-open').disabled).toBe(true);
+  expect(h.get('daily-review-sections').children).toHaveLength(0);
+  expect(h.get('daily-review-status').textContent).toBe('');
+});
+
 it('provides an accessible notification settings dialog with all channels, addresses and event preferences', async () => {
   const html = await (await fetch(`${base}/dashboard/trade.html`)).text();
   expect(html).toContain('🔔 通知设置');
@@ -800,7 +879,7 @@ it('provides an accessible notification settings dialog with all channels, addre
     expect(html).toContain(`id="notification-status-${channel}"`);
   }
   for (const field of addressFields) expect(html).toContain(`id="notification-${field}"`);
-  for (const event of ['news', 'signal', 'order', 'protection']) expect(html).toContain(`id="notification-event-${event}" type="checkbox"`);
+  for (const event of ['news', 'signal', 'order', 'protection', 'daily_review']) expect(html).toContain(`id="notification-event-${event}" type="checkbox"`);
   expect(html).toContain('id="desktop-notifications" type="checkbox"');
   const h = notificationHarness();
   h.run('trade-app.js'); await settleUI();
@@ -849,7 +928,7 @@ it('PUTs only modified non-empty addresses, never masks, and preserves other not
   h.get('notification-settings-form').fire('submit'); await settleUI();
   expect(JSON.parse(puts().at(-1)![1].body)).toEqual({
     notificationChannels: ['discord', 'email', 'bark'],
-    notificationPreferences: { minUrgency: 'high', bark: { group: 'Trades' }, events: { news: false, signal: true, order: false, protection: true } },
+    notificationPreferences: { minUrgency: 'high', bark: { group: 'Trades' }, events: { news: false, signal: true, order: false, protection: true, daily_review: true } },
   });
   expect(puts().every(([, options]) => !options.body.includes('********'))).toBe(true);
   expect(h.get('notification-settings-status').textContent).toContain('已保存');

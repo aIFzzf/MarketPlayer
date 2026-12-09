@@ -54,7 +54,7 @@ async function publishOrderUpdate(id: string, userId: string): Promise<Order | n
 
 export type PushResult = Partial<Record<NotificationChannelName, NotificationReceipt | null>>;
 
-/** Public dispatcher used by both trading events and the settings test API. */
+/** Public dispatcher for trading events, daily reviews and the settings test API. */
 export async function pushNotification(user: User, payload: NotificationPayload, options: {
   channels?: NotificationChannelName[]; overrides?: ChannelOverrides; test?: boolean;
 } = {}): Promise<DeliveryResults> {

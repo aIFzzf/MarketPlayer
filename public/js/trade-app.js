@@ -62,7 +62,8 @@
   let reconnectAttempt = 0;
   const notificationChannels = ['discord', 'feishu', 'email', 'telegram', 'bark', 'ntfy', 'webhook'];
   const notificationFields = ['barkUrl', 'ntfyTopic', 'telegramChatId', 'email', 'feishuOpenId', 'webhookUrl'];
-  const notificationEvents = ['news', 'signal', 'order', 'protection'];
+  const notificationEvents = ['news', 'signal', 'order', 'protection', 'daily_review'];
+  let dailyReview = null, dailyReviewBusy = false, dailyReviewRevision = 0;
   let notificationSettings = null;
   let notificationRevision = 0;
   let notificationBusy = false;
@@ -440,6 +441,7 @@
   }
   function featureControls() {
     const auth = !!state.token;
+    dailyReviewControls();
     $('quant-backtest-fields').disabled = !auth || backtestBusy || scanBusy;
     $('quant-backtest-run').disabled = !auth || backtestBusy || scanBusy;
     $('quant-scan-run').disabled = !auth || backtestBusy || scanBusy;
@@ -876,6 +878,63 @@
     $('notification-settings-save').disabled = disabled;
     $('notification-test').disabled = disabled;
     $('notification-settings-open').disabled = !state.token;
+  }
+  function dailyReviewControls() {
+    $('daily-review-open').disabled = !state.token;
+    $('daily-review-push').disabled = !state.token || !dailyReview || dailyReviewBusy;
+  }
+  function renderDailyReview(review) {
+    dailyReview = review;
+    $('daily-review-title').textContent = review.title;
+    $('daily-review-generated').textContent = '生成时间：' + stamp(review.generatedAt) + ' · 可用行情 ' + review.benchmarksCount + ' 项';
+    const host = $('daily-review-sections'); host.replaceChildren();
+    review.sections.forEach(section => {
+      const card = node('section', null, 'daily-review-section');
+      card.append(node('h3', section.title));
+      const list = node('ul'); section.items.forEach(item => list.append(node('li', item)));
+      card.append(list); host.append(card);
+    });
+  }
+  async function openDailyReview() {
+    if (!state.token || $('daily-review-modal').open) return;
+    const session = state.session, revision = ++dailyReviewRevision;
+    dailyReview = null; dailyReviewBusy = true;
+    $('daily-review-sections').replaceChildren(); $('daily-review-generated').textContent = '';
+    $('daily-review-modal').showModal(); dailyReviewControls();
+    featureStatus('daily-review-status', '正在生成每日复盘…');
+    try {
+      const review = await api('/api/trade/market-review');
+      if (session !== state.session || revision !== dailyReviewRevision) return;
+      renderDailyReview(review); featureStatus('daily-review-status', '已加载，可按已保存的通知偏好推送。');
+    } catch (error) {
+      if (session === state.session && revision === dailyReviewRevision && error.name !== 'AbortError') featureStatus('daily-review-status', error.message, true);
+    } finally {
+      if (session === state.session && revision === dailyReviewRevision) { dailyReviewBusy = false; dailyReviewControls(); }
+    }
+  }
+  async function pushDailyReview() {
+    if (!state.token || !dailyReview || dailyReviewBusy) return;
+    const session = state.session, revision = dailyReviewRevision;
+    dailyReviewBusy = true; dailyReviewControls(); featureStatus('daily-review-status', '正在推送…');
+    try {
+      const data = await api('/api/trade/market-review/push', {});
+      if (session !== state.session || revision !== dailyReviewRevision) return;
+      renderDailyReview(data.review);
+      const deliveries = Object.entries(data.results || {});
+      const labels = { sent: '已发送', failed: '失败', skipped: '已跳过' };
+      featureStatus('daily-review-status', deliveries.length
+        ? deliveries.map(([channel, result]) => channel + '：' + (labels[result.status] || '未知')).join(' · ')
+        : '未启用通知渠道，请在通知设置中配置。', deliveries.some(([, result]) => result.status === 'failed'));
+    } catch (error) {
+      if (session === state.session && revision === dailyReviewRevision && error.name !== 'AbortError') featureStatus('daily-review-status', error.message, true);
+    } finally {
+      if (session === state.session && revision === dailyReviewRevision) { dailyReviewBusy = false; dailyReviewControls(); }
+    }
+  }
+  function clearDailyReview() {
+    dailyReviewRevision++; dailyReview = null; dailyReviewBusy = false;
+    $('daily-review-sections').replaceChildren(); $('daily-review-generated').textContent = '';
+    $('daily-review-title').textContent = '每日市场复盘'; featureStatus('daily-review-status', ''); dailyReviewControls();
   }
   function clearSettings() {
     notificationRevision++; notificationSettings = null; notificationBusy = false;
@@ -1415,6 +1474,8 @@
     orderPreviewRevision++; dismissOrderConfirmation();
     resetFeatures();
     if ($('notification-settings').open) $('notification-settings').close();
+    if ($('daily-review-modal').open) $('daily-review-modal').close();
+    clearDailyReview();
     clearSettings();
     desktopAlerts.forEach(alert => alert.close()); desktopAlerts.clear();
     sessionAbort.abort(); sessionAbort = new AbortController(); chartAbort?.abort();
@@ -1616,6 +1677,10 @@
   });
   window.addEventListener('pagehide', () => { cancelStockSearch(); sessionAbort.abort(); chartAbort?.abort(); clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer); clearTimeout(newsTimer); state.session++; state.socket?.close(); chart?.destroy(); });
   $('market').value = state.market; $('symbol').value = state.symbol;
+  $('daily-review-open').addEventListener('click', () => { void openDailyReview(); });
+  $('daily-review-push').addEventListener('click', () => { void pushDailyReview(); });
+  $('daily-review-close').addEventListener('click', () => { $('daily-review-modal').close(); clearDailyReview(); });
+  $('daily-review-modal').addEventListener('cancel', () => { clearDailyReview(); });
   $('benchmarks-toggle').addEventListener('click', () => {
     benchmarksCollapsed = !benchmarksCollapsed;
     $('benchmarks-content').hidden = benchmarksCollapsed;

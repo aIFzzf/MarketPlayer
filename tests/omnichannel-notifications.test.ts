@@ -23,6 +23,8 @@ import { pushNotification, pushSignalToUser, pushNewsOnlyToUser, pushOrderNotifi
 import { sendSignalToUser } from '../src/services/discord/bot';
 import { sendEmail } from '../src/services/email/mailer';
 import { getLatestPrice } from '../src/services/market-data';
+import { pushDailyMarketReview, DailyMarketReview } from '../src/services/market-data/daily-review';
+import { notificationPreferencesSchema } from '../src/services/notification/settings';
 
 jest.mock('axios');
 jest.mock('../src/config', () => ({ config: {
@@ -64,6 +66,25 @@ beforeEach(() => {
   jest.mocked(sendSignalToUser).mockResolvedValue({ messageId: 'discord', channelId: 'dm' });
   jest.mocked(sendEmail).mockResolvedValue({ messageId: 'email' });
   jest.mocked(getLatestPrice).mockResolvedValue(123);
+});
+
+it('enables daily reviews by default, honors explicit opt-out and persists the event preference', async () => {
+  const mobile = { ...user, notificationChannels: ['webhook', 'bark', 'email'] as NotificationChannelName[] };
+  const review = { generatedAt: new Date().toISOString(), title: '每日市场复盘', summaryText: '【大宗商品】黄金上涨',
+    sections: [], benchmarksCount: 20 } as DailyMarketReview;
+  expect(await pushDailyMarketReview(mobile, review)).toMatchObject({ webhook: { status: 'sent' }, bark: { status: 'sent' }, email: { status: 'sent' } });
+  expect(post).toHaveBeenCalledWith(mobile.webhookUrl, expect.objectContaining({ eventType: 'daily_review',
+    urgency: 'normal', title: review.title, body: review.summaryText }), expect.any(Object));
+  expect(post).toHaveBeenCalledWith('https://bark.example/private-bark-key', expect.objectContaining({ group: 'MarketPlayer 每日复盘' }), expect.any(Object));
+  expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ subject: review.title, html: expect.stringContaining('每日复盘') }));
+  post.mockClear(); jest.mocked(sendEmail).mockClear();
+  const preferences = notificationPreferencesSchema.parse({ events: { daily_review: false } });
+  expect(preferences.events?.daily_review).toBe(false);
+  expect(await pushDailyMarketReview({ ...mobile, notificationPreferences: preferences }, review)).toMatchObject({
+    webhook: { status: 'skipped' }, bark: { status: 'skipped' }, email: { status: 'skipped' },
+  });
+  expect(post).not.toHaveBeenCalled(); expect(sendEmail).not.toHaveBeenCalled();
+  expect(await pushDailyMarketReview({ ...mobile, notificationPreferences: { minUrgency: 'high' } }, review)).toMatchObject({ webhook: { status: 'skipped' } });
 });
 
 it('generates one encoded workbench link without identity or trading tokens', () => {

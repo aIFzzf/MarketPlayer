@@ -14,7 +14,7 @@ export const notificationChannelsSchema = z.array(z.enum(NOTIFICATION_CHANNELS))
   .refine(channels => new Set(channels).size === channels.length, 'Duplicate channels');
 export const notificationPreferencesSchema = z.object({
   events: z.object({ news: z.boolean().optional(), signal: z.boolean().optional(),
-    order: z.boolean().optional(), protection: z.boolean().optional() }).strict().optional(),
+    order: z.boolean().optional(), protection: z.boolean().optional(), daily_review: z.boolean().optional() }).strict().optional(),
   minUrgency: z.enum(['low', 'normal', 'high', 'critical']).optional(),
   bark: z.object({ group: z.string().trim().min(1).max(100).optional(),
     sound: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional() }).strict().optional(),

@@ -2,7 +2,7 @@ import { ChartMarket, TradingMarket } from '../types/market';
 
 export const NOTIFICATION_CHANNELS = ['discord', 'feishu', 'email', 'telegram', 'bark', 'ntfy', 'webhook'] as const;
 export type NotificationChannelName = typeof NOTIFICATION_CHANNELS[number];
-export type NotificationEventType = 'news' | 'signal' | 'order' | 'protection';
+export type NotificationEventType = 'news' | 'signal' | 'order' | 'protection' | 'daily_review';
 export type NotificationUrgency = 'low' | 'normal' | 'high' | 'critical';
 export interface NotificationPreferences {
   events?: Partial<Record<NotificationEventType, boolean>>;

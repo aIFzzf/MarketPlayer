@@ -12,6 +12,7 @@ import { startAPIServer, httpServer, webSocketHub } from './api/server';
 import { initAllFutuConnections } from './services/futu/connection';
 import { startAllFetchers } from './services/scheduler/news-fetcher';
 import { startExpiryChecker } from './services/scheduler/expiry-checker';
+import { startDailyReviewScheduler, drainDailyReviewScheduler } from './services/scheduler/daily-review-scheduler';
 import { logger } from './utils/logger';
 import { config } from './config';
 import { slTpEngine } from './services/sl-tp/engine';
@@ -53,7 +54,7 @@ export async function bootstrap() {
 
     // 5. 启动定时任务
     logger.info('Starting scheduled tasks...');
-    scheduledTasks.push(...startAllFetchers(), startExpiryChecker());
+    scheduledTasks.push(...startAllFetchers(), startExpiryChecker(), startDailyReviewScheduler());
 
     // 6. 启动富途连接
     if (config.PREFERRED_BROKER === 'futu' && !config.COLD_START_MODE) {
@@ -110,6 +111,7 @@ export function shutdown(): Promise<void> {
       catch (error) { failures.push(error); logger.error(`Failed to close ${name}`, error); }
     };
     for (const task of scheduledTasks.splice(0)) await close('scheduled task', () => task.stop());
+    await close('daily review scheduler', () => drainDailyReviewScheduler());
     const closingHttp = close('HTTP server', () => closeServer(apiServer.httpServer));
     const closingMcp = close('MCP server', () => closeServer(mcpServer));
     await close('WebSocket hub', () => apiServer.webSocketHub.shutdown());

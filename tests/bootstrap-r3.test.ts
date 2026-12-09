@@ -12,6 +12,7 @@ jest.mock('../src/queues/delivery-queue', () => ({ deliveryWorker: { close: jest
 jest.mock('../src/services/futu/connection', () => ({ initAllFutuConnections: jest.fn() }));
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ startAllFetchers: jest.fn() }));
 jest.mock('../src/services/scheduler/expiry-checker', () => ({ startExpiryChecker: jest.fn() }));
+jest.mock('../src/services/scheduler/daily-review-scheduler', () => ({ startDailyReviewScheduler: jest.fn(), drainDailyReviewScheduler: jest.fn() }));
 jest.mock('../src/services/sl-tp/engine', () => ({ slTpEngine: { start: jest.fn(), stop: jest.fn() } }));
 jest.mock('../src/services/notification/events', () => ({ closeTradingEventBus: jest.fn() }));
 jest.mock('../src/api/server', () => {
@@ -60,11 +61,13 @@ beforeEach(async () => {
   const { deliveryWorker, deliveryQueue } = await import('../src/queues/delivery-queue');
   workers = [newsWorker, orderWorker, remindWorker, deliveryWorker] as unknown as typeof workers;
   queues = [newsQueue, orderQueue, remindQueue, deliveryQueue] as unknown as typeof queues;
-  tasks = [{ stop: jest.fn() }, { stop: jest.fn() }];
+  tasks = [{ stop: jest.fn() }, { stop: jest.fn() }, { stop: jest.fn() }];
   const { startAllFetchers } = await import('../src/services/scheduler/news-fetcher');
   const { startExpiryChecker } = await import('../src/services/scheduler/expiry-checker');
+  const { startDailyReviewScheduler } = await import('../src/services/scheduler/daily-review-scheduler');
   jest.mocked(startAllFetchers).mockReturnValue([tasks[0]] as unknown as ReturnType<typeof startAllFetchers>);
   jest.mocked(startExpiryChecker).mockReturnValue(tasks[1] as unknown as ReturnType<typeof startExpiryChecker>);
+  jest.mocked(startDailyReviewScheduler).mockReturnValue(tasks[2] as unknown as ReturnType<typeof startDailyReviewScheduler>);
   jest.mocked(api.startAPIServer).mockResolvedValue({ httpServer: api.httpServer, webSocketHub: api.webSocketHub });
   jest.mocked(api.httpServer.close).mockImplementation((cb?: (error?: Error) => void) => { cb?.(); return api.httpServer; });
   mcpHandle = { listening: true, close: jest.fn((cb: () => void) => cb()), closeIdleConnections: jest.fn() } as unknown as Server;

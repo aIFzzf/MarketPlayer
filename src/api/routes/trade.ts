@@ -5,6 +5,7 @@ import * as db from '../../db/queries';
 import { query } from '../../db/postgres';
 import { getMarketAnalysis } from '../../services/market-data/analysis';
 import { getBenchmarks, getQuote } from '../../services/market-data';
+import { buildDailyMarketReview, pushDailyMarketReview } from '../../services/market-data/daily-review';
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { getBenchmarkDisplay, getMarketClassification } from '../../services/market-data/benchmarks';
 import { searchStocks } from '../../services/market-data/search';
@@ -32,6 +33,17 @@ const idSchema = z.string().uuid();
 const userId = (res: Response): string => (res.locals.auth as AuthPayload).userId;
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
+
+router.get('/trade/market-review', endpoint(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await buildDailyMarketReview());
+}));
+router.post('/trade/market-review/push', endpoint(async (_req, res) => {
+  const user = await db.getUserById(userId(res));
+  if (!user) throw new TradeError(404, 'User not found');
+  const review = await buildDailyMarketReview();
+  const results = await pushDailyMarketReview(user, review);
+  res.set('Cache-Control', 'no-store').json({ review, results });
+}));
 
 router.get('/trade/notifications/settings', endpoint(async (_req, res) => {
   const user = await db.getUserById(userId(res));

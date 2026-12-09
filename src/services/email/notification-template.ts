@@ -7,6 +7,7 @@ const events: Record<NotificationEventType, { label: string; color: string }> = 
   signal: { label: 'AI 信号', color: '#7c3aed' },
   order: { label: '订单回报', color: '#08916f' },
   protection: { label: '持仓保护', color: '#d97706' },
+  daily_review: { label: '每日复盘', color: '#08916f' },
 };
 const urgencies: Record<NotificationUrgency, { label: string; color: string; background: string }> = {
   low: { label: '低优先级', color: '#475569', background: '#f1f5f9' },

@@ -11,7 +11,7 @@ export function workbenchDeepLink(context: { market?: string; symbol?: string; s
 }
 export function notificationUrgency(eventType: NotificationEventType, event?: string): NotificationUrgency {
   if (eventType === 'protection' && ['stop_loss', 'take_profit', 'trailing_stop'].includes(event ?? '')) return 'critical';
-  return eventType === 'news' ? 'normal' : 'high';
+  return eventType === 'news' || eventType === 'daily_review' ? 'normal' : 'high';
 }
 export function createNotificationPayload(
   eventType: NotificationEventType, title: string, body: string,

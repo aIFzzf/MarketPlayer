@@ -30,7 +30,7 @@ it('requires both a recipient and a configured email transport', () => {
   expect(emailChannel.isConfigured(user)).toBe(false);
 });
 
-it.each([['news', '资讯'], ['signal', 'AI 信号'], ['order', '订单回报'], ['protection', '持仓保护']] as const)(
+it.each([['news', '资讯'], ['signal', 'AI 信号'], ['order', '订单回报'], ['protection', '持仓保护'], ['daily_review', '每日复盘']] as const)(
   'renders the %s event badge in a styled Chinese card', async (eventType, label) => {
     const result = await html({ eventType });
     for (const text of ['<!DOCTYPE html>', 'lang="zh-CN"', 'name="viewport"', 'role="presentation"',

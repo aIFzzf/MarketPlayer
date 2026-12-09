@@ -29,6 +29,7 @@
     <div class="panel-heading">
       <h2 id="benchmarks-title">🌍 全球大盘 &amp; 大宗商品 · 宏观/汇率</h2>
       <span id="benchmarks-status" class="muted hint" role="status" aria-live="polite">登录后加载基准行情</span>
+      <button id="daily-review-open" class="secondary" type="button" aria-haspopup="dialog" aria-controls="daily-review-modal" disabled>📋 每日复盘</button>
       <button id="benchmarks-toggle" class="secondary" type="button" aria-expanded="true" aria-controls="benchmarks-content">收起行情</button>
     </div>
     <div id="benchmarks-content">
@@ -134,6 +135,14 @@
       <h2 class="section-title">OCO 持仓保护</h2><div id="active-protections"><p class="empty">暂无活动保护</p></div>
     </aside>
   </main>
+  <dialog id="daily-review-modal" class="management-modal" aria-labelledby="daily-review-title">
+    <div class="panel-heading"><h2 id="daily-review-title">每日市场复盘</h2><button id="daily-review-close" type="button" class="secondary">关闭 ✕</button></div>
+    <p id="daily-review-generated" class="hint muted"></p>
+    <p class="hint muted">行情为各市场最近可用报价，涨跌幅相对前收盘。定时复盘默认于每日北京时间 08:00 推送。</p>
+    <div id="daily-review-sections"></div>
+    <div class="actions"><button id="daily-review-push" type="button" class="primary" disabled>立即推送到手机/邮箱</button></div>
+    <p id="daily-review-status" class="hint" role="status" aria-live="polite"></p>
+  </dialog>
   <dialog id="order-confirm-modal" class="management-modal" aria-labelledby="order-confirm-title">
     <div class="panel-heading"><h2 id="order-confirm-title">确认委托详情</h2></div>
     <dl id="order-confirm-details" class="order-confirm-details"></dl>
@@ -176,6 +185,7 @@
             <label class="checkbox"><input id="notification-event-signal" type="checkbox">AI 信号</label>
             <label class="checkbox"><input id="notification-event-order" type="checkbox">订单回报</label>
             <label class="checkbox"><input id="notification-event-protection" type="checkbox">持仓保护</label>
+            <label class="checkbox"><input id="notification-event-daily_review" type="checkbox">每日复盘</label>
           </div>
         </fieldset>
       </fieldset>

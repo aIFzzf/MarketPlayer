@@ -3,7 +3,7 @@ import { randomUUID } from 'crypto';
 import type { RedisClientType } from 'redis';
 import { logger } from '../../utils/logger';
 
-export type TradingEventType = 'quote' | 'signal' | 'news' | 'order' | 'protection' | 'delivery';
+export type TradingEventType = 'quote' | 'signal' | 'news' | 'order' | 'protection' | 'delivery' | 'daily_review';
 export interface TradingEvent {
   type: TradingEventType;
   data: unknown;
@@ -12,7 +12,7 @@ export interface TradingEvent {
 }
 
 const channel = 'market-player:trading-events:v1';
-const eventTypes: TradingEventType[] = ['quote', 'signal', 'news', 'order', 'protection', 'delivery'];
+const eventTypes: TradingEventType[] = ['quote', 'signal', 'news', 'order', 'protection', 'delivery', 'daily_review'];
 
 /** Local delivery is immediate. Redis transports events to other processes only. */
 export class TradingEventBus {

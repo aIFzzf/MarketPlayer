@@ -22,10 +22,12 @@ import { attachWebSocketHub } from '../src/api/ws';
 import axios from 'axios';
 import { redisClient } from '../src/db/redis';
 import { TradeError } from '../src/services/trading/validation';
+import { pushNotification } from '../src/services/notification/pusher';
 
 jest.mock('../src/services/trading/quantity', () => ({ ...jest.requireActual('../src/services/trading/quantity'), getQuantityRule: jest.fn() }));
 jest.mock('../src/services/longbridge/connection', () => ({ getLongbridgeCredentials: jest.fn(async () => null), getLongbridgeOrderMode: jest.fn(async () => 'A') }));
 jest.mock('axios');
+jest.mock('../src/services/notification/pusher', () => ({ pushNotification: jest.fn() }));
 jest.mock('../src/db/redis', () => ({ redisClient: { get: jest.fn(), set: jest.fn() } }));
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ triggerImmediateNewsRefresh: jest.fn(async () => ({ persistedCount: 0, cooldown: false })) }));
 
@@ -42,7 +44,7 @@ jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(),
   transaction: jest.fn(async (fn: (client: { query: jest.Mock }) => Promise<unknown>) => fn({ query: jest.fn() })),
 }));
 jest.mock('../src/services/market-data', () => ({ getQuote: jest.fn(), getCandlesticks: jest.fn(), getSecurityInfo: jest.fn(),
-  getLatestPrice: jest.fn(), subscribeQuotes: jest.fn(),
+  getLatestPrice: jest.fn(), subscribeQuotes: jest.fn(), getBenchmarks: jest.fn(),
 }));
 jest.mock('../src/utils/idempotency', () => ({ acquireDistributedLock: jest.fn(), releaseDistributedLock: jest.fn() }));
 jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
@@ -85,6 +87,24 @@ async function api<T = Record<string, unknown>>(path: string, body?: unknown, au
     body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, body: await response.json() as T };
 }
+
+it('authenticates daily review endpoints and pushes only to the resolved current user', async () => {
+  expect((await api('/trade/market-review', undefined, null)).status).toBe(401);
+  expect((await api('/trade/market-review/push', {}, null)).status).toBe(401);
+  expect(marketData.getBenchmarks).not.toHaveBeenCalled();
+  const response = await api('/trade/market-review');
+  expect(response.status).toBe(200);
+  expect(response.body).toMatchObject({ title: expect.stringContaining('每日市场复盘'),
+    generatedAt: expect.any(String), benchmarksCount: 0, sections: expect.arrayContaining([
+      expect.objectContaining({ title: '大宗商品' }), expect.objectContaining({ title: '主要汇率' }),
+    ]) });
+  expect(pushNotification).not.toHaveBeenCalled();
+  const pushed = await api('/trade/market-review/push', { userId: other });
+  expect(pushed.status).toBe(200);
+  expect(pushed.body).toMatchObject({ results: { bark: { status: 'sent' } }, review: { summaryText: expect.stringContaining('美元与美债') } });
+  expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ id: owner }), expect.objectContaining({ eventType: 'daily_review' }));
+  expect(marketData.getBenchmarks).toHaveBeenCalledTimes(2);
+});
 function message(socket: WebSocket): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     socket.once('message', data => { resolve(JSON.parse(data.toString()) as Record<string, unknown>); });
@@ -149,6 +169,9 @@ beforeEach(() => {
   jest.mocked(checkRisk).mockResolvedValue(risk);
   jest.mocked(slTpEngine.poll).mockResolvedValue(undefined);
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(100);
+  jest.mocked(marketData.getBenchmarks).mockResolvedValue([]);
+  jest.mocked(db.getRecentNews).mockResolvedValue([]);
+  jest.mocked(pushNotification).mockResolvedValue({ bark: { status: 'sent' } });
   jest.mocked(marketData.getSecurityInfo).mockResolvedValue(null);
   jest.mocked(marketData.getQuote).mockResolvedValue({ symbol: 'AAPL.US', market: 'us', price: 105, prevClose: 100, timestamp: 1, open: 100, high: 106, low: 99, volume: 100 });
   jest.mocked(marketData.getCandlesticks).mockResolvedValue([{ timestamp: 1, open: 100, low: 99, high: 106, close: 105, volume: 100 }]);

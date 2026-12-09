@@ -1,4 +1,5 @@
 import { NotificationChannelName, NotificationEventType, NotificationUrgency, User } from '../../models/user';
+export type { NotificationEventType } from '../../models/user';
 
 export interface NotificationPayload {
   eventType: NotificationEventType;

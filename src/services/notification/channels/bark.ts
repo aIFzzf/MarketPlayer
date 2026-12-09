@@ -22,7 +22,7 @@ export const barkChannel: NotificationChannel = {
       : `${(config.BARK_SERVER_URL ?? 'https://api.day.app').replace(/\/$/, '')}/${encodeURIComponent(target)}`;
     const data = await postNotification(url, {
       title: payload.title, body: payload.body, url: clickUrl(payload.workbenchUrl, payload.metadata?.url),
-      group: user.notificationPreferences?.bark?.group ?? `MarketPlayer ${payload.eventType}`,
+      group: user.notificationPreferences?.bark?.group ?? `MarketPlayer ${payload.eventType === 'daily_review' ? '每日复盘' : payload.eventType}`,
       sound: user.notificationPreferences?.bark?.sound ?? 'default',
       level: ['high', 'critical'].includes(payload.urgency) ? 'timeSensitive' : 'active',
     });

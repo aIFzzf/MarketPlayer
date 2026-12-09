@@ -490,6 +490,14 @@ button.feed-title:hover:not(:disabled) { background:transparent; color:var(--blu
 #benchmarks-toggle { flex-shrink: 0; min-height: 28px; padding: 3px 9px; font-size: 11px; }
 #benchmarks-toggle::after { content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 8px; border-top: 1px solid currentColor; border-right: 1px solid currentColor; transform: translateY(2px) rotate(-45deg); }
 #benchmarks-toggle[aria-expanded="false"]::after { transform: translateY(-1px) rotate(135deg); }
+
+#daily-review-modal { width:min(760px, calc(100% - 24px)); }
+#daily-review-sections { display:grid; gap:12px; margin:16px 0; }
+.daily-review-section { padding:14px 16px; background:#82adff06; border:1px solid var(--border); border-radius:10px; }
+.daily-review-section h3 { margin:0 0 10px; font-size:14px; }
+.daily-review-section ul { margin:0; padding-left:18px; }
+.daily-review-section li { margin:7px 0; line-height:1.65; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+#daily-review-status { overflow-wrap:anywhere; }
 .benchmark-strip { display: grid; grid-auto-flow: column; grid-auto-columns: 210px; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-behavior: smooth; scroll-snap-type: x proximity; scroll-padding-inline: 2px; padding: 8px 2px 6px; }
 .benchmark-strip:empty { display: none; }
 .benchmark-strip:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
