@@ -60,6 +60,7 @@ credentials/
 !src/db/migrations/008_omnichannel_notifications.sql
 !src/db/migrations/009_trading_rules_and_watchlist.sql
 !src/db/migrations/010_email_login.sql
+!src/db/migrations/012_paper_trading.sql
 *.dump
 *.bak
 db-backup/

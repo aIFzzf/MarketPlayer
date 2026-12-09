@@ -1,0 +1,263 @@
+import express from 'express';
+import { Server } from 'http';
+import { AddressInfo } from 'net';
+import jwt from 'jsonwebtoken';
+import { readFileSync } from 'fs';
+import path from 'path';
+import quantRoutes, { paperRoutes } from '../src/api/routes/quant';
+import { config } from '../src/config';
+import { getUserById } from '../src/db/queries';
+import { transaction } from '../src/db/postgres';
+import { getBrokerAdapter } from '../src/services/broker';
+import { placeDirectOrder } from '../src/services/trading/orders';
+import { getCandlesticks } from '../src/services/market-data';
+import { PaperAccount, PaperTrader, PostgresPaperAccountStore } from '../src/services/quant/paper-trader';
+import { regressionMarkdown, runQuantAutoRegression, syntheticCandlesticks } from '../src/services/quant/regression';
+import type { Candlestick } from '../src/services/market-data/types';
+
+jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'paper-test-secret-at-least-32-characters' } }));
+jest.mock('../src/db/queries', () => ({ getUserById: jest.fn(), getUserByDiscordId: jest.fn(),
+  createOrder: jest.fn(() => { throw new Error('Live orders forbidden'); }) }));
+jest.mock('../src/db/postgres', () => ({ transaction: jest.fn(), query: jest.fn(() => { throw new Error('Live SQL forbidden'); }) }));
+jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn(() => { throw new Error('Live broker forbidden'); }) }));
+jest.mock('../src/services/trading/orders', () => ({ placeDirectOrder: jest.fn(() => { throw new Error('Live execution forbidden'); }) }));
+jest.mock('../src/services/market-data', () => ({ getCandlesticks: jest.fn(() => { throw new Error('Provider I/O forbidden'); }) }));
+jest.mock('../src/services/quant/scanner', () => ({ scanRequestSchema: {}, scanWatchlistStrategy: jest.fn() }));
+jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
+
+const instrument = { symbol: 'AAPL', market: 'us' as const };
+const buy = { ...instrument, side: 'buy' as const, quantity: 10, price: 100, timestamp: 1700000000 };
+let engine: PaperTrader;
+let persisted: Map<string, PaperAccount>;
+const sqlCalls: { sql: string; args: any[] }[] = [];
+beforeEach(() => {
+  jest.clearAllMocks();
+  engine = new PaperTrader();
+  persisted = new Map(); sqlCalls.length = 0;
+  jest.mocked(getUserById).mockImplementation(async id => ({ id, isActive: true } as any));
+  jest.mocked(transaction).mockImplementation(async callback => {
+    const working = structuredClone(persisted);
+    const client = { query: async (sql: string, args: any[]) => {
+      sqlCalls.push({ sql, args });
+      if (sql.startsWith('INSERT')) { if (!working.has(args[0])) working.set(args[0], JSON.parse(args[1])); return { rows: [] }; }
+      if (sql.startsWith('SELECT')) return { rows: [{ state: structuredClone(working.get(args[0])) }] };
+      if (sql.startsWith('UPDATE')) { working.set(args[0], JSON.parse(args[1])); return { rows: [] }; }
+      throw new Error('Unexpected SQL');
+    } };
+    const result = await callback(client as any);
+    persisted = working;
+    return result;
+  });
+});
+afterEach(() => {
+  expect(getBrokerAdapter).not.toHaveBeenCalled();
+  expect(placeDirectOrder).not.toHaveBeenCalled();
+  expect(getCandlesticks).not.toHaveBeenCalled();
+  expect(sqlCalls.every(call => /paper_accounts/.test(call.sql) && !/\borders\b/.test(call.sql))).toBe(true);
+});
+
+it('creates and resets an isolated virtual account, with private snapshots per user', async () => {
+  expect(await engine.summary('one')).toMatchObject({ initialCapital: 100000, cash: 100000, commissionBps: 5, slippageBps: 5, ledger: [] });
+  await engine.placeOrder('one', buy);
+  expect((await engine.summary('two')).positions).toEqual([]);
+  const snapshot = await engine.summary('one'); snapshot.positions[0].quantity = 999;
+  expect((await engine.summary('one')).positions[0].quantity).toBe(10);
+  expect(await engine.reset('one', { initialCapital: 5000 })).toMatchObject({ cash: 5000, realizedPnl: 0, maxDrawdownPct: 0, positions: [], ledger: [] });
+  expect(transaction).not.toHaveBeenCalled();
+});
+
+it('charges commission/slippage on both sides and accounts for partial closes and remaining fee-inclusive cost', async () => {
+  await engine.reset('one', { initialCapital: 10000, commissionBps: 10, slippageBps: 20 });
+  const entry = await engine.placeOrder('one', buy);
+  expect(entry.fillPrice).toBeCloseTo(100.2);
+  expect(entry.commission).toBeCloseTo(1.002);
+  await engine.placeOrder('one', { ...buy, quantity: 10, price: 120 });
+  const before = await engine.summary('one');
+  expect(before.positions[0].averageCost).toBeCloseTo(110.22);
+  expect(before.positions[0].costBasis).toBeCloseTo(2206.6044);
+  const exit = await engine.placeOrder('one', { ...buy, side: 'sell', price: 130, quantity: 5 });
+  const proceeds = 5 * 130 * 0.998 * 0.999;
+  expect(exit.realizedPnl).toBeCloseTo(proceeds - 2206.6044 / 4);
+  const marked = await engine.markToMarket('one', [{ ...instrument, price: 140 }]);
+  expect(marked.positions[0].quantity).toBe(15);
+  expect(marked.unrealizedPnl).toBeCloseTo(15 * 140 - 2206.6044 * 0.75);
+  expect(marked.equity - marked.initialCapital).toBeCloseTo(marked.realizedPnl + marked.unrealizedPnl);
+});
+
+it('tracks mark-to-market drawdown and recovery without forgetting the historical maximum', async () => {
+  await engine.reset('one', { initialCapital: 1000, commissionBps: 0, slippageBps: 0 });
+  await engine.placeOrder('one', buy);
+  expect((await engine.markToMarket('one', [{ ...instrument, price: 80 }])).maxDrawdownPct).toBeCloseTo(20);
+  expect((await engine.markToMarket('one', [{ ...instrument, price: 120 }])).peakEquity).toBeCloseTo(1200);
+  expect((await engine.markToMarket('one', [{ ...instrument, price: 90 }])).maxDrawdownPct).toBeCloseTo(25);
+  expect((await engine.markToMarket('one', [{ ...instrument, price: 130 }])).maxDrawdownPct).toBeCloseTo(25);
+});
+
+it('rejects overspending, shorting and invalid inputs atomically, including simultaneous memory orders', async () => {
+  await engine.reset('one', { initialCapital: 1000, commissionBps: 0, slippageBps: 0 });
+  const outcomes = await Promise.allSettled([engine.placeOrder('one', buy), engine.placeOrder('one', buy)]);
+  expect(outcomes.map(outcome => outcome.status).sort()).toEqual(['fulfilled', 'rejected']);
+  const snapshot = await engine.summary('one');
+  await expect(engine.placeOrder('one', { ...buy, side: 'sell', quantity: 11 })).rejects.toThrow('Insufficient paper position');
+  await expect(engine.placeOrder('one', { ...buy, quantity: -1 })).rejects.toThrow();
+  await expect(engine.placeOrder('one', { ...buy, price: NaN })).rejects.toThrow();
+  await expect(engine.placeOrder('one', { ...buy, symbol: '700.HK' })).rejects.toThrow();
+  await expect(engine.reset('one', { initialCapital: 0 })).rejects.toThrow();
+  expect(await engine.summary('one')).toEqual(snapshot);
+});
+
+it.each([
+  [100, 120, 90, 100, 'stop_loss', 95],
+  [90, 100, 89, 95, 'stop_loss', 90],
+  [120, 121, 100, 105, 'take_profit', 120],
+  [100, 111, 99, 105, 'take_profit', 110],
+] as const)('executes gap/intrabar SL/TP (%s, %s, %s) at the expected reference price', async (open, high, low, close, reason, price) => {
+  await engine.reset('one', { commissionBps: 0, slippageBps: 0 });
+  await engine.placeOrder('one', { ...buy, stopLossPct: 5, takeProfitPct: 10 });
+  const exits = await engine.processBar('one', 'AAPL', 'us', { timestamp: 1700000100, open, high, low, close, volume: 1 });
+  expect(exits).toHaveLength(1);
+  expect(exits[0]).toMatchObject({ reason, referencePrice: expect.closeTo(price), realizedPnl: expect.closeTo((price - 100) * 10) });
+  expect((await engine.summary('one')).positions).toEqual([]);
+  expect(await engine.processBar('one', 'AAPL', 'us', { timestamp: 1700000200, open, high, low, close, volume: 1 })).toEqual([]);
+});
+
+it('persists across instances, locks owned paper rows, and rolls back invalid orders', async () => {
+  const first = new PaperTrader(new PostgresPaperAccountStore());
+  const second = new PaperTrader(new PostgresPaperAccountStore());
+  await first.reset('one', { initialCapital: 2000 });
+  await first.placeOrder('one', buy);
+  expect((await second.summary('one')).ledger).toHaveLength(1);
+  expect((await second.summary('two')).cash).toBe(100000);
+  const before = structuredClone(persisted.get('one'));
+  await expect(second.placeOrder('one', { ...buy, quantity: 10000 })).rejects.toThrow();
+  expect(persisted.get('one')).toEqual(before);
+  expect(sqlCalls.filter(call => call.sql.startsWith('SELECT')).every(call => call.sql.includes('WHERE user_id = $1 FOR UPDATE'))).toBe(true);
+  const sql = readFileSync(path.join(__dirname, '../src/db/migrations/012_paper_trading.sql'), 'utf8');
+  expect(sql).toContain('CREATE TABLE IF NOT EXISTS paper_accounts');
+  expect(sql).toContain('REFERENCES users(id) ON DELETE CASCADE');
+});
+
+it('runs ten deterministic walk-forward rounds across US, HK and Gold with six presets', async () => {
+  const report = await runQuantAutoRegression();
+  expect(report.rounds).toBe(10);
+  expect(report.results).toHaveLength(10 * 5 * 6);
+  expect(new Set(report.results.map(row => row.market))).toEqual(new Set(['us', 'hk', 'commodity']));
+  expect(report.summary.totalPaperTrades).toBeGreaterThan(0);
+  expect(Object.keys(report.summary.bestStrategyByMarket)).toEqual(['us', 'hk', 'commodity']);
+  expect(report.summary.avgReturnPct).toBeCloseTo(report.results.reduce((sum, row) => sum + row.metrics.returnPct, 0) / 300);
+  expect(report.summary.totalPaperTrades).toBe(report.results.reduce((sum, row) => sum + row.ledger.length, 0));
+  for (const row of report.results) {
+    expect(Object.values(row.metrics).every(Number.isFinite)).toBe(true);
+    expect(row.dataSource).toBe('synthetic');
+    expect(row.outOfSample.start).toBe(row.inSample.end);
+    expect(row.inSample.end - row.inSample.start).toBe(120);
+    expect(row.ledger.every(trade => trade.timestamp >= row.testStartTime && trade.timestamp <= row.testEndTime)).toBe(true);
+    expect(row.ledger.filter(trade => trade.side === 'buy')).toHaveLength(row.metrics.closedTrades);
+    expect(row.metrics.finalEquity - 100000).toBeCloseTo(row.ledger.reduce((sum, trade) => sum + trade.realizedPnl, 0), 6);
+  }
+  const aapl = report.results.filter(row => row.symbol === 'AAPL.US' && row.strategy === 'ema_cross');
+  aapl.slice(1).forEach((row, index) => expect(row.outOfSample.start).toBe(aapl[index].outOfSample.end));
+  expect(aapl.at(-1)!.outOfSample.end).toBe(520);
+  const repeated = await runQuantAutoRegression();
+  expect(repeated).toEqual(report);
+  expect(regressionMarkdown(report)).toContain('commodity (Gold)');
+  expect(transaction).not.toHaveBeenCalled();
+}, 30000);
+
+it('uses supplied/fetched candles, reports offline fallback, and rejects malformed or insufficient explicit history', async () => {
+  const bars = syntheticCandlesticks('AAPL.US', 140);
+  const options = { rounds: 2, strategies: ['rsi_range' as const], symbols: [{ ...instrument, candlesticks: bars }] };
+  const supplied = await runQuantAutoRegression(options);
+  expect(supplied.results.every(row => row.dataSource === 'provided')).toBe(true);
+  const fetched = await runQuantAutoRegression({ ...options, symbols: [instrument], fetchCandlesticks: async () => bars });
+  expect(fetched.results.map(row => row.metrics)).toEqual(supplied.results.map(row => row.metrics));
+  expect(fetched.results.every(row => row.dataSource === 'fetched')).toBe(true);
+  const fallback = await runQuantAutoRegression({ ...options, symbols: [instrument], fetchCandlesticks: async () => { throw new Error('offline'); } });
+  expect(fallback.warnings).toHaveLength(1);
+  expect(fallback.results[0].dataSource).toBe('synthetic');
+  await expect(runQuantAutoRegression({ ...options, symbols: [{ ...instrument, candlesticks: bars.slice(0, 121) }] })).rejects.toThrow('Insufficient history');
+  await expect(runQuantAutoRegression({ ...options, symbols: [{ ...instrument, candlesticks: [...bars].reverse() }] })).rejects.toThrow('strictly increasing');
+  await expect(runQuantAutoRegression({ symbols: [instrument, { ...instrument, symbol: 'AAPL.US' }] })).rejects.toThrow('Duplicate instrument');
+});
+
+it('does not allow future test slices to change earlier fills or metrics', async () => {
+  const original = syntheticCandlesticks('AAPL.US', 200);
+  const altered = original.map((bar, index) => index < 160 ? bar : { ...bar, open: bar.open * 2, high: bar.high * 2, low: bar.low * 2, close: bar.close * 2 });
+  const run = (candlesticks: Candlestick[]) => runQuantAutoRegression({ rounds: 2, strategies: ['macd_rsi_or'], symbols: [{ ...instrument, candlesticks }] });
+  expect((await run(altered)).results[0]).toEqual((await run(original)).results[0]);
+});
+
+it.each(['stop_loss', 'take_profit'] as const)('replays next-open entries and paper %s exits in the regression harness', async reason => {
+  const warmup = Array.from({ length: 120 }, (_, index) => ({ timestamp: 1700000000 + index * 86400,
+    open: 220 - index, high: 220 - index, low: 220 - index, close: 220 - index, volume: 1 }));
+  const bars = [...warmup, ...[0, 1].map(index => ({ timestamp: 1700000000 + (120 + index) * 86400,
+    open: 100, high: reason === 'take_profit' ? 112 : 101, low: reason === 'stop_loss' ? 94 : 99, close: 100, volume: 1 }))];
+  const report = await runQuantAutoRegression({ rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0,
+    symbols: [{ ...instrument, candlesticks: bars }] });
+  const ledger = report.results[0].ledger;
+  expect(ledger[0]).toMatchObject({ side: 'buy', referencePrice: 100, timestamp: bars[120].timestamp });
+  expect(ledger[1]).toMatchObject({ side: 'sell', reason, referencePrice: expect.closeTo(reason === 'stop_loss' ? 95 : 110) });
+});
+
+let server: Server, base: string;
+beforeAll(async () => {
+  const app = express(); app.use(express.json());
+  app.use('/api/trade/paper', paperRoutes); app.use('/api/trade/quant', quantRoutes);
+  server = await new Promise<Server>(resolve => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/trade`;
+});
+afterAll(async () => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
+async function api(route: string, body?: unknown, user: string | null = 'one') {
+  return fetch(base + route, { method: body === undefined ? 'GET' : 'POST', headers: {
+    'Content-Type': 'application/json', ...(user ? { Authorization: `Bearer ${jwt.sign({ userId: user }, config.JWT_SECRET)}` } : {}),
+  }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+}
+it.each(['/paper/summary', '/paper/reset', '/paper/order', '/quant/regression'])('authenticates %s before any state or provider access', async route => {
+  expect((await api(route, route.endsWith('summary') ? undefined : {}, null)).status).toBe(401);
+  expect(transaction).not.toHaveBeenCalled();
+});
+it('exposes authenticated paper reset/order/summary and isolates each owner', async () => {
+  expect((await api('/paper/reset', { initialCapital: 10000 })).status).toBe(200);
+  const order = await api('/paper/order', buy);
+  expect(order.status).toBe(201);
+  expect(await order.json()).toMatchObject({ trade: { side: 'buy', quantity: 10 } });
+  const summary = await api('/paper/summary');
+  expect(summary.headers.get('cache-control')).toBe('no-store');
+  expect(await summary.json()).toMatchObject({ userId: 'one', positions: [{ symbol: 'AAPL.US', quantity: 10 }] });
+  expect(await (await api('/paper/summary', undefined, 'two')).json()).toMatchObject({ userId: 'two', positions: [] });
+  expect((await api('/paper/order', { ...buy, userId: 'two' })).status).toBe(400);
+  expect((await api('/paper/order', { ...buy, quantity: 1000000 })).status).toBe(400);
+  expect((await api('/paper/reset', { initialCapital: -1 })).status).toBe(400);
+  jest.mocked(getUserById).mockResolvedValueOnce({ isActive: false } as any);
+  expect((await api('/paper/summary')).status).toBe(401);
+});
+it('runs authenticated regression and validates bounded requests without persisting regression accounts', async () => {
+  const response = await api('/quant/regression', { rounds: 2, strategies: ['ema_cross'], symbols: [instrument] });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ rounds: 2, results: [{ round: 1 }, { round: 2 }] });
+  expect(transaction).not.toHaveBeenCalled();
+  for (const body of [{ rounds: 0 }, { rounds: 51 }, { symbols: [] }, { strategies: ['unknown'] }, { userId: 'two' }]) {
+    expect((await api('/quant/regression', body)).status).toBe(400);
+  }
+});
+
+it('fetches public historical candles without app/provider initialization and falls back on network failure', async () => {
+  const bars = syntheticCandlesticks('700.HK', 140);
+  const fetchMock = jest.spyOn(globalThis, 'fetch');
+  try {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ chart: { result: [{
+      timestamp: bars.map(bar => bar.timestamp), indicators: { quote: [{
+        open: bars.map(bar => bar.open), high: bars.map(bar => bar.high), low: bars.map(bar => bar.low),
+        close: bars.map(bar => bar.close), volume: bars.map(bar => bar.volume),
+      }] },
+    }] } }) } as Response);
+    const options = { rounds: 2, strategies: ['ema_cross' as const], symbols: [{ symbol: '700.HK', market: 'hk' as const }], fetchMarketData: true };
+    const report = await runQuantAutoRegression(options);
+    expect(report.results.every(row => row.dataSource === 'fetched')).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/0700.HK?interval=1d&range=2y'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    const fallback = await runQuantAutoRegression(options);
+    expect(fallback.results.every(row => row.dataSource === 'synthetic')).toBe(true);
+    expect(fallback.warnings).toHaveLength(1);
+  } finally { fetchMock.mockRestore(); }
+});

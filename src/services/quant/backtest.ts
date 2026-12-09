@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { getCandlesticks } from '../market-data';
 import { Candlestick } from '../market-data/types';
 import { normalizeSymbol } from '../market-data/symbol';
 import { CHART_MARKETS } from '../../types/market';
@@ -242,6 +241,7 @@ export function backtestCandlesticks(input: BacktestRequest, bars: readonly Cand
 
 export async function runBacktest(input: BacktestRequest): Promise<BacktestResult> {
   const request = backtestRequestSchema.parse(input);
+  const { getCandlesticks } = await import('../market-data');
   const bars = await getCandlesticks(request.symbol, request.market, request.timeframe);
   return backtestCandlesticks(request, bars);
 }
