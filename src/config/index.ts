@@ -100,6 +100,7 @@ const configSchema = z.object({
   // 资讯数据源
   NEWS_POLL_CRON: z.string().default('*/1 * * * *'),
   NEWS_MAX_AGE_HOURS: z.coerce.number().finite().positive().default(48),
+  NEWS_FILTER_COMMENTARY: z.preprocess(v => v === 'true' ? true : v === 'false' ? false : v, z.boolean()).default(true),
   MACRO_POLL_CRON: z.string().default('*/5 * * * *'),
   YAHOO_FINANCE_API_KEY: z.string().optional(),
   ALPHA_VANTAGE_API_KEY: z.string().optional(),

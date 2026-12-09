@@ -9,6 +9,7 @@
   const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market === 'fx' ? 'macro' : item.market;
   let benchmarkFilter = 'all';
   let benchmarksCollapsed = false;
+  let filterCommentary = true;
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const brokerLabels = { longbridge: '长桥', futu: '富途牛牛', binance: '币安' };
   const brokerNames = { longbridge: 'Longbridge', futu: 'Futu', binance: 'Binance' };
@@ -317,8 +318,9 @@
   function renderNews() {
     state.news = sortNews(state.news);
     const host = $('news-feed'); host.replaceChildren();
-    if (!state.news.length) host.append(node('p', '等待实时资讯推送', 'empty'));
-    state.news.forEach(({ newsItem, analysis }) => {
+    const visibleNews = filterCommentary ? state.news.filter(({ newsItem }) => window.NewsQualityFilter.isHighSignalNews(newsItem).pass) : state.news;
+    if (!visibleNews.length) host.append(node('p', state.news.length ? '暂无高信号资讯' : '等待实时资讯推送', 'empty'));
+    visibleNews.forEach(({ newsItem, analysis }) => {
       const card = node('article', null, 'feed-card');
       const symbol = analysis?.symbol || newsItem.symbols?.[0];
       if (symbol && chartMarkets.includes(analysis?.market || newsItem.market)) {
@@ -1556,6 +1558,10 @@
     renderMonitor();
   });
   $('refresh').addEventListener('click', () => { void refreshOverview(); void loadChart(true); void loadWatchlist(); });
+  $('news-filter-commentary').addEventListener('change', () => {
+    filterCommentary = $('news-filter-commentary').checked;
+    renderNews();
+  });
   $('symbol-form').addEventListener('submit', event => { event.preventDefault(); newTicket(); changeSymbol($('symbol').value, $('market').value); });
   $('timeframes').addEventListener('click', event => {
     const timeframe = event.target.closest('[data-timeframe]')?.dataset.timeframe;

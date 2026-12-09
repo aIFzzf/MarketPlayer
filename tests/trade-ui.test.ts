@@ -489,7 +489,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   });
   context.window = context;
   const run = (script: string) => vm.runInContext(readFileSync(path.join(root, 'public/js', script), 'utf8'), context);
-  run('auth.js'); run('utils.js');
+  run('auth.js'); run('utils.js'); run('news-quality-filter.js');
   return { get, context, run, storage, session, events, sockets, fetchMock, previewMock, chart };
 }
 const settleUI = () => new Promise(resolve => setImmediate(resolve));
@@ -1060,6 +1060,52 @@ it('does not let an expired response clear a newly signed-in account', async () 
   resolve({ status: 401 });
   await response;
   expect(h.context.MarketAuth.getToken()).toBe('second');
+});
+
+it('filters historical and live commentary immediately and restores it without another request', async () => {
+  const html = readFileSync(path.join(root, 'public/trade.html'), 'utf8');
+  expect(html).toMatch(/id="news-filter-commentary"[^>]*checked/);
+  expect(html.indexOf('/js/news-quality-filter.js')).toBeLessThan(html.indexOf('/js/trade-app.js'));
+  const h = uiHarness('', { mp_auth_token: 'user-token' });
+  const historical = [
+    { id: 'explainer', title: '为什么美联储历来独立于白宫 - WRAL' },
+    { id: 'translated', title: '甲骨文股价上涨', content: '原始标题: Oracle stock... Analysts say... MarketWatch' },
+    { id: 'pr', title: 'Allspring, Bessemer Trust commit to AI' },
+    { id: 'deal', title: 'Canada Claims $11 Billion Value in G-7-Backed Critical Minerals Deal' },
+  ];
+  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200,
+    json: async () => url === '/api/trade/overview' ? { recentNews: historical } : {},
+  }));
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('news-feed').children).toHaveLength(1);
+  expect(h.get('news-feed').textContent).toContain('Canada Claims');
+  const requests = h.fetchMock.mock.calls.length;
+  h.get('news-filter-commentary').checked = false;
+  h.get('news-filter-commentary').fire('change');
+  for (const item of historical) expect(h.get('news-feed').textContent).toContain(item.title);
+  h.get('news-filter-commentary').checked = true;
+  h.get('news-filter-commentary').fire('change');
+  expect(h.get('news-feed').children).toHaveLength(1);
+  h.sockets[0].onmessage({ data: JSON.stringify({ type: 'news', data: { newsItem: { id: 'live-opinion', title: 'Why Fed policy matters' } } }) });
+  expect(h.get('news-feed').textContent).not.toContain('Why Fed');
+  h.sockets[0].onmessage({ data: JSON.stringify({ type: 'news', data: { newsItem: { id: 'live-earnings', title: 'Apple raises earnings guidance' } } }) });
+  expect(h.get('news-feed').textContent).toContain('Apple raises earnings');
+  h.get('news-filter-commentary').checked = false;
+  h.get('news-filter-commentary').fire('change');
+  expect(h.get('news-feed').textContent).toContain('Why Fed');
+  expect(h.fetchMock.mock.calls).toHaveLength(requests);
+});
+
+it('shows a useful empty state when all historical news is filtered', async () => {
+  const h = uiHarness('', { mp_auth_token: 'user-token' });
+  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200,
+    json: async () => url === '/api/trade/overview' ? { recentNews: [{ id: 'opinion', title: 'Opinion: Fed policy' }] } : {},
+  }));
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('news-feed').textContent).toBe('暂无高信号资讯');
+  h.get('news-filter-commentary').checked = false;
+  h.get('news-filter-commentary').fire('change');
+  expect(h.get('news-feed').textContent).toContain('Opinion: Fed policy');
 });
 
 it('hydrates recent news, merges live news, loads a linked signal and toggles complete order history with safe Mode B links', async () => {

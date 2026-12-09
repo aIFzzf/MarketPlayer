@@ -4,6 +4,7 @@ import { createNewsItem } from '../../db/queries';
 import { enqueueNewsItem } from '../../queues/news-queue';
 import { newsService } from '../news/adapters/service';
 import { translateNewsItemsToChinese } from '../news/translator';
+import { filterHighSignalNews } from '../news/quality-filter';
 import { logger } from '../../utils/logger';
 import { getMarketSession } from '../../utils/market-hours';
 import { config } from '../../config';
@@ -41,7 +42,7 @@ async function applyPreFilter(
 }
 
 // ─── 纯抓取函数（不写库、不入队）────────────────────────────────────────────
-// 通过 newsService 调用适配器；默认预过滤，采集路径先完整入库再过滤分析队列。
+// 通过 newsService 调用适配器；采集路径先过滤低质资讯，再入库并过滤分析队列。
 // 外部 adapter 可通过 NEWS_ADAPTERS 环境变量注册，priority < 100 即可优先于内置。
 
 export async function fetchUSStockNewsRaw(filterForAnalysis = true): Promise<Partial<NewsItem>[]> {
@@ -101,7 +102,9 @@ async function persistAndQueue(
   market: Market,
 ): Promise<number> {
   let persistedCount = 0;
-  for (const item of await translateNewsItemsToChinese(freshNewsItems(items))) {
+  const fresh = freshNewsItems(items);
+  const eligible = config.NEWS_FILTER_COMMENTARY !== false ? filterHighSignalNews(fresh) : fresh;
+  for (const item of await translateNewsItemsToChinese(eligible)) {
     const created = await createNewsItem(item);
     if (created) {
       persistedCount++;
