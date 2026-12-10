@@ -100,6 +100,11 @@ const configSchema = z.object({
   // 资讯数据源
   NEWS_POLL_CRON: z.string().default('*/1 * * * *'),
   DAILY_REVIEW_CRON: z.string().default('0 8 * * *'),
+  QUANT_TRAIN_CRON: z.string().default('0 * * * *'),
+  DISABLE_QUANT_TRAINER: z.preprocess(
+    v => v === 'true' ? true : v === 'false' ? false : v,
+    z.boolean()
+  ).default(false),
   NEWS_MAX_AGE_HOURS: z.coerce.number().finite().positive().default(48),
   NEWS_FILTER_COMMENTARY: z.preprocess(v => v === 'true' ? true : v === 'false' ? false : v, z.boolean()).default(true),
   MACRO_POLL_CRON: z.string().default('*/5 * * * *'),

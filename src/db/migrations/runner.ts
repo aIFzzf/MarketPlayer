@@ -17,6 +17,7 @@ export async function runMigrations(): Promise<void> {
     '010_email_login.sql',
     '011_user_watchlist.sql',
     '012_paper_trading.sql',
+    '013_quant_training.sql',
   ];
 
   logger.info('Starting database migrations...');

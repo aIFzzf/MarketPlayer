@@ -5,6 +5,12 @@ import { backtestRequestSchema, runBacktest } from '../../services/quant/backtes
 import { scanRequestSchema, scanWatchlistStrategy } from '../../services/quant/scanner';
 import { paperTrader, paperOrderSchema, paperResetSchema } from '../../services/quant/paper-trader';
 import { regressionRequestSchema, runQuantAutoRegression } from '../../services/quant/regression';
+import {
+  continuousTrainingRequestSchema,
+  getTrainingHistory,
+  getTrainingStatus,
+  runContinuousQuantTraining,
+} from '../../services/quant/continuous-trainer';
 import { logger } from '../../utils/logger';
 
 const router = Router();
@@ -28,6 +34,27 @@ router.post('/regression', (req, res, next) => {
   void (async () => {
     const request = regressionRequestSchema.parse(req.body);
     res.json(await runQuantAutoRegression(request));
+  })().catch(next);
+});
+const historyQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+router.get('/training/status', (_req, res, next) => {
+  void (async () => {
+    res.json(await getTrainingStatus());
+  })().catch(next);
+});
+router.get('/training/history', (req, res, next) => {
+  void (async () => {
+    const { limit } = historyQuerySchema.parse(req.query);
+    const runs = await getTrainingHistory(limit);
+    res.json({ runs });
+  })().catch(next);
+});
+router.post('/train', (req, res, next) => {
+  void (async () => {
+    const request = continuousTrainingRequestSchema.parse(req.body ?? {});
+    res.json(await runContinuousQuantTraining(request));
   })().catch(next);
 });
 // Mounted at /api/trade/paper, alongside the existing /api/trade/quant router.
