@@ -508,7 +508,8 @@ button.feed-title:hover:not(:disabled) { background:transparent; color:var(--blu
 .benchmark-filters button.secondary:hover:not(:disabled) { background: #ffffff0b; color: var(--text); }
 .benchmark-filters button.secondary[aria-pressed="true"] { background: #82adff20; border-color: #82adff30; color: #d4e4ff; }
 .benchmark-filters button:focus-visible { outline-offset: -2px; }
-.benchmark-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 18px 20px; align-items: center; height: 58px; gap: 2px 8px; padding: 8px 10px; background: var(--panel); text-align: left; font-variant-numeric: tabular-nums; scroll-snap-align: start; }
-.benchmark-label, .benchmark-symbol { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
-.benchmark-symbol { justify-self: end; max-width: 80px; font-size: 10px; }
-.benchmark-change { justify-self: end; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; font-size: 11px; line-height: 18px; }
+.benchmark-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; align-items: center; min-height: 62px; height: auto; gap: 4px 8px; padding: 8px 12px; background: var(--panel); text-align: left; font-variant-numeric: tabular-nums; scroll-snap-align: start; }
+.benchmark-label, .benchmark-symbol { grid-column: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+.benchmark-symbol { justify-self: end; max-width: 88px; font-size: 10px; }
+.benchmark-card > strong:not(.benchmark-label) { font-size: 16px; line-height: 22px; white-space: nowrap; }
+.benchmark-change { justify-self: end; padding: 1px 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 11px; line-height: 18px; white-space: nowrap; }
