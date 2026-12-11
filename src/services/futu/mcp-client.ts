@@ -114,19 +114,26 @@ export class FutuMcpClient {
     if (result.structuredContent !== undefined) return result.structuredContent;
     const text = result.content?.filter(item => item.type === 'text').map(item => item.text ?? '').join('\n');
     if (!text) throw new Error('Missing Futu tool result');
-    try { return JSON.parse(text) as unknown; } catch { throw new Error('Invalid Futu tool result'); }
+    try {
+      // Preserve 64-bit integer account IDs (> Number.MAX_SAFE_INTEGER) as strings before JSON.parse.
+      const safeText = text.replace(/"(account_id|acc_id)"\s*:\s*(\d{16,})/g, '"$1":"$2"');
+      return JSON.parse(safeText) as unknown;
+    } catch { throw new Error('Invalid Futu tool result'); }
   }
 }
 
 // Futu publishes these tool names and fields in its official MCP tool catalog.
 // Do not use the similarly named OpenD SDK methods on the hosted MCP endpoint.
-function payload(value: unknown): Record<string, unknown> {
+function payloadRaw(value: unknown): unknown {
   const result = record.parse(value);
   const code = result.ret_code ?? result.retCode ?? result.code;
   if (code != null && numeric.parse(code) !== 0) throw new Error('Futu account tool failed');
   if (result.s === 'error') throw new Error('Futu account tool failed');
   const inner = result.data ?? result.d;
-  return inner == null ? result : record.parse(inner);
+  return inner === undefined ? result : inner;
+}
+function payload(value: unknown): Record<string, unknown> {
+  return record.parse(payloadRaw(value));
 }
 
 /** Read-only portfolios, aggregated across authorized business accounts in USD. */
@@ -169,7 +176,27 @@ export class FutuMcpContext {
     const availableCash = numeric.parse(funds.available_funds ??
       (numeric.parse(funds.cash) - (optionalNumber(funds.frozen_cash) ?? 0)));
     const breakdown = funds.cashInfos ?? funds.cash_infos ?? funds.balances;
-    const cashByCurrency = breakdown == null ? [{ currency, availableCash, totalCash: optionalNumber(funds.cash) }]
+    const regionCashKeys: Array<[string, string, string]> = [
+      ['USD', 'us_cash', 'us_avl_withdrawal_cash'],
+      ['HKD', 'hk_cash', 'hk_avl_withdrawal_cash'],
+      ['CNH', 'cn_cash', 'cn_avl_withdrawal_cash'],
+      ['JPY', 'jp_cash', 'jp_avl_withdrawal_cash'],
+      ['SGD', 'sg_cash', 'sg_avl_withdrawal_cash'],
+      ['KRW', 'kr_cash', 'kr_avl_withdrawal_cash'],
+      ['MYR', 'my_cash', 'my_avl_withdrawal_cash'],
+      ['AUD', 'au_cash', 'au_avl_withdrawal_cash'],
+    ];
+    const regionRows = regionCashKeys.flatMap(([code, totalKey, avlKey]) => {
+      const rawTotal = funds[totalKey];
+      const rawAvl = funds[avlKey];
+      const totalVal = rawTotal === '' || rawTotal == null ? undefined : optionalNumber(rawTotal);
+      const avlVal = rawAvl === '' || rawAvl == null ? totalVal : optionalNumber(rawAvl);
+      if (totalVal == null && avlVal == null) return [];
+      if ((totalVal ?? 0) === 0 && (avlVal ?? 0) === 0) return [];
+      return [{ currency: code, availableCash: avlVal ?? totalVal ?? 0, totalCash: totalVal }];
+    });
+    const cashByCurrency = breakdown == null
+      ? (regionRows.length > 0 ? regionRows : [{ currency, availableCash, totalCash: optionalNumber(funds.cash) }])
       : rows(breakdown).map(item => {
         const totalCash = optionalNumber(item.totalCash ?? item.total_cash ?? item.cash ?? item.balance);
         return { currency: z.string().trim().min(1).parse(item.currency).toUpperCase(), totalCash,
@@ -182,7 +209,10 @@ export class FutuMcpContext {
   private async accountSnapshot(accId: string) {
     const [balance, holdings] = await Promise.all([
       this.funds(accId, 'USD'),
-      this.client.callTool('account_positions', { acc_id: accId }).then(value => rows(payload(value).positions)),
+      this.client.callTool('account_positions', { acc_id: accId }).then(value => {
+        const raw = payloadRaw(value);
+        return rows(Array.isArray(raw) ? raw : record.parse(raw).positions);
+      }),
     ]);
     const currencies = new Set(holdings.map(item => z.string().min(1).parse(item.currency)));
     const rates = new Map<string, number>([['USD', 1]]);
