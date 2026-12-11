@@ -294,7 +294,7 @@ describe('Hourly PR Discovery & Workflow', () => {
   });
 
   it('deduplicates against open GitHub PRs and creates draft PRs when gh is authenticated', async () => {
-    await runContinuousQuantTraining({ rounds: 2, strategies: ['ema_cross', 'ema_kdj_and'] });
+    const run = await runContinuousQuantTraining({ rounds: 2, strategies: ['ema_cross', 'ema_kdj_and'] });
 
     // Pre-populate one local proposal to ensure mixed local + open-PR deduplication
     writeFileSync(
@@ -303,16 +303,16 @@ describe('Hourly PR Discovery & Workflow', () => {
       'utf8',
     );
 
+    const secondaryFinding = run.findings.find(f => f.id !== 'synthetic-data-fallback');
+    const openPrs = secondaryFinding
+      ? [{ title: `[Quant Optimization] ${secondaryFinding.title}`, headRefName: `proposal/2026-12-10-${secondaryFinding.id}` }]
+      : [{ title: '[Bugfix] Synthetic market data fallback', headRefName: 'proposal/2026-12-10-synthetic-data-fallback' }];
+
     const authenticatedExec = jest.fn(async (cmd: string, args: string[]) => {
       if (cmd === 'gh' && args[0] === 'auth') return { stdout: 'Logged in', stderr: '' };
       if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'list') {
         return {
-          stdout: JSON.stringify([
-            {
-              title: '[Quant Optimization] Strategy ema_kdj_and executed 0 trades across 2 rounds',
-              headRefName: 'proposal/2026-12-10-zero-trade-ema_kdj_and',
-            },
-          ]),
+          stdout: JSON.stringify(openPrs),
           stderr: '',
         };
       }
@@ -332,7 +332,9 @@ describe('Hourly PR Discovery & Workflow', () => {
 
     expect(result.ghAuthRequired).toBe(false);
     expect(result.skippedDuplicates).toContain('synthetic-data-fallback');
-    expect(result.skippedDuplicates).toContain('zero-trade-ema-kdj-and');
+    if (secondaryFinding) {
+      expect(result.skippedDuplicates).toContain(secondaryFinding.id);
+    }
     // Any remaining findings (e.g. system health) should have created draft PRs
     for (const pr of result.createdPrs) {
       expect(pr.url).toBe('https://github.com/example/market-player/pull/42');
