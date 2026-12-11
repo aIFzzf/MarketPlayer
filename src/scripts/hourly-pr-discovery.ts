@@ -1,4 +1,5 @@
 #!/usr/bin/env ts-node
+import 'dotenv/config';
 import { runHourlyDiscovery } from '../services/ops/hourly-discovery';
 
 async function main(): Promise<void> {
