@@ -42,6 +42,9 @@ tmp/
 temp/
 /tmp/
 
+# Local quant market data cache
+data/quant-bars-cache/
+
 # 密钥和证书 - 绝对不能提交！
 *.pem
 *.key
