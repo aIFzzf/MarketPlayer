@@ -4,6 +4,12 @@ import { AccountSnapshot, Position } from '../../models/position';
 import { marketFromSymbol, normalizeSymbol } from '../market-data/symbol';
 
 class McpSessionExpired extends Error {}
+export class FutuUnauthorizedError extends Error {
+  constructor(message = 'Futu authorization requires login') {
+    super(message);
+    this.name = 'FutuUnauthorizedError';
+  }
+}
 
 const rpcSchema = z.object({ jsonrpc: z.literal('2.0'), id: z.number(), result: z.unknown().optional(), error: z.unknown().optional() });
 const toolResultSchema = z.object({ isError: z.boolean().optional(), structuredContent: z.unknown().optional(),
@@ -32,7 +38,8 @@ export class FutuMcpClient {
       body: JSON.stringify({ jsonrpc: '2.0', ...(notification ? {} : { id }), method, params }),
     });
     if (response.status === 404 && this.sessionId) throw new McpSessionExpired();
-    if (!response.ok) throw new Error(response.status === 401 ? 'Futu authorization requires login' : 'Futu MCP request failed');
+    if (response.status === 401) throw new FutuUnauthorizedError('Futu authorization requires login');
+    if (!response.ok) throw new Error('Futu MCP request failed');
     const session = response.headers.get('mcp-session-id');
     if (session) this.sessionId = session;
     if (notification) { await response.body?.cancel(); return undefined; }
@@ -117,7 +124,9 @@ function payload(value: unknown): Record<string, unknown> {
   const result = record.parse(value);
   const code = result.ret_code ?? result.retCode ?? result.code;
   if (code != null && numeric.parse(code) !== 0) throw new Error('Futu account tool failed');
-  return result.data == null ? result : record.parse(result.data);
+  if (result.s === 'error') throw new Error('Futu account tool failed');
+  const inner = result.data ?? result.d;
+  return inner == null ? result : record.parse(inner);
 }
 
 /** Read-only portfolios, aggregated across authorized business accounts in USD. */
@@ -128,7 +137,8 @@ export class FutuMcpContext {
   async snapshot(): Promise<AccountSnapshot> {
     const accounts = rows(payload(await this.client.callTool('account_authorized_trd_accs')).accounts);
     if (!accounts.length) throw new Error('Futu returned no authorized accounts');
-    const ids = accounts.map(account => z.string().min(1).parse(account.acc_id));
+    const idSchema = z.union([z.string().min(1), z.number().finite().transform(v => String(v))]);
+    const ids = accounts.map(account => idSchema.parse(account.acc_id ?? account.account_id));
     if (new Set(ids).size !== ids.length) throw new Error('Duplicate Futu account');
     const snapshots = await Promise.all(ids.map(id => this.accountSnapshot(id)));
     const totalAssets = snapshots.reduce((sum, item) => sum + item.totalAssets, 0);

@@ -137,16 +137,16 @@ export async function completeFutuOAuth(state: string, code: string | undefined,
 }
 
 /** Deduplicate rotating refresh tokens; CAS persistence prevents a refresh from reviving a removed binding. */
-export async function ensureFutuOAuth(userId: string, credentials: FutuOAuthCredentials): Promise<FutuOAuthCredentials> {
+export async function ensureFutuOAuth(userId: string, credentials: FutuOAuthCredentials, forceRefresh = false): Promise<FutuOAuthCredentials> {
   if (credentials.oauthNeedsReauth) throw new Error('Futu authorization requires login');
-  if (credentials.expiresAt > Date.now() + 60000) return credentials;
+  if (!forceRefresh && credentials.expiresAt > Date.now() + 60000) return credentials;
   let promise = renewals.get(userId);
   if (!promise) {
     promise = (async () => {
       const account = await db.getBrokerAccount(userId, 'futu');
       if (!account) throw new Error('Futu binding removed');
       const current = oauthCredentialsSchema.parse(JSON.parse(decrypt(account.encryptedCredentials)));
-      if (current.expiresAt > Date.now() + 60000 && !current.oauthNeedsReauth) return current;
+      if (!forceRefresh && current.expiresAt > Date.now() + 60000 && !current.oauthNeedsReauth) return current;
       let updated: FutuOAuthCredentials;
       try {
         if (!current.refreshToken) throw new Error('Missing refresh token');

@@ -38,7 +38,7 @@ export async function getAggregatedAccount(userId: string, baseCurrency: BaseCur
   const accounts: AggregatedAccount['accounts'] = { longbridge: null, futu: null, binance: null };
   results.forEach((result, index) => {
     if (result.status === 'fulfilled') accounts[brokers[index]] = result.value;
-    else logger.warn(`${brokers[index]} account summary unavailable`);
+    else logger.warn(`${brokers[index]} account summary unavailable: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
   });
   const currencyOf = (snapshot: AccountSnapshot) => snapshot.currency ?? (snapshot.broker === 'binance' ? 'USDT' : 'USD');
   const snapshots = Object.values(accounts).filter((snapshot): snapshot is AccountSnapshot => snapshot != null);
