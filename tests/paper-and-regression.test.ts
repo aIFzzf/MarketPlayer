@@ -12,6 +12,7 @@ import { getBrokerAdapter } from '../src/services/broker';
 import { placeDirectOrder } from '../src/services/trading/orders';
 import { getCandlesticks } from '../src/services/market-data';
 import { PaperAccount, PaperTrader, PostgresPaperAccountStore } from '../src/services/quant/paper-trader';
+import { clearQuantBarsCache } from '../src/services/quant/history-provider';
 import { regressionMarkdown, runQuantAutoRegression, syntheticCandlesticks } from '../src/services/quant/regression';
 import type { Candlestick } from '../src/services/market-data/types';
 
@@ -242,6 +243,7 @@ it('runs authenticated regression and validates bounded requests without persist
 });
 
 it('fetches public historical candles without app/provider initialization and falls back on network failure', async () => {
+  await clearQuantBarsCache();
   const bars = syntheticCandlesticks('700.HK', 140);
   const fetchMock = jest.spyOn(globalThis, 'fetch');
   try {
@@ -255,9 +257,13 @@ it('fetches public historical candles without app/provider initialization and fa
     const report = await runQuantAutoRegression(options);
     expect(report.results.every(row => row.dataSource === 'fetched')).toBe(true);
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/0700.HK?interval=1d&range=2y'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    await clearQuantBarsCache();
+    fetchMock.mockRejectedValue(new Error('offline'));
     const fallback = await runQuantAutoRegression(options);
     expect(fallback.results.every(row => row.dataSource === 'synthetic')).toBe(true);
     expect(fallback.warnings).toHaveLength(1);
-  } finally { fetchMock.mockRestore(); }
+  } finally {
+    fetchMock.mockRestore();
+    await clearQuantBarsCache();
+  }
 });

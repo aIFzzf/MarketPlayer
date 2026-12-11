@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
+import { logger } from '../../utils/logger';
 import type { Candlestick } from '../market-data/types';
 import { normalizeSymbol } from '../market-data/symbol';
 import { calculateBacktestIndicators, evaluateStrategy, quantStrategySchema, validateBars } from './backtest';
+import { fetchHistoricalBarsWithFallback } from './history-provider';
 import { PaperTrader, PaperTrade, paperResetSchema } from './paper-trader';
 
 export const STRATEGY_PRESETS = ['ema_cross', 'kdj_cross', 'macd_cross', 'rsi_range', 'ema_kdj_and', 'macd_rsi_or'] as const;
@@ -82,29 +84,6 @@ export function syntheticCandlesticks(symbol: string, count = 520): Candlestick[
       low: Math.min(open, close) * 0.988, close, volume: 100000 + index * 17 };
   });
 }
-/** Public history only, independent of app configuration, Redis and broker SDKs. */
-async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
-  const yahooSymbol = market === 'us' ? symbol.replace(/\.US$/, '').replace(/\./g, '-')
-    : market === 'hk' ? `${symbol.slice(0, -3).padStart(4, '0')}.HK`
-    : market === 'a' ? symbol.replace(/\.SH$/, '.SS') : symbol;
-  const response = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=2y`, {
-    signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json', 'User-Agent': 'MarketPlayer-PaperRegression/1.0' },
-  });
-  if (!response.ok) throw new Error('Historical quotes unavailable');
-  const payload = await response.json() as { chart?: { error?: unknown; result?: Array<{
-    timestamp?: number[]; indicators?: { quote?: Array<Record<string, Array<number | null>>> } } > } };
-  if (payload.chart?.error) throw new Error('Historical quotes unavailable');
-  const chart = payload.chart?.result?.[0], values = chart?.indicators?.quote?.[0];
-  if (!Array.isArray(chart?.timestamp) || !values) throw new Error('Malformed historical quotes');
-  const bars = new Map<number, Candlestick>();
-  chart.timestamp.forEach((timestamp, index) => {
-    const parsed = candleSchema.safeParse({ timestamp, open: values.open?.[index], high: values.high?.[index],
-      low: values.low?.[index], close: values.close?.[index], volume: values.volume?.[index] ?? 0 });
-    // Missing/suspended sessions are not prices; duplicate sessions keep the latest revision.
-    if (parsed.success) bars.set(timestamp, parsed.data);
-  });
-  return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
-}
 
 function average(values: number[]): number { return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0; }
 
@@ -123,20 +102,45 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
     const symbol = normalizeSymbol(item.symbol, item.market), market = item.market;
     let bars: readonly Candlestick[] | undefined = item.candlesticks;
     let dataSource: RegressionRound['dataSource'] = 'provided';
+    let fallbackReason: string | undefined;
+    const minBars = request.inSampleBars + request.rounds * 2;
     if (!bars && (request.fetchMarketData || fetchCandlesticks)) {
       try {
-        // Public historical quotes only: this path never calls broker execution APIs.
-        const fetcher = fetchCandlesticks ?? fetchPublicHistory;
-        bars = await fetcher(symbol, market);
-        validateBars(bars);
-        if (bars.length < request.inSampleBars + request.rounds * 2) throw new RangeError('Insufficient fetched history');
+        if (fetchCandlesticks) {
+          bars = await fetchCandlesticks(symbol, market);
+          validateBars(bars);
+          if (bars.length < minBars) throw new RangeError('Insufficient fetched history');
+          logger.info('Quant historical bars resolved', {
+            provider: 'custom',
+            symbol,
+            market,
+            barsCount: bars.length,
+            fallbackReason: undefined,
+          });
+        } else {
+          const resolved = await fetchHistoricalBarsWithFallback(symbol, market, { minBars });
+          bars = resolved.bars;
+        }
         dataSource = 'fetched';
-      } catch {
+      } catch (error) {
+        fallbackReason = error instanceof Error ? error.message : 'Historical data unavailable';
         warnings.push(`${market}:${symbol}: historical data unavailable or insufficient; using deterministic synthetic bars`);
         bars = undefined;
       }
     }
-    if (!bars) { bars = syntheticCandlesticks(symbol, request.inSampleBars + request.rounds * 40); dataSource = 'synthetic'; }
+    if (!bars) {
+      bars = syntheticCandlesticks(symbol, request.inSampleBars + request.rounds * 40);
+      dataSource = 'synthetic';
+      if (request.fetchMarketData || fetchCandlesticks) {
+        logger.warn('Quant historical bars fallback to synthetic', {
+          provider: 'synthetic',
+          symbol,
+          market,
+          barsCount: bars.length,
+          fallbackReason: fallbackReason ?? 'Historical data unavailable',
+        });
+      }
+    }
     validateBars(bars);
     if (bars.length < request.inSampleBars + request.rounds * 2) throw new RangeError(`Insufficient history for ${symbol}: require inSampleBars + rounds * 2 bars`);
     for (let round = 0; round < request.rounds; round++) {
