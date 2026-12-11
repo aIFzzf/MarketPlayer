@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import type { Candlestick } from '../market-data/types';
 import { normalizeSymbol } from '../market-data/symbol';
-import { calculateBacktestIndicators, evaluateStrategy, quantStrategySchema, validateBars } from './backtest';
+import { calculateBacktestIndicators, evaluateCondition, evaluateStrategy, quantStrategySchema, validateBars } from './backtest';
 import { PaperTrader, PaperTrade, paperResetSchema } from './paper-trader';
 
 export const STRATEGY_PRESETS = ['ema_cross', 'kdj_cross', 'macd_cross', 'rsi_range', 'ema_kdj_and', 'macd_rsi_or'] as const;
@@ -108,6 +108,55 @@ async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<
 
 function average(values: number[]): number { return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0; }
 
+const STOP_LOSS_COOLDOWN_BARS = 5;
+const MAX_SLICE_DRAWDOWN_PCT = 10;
+const EMA_KDJ_CONFIRMATION_BARS = 5;
+const MEAN_REVERSION_PRESETS = new Set<StrategyPreset>(['rsi_range', 'macd_rsi_or']);
+
+function evaluatePresetEntry(
+  preset: StrategyPreset,
+  strategy: ReturnType<typeof strategyPreset>,
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  if (preset === 'ema_kdj_and') {
+    const emaGolden = { type: 'ema_cross' as const, direction: 'golden' as const };
+    const kdjGolden = { type: 'kdj_cross' as const, direction: 'golden' as const };
+    let emaRecent = false;
+    let kdjRecent = false;
+    for (let offset = 0; offset < EMA_KDJ_CONFIRMATION_BARS; offset++) {
+      const lookback = index - offset;
+      if (lookback < 0) break;
+      if (evaluateCondition(emaGolden, lookback, window, indicators)) emaRecent = true;
+      if (evaluateCondition(kdjGolden, lookback, window, indicators)) kdjRecent = true;
+    }
+    if (!emaRecent || !kdjRecent) return false;
+    const triggeredNow = evaluateCondition(emaGolden, index, window, indicators) || evaluateCondition(kdjGolden, index, window, indicators);
+    const emaAligned = index >= 119 && indicators.ema[20].series[index].value > indicators.ema[120].series[index].value;
+    const kdjAligned = index >= 8 && indicators.kdj[index].k > indicators.kdj[index].d;
+    return triggeredNow && emaAligned && kdjAligned;
+  }
+  return evaluateStrategy(strategy, index, window, indicators);
+}
+
+function positionAllocationFraction(
+  preset: StrategyPreset,
+  index: number,
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+  consecutiveStopLosses: number,
+): number {
+  let fraction = MEAN_REVERSION_PRESETS.has(preset) ? 0.5 : 1;
+  if (MEAN_REVERSION_PRESETS.has(preset) && index >= 119) {
+    const inDowntrend = indicators.ema[20].series[index].value < indicators.ema[120].series[index].value;
+    if (inDowntrend) fraction = 0.35;
+  }
+  if (consecutiveStopLosses > 0) {
+    fraction *= Math.pow(0.5, Math.min(consecutiveStopLosses, 2));
+  }
+  return fraction;
+}
+
 /**
  * Fixed presets: in-sample bars warm up causal indicators; no parameter fitting or future signals.
  * Test slices are disjoint and chronological; each uses a rolling in-sample lookback and fresh capital.
@@ -147,18 +196,30 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
       for (const preset of request.strategies) {
         const strategy = strategyPreset(preset), engine = new PaperTrader(), userId = 'offline-regression';
         await engine.reset(userId, { initialCapital: request.initialCapital, commissionBps: request.commissionBps, slippageBps: request.slippageBps });
-        let pendingEntry = evaluateStrategy(strategy, request.inSampleBars - 1, window, indicators), pendingExit = false;
+        let pendingEntry = evaluatePresetEntry(preset, strategy, request.inSampleBars - 1, window, indicators), pendingExit = false;
         let previousEquity = request.initialCapital;
+        let cooldownUntilIndex = -1;
+        let consecutiveStopLosses = 0;
         const dailyReturns: number[] = [];
         for (let index = request.inSampleBars; index < window.length; index++) {
           const bar = window[index];
           let account = await engine.summary(userId);
-          if (pendingEntry && !account.positions.length && account.cash > 0) {
-            const quantity = account.cash / (bar.open * (1 + request.slippageBps / 10000) * (1 + request.commissionBps / 10000));
+          if (pendingEntry && !account.positions.length && account.cash > 0 && account.maxDrawdownPct < MAX_SLICE_DRAWDOWN_PCT) {
+            const allocation = positionAllocationFraction(preset, index - 1, indicators, consecutiveStopLosses);
+            const deployCash = account.cash * allocation;
+            const quantity = deployCash / (bar.open * (1 + request.slippageBps / 10000) * (1 + request.commissionBps / 10000));
             await engine.placeOrder(userId, { symbol, market, side: 'buy', quantity, price: bar.open, timestamp: bar.timestamp,
               stopLossPct: request.stopLossPct, takeProfitPct: request.takeProfitPct }, 'signal');
           }
-          await engine.processBar(userId, symbol, market, bar, pendingExit);
+          const barExits = await engine.processBar(userId, symbol, market, bar, pendingExit);
+          for (const exitTrade of barExits) {
+            if (exitTrade.reason === 'stop_loss') {
+              cooldownUntilIndex = index + STOP_LOSS_COOLDOWN_BARS;
+              consecutiveStopLosses += 1;
+            } else if (exitTrade.realizedPnl > 0) {
+              consecutiveStopLosses = 0;
+            }
+          }
           account = await engine.summary(userId);
           if (index === window.length - 1 && account.positions.length) {
             await engine.placeOrder(userId, { symbol, market, side: 'sell', quantity: account.positions[0].quantity,
@@ -167,7 +228,8 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
           }
           dailyReturns.push(previousEquity > 0 ? account.equity / previousEquity - 1 : 0);
           previousEquity = account.equity;
-          pendingEntry = !account.positions.length && evaluateStrategy(strategy, index, window, indicators);
+          const canEnter = !account.positions.length && index >= cooldownUntilIndex && account.maxDrawdownPct < MAX_SLICE_DRAWDOWN_PCT;
+          pendingEntry = canEnter && evaluatePresetEntry(preset, strategy, index, window, indicators);
           pendingExit = !!account.positions.length && !!strategy.exit && evaluateStrategy(strategy.exit, index, window, indicators);
         }
         const account = await engine.summary(userId);
