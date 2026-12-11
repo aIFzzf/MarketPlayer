@@ -110,8 +110,54 @@ it.each([
 it('refuses to pick an arbitrary Futu account or fall back to another account', async () => {
   futuClient.callTool.mockResolvedValue({ accounts: [{ acc_id: 'one' }, { acc_id: 'two' }] });
   await expect(new FutuAdapter().prepareOrder(user.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('exactly one') });
+  futuClient.callTool.mockResolvedValue({
+    accounts: [{ acc_id: 'one', enable_market: [1, 2] }, { acc_id: 'two', enable_market: [1, 4] }],
+  });
+  await expect(new FutuAdapter().prepareOrder(user.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('exactly one') });
   jest.mocked(decryptFutuOAuthCredentials).mockReturnValue(null);
   await expect(new FutuAdapter().prepareOrder(user.id)).rejects.toMatchObject({ status: 409 });
+});
+
+it('uses official trading_order_place schema, enable_market filtering, d-envelope unwrapping, and account_orders_detail reconciliation', async () => {
+  futuClient.listTools.mockResolvedValue([{ name: 'trading_order_place' }, { name: 'account_orders_detail' }]);
+  futuClient.callTool.mockImplementation(async name => {
+    if (name === 'account_authorized_trd_accs') {
+      return {
+        d: {
+          accounts: [
+            { account_id: 1001, enable_market: [5] },
+            { account_id: 2002, enable_market: [1, 2, 10] },
+          ],
+        },
+      };
+    }
+    if (name === 'trading_order_place') {
+      return { s: 'ok', d: { order_id: 'futu-ord-1', order_status: 'SUBMITTED' } };
+    }
+    return {
+      s: 'ok',
+      d: { order_list: [{ order_id: 'futu-ord-1', order_status: 'FILLED_ALL', dealt_qty: '10', dealt_avg_price: '99' }] },
+    };
+  });
+  const adapter = await new FutuAdapter().prepareOrder(user.id);
+  const input = { ...order, symbol: '3968.HK', market: 'hk' as const, quantity: 500 };
+  const result = await adapter.executeOrder(user, input, confirmation('futu', input));
+  expect(result).toMatchObject({ success: true, brokerOrderId: 'futu-ord-1', orderStatus: 'filled', executedQty: 500 - 490, executedPrice: 99 });
+  expect(futuClient.callTool).toHaveBeenCalledWith('trading_order_place', {
+    acc_id: '2002',
+    code: 'HK.3968',
+    side: 'BUY',
+    order_type: 'LIMIT',
+    qty: '500',
+    price: '99',
+    time_in_force: 'DAY',
+    remark: `MarketPlayer order=${order.id}`,
+  });
+  expect(futuClient.callTool).toHaveBeenCalledWith('account_orders_detail', {
+    acc_id: '2002',
+    order_ids: ['futu-ord-1'],
+    exchange: 'HK',
+  });
 });
 
 it.each(['BTC', 'BTC-USD', 'BTCUSDT', 'BTC/USDT'])('places a Binance spot limit order for %s', async symbol => {

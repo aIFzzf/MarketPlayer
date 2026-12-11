@@ -104,7 +104,7 @@ export async function startFutuOAuth(userId: string, browserNonce: string,
   const authorize = new URL(metadata.authorization_endpoint);
   authorize.search = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: callbackUrl,
     state, code_challenge: hash(verifier), code_challenge_method: 'S256', resource: mcpUrl,
-    scope: ['quote:read', 'trade:read', 'accid:*'].filter(scope => !metadata.scopes_supported || metadata.scopes_supported.includes(scope)).join(' ') }).toString();
+    scope: ['quote:read', 'trade:read', 'trade:write', 'accid:*'].filter(scope => !metadata.scopes_supported || metadata.scopes_supported.includes(scope)).join(' ') }).toString();
   return { authorizeUrl: authorize.toString() };
 }
 async function requestToken(mcpUrl: string, params: Record<string, string>) {

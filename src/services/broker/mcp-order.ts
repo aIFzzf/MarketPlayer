@@ -28,7 +28,7 @@ export function orderPayload(value: unknown): Record<string, unknown> {
     if (code != null && ![0, '0', '000000', 200, '200'].includes(code as string | number)) {
       throw new Error('Broker rejected order');
     }
-    const next = item.data ?? item.result;
+    const next = item.data ?? item.d ?? item.result;
     if (next == null) return item;
     value = next;
   }

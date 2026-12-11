@@ -240,9 +240,18 @@ it('uses fixed A-share and whole-share US rules, and actual HK board lots', asyn
   expect((await actualQuantityRule(owner, 'longbridge', '700.HK', 'hk')).step).toBe(500);
   expect(normalizeQuantity(999, await actualQuantityRule(owner, 'futu', '700.HK', 'hk')).normalizedQuantity).toBe(500);
 });
-it('fails closed when HK board-lot metadata is unavailable', async () => {
+it('fails closed when HK board-lot metadata is unavailable for unknown HK symbols', async () => {
   jest.mocked(getSecurityInfo).mockResolvedValue(null);
-  await expect(actualQuantityRule(owner, 'longbridge', '700.HK', 'hk')).rejects.toMatchObject({ status: 409 });
+  await expect(actualQuantityRule(owner, 'longbridge', '9999.HK', 'hk')).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringContaining('HK board lot unavailable'),
+  });
+});
+it('falls back to known HK board-lot sizes when live metadata is unavailable', async () => {
+  jest.mocked(getSecurityInfo).mockResolvedValue(null);
+  expect(await actualQuantityRule(owner, 'futu', '3968.HK', 'hk')).toMatchObject({ step: 500, note: 'HK board lot: 500 shares' });
+  expect(await actualQuantityRule(owner, 'longbridge', '0700.HK', 'hk')).toMatchObject({ step: 100, note: 'HK board lot: 100 shares' });
+  expect(normalizeQuantity(1200, await actualQuantityRule(owner, 'futu', '3968.HK', 'hk')).normalizedQuantity).toBe(1000);
 });
 it('loads Binance decimal precision and quantity bounds from the exchange LOT_SIZE filter', async () => {
   jest.mocked(decrypt).mockReturnValue(JSON.stringify({ authType: 'oauth_mcp', mcpUrl: 'https://binance.example/mcp',

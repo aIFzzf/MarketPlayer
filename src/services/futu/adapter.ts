@@ -11,6 +11,9 @@ import { consumeMcpOrderConfirmation } from '../broker/order-confirmation';
 import { TradeError } from '../trading/validation';
 import { normalizeSymbol } from '../market-data/symbol';
 
+const EQUITY_MARKETS = new Set([1, 2, 4, 10, 14, 15]);
+const accountIdSchema = z.union([z.string().min(1), z.number().finite().transform(value => String(value))]);
+
 export class FutuAdapter implements BrokerAdapter {
   readonly broker = 'futu';
   executeOrder = executeFutuOrder;
@@ -27,13 +30,22 @@ export class FutuAdapter implements BrokerAdapter {
       const credentials = await ensureFutuOAuth(userId, stored);
       const client = new FutuMcpClient(credentials.mcpUrl, credentials.accessToken);
       const tools = await client.listTools();
-      const tool = findOrderTool(tools, ['trade_place_order', 'place_order', 'order_place']);
+      const tool = findOrderTool(tools, ['trading_order_place', 'trade_place_order', 'place_order', 'order_place']);
       if (!tool) throw new TradeError(409, 'Futu order permission unavailable; reconnect with trading permission');
-      const accounts = z.array(z.object({ acc_id: z.string().min(1) }).passthrough())
+      const rawAccounts = z.array(z.record(z.unknown()))
         .parse(orderPayload(await client.callTool('account_authorized_trd_accs')).accounts);
-      // The current API has no account selector; do not choose an arbitrary account.
-      if (accounts.length !== 1) throw new TradeError(409, 'Futu direct execution requires exactly one authorized trading account');
-      const accId = accounts[0].acc_id;
+      const accounts = rawAccounts.map(row => ({
+        accId: accountIdSchema.parse(row.acc_id ?? row.account_id),
+        enableMarket: Array.isArray(row.enable_market) ? row.enable_market : undefined,
+      }));
+      const selected = accounts.length === 1
+        ? accounts[0]
+        : (() => {
+            const equity = accounts.filter(row => row.enableMarket?.some(m => EQUITY_MARKETS.has(Number(m))));
+            if (equity.length !== 1) throw new TradeError(409, 'Futu direct execution requires exactly one authorized trading account');
+            return equity[0];
+          })();
+      const accId = selected.accId;
       return {
         broker: this.broker, getAccountSnapshot: this.getAccountSnapshot.bind(this),
         getAccountSnapshotForOrder: this.getAccountSnapshotForOrder.bind(this),
@@ -44,19 +56,30 @@ export class FutuAdapter implements BrokerAdapter {
             if (order.market === 'btc') throw new Error('Unsupported Futu market');
             const normalized = normalizeSymbol(order.symbol, order.market);
             const separator = normalized.lastIndexOf('.');
-            const code = `${normalized.slice(separator + 1)}.${normalized.slice(0, separator)}`;
+            const exchange = normalized.slice(separator + 1);
+            const code = `${exchange}.${normalized.slice(0, separator)}`;
             const price = order.limitPrice ?? order.referencePrice;
             if (!price || !Number.isFinite(price)) throw new Error('Missing Futu limit price');
             consumeMcpOrderConfirmation(userId, { broker: this.broker, symbol: normalized, direction: order.direction,
               normalizedQuantity: order.quantity, price }, confirmation);
-            const result = mcpOrderResult(await client.callTool(tool.name, {
-              acc_id: accId, code, trd_side: order.direction.toUpperCase(), order_type: 'NORMAL',
-              qty: order.quantity, price, remark: `MarketPlayer order=${order.id}`,
-            }));
+            const placeArgs = tool.name === 'trading_order_place'
+              ? {
+                  acc_id: accId, code, side: order.direction.toUpperCase(), order_type: 'LIMIT',
+                  qty: String(order.quantity), price: String(price), time_in_force: 'DAY',
+                  remark: `MarketPlayer order=${order.id}`,
+                }
+              : {
+                  acc_id: accId, code, trd_side: order.direction.toUpperCase(), order_type: 'NORMAL',
+                  qty: order.quantity, price, remark: `MarketPlayer order=${order.id}`,
+                };
+            const result = mcpOrderResult(await client.callTool(tool.name, placeArgs));
             if (!result.success) return result;
-            const query = findOrderTool(tools, ['trade_order_list', 'order_list', 'get_order', 'order_detail']);
+            const query = findOrderTool(tools, ['account_orders_detail', 'trade_order_list', 'order_list', 'get_order', 'order_detail']);
             return reconcileMcpOrder(this, userId, result, query ? async () => {
-              const payload = orderPayload(await client.callTool(query.name, { acc_id: accId, order_id: result.brokerOrderId }));
+              const queryArgs = query.name === 'account_orders_detail'
+                ? { acc_id: accId, order_ids: [result.brokerOrderId], exchange }
+                : { acc_id: accId, order_id: result.brokerOrderId };
+              const payload = orderPayload(await client.callTool(query.name, queryArgs));
               const orders = payload.orders ?? payload.order_list;
               const item = Array.isArray(orders) ? orders.find(row => String(row.order_id ?? row.orderId) === result.brokerOrderId) : payload;
               return mcpOrderResult(item);
