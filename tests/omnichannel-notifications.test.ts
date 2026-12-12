@@ -19,13 +19,15 @@ import { telegramChannel } from '../src/services/notification/channels/telegram'
 import { webhookChannel } from '../src/services/notification/channels/webhook';
 import { NotificationRegistry } from '../src/services/notification/registry';
 import { createNotificationPayload, workbenchDeepLink } from '../src/services/notification/payload';
-import { pushNotification, pushSignalToUser, pushNewsOnlyToUser, pushOrderNotification, notifyProtectionUpdate } from '../src/services/notification/pusher';
+import { pushNotification, pushSignalToUser, pushRawNewsToSubscribers, pushNewsOnlyToUser, pushOrderNotification, notifyProtectionUpdate } from '../src/services/notification/pusher';
 import { sendSignalToUser } from '../src/services/discord/bot';
 import { sendEmail } from '../src/services/email/mailer';
 import { getLatestPrice } from '../src/services/market-data';
 import { pushDailyMarketReview, DailyMarketReview } from '../src/services/market-data/daily-review';
 import { notificationPreferencesSchema } from '../src/services/notification/settings';
 
+import { redisClient } from '../src/db/redis';
+jest.mock('../src/db/redis', () => ({ redisClient: { set: jest.fn(async () => 'OK') } }));
 jest.mock('axios');
 jest.mock('../src/config', () => ({ config: {
   JWT_SECRET: 'notification-test-secret-at-least-32-characters', PUBLIC_BASE_URL: 'https://market.example',
@@ -33,7 +35,7 @@ jest.mock('../src/config', () => ({ config: {
   TELEGRAM_BOT_TOKEN: 'private-bot-token', FEISHU_APP_ID: 'app',
 } }));
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
-jest.mock('../src/db/queries', () => ({ ...jest.requireActual('../src/db/queries'), getUserById: jest.fn() }));
+jest.mock('../src/db/queries', () => ({ ...jest.requireActual('../src/db/queries'), getUserById: jest.fn(), getAllUsers: jest.fn() }));
 jest.mock('../src/services/discord/bot', () => ({ sendSignalToUser: jest.fn(), editMessage: jest.fn() }));
 jest.mock('../src/services/feishu/bot', () => ({ sendMessageToUser: jest.fn(), updateMessage: jest.fn() }));
 jest.mock('../src/services/email/mailer', () => ({ sendEmail: jest.fn(), isEmailConfigured: () => true }));
@@ -220,7 +222,7 @@ it('dispatches signals, news and orders through mobile channels with matching ur
   const delivery = { id: 'delivery', signalId: signal.id, userId: owner } as SignalDelivery;
   jest.mocked(queryOne).mockResolvedValue(signal);
   await pushSignalToUser(mobile, signal, delivery, { warningMessages: [] } as unknown as RiskCheckResult, {} as AccountSnapshot);
-  await pushNewsOnlyToUser(mobile, { id: 'news', title: 'Headline', market: 'us', symbols: ['AAPL'] } as NewsItem,
+  await pushNewsOnlyToUser(mobile, { id: 'news', title: 'Apple raises earnings guidance', market: 'us', symbols: ['AAPL'] } as NewsItem,
     { summary: 'Summary', impact: 'Impact', sentiment: 'positive', importance: 'high' });
   await pushOrderNotification(delivery, 'Order filled');
   expect(post.mock.calls.map(call => call[1])).toEqual([
@@ -354,4 +356,26 @@ it('rejects testing disabled channels and reports enabled channels missing crede
 it('rejects inactive identities', async () => {
   jest.mocked(db.getUserById).mockResolvedValue({ ...user, isActive: false });
   expect((await api('settings')).status).toBe(401);
+});
+
+it('screens raw and analyzed alerts and shares a per-user headline claim without suppressing a new figure', async () => {
+  const mobile = { ...user, notificationChannels: ['webhook'] as NotificationChannelName[] };
+  jest.mocked(db.getAllUsers).mockResolvedValue([mobile]);
+  const claim = jest.mocked(redisClient.set);
+  const item = { id: 'news', title: 'Bloomberg Talks: Fed policy', market: 'us' } as NewsItem;
+  const analysis = { summary: 'summary', impact: 'impact', sentiment: 'positive' as const, importance: 'high' as const };
+  await pushRawNewsToSubscribers(item);
+  await pushNewsOnlyToUser(mobile, item, analysis);
+  expect(post).not.toHaveBeenCalled();
+  expect(claim).not.toHaveBeenCalled();
+  const event = { ...item, title: 'Apple reports revenue growth of 10%' };
+  await pushRawNewsToSubscribers(event);
+  claim.mockResolvedValueOnce(null);
+  await pushNewsOnlyToUser(mobile, { ...event, id: 'copy' }, analysis);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(claim.mock.calls[0][0]).toBe(claim.mock.calls[1][0]);
+  expect(claim.mock.calls[0][2]).toEqual({ NX: true, EX: 86400 });
+  await pushRawNewsToSubscribers({ ...event, title: 'Apple reports revenue growth of 11%' });
+  expect(claim.mock.calls[2][0]).not.toBe(claim.mock.calls[0][0]);
+  expect(post).toHaveBeenCalledTimes(2);
 });

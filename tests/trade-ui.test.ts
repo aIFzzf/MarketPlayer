@@ -1160,6 +1160,7 @@ it('filters historical and live commentary immediately and restores it without a
   expect(html.indexOf('/js/news-quality-filter.js')).toBeLessThan(html.indexOf('/js/trade-app.js'));
   const h = uiHarness('', { mp_auth_token: 'user-token' });
   const historical = [
+    { id: 'ordinary', title: 'Company appoints new chief executive' },
     { id: 'explainer', title: '为什么美联储历来独立于白宫 - WRAL' },
     { id: 'translated', title: '甲骨文股价上涨', content: '原始标题: Oracle stock... Analysts say... MarketWatch' },
     { id: 'pr', title: 'Allspring, Bessemer Trust commit to AI' },
@@ -1209,6 +1210,7 @@ it('hydrates recent news, merges live news, loads a linked signal and toggles co
   let release!: (response: any) => void;
   h.fetchMock.mockImplementation(async (url: string) => url === '/api/trade/overview' ? new Promise(done => { release = done; }) : { ok: true, status: 200, json: async () => ({ candlesticks: [], quote: { market: 'hk', symbol: '00700', price: 100 } }) });
   h.run('trade-app.js');
+  h.get('news-filter-commentary').checked = false; h.get('news-filter-commentary').fire('change');
   expect(h.get('market').value).toBe('hk'); expect(h.get('symbol').value).toBe('00700');
   expect(h.sockets[0].url.search).toBe('');
   expect(h.sockets[0].protocols).toEqual(['bearer', 'user-token']);
@@ -1311,7 +1313,7 @@ function managementHarness(watches: any[] = [{ id: 'watch-1', symbol: '00700', m
       if (method === 'POST') watches.push({ ...body, id: 'watch-2' });
       data = method === 'POST' ? watches.at(-1) : watches;
     } else if (url.startsWith('/api/market/watchlist/')) { watches = watches.filter(row => !url.endsWith(row.id)); status = 204; }
-    else if (url === '/api/market/news/refresh') data = { persistedCount: 2, cooldown: false, retryAfterMs: 15000, recentNews: [{ id: 'fast-news', title: '刚刚抓取的新闻', market: 'us', symbols: ['AAPL'] }] };
+    else if (url === '/api/market/news/refresh') data = { persistedCount: 2, cooldown: false, retryAfterMs: 15000, recentNews: [{ id: 'fast-news', title: '刚刚抓取的新闻：美联储宣布降息', market: 'us', symbols: ['AAPL'] }] };
     else if (url === '/api/market/analyze') data = analysis;
     else if (url === '/api/account/broker/longbridge') {
       if (method === 'POST') broker = { connected: true, source: 'user', maskedAppKey: '****1234', orderMode: body.orderMode };
@@ -1783,6 +1785,7 @@ it('sorts overview, refresh and live news by publication time, with undated arti
     return original(url, options);
   });
   h.run('trade-app.js'); await settleUI();
+  h.get('news-filter-commentary').checked = false; h.get('news-filter-commentary').fire('change');
   const titles = () => h.get('news-feed').children.map(card => card.children[0].textContent);
   expect(titles()).toEqual(['new', 'old', 'unknown']);
   h.get('news-refresh').fire('click'); await settleUI();
@@ -2496,4 +2499,22 @@ it('rejects a direct preview without a token even after the confirm action', asy
   h.get('order-confirm-submit').fire('click'); await settleUI();
   expect(h.get('notice').textContent).toContain('缺少预览凭证');
   expect(placedOrders(h)).toHaveLength(0);
+});
+
+it('groups matching headlines across markets and keeps changed numbers and both sources', async () => {
+  const h = uiHarness('', { mp_auth_token: 'user-token' });
+  const row = { title: 'Apple reports revenue growth of 10%', publishedAt: '2026-12-12T11:00:00Z' };
+  const recentNews = [
+    { ...row, id: 'us', eventKey: 'first', source: 'WireOne', market: 'us' },
+    { ...row, id: 'hk', eventKey: 'second', source: 'WireTwo', market: 'hk' },
+    { ...row, id: 'new', title: 'Apple reports revenue growth of 11%', source: 'WireThree' },
+    { ...row, id: 'demo', url: 'https://example.com/news/1', source: 'DemoWire' },
+  ];
+  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200,
+    json: async () => url === '/api/trade/overview' ? { recentNews } : {} }));
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('news-filter-count').textContent).toBe('精选 2 个事件');
+  expect(h.get('news-feed').textContent).toMatch(/2 篇报道.*WireOne.*WireTwo.*11%/s);
+  h.get('news-filter-commentary').checked = false; h.get('news-filter-commentary').fire('change');
+  expect(h.get('news-feed').textContent).not.toContain('DemoWire');
 });

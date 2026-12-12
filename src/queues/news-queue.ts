@@ -12,6 +12,8 @@ import { config } from '../config';
 import { redisClient } from '../db/redis';
 import { enqueueSignalDeliveries, enqueueNewsOnlyDeliveries } from './delivery-queue';
 import { publishTradingEvent } from '../services/notification/events';
+import type { NewsItem } from '../models/signal';
+import { isDemoNews } from '../services/news/quality-filter';
 import { pushRawNewsToSubscribers } from '../services/notification/pusher';
 
 function parseRedisConnection(url: string) {
@@ -54,14 +56,15 @@ interface NewsJobData {
 }
 
 export async function processNewsItem(newsItemId: string): Promise<void> {
+  const newsItem = await getNewsItem(newsItemId);
+  if (!newsItem) throw new Error(`News item ${newsItemId} not found`);
+  if (isDemoNews(newsItem)) return;
   if (!config.ENABLE_AI_SIGNAL) {
-    const newsItem = await getNewsItem(newsItemId);
-    if (!newsItem) throw new Error(`News item ${newsItemId} not found`);
     publishTradingEvent('news', { newsItem });
     await pushRawNewsToSubscribers(newsItem).catch(err => logger.warn('News push failed', err));
     return;
   }
-  const analysis = await processAnalysis(newsItemId);
+  const analysis = await processAnalysis(newsItemId, newsItem);
   const signalId = await processSignal(newsItemId, analysis);
   if (signalId) await processDelivery(signalId);
   else await processNewsOnly(newsItemId, analysis);
@@ -69,9 +72,9 @@ export async function processNewsItem(newsItemId: string): Promise<void> {
 
 // ─── 步骤1：AI 分析并写库 ───────────────────────────────────────────────────────
 
-export async function processAnalysis(newsItemId: string): Promise<AnalysisResult> {
+export async function processAnalysis(newsItemId: string, captured?: NewsItem): Promise<AnalysisResult> {
   try {
-    const newsItem = await getNewsItem(newsItemId);
+    const newsItem = captured ?? await getNewsItem(newsItemId);
 
     if (!newsItem) {
       throw new Error(`News item ${newsItemId} not found`);

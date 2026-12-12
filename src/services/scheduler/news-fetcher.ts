@@ -4,7 +4,7 @@ import { createNewsItem } from '../../db/queries';
 import { enqueueNewsItem } from '../../queues/news-queue';
 import { newsService } from '../news/adapters/service';
 import { translateNewsItemsToChinese } from '../news/translator';
-import { filterHighSignalNews } from '../news/quality-filter';
+import { filterHighSignalNews, isDemoNews } from '../news/quality-filter';
 import { logger } from '../../utils/logger';
 import { getMarketSession } from '../../utils/market-hours';
 import { config } from '../../config';
@@ -102,7 +102,7 @@ async function persistAndQueue(
   market: Market,
 ): Promise<number> {
   let persistedCount = 0;
-  const fresh = freshNewsItems(items);
+  const fresh = freshNewsItems(items).filter(item => !isDemoNews(item));
   const eligible = config.NEWS_FILTER_COMMENTARY !== false ? filterHighSignalNews(fresh) : fresh;
   for (const item of await translateNewsItemsToChinese(eligible)) {
     const created = await createNewsItem(item);

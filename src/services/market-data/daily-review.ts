@@ -2,7 +2,7 @@ import { getBenchmarks } from './index';
 import { BenchmarkSnapshot, Quote } from './types';
 import { getRecentNews } from '../../db/queries';
 import { User } from '../../models/user';
-import { filterHighSignalNews } from '../news/quality-filter';
+import { priorityNews } from '../news/quality-filter';
 import { createNotificationPayload } from '../notification/payload';
 import { publishTradingEvent } from '../notification/events';
 import { DeliveryResults } from '../notification/types';
@@ -77,7 +77,7 @@ export async function buildDailyMarketReview(): Promise<DailyMarketReview> {
   const news = newsResult.status === 'fulfilled' ? newsResult.value : [];
   const published = (item: typeof news[number]): number => new Date(item.publishedAt ?? item.createdAt).getTime();
   const seen = new Set<string>();
-  const headlines = filterHighSignalNews(news)
+  const headlines = news.filter(item => priorityNews(item).pass)
     .filter(item => published(item) >= now.getTime() - 24 * 3600_000 && published(item) <= now.getTime())
     .sort((a, b) => published(b) - published(a))
     .filter(item => {

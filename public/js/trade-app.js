@@ -16,7 +16,7 @@
   const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market === 'fx' ? 'macro' : item.market;
   let benchmarkFilter = 'all';
   let benchmarksCollapsed = false;
-  let filterCommentary = true;
+  let priorityOnly = true;
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const brokerLabels = { longbridge: '长桥', futu: '富途牛牛', binance: '币安' };
   const brokerNames = { longbridge: 'Longbridge', futu: 'Futu', binance: 'Binance' };
@@ -355,16 +355,27 @@
   function renderNews() {
     state.news = sortNews(state.news);
     const host = $('news-feed'); host.replaceChildren();
-    const visibleNews = filterCommentary ? state.news.filter(({ newsItem }) => window.NewsQualityFilter.isHighSignalNews(newsItem).pass) : state.news;
+    const available = state.news.filter(({ newsItem }) => !window.NewsQualityFilter.isDemoNews(newsItem));
+    const visibleNews = priorityOnly ? available.filter(({ newsItem }) => window.NewsQualityFilter.priorityNews(newsItem).pass) : available;
     if (!visibleNews.length) host.append(node('p', state.news.length ? '暂无高信号资讯' : '等待实时资讯推送', 'empty'));
     const events = new Map();
+    const byHeadline = new Map();
+    const byEvent = new Map();
     for (const row of visibleNews) {
-      const key = row.newsItem.eventKey || row.newsItem.id;
+      const item = row.newsItem;
+      const time = Date.parse(item.publishedAt || item.createdAt);
+      const title = window.NewsQualityFilter.headlineKey(item);
+      const copy = byHeadline.get(title);
+      const duplicate = copy && Number.isFinite(time) && Math.abs(time - copy.time) < 86400000;
+      const key = byEvent.get(item.eventKey) || (duplicate ? copy.key : item.eventKey || item.id);
+      if (title && !duplicate) byHeadline.set(title, { key, time });
+      if (item.eventKey) byEvent.set(item.eventKey, key);
       if (!events.has(key)) events.set(key, { ...row, sources: new Map() });
       const group = events.get(key);
-      for (const item of row.newsItem.timeline || []) group.sources.set(item.id, item);
+      for (const source of item.timeline || []) if (!window.NewsQualityFilter.isDemoNews(source)) group.sources.set(source.id, source);
       group.sources.set(row.newsItem.id, row.newsItem);
     }
+    $('news-filter-count').textContent = (priorityOnly ? '精选 ' : '全部 ') + events.size + ' 个事件';
     events.forEach(({ newsItem, analysis, sources }) => {
       const card = node('article', null, 'feed-card');
       const symbol = analysis?.symbol || newsItem.symbols?.[0];
@@ -1714,7 +1725,7 @@
   });
   $('refresh').addEventListener('click', () => { void refreshOverview(); void loadChart(true); void loadWatchlist(); });
   $('news-filter-commentary').addEventListener('change', () => {
-    filterCommentary = $('news-filter-commentary').checked;
+    priorityOnly = $('news-filter-commentary').checked;
     renderNews();
   });
   $('symbol-form').addEventListener('submit', event => { event.preventDefault(); newTicket(); changeSymbol($('symbol').value, $('market').value); });

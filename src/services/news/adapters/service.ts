@@ -5,6 +5,7 @@
 
 import { NewsAdapter, NewsAdapterFactory, NewsFetchParams, NewsResult } from './base';
 import { logger } from '../../../utils/logger';
+import { isDemoNews } from '../quality-filter';
 import { SidecarUnavailableError } from './sidecar';
 
 /**
@@ -96,6 +97,7 @@ export class NewsService {
       if (result.status === 'fulfilled' && result.value.items.length > 0) {
         sources.push(result.value.source);
         for (const item of result.value.items) {
+          if (isDemoNews(item)) continue;
           const title = item.title?.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '')
             .toLowerCase().replace(/\s+/g, ' ').trim();
           const keys = [

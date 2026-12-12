@@ -382,7 +382,7 @@ it('refreshes all markets, returns newly persisted counts and latest news, then 
   expect(third.body).toMatchObject({ persistedCount: 0, cooldown: false });
   expect(newsService.fetchNews).toHaveBeenCalledTimes(10);
   expect(enqueueNewsItem).toHaveBeenCalledTimes(5);
-  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1'), [30]);
+  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1'), [150]);
 });
 
 it.each(['btc_rate_limit', 'duplicate_within_1h', 'daily_call_limit_reached'])(

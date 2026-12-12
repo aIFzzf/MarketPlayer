@@ -21,6 +21,7 @@ import { pushSignalToUser, pushNewsOnlyToUser } from '../services/notification/p
 import { checkRisk } from '../services/risk/engine';
 import { getAccountSnapshot } from '../services/broker';
 import { AnalysisResult } from '../services/ai/analyzer';
+import { isDemoNews } from '../services/news/quality-filter';
 import { getNewsItem } from '../db/queries';
 import { logger } from '../utils/logger';
 import { config } from '../config';
@@ -108,6 +109,10 @@ export const deliveryWorker = new Worker<DeliveryJobData>(
       const signal = await getSignal(signalId);
       if (!signal) throw new Error(`Signal ${signalId} not found`);
 
+      if (signal.newsItemId) {
+        const source = await getNewsItem(signal.newsItemId);
+        if (source && isDemoNews(source)) return;
+      }
       const accountSnapshot = await getAccountSnapshot(userId, config.PREFERRED_BROKER);
       const manualPositions = await getManualPositions(userId);
 
@@ -162,7 +167,6 @@ export const deliveryWorker = new Worker<DeliveryJobData>(
       const newsItem = await getNewsItem(newsItemId);
       if (!newsItem) throw new Error(`NewsItem ${newsItemId} not found`);
       await pushNewsOnlyToUser(fullUser, newsItem, analysis);
-      logger.info(`News-only delivered to user ${userId} for item ${newsItemId}`);
     }
   },
   { connection, concurrency: 5 },

@@ -76,7 +76,8 @@
       <div class="panel-heading"><h1>实时资讯</h1><span class="badge">LIVE</span></div>
       <p class="muted hint">最新资讯优先展示；登录后持续接收实时更新。</p>
       <button id="news-refresh" type="button" class="secondary" disabled>🔄 立即抓新闻</button>
-      <label class="hint"><input id="news-filter-commentary" type="checkbox" checked> 过滤评论水文</label>
+      <label class="checkbox hint"><input id="news-filter-commentary" type="checkbox" checked> 只看重要事件 <span id="news-filter-count" class="muted"></span></label>
+      <p class="muted hint">取消勾选可查看普通资讯，不会增加外部推送。</p>
       <p id="news-refresh-status" class="muted hint" role="status" aria-live="polite"></p>
       <div id="news-feed" class="feed"><p class="empty">等待实时资讯推送</p></div>
       <div class="panel-heading section-title"><h2>推荐与信号</h2><button id="rule-nl-open" type="button" class="secondary" aria-haspopup="dialog" disabled>✨ 定制策略</button></div>

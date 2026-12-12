@@ -1,5 +1,5 @@
 import type { NewsItem } from '../src/models/signal';
-import { isHighSignalNews, filterHighSignalNews } from '../src/services/news/quality-filter';
+import { isHighSignalNews, filterHighSignalNews, priorityNews, workbenchNews } from '../src/services/news/quality-filter';
 import { config } from '../src/config';
 import { createNewsItem } from '../src/db/queries';
 import { enqueueNewsItem } from '../src/queues/news-queue';
@@ -181,5 +181,32 @@ describe('quality filtering before translation, persistence and delivery queuein
     expect(translateNewsItemsToChinese).toHaveBeenCalledWith([]);
     expect(createNewsItem).not.toHaveBeenCalled();
     expect(enqueueNewsItem).not.toHaveBeenCalled();
+  });
+});
+
+describe('material news alerts', () => {
+  it.each(['Apple shares jump 4.9%', 'Bloomberg Talks: Mustafa Suleyman', 'Jane Doe: Profile and Biography', '某某公司：简介和传记',
+    '美联储官员敦促加息', '美联储或将降息25个基点', 'Apple could raise guidance', 'Company news',
+    '比特币忠实信徒正在失去他们的宗教信仰并套现', 'Why earnings beat expectations'])('keeps %s out of alerts', title => {
+    expect(priorityNews({ title, content: 'Fed announces rate cut' }).pass).toBe(false);
+  });
+  it.each(['Apple shares jump 5%', '公司股价下跌14%', '美联储宣布降息25个基点', '苹果营收同比增长12%', '华为称Ascend出货量突破100万台，超出预期',
+    'Company files for bankruptcy', 'FDA approves new treatment', 'Company announces $2 billion buyback',
+    'Apple raises earnings guidance', 'GameStop 申请发行 6 亿股新股'])('alerts on %s', title => {
+    expect(priorityNews({ title }).pass).toBe(true);
+  });
+  it('rejects demo items before translation even when commentary is allowed', async () => {
+    const demo = { title: '腾讯营收同比增长15%', url: 'https://example.com/news/6' };
+    jest.mocked(newsService.fetchNews).mockResolvedValue({ items: [demo], source: 'mcp', fetchedAt: new Date() });
+    config.NEWS_FILTER_COMMENTARY = false;
+    expect(await runHKStockFetch()).toBe(0);
+    expect(priorityNews(demo).reason).toBe('demo');
+  });
+  it('keeps a noteworthy report behind a burst of ordinary reports without displaying demo data', () => {
+    const items = Array.from({ length: 50 }, (_, i) => ({ title: 'ordinary ' + i } as NewsItem));
+    const news = workbenchNews([{ url: 'https://example.com/news/2' } as NewsItem, ...items, { title: 'Fed cuts rates' } as NewsItem]);
+    expect(news).toHaveLength(30);
+    expect(news[0]).toEqual(items[0]);
+    expect(news.at(-1)?.title).toBe('Fed cuts rates');
   });
 });

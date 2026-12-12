@@ -156,6 +156,14 @@ describe('news ingestion and disabled AI', () => {
     expect(enqueueSignalDeliveries).not.toHaveBeenCalled();
     expect(enqueueNewsOnlyDeliveries).not.toHaveBeenCalled();
   });
+  it.each([true, false])('discards legacy demo jobs before broadcasting or analyzing (AI %s)', async enabled => {
+    config.ENABLE_AI_SIGNAL = enabled;
+    jest.mocked(queryOne).mockResolvedValue({ ...news('demo', 1), url: 'https://example.com/news/6' });
+    await processNewsItem('demo');
+    expect(publishTradingEvent).not.toHaveBeenCalled();
+    expect(analyzeNewsItem).not.toHaveBeenCalled();
+    expect(createSignalFromAnalysis).not.toHaveBeenCalled();
+  });
   it('retains the explicitly enabled AI pipeline', async () => {
     config.ENABLE_AI_SIGNAL = true;
     const item = news('enabled', 1) as NewsItem;

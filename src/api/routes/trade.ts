@@ -1,5 +1,7 @@
 import { readJournal, saveJournalEntry } from '../../services/trading/journal';
 import { recentEventsSql } from '../../services/news/event';
+import type { NewsItem } from '../../models/signal';
+import { workbenchNews } from '../../services/news/quality-filter';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { requireTradingAuth, AuthPayload } from '../auth';
@@ -183,7 +185,7 @@ router.post('/market/news/refresh', endpoint(async (_req, res) => {
   // Load the ingestion queue only when a refresh is requested.
   const { triggerImmediateNewsRefresh } = await import('../../services/scheduler/news-fetcher');
   const result = await triggerImmediateNewsRefresh();
-  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await translateNewsItemsToChinese(await db.getRecentNews()) });
+  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await translateNewsItemsToChinese(workbenchNews(await db.getRecentNews(150))) });
 }));
 router.get('/trade/overview', endpoint(async (_req, res) => {
   const id = userId(res);
@@ -193,10 +195,10 @@ router.get('/trade/overview', endpoint(async (_req, res) => {
     query('SELECT * FROM signal_deliveries WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 50', [id]),
     query('SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),
     db.getPositionProtections(id, 'active'),
-    query(recentEventsSql, [30]),
+    query<NewsItem>(recentEventsSql, [150]),
   ]);
   res.set('Cache-Control', 'no-store').json({ accountSnapshot, signals, deliveries, orders, protections,
-    recentNews: await translateNewsItemsToChinese(recentNews) });
+    recentNews: await translateNewsItemsToChinese(workbenchNews(recentNews)) });
 }));
 router.post('/trade/orders/preview', endpoint(async (req, res) => {
   res.set('Cache-Control', 'no-store').json(await previewOrder(userId(res), directOrderSchema.parse(req.body)));
