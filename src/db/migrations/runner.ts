@@ -20,6 +20,7 @@ export async function runMigrations(): Promise<void> {
     '013_quant_training.sql',
     '014_daily_equity.sql',
     '015_news_events.sql',
+    '016_order_intent.sql',
   ];
 
   logger.info('Starting database migrations...');

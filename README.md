@@ -6,7 +6,7 @@
 
 > **交接基线**　2026-12-12 · 分支 `v2-refactor` · 批次起点 `3d526b4`。本页统一维护进度、任务和验收记录。[旧项目状态](PROJECT_STATUS.md)、[早期测试总结](TEST_SUMMARY.md) 和阶段报告保留作历史参考。接手前检查当前分支与基线的差异。
 
-**当前优先级**　先让同一笔交易在不同入口得到一致的风控和执行结果，同时开始积累可信的行情、资产和信号记录。本批在 `codex/marketplayer-batch-1` 验收并逐项推送，完成表示分支内通过，合并状态以 GitHub 为准。
+**当前优先级**　先让同一笔交易在不同入口得到一致的风控和执行结果，同时开始积累可信的行情、资产和信号记录。本批在 `codex/marketplayer-batch-2` 验收并逐项推送，完成表示分支内通过，合并状态以 GitHub 为准。
 
 <a id="progress"></a>
 ## 开发进度
@@ -15,7 +15,7 @@
 
 | 模块 | 已有能力与代码入口 | 仍需验证或补齐 |
 | --- | --- | --- |
-| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–015](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
+| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–016](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
 | 资讯 | [调度](src/services/scheduler/news-fetcher.ts)、[数据源](src/services/news/)、[分析与分发](src/queues/news-queue.ts) 覆盖美股、港股、A 股和 BTC。已增加周报预告、平台公告和 PR 稿过滤 | 已支持同标题事件合并，待补语义聚类和成本统计 |
 | AI 与规则 | [模型与分析](src/services/ai/)、[规则](src/services/rules/)、[指标](src/services/indicators/) | 模型和提示词版本追踪、信号到期后的效果评估 |
 | 账户 | [登录、账户绑定和偏好](src/api/routes/account.ts)、[券商适配层](src/services/broker/)、[富途](src/services/futu/)、[长桥](src/services/longbridge/)、[Binance](src/services/binance/) | 各通道的预览、提交、撤单与回报能力不同。需补充账户切换和权限变化测试 |
@@ -24,6 +24,8 @@
 | 量化与复盘 | [回测、扫描、模拟交易、滚动回测](src/services/quant/)、[每日复盘调度](src/services/scheduler/daily-review-scheduler.ts) | 当前滚动回测比较固定策略，合成行情保留明细并从研究统计中排除。需隔离数据并增加前向验证 |
 | 客户端 | [交易工作台](public/trade.html)、[仪表盘](public/dashboard.html)、[图表](public/js/trade-chart.js)、[桌面端](electron/main.js) | 资产历史、收益归因、待核对订单和前端模块拆分 |
 | 工程与运维 | [PR 检查](.github/workflows/ci.yml)、[定时资讯](.github/workflows/market-news.yml)、[巡检逻辑](src/services/ops/hourly-discovery.ts) | 补运行指标，区分仓库中的实现与实际启用的任务 |
+
+- **TRD-02**　迁移 016 固定队列委托条件，旧任务缺少确认记录时拒绝执行。富途和长桥 OAuth 需要走直接预览。账户绑定或长桥模式变化需重新确认。6 套件 141 用例通过。
 
 ### 最近一次本地验证
 
@@ -35,7 +37,7 @@
 | `npm test -- --runInBand --silent` | 51 个套件、1,714 个测试全部通过 |
 | `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、55 个警告 |
 
-构建通过，独立临时 PostgreSQL 15 已连续执行 001–015 两轮迁移，并验证快照乱序写入和新闻时间线。未执行桌面打包、外部推送或真实券商联调。测试通过仅说明现有断言成立，下面列出的场景仍需单独覆盖。
+构建通过，独立临时 PostgreSQL 15 已连续执行 001–016 两轮迁移，并验证快照乱序写入和新闻时间线。未执行桌面打包、外部推送或真实券商联调。测试通过仅说明现有断言成立，下面列出的场景仍需单独覆盖。
 
 <a id="backlog"></a>
 ## 任务看板
@@ -47,7 +49,7 @@
 | ID | 状态 / 负责人 | 问题与入口 | 验收条件 | 依赖 |
 | --- | --- | --- | --- | --- |
 | TRD-01 · P0 | 分支通过 / Codex [回归](tests/queue-risk-direction.test.ts) | [队列复核](src/queues/steps/order-risk.ts) 与分发、MCP 检查已传入买卖方向，[风控](src/services/risk/engine.ts) 对缺省方向按买入计算 | 同一快照下，直接与队列路径对买入、减仓、清仓结论一致。覆盖现金不足时卖出及超持仓卖出 | — |
-| TRD-02 · P0 | 待领 / — | [确认](src/services/trading/orders.ts) 默认长桥，[执行](src/queues/steps/order-execute.ts) 读取首选券商。[队列载荷](src/queues/order-queue.ts) 只有交付 ID 和令牌 | 确认时固定券商、账户、方向、数量、限价、有效期。更改配置、切换账户或关键参数变化时不得静默改投。覆盖富途、长桥和缺失预览授权 | — |
+| TRD-02 · P0 | 分支通过 / Codex | [确认](src/services/trading/orders.ts) 默认长桥，[执行](src/queues/steps/order-execute.ts) 读取首选券商。[队列载荷](src/queues/order-queue.ts) 只有交付 ID 和令牌 | 确认时固定券商、账户、方向、数量、限价、有效期。更改配置、切换账户或关键参数变化时不得静默改投。覆盖富途、长桥和缺失预览授权 | — |
 | TRD-03 · P0 | 待领 / — | [预览](src/services/trading/order-preview.ts) 在配置日亏损上限但数据缺失时拦截，[普通风控](src/services/risk/engine.ts) 会跳过。尚未找到快照填充该值的实现 | 明确交易日、币种、出入金及缺失数据政策。各入口对缺失、恰达上限、跨日和减仓有一致且可解释的测试结果 | DATA-01 |
 | TRD-04 · P0 | 待领 / — | [确认落库](src/services/trading/orders.ts) 和 [任务入队](src/queues/steps/order-interact.ts) 分两步执行，存在中断窗口 | 建议用事务消息表记录待投递任务。模拟 Redis 离线、进程中断、重复投递、券商受理后响应丢失。恢复后可核对，结果未知时禁止盲目重发 | TRD-02 确认记录格式 |
 | TRD-05 · P1 | 待领 / — | [预览与防重复窗口](src/services/trading/order-preview.ts) 依赖进程内 Map | 多实例可原子消费同一预览且仅成功一次。测试过期、重放、跨用户和篡改，不削弱 [MCP 授权校验](src/services/broker/order-confirmation.ts) | TRD-02 |
@@ -77,7 +79,7 @@
 <a id="handoff"></a>
 ## 多人及多 AI 协作
 
-**第一批分支验收**　TRD-01、QNT-01、DATA-01、NEWS-01 已在开发分支验收。建议下一批并行领取 TRD-02、TRD-03、SIG-01，先协调共用的确认、风控和迁移文件。涉及多个新表的任务先约定迁移编号，当前最高为 015。
+**第一批分支验收**　TRD-01、QNT-01、DATA-01、NEWS-01 已在开发分支验收。建议下一批并行领取 TRD-02、TRD-03、SIG-01，先协调共用的确认、风控和迁移文件。涉及多个新表的任务先约定迁移编号，当前最高为 016。
 
 1. **同步并领取**。查看 `git status -sb`、`git log -5 --oneline`、看板及在途 PR。由协调者在共享分支登记任务 ID、负责人、分支及文件范围。不同本地副本的 README 不会自动同步，先核对是否已有认领。
 2. **隔离工作区**。每个任务使用独立分支和目录，例如 `codex/trd-01-sell-risk`。共享的模型、迁移、API 和队列字段先约定格式与兼容方案。不同任务不要覆盖彼此的未提交改动。

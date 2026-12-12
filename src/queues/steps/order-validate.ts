@@ -1,3 +1,4 @@
+import { verifyQueuedIntent } from '../../services/trading/queued-intent';
 import { SignalDelivery, Signal } from '../../models/signal';
 import { User } from '../../models/user';
 import { getDelivery, getSignal, getUserById } from '../../db/queries';
@@ -44,6 +45,7 @@ export async function stepValidateDelivery(deliveryId: string): Promise<{
       );
     }
 
+    await verifyQueuedIntent(delivery, signal);
     return { delivery, signal, user };
   } catch (error: unknown) {
     logger.error(`stepValidateDelivery failed for deliveryId=${deliveryId}:`, error);

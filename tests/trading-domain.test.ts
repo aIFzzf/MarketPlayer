@@ -1,3 +1,4 @@
+import { verifyQueuedIntent } from '../src/services/trading/queued-intent';
 import { previewOrder } from '../src/services/trading/order-preview';
 import { getLongbridgeOrderMode } from '../src/services/longbridge/connection';
 import { getQuantityRule } from '../src/services/trading/quantity';
@@ -85,7 +86,7 @@ it('confirms with protection persisted before submission, invalidates cache and 
   expect(placed.status).toBe('submitted');
   expect(lockQuery).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['trading:user']);
   expect(queryOne).toHaveBeenCalledWith(expect.stringMatching(/UPDATE signal_deliveries[\s\S]*status IN \('pending', 'order_failed'\)[\s\S]*s.expires_at > NOW\(\)/),
-    ['delivery', 'user', 5, false, 'token', false]);
+    ['delivery', 'user', 5, false, 'token', false, null]);
   expect(slTpEngine.createProtection).toHaveBeenCalledWith(expect.objectContaining({ orderRole: 'entry' }), expect.objectContaining({ stopLossPct: 3, takeProfitPct: 10, trailingStopPct: 2 }));
   expect(jest.mocked(slTpEngine.createProtection).mock.invocationCallOrder[0]).toBeLessThan(adapter.executeOrder.mock.invocationCallOrder[0]);
   expect(adapter.invalidatePositionCache).toHaveBeenCalledWith(user.id);
@@ -174,6 +175,18 @@ it('validates and atomically claims queued confirmations with token verification
   await expect(confirmDeliveryOrder(user.id, delivery.id, {}, { orderToken: 'wrong', enqueue })).rejects.toThrow('token mismatch');
   const claimed = await confirmDeliveryOrder(user.id, delivery.id, { positionPct: 2 }, { orderToken: 'token', enqueue });
   expect(enqueue).toHaveBeenCalledWith(claimed);
+  const queuedIntent = JSON.parse(jest.mocked(queryOne).mock.calls.at(-1)![1]![6]);
+  expect(queuedIntent).toMatchObject({ broker: 'longbridge', direction: 'buy', quantity: 20, price: 100 });
+  const stored = { ...claimed, queuedIntent };
+  await expect(verifyQueuedIntent(stored, signal)).resolves.toEqual(queuedIntent);
+  await expect(verifyQueuedIntent(stored, { ...signal, direction: 'short' })).rejects.toThrow('fresh');
+  config.PREFERRED_BROKER = 'futu';
+  try {
+    await expect(verifyQueuedIntent(stored, signal)).rejects.toThrow('fresh');
+    await expect(confirmDeliveryOrder(user.id, delivery.id, {}, { orderToken: 'token', enqueue })).rejects.toThrow('direct order preview');
+  } finally { config.PREFERRED_BROKER = 'longbridge'; }
+  jest.mocked(db.getBrokerAccount).mockResolvedValue({ id: 'changed', isActive: true, broker: 'longbridge' } as never);
+  await expect(verifyQueuedIntent(stored, signal)).rejects.toThrow('fresh');
   expect(adapter.executeOrder).not.toHaveBeenCalled();
   expect(db.createOrder).not.toHaveBeenCalled();
 });
@@ -291,4 +304,12 @@ it('keeps broker acceptance successful when cache invalidation or protection pol
   jest.mocked(slTpEngine.poll).mockRejectedValueOnce(new Error('poll failed'));
   await expect(confirmDeliveryOrder(user.id, delivery.id)).resolves.toMatchObject({ status: 'submitted' });
   expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+});
+
+it('refuses a direct preview after a binding change', async () => {
+  const input = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 5 } as const;
+  const { previewToken } = await previewOrder(user.id, input);
+  jest.mocked(db.getBrokerAccount).mockResolvedValue({ id: 'other', broker: 'longbridge', isActive: true } as never);
+  await expect(submitDirectOrder(user.id, { ...input, previewToken, confirmed: true })).rejects.toThrow('binding changed');
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
 });

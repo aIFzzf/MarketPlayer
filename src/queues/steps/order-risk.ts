@@ -8,7 +8,7 @@ import { checkRisk } from '../../services/risk/engine';
 import { pushOrderNotification } from '../../services/notification/pusher';
 import { UnrecoverableError } from 'bullmq';
 import { requireAcceptedRisk, setDeliveryStatus } from '../../services/trading/lifecycle';
-import { validateTradingContext } from '../../services/trading/validation';
+import { TradeError, validateTradingContext } from '../../services/trading/validation';
 import { logger } from '../../utils/logger';
 
 export interface RiskStepResult {
@@ -23,7 +23,12 @@ export async function stepPreOrderRisk(
 ): Promise<RiskStepResult> {
   validateTradingContext(user, signal, Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct));
   // Step 4: 下单前二次实时拉取持仓（强制不用缓存）
-  const liveSnapshot = await getBrokerAdapter(config.PREFERRED_BROKER).getAccountSnapshotForOrder(user.id);
+  const intent = delivery.queuedIntent;
+  const broker = intent?.broker ?? config.PREFERRED_BROKER;
+  const liveSnapshot = await getBrokerAdapter(broker).getAccountSnapshotForOrder(user.id);
+  if (intent && (liveSnapshot.source !== 'live' || liveSnapshot.broker !== broker)) {
+    throw new TradeError(409, 'Live snapshot does not match confirmed broker');
+  }
 
   validateTradingContext(user, signal, Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct), liveSnapshot);
   // Step 5: 获取手动持仓，执行二次风控验证
@@ -34,7 +39,7 @@ export async function stepPreOrderRisk(
     symbol: signal.symbol,
     market: signal.market,
     direction: signal.direction === 'short' ? 'sell' : 'buy',
-    suggestedPositionPct: Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
+    suggestedPositionPct: intent ? intent.quantity * intent.price / liveSnapshot.totalAssets * 100 : Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
     accountSnapshot: liveSnapshot,
     manualPositions,
   });

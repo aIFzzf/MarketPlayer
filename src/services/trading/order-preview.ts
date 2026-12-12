@@ -33,6 +33,16 @@ interface StoredPreview { userId: string; fingerprint: string; preview: OrderPre
 // Opaque 256-bit capabilities are ephemeral, process-local and single-use. A restart
 // or a request routed to another worker fails closed and requires a fresh preview.
 const previews = new Map<string, StoredPreview>();
+const bindings = new WeakMap<OrderPreview, string>();
+async function bindingDigest(userId: string, broker: OrderPreview['broker']) {
+  const account = await db.getBrokerAccount(userId, broker);
+  return createHash('sha256').update(JSON.stringify([account?.id, account?.encryptedCredentials])).digest('hex');
+}
+export async function verifyPreviewBinding(userId: string, preview: OrderPreview) {
+  if (bindings.get(preview) !== await bindingDigest(userId, preview.broker)) {
+    throw new TradeError(409, 'Broker binding changed; request a fresh preview');
+  }
+}
 const submissions = new Map<string, number>();
 function prune(): void {
   for (const [key, item] of previews) if (item.expiresAt <= Date.now()) previews.delete(key);
@@ -84,6 +94,7 @@ export async function previewOrder(userId: string, orderInput: DirectOrderInput)
   let symbol: string;
   try { symbol = normalizeSymbol(input.symbol, input.market); }
   catch { throw new TradeError(400, 'Invalid symbol for market'); }
+  const binding = await bindingDigest(userId, broker);
   const adapter = getBrokerAdapter(broker);
   const snapshot = await adapter.getAccountSnapshotForOrder(userId).catch(() => {
     throw new TradeError(409, `${broker} account unavailable; reconnect the broker before trading`);
@@ -118,7 +129,9 @@ export async function previewOrder(userId: string, orderInput: DirectOrderInput)
     requestedQuantity: sized.requestedQuantity, estimatedNotional: sized.quantity * sized.referencePrice,
     lotRuleNote: sized.lotRuleNote, adjustmentWarnings: sized.adjustmentWarnings, riskCheck,
     ...(confirmationCode ? { confirmationCode } : {}), expiresAt: new Date(expiresAt).toISOString() };
-  previews.set(preview.previewToken, { userId, fingerprint: fingerprint(input), preview: structuredClone(preview), expiresAt });
+  const copy = structuredClone(preview);
+  bindings.set(copy, binding);
+  previews.set(preview.previewToken, { userId, fingerprint: fingerprint(input), preview: copy, expiresAt });
   return preview;
 }
 

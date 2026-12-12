@@ -18,6 +18,7 @@ export interface Signal {
 }
 
 export interface SignalDelivery {
+  queuedIntent?: import('../services/trading/queued-intent').QueuedIntent | null;
   id: string;
   signalId: string;
   userId: string;

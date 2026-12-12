@@ -1,5 +1,7 @@
+import { config } from '../../config';
+import { queueBinding } from './queued-intent';
 import { randomUUID } from 'crypto';
-import { consumeOrderPreview, runPreTradeRisk, reserveOrderSubmission } from './order-preview';
+import { consumeOrderPreview, verifyPreviewBinding, runPreTradeRisk, reserveOrderSubmission } from './order-preview';
 import * as db from '../../db/queries';
 import { queryOne } from '../../db/postgres';
 import { Order } from '../../models/order';
@@ -60,17 +62,20 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     const symbol = signal?.symbol ?? preview!.symbol;
     const market = signal?.market ?? input.market!;
     const direction = signal ? (signal.direction === 'long' ? 'buy' : 'sell') : input.direction!;
-    const broker = input.broker ?? 'longbridge';
-    // The legacy queue payload cannot retain a per-order broker selection.
+    const broker = queued ? config.PREFERRED_BROKER : input.broker ?? 'longbridge';
     if (queued && input.broker !== undefined) throw new TradeError(400, 'Broker selection requires immediate order execution');
     if (broker === 'binance' && market !== 'btc') throw new TradeError(400, 'Binance orders require the btc market');
     if (broker === 'futu' && market === 'btc') throw new TradeError(400, 'Futu does not support the btc market');
+    const binding = queued ? await queueBinding(userId, config.PREFERRED_BROKER) : undefined;
     const baseAdapter = getBrokerAdapter(broker);
     const adapter = await baseAdapter.prepareOrder?.(userId) ?? baseAdapter;
     const snapshot = await adapter.getAccountSnapshotForOrder(userId).catch(error => {
       if (broker !== 'longbridge') throw new TradeError(409, `${broker} account unavailable; reconnect the broker before trading`);
       throw error;
     });
+    if (queued && (snapshot.source !== 'live' || snapshot.broker !== broker || adapter.broker !== broker)) {
+      throw new TradeError(409, 'Broker snapshot does not match confirmation');
+    }
     const rawPct = input.positionPct ?? delivery?.adjustedPositionPct ?? signal?.suggestedPositionPct;
     const requestedPct = rawPct == null ? undefined : Number(rawPct);
     if (requestedPct !== undefined) validatePositionPct(requestedPct);
@@ -84,7 +89,10 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       : await checkRisk({ user, symbol, market, direction, suggestedPositionPct: positionPct,
       accountSnapshot: snapshot, manualPositions: await db.getManualPositions(userId) });
     requireAcceptedRisk(risk, input.overrideWarning);
-    if (preview) reserveOrderSubmission(userId, preview);
+    if (preview) {
+      await verifyPreviewBinding(userId, preview);
+      reserveOrderSubmission(userId, preview);
+    }
     if (!signal) signal = await db.createSignal({ symbol, market, direction: direction === 'buy' ? 'long' : 'short',
       confidence: 100, suggestedPositionPct: positionPct, reasoning: 'Direct order',
       expiresAt: new Date(), ...protection });
@@ -94,12 +102,14 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     // Recheck expiry in the UPDATE because quotes and risk checks may take time.
     const orderToken = delivery.status === 'order_failed' ? randomUUID() : delivery.orderToken;
     const claimed = await queryOne<SignalDelivery>(`UPDATE signal_deliveries SET status = 'confirmed', confirmed_at = NOW(),
-      adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5,
+      adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5, queued_intent = $7::jsonb,
       override_risk_warning_at = CASE WHEN $4 THEN NOW() ELSE NULL END
       WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'order_failed')
       AND ($6::boolean OR EXISTS (SELECT 1 FROM signals s WHERE s.id = signal_deliveries.signal_id
         AND s.status IN ('generated', 'sent') AND s.expires_at > NOW())) RETURNING *`,
-    [delivery.id, userId, queued ? requestedPct : positionPct, input.overrideWarning ?? false, orderToken, !deliveryId]);
+    [delivery.id, userId, queued ? requestedPct : positionPct, input.overrideWarning ?? false, orderToken, !deliveryId,
+      queued ? JSON.stringify({ broker, binding, symbol, market, direction, quantity, price: referencePrice,
+        expires: new Date(signal.expiresAt).getTime() }) : null]);
     if (!claimed) throw new TradeError(409, 'Delivery already handled or signal expired');
     publishTradingEvent('delivery', claimed, userId);
     if (queued) {

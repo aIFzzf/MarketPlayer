@@ -1,3 +1,4 @@
+import { verifyQueuedIntent } from '../../services/trading/queued-intent';
 import { UnrecoverableError } from 'bullmq';
 import { SignalDelivery, Signal, RiskCheckResult } from '../../models/signal';
 import { User } from '../../models/user';
@@ -10,7 +11,6 @@ import { sizeOrder, validateTradingContext } from '../../services/trading/valida
 import { createEntryProtection, requireAcceptedRisk, setDeliveryStatus } from '../../services/trading/lifecycle';
 import { publishTradingEvent } from '../../services/notification/events';
 import { slTpEngine } from '../../services/sl-tp/engine';
-import { config } from '../../config';
 import { notifyOrderFailed, notifyOrderSucceeded } from '../../services/notification/pusher';
 import { logger } from '../../utils/logger';
 
@@ -24,7 +24,10 @@ export async function stepExecuteOrder(
   { attempt, maxAttempts }: OrderAttempt = { attempt: 1, maxAttempts: 1 },
 ): Promise<void> {
   if (delivery.status !== 'confirmed') throw new UnrecoverableError('Explicit user confirmation is required');
-  const adapter = getBrokerAdapter(config.PREFERRED_BROKER);
+  const intent = await verifyQueuedIntent(delivery, signal);
+  const broker = intent.broker;
+  if (liveSnapshot.broker !== broker || liveSnapshot.source !== 'live') throw new UnrecoverableError('Broker snapshot mismatch');
+  const adapter = getBrokerAdapter(broker);
   // Resumed workers may reconcile accepted entries, but may not resubmit an order.
   let order = await queryOne<Order>(`SELECT * FROM orders WHERE delivery_id = $1 AND order_role = 'entry'
     ORDER BY created_at DESC LIMIT 1`, [delivery.id]);
@@ -38,10 +41,11 @@ export async function stepExecuteOrder(
   }
   if (!order) {
     const { referencePrice, quantity } = await sizeOrder(signal.symbol, signal.market, liveSnapshot, {
-      broker: config.PREFERRED_BROKER, positionPct: Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
+      broker, quantity: intent.quantity, price: intent.price, positionPct: Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
     }, user.id);
+    if (quantity !== intent.quantity) throw new UnrecoverableError('Lot rules changed; request fresh confirmation');
     order = await createOrder({
-      deliveryId: delivery.id, userId: user.id, broker: config.PREFERRED_BROKER,
+      deliveryId: delivery.id, userId: user.id, broker, limitPrice: intent.price,
       symbol: signal.symbol, market: signal.market, direction: signal.direction === 'long' ? 'buy' : 'sell',
       quantity, referencePrice, preOrderRiskCheck: riskCheck, orderRole: 'entry', orderType: 'LO',
     });
@@ -51,6 +55,7 @@ export async function stepExecuteOrder(
   // Reconcile an already accepted entry after an interrupted worker; never resubmit it.
   if (!order.brokerOrderId) {
     await updateOrderRetryCount(order.id, attempt - 1);
+    await verifyQueuedIntent(delivery, signal);
     const result = await adapter.executeOrder(user, order);
     if (!result.success) {
       await updateOrderStatus(order.id, 'failed', { failureType: result.failureType, failureMessage: result.failureMessage });
