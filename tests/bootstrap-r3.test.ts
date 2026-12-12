@@ -1,3 +1,4 @@
+jest.mock('../src/services/scheduler/daily-equity', () => ({ startDailyEquityScheduler: jest.fn(), drainDailyEquity: jest.fn() }));
 import type { Server } from 'http';
 
 jest.mock('../src/config', () => ({ config: { NODE_ENV: 'test', PREFERRED_BROKER: 'longbridge', COLD_START_MODE: false } }));

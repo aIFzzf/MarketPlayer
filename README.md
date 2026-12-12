@@ -15,7 +15,7 @@
 
 | 模块 | 已有能力与代码入口 | 仍需验证或补齐 |
 | --- | --- | --- |
-| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–013](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
+| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–014](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
 | 资讯 | [调度](src/services/scheduler/news-fetcher.ts)、[数据源](src/services/news/)、[分析与分发](src/queues/news-queue.ts) 覆盖美股、港股、A 股和 BTC。已增加周报预告、平台公告和 PR 稿过滤 | 跨来源事件合并、信息增量与成本统计 |
 | AI 与规则 | [模型与分析](src/services/ai/)、[规则](src/services/rules/)、[指标](src/services/indicators/) | 模型和提示词版本追踪、信号到期后的效果评估 |
 | 账户 | [登录、账户绑定和偏好](src/api/routes/account.ts)、[券商适配层](src/services/broker/)、[富途](src/services/futu/)、[长桥](src/services/longbridge/)、[Binance](src/services/binance/) | 各通道的预览、提交、撤单与回报能力不同。需补充账户切换和权限变化测试 |
@@ -56,7 +56,7 @@
 
 | ID | 状态 / 负责人 | 交付内容 | 验收条件 | 依赖 |
 | --- | --- | --- | --- | --- |
-| DATA-01 · P0 | 待领 / — | V2.2 每日资产快照，供 TRD-03 使用 | 按用户、券商、账户和交易日幂等保存期初权益、资金流、币种、汇率与采样时间。缺失值可辨识，覆盖跨日和重复采集 | — |
+| DATA-01 · P0 | 分支通过 / Codex [回归](tests/daily-equity.test.ts) | V2.2 每日资产快照，供 TRD-03 使用 | 按用户、券商、账户和交易日幂等保存期初权益、资金流、币种、汇率与采样时间。缺失值可辨识，覆盖跨日和重复采集 | — |
 | QNT-01 · P1 | 分支通过 / Codex [回归](tests/paper-and-regression.test.ts) | V2.2 [滚动回测](src/services/quant/regression.ts) 区分工程测试和真实研究 | [持续评估](src/services/quant/continuous-trainer.ts) 与报告都排除合成数据的研究排名、汇总和跨期比较。全合成时显示无有效样本 | — |
 | SIG-01 · P1 | 待领 / — | V2.2 信号生成时保存来源、模型、提示词版本、方向、置信度、时间和当时可得价格 | 对执行、忽略、过期信号均可追踪。按 15 分钟、1 小时、1/3/5 交易日幂等补算，停牌或缺价标记待补 | — |
 | NEWS-01 · P1 | 待领 / — | V2.3 多源事件聚合与时间线 | 同一事件保留多个来源和首发时间，重复稿不重复分析，实质更新可再次提醒。用固定样本验证误合并和漏合并 | — |
@@ -77,7 +77,7 @@
 <a id="handoff"></a>
 ## 多人及多 AI 协作
 
-**第一批建议并行**　交易方向处理 TRD-01，账户数据处理 DATA-01，研究方向处理 QNT-01。第四个工作区可做 NEWS-01。TRD-02 可以先确定订单字段，修改队列风控前与 TRD-01 合并协调。涉及多个新表的任务先约定迁移编号，当前最高为 013。
+**第一批建议并行**　交易方向处理 TRD-01，账户数据处理 DATA-01，研究方向处理 QNT-01。第四个工作区可做 NEWS-01。TRD-02 可以先确定订单字段，修改队列风控前与 TRD-01 合并协调。涉及多个新表的任务先约定迁移编号，当前最高为 014。
 
 1. **同步并领取**。查看 `git status -sb`、`git log -5 --oneline`、看板及在途 PR。由协调者在共享分支登记任务 ID、负责人、分支及文件范围。不同本地副本的 README 不会自动同步，先核对是否已有认领。
 2. **隔离工作区**。每个任务使用独立分支和目录，例如 `codex/trd-01-sell-risk`。共享的模型、迁移、API 和队列字段先约定格式与兼容方案。不同任务不要覆盖彼此的未提交改动。
@@ -161,6 +161,12 @@ curl http://localhost:3000/api/health
 PostgreSQL、Redis 及有效配置。首次运行前，将配置好的 `.env` 放到
 `~/Library/Application Support/MarketPlayer/.env`；后端日志保存在同一目录的 `logs/`。
 `.env` 和密钥不会打包进应用。默认端口为 3000，可用 `.env` 的 `PORT` 修改。
+
+### 每日资产采样
+
+迁移 [014](src/db/migrations/014_daily_equity.sql) 增加 daily_equity 表。按需设置 `DAILY_EQUITY_CRON="0 * * * *"` 启用每小时采集，默认关闭，冷启动模式下不运行。清空该变量并重启即可停止采集，旧版本可保留新增表。仅处理活跃用户的已绑定券商账户，按绑定 ID 汇总，券商内部子账户沿用适配器的合计口径。
+
+按上海自然日保留首个和最新有效样本，期初为首个观测值，不能当作交易所开盘权益。汇率沿用账户汇总的每美元折算单位及其回退值。接口可记录当日累计净资金流，现有适配器未提供时记 null，不能当成零。该数据尚未用于日亏损拦截，见 TRD-03。
 
 ### 定时任务与外部服务
 

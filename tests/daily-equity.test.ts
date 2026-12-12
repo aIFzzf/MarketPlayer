@@ -1,0 +1,35 @@
+import { query } from '../src/db/postgres';
+import { getAccountSnapshot } from '../src/services/broker';
+import { recordDailyEquity } from '../src/services/broker/daily-equity';
+import { collectDailyEquity } from '../src/services/scheduler/daily-equity';
+
+jest.mock('../src/db/postgres', () => ({ query: jest.fn() }));
+jest.mock('../src/services/broker', () => ({ getAccountSnapshot: jest.fn() }));
+jest.mock('../src/services/broker/fx', () => ({ getUsdExchangeRates: async () => ({ HKD: 7.8 }) }));
+jest.mock('../src/config', () => ({ config: { COLD_START_MODE: false } }));
+jest.mock('../src/utils/logger', () => ({ logger: { warn: jest.fn() } }));
+
+const account = { userId: 'user', broker: 'futu' as const, accountId: 'binding' };
+const snapshot = { broker: 'futu', totalAssets: 100, availableCash: 50, currency: 'HKD',
+  positions: [], totalPositionPct: 0, source: 'live' as const, fetchedAt: new Date('2026-12-10T16:00:00Z') };
+beforeEach(() => jest.clearAllMocks());
+
+it('uses Shanghai reporting dates, preserves unknown inputs and accepts zero flow', async () => {
+  await recordDailyEquity(account, snapshot, undefined, 0);
+  expect(jest.mocked(query).mock.calls[0][1]).toEqual(['user', 'futu', 'binding', '2026-12-11', 'HKD', 100, snapshot.fetchedAt, 0, null]);
+  await recordDailyEquity(account, { ...snapshot, fetchedAt: new Date(+snapshot.fetchedAt - 1) }, 7.8);
+  expect(jest.mocked(query).mock.calls[1][1]?.[3]).toBe('2026-12-10');
+});
+
+it.each([{ broker: 'binance' }, { source: 'cache' as const }, { currency: '' }, { totalAssets: NaN }])('rejects invalid samples %j', async patch => {
+  await expect(recordDailyEquity(account, { ...snapshot, ...patch })).rejects.toThrow('Invalid');
+  expect(query).not.toHaveBeenCalled();
+});
+
+it('isolates broker failures and forces a live sample from the next account', async () => {
+  jest.mocked(query).mockResolvedValueOnce([{ ...account, accountId: 'offline' }, account]);
+  jest.mocked(getAccountSnapshot).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(snapshot);
+  await collectDailyEquity();
+  expect(getAccountSnapshot).toHaveBeenLastCalledWith('user', 'futu', true);
+  expect(jest.mocked(query).mock.calls[1][1]).toEqual(['user', 'futu', 'binding', '2026-12-11', 'HKD', 100, snapshot.fetchedAt, null, 7.8]);
+});
