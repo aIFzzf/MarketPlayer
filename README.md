@@ -160,6 +160,8 @@ npm run generate-keys
 | `PREFERRED_BROKER`、`FUTU_TRD_ENV` | 首选券商为长桥或富途，默认长桥。富途交易环境默认 SIMULATE，该配置仅针对富途 |
 | `PORT`、`PUBLIC_BASE_URL`、`MCP_SERVER_PORT` | API 默认 3000，公开地址用于回调和通知链接。主服务按端口配置启动可选 MCP 工具服务 |
 
+**本地登录（2026-12-12）**　默认允许当前 `PORT` 下的 HTTP localhost 和 127.0.0.1，保留原 localhost 3000、3001。配置 `CORS_ORIGINS` 时只接受显式列出的来源，多个地址用逗号分隔。验收改端口时需带浏览器 Origin 测试登录，单独访问健康检查无法覆盖此问题。3010 实测登录、交易概览和行情成功，交易 API 49 项测试通过。
+
 **启动前检查**　主服务会运行迁移、启动队列和定时任务，可能访问外部服务。请先核对开发库、通知目标与券商配置。`COLD_START_MODE` 只影响部分路径，无法隔离全部外部调用。
 
 ```bash

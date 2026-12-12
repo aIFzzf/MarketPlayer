@@ -33,7 +33,7 @@ jest.mock('../src/db/redis', () => ({ redisClient: { get: jest.fn(), set: jest.f
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ triggerImmediateNewsRefresh: jest.fn(async () => ({ persistedCount: 0, cooldown: false })) }));
 
 jest.mock('../src/config', () => ({ config: {
-  JWT_SECRET: 'test-secret-with-at-least-32-characters', JWT_EXPIRES_IN: '1h', ADMIN_DISCORD_USER_ID: '123456789012345678', ADMIN_EMAIL: 'neozheng2336@gmail.com', PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false,
+  PORT: 3010, JWT_SECRET: 'test-secret-with-at-least-32-characters', JWT_EXPIRES_IN: '1h', ADMIN_DISCORD_USER_ID: '123456789012345678', ADMIN_EMAIL: 'neozheng2336@gmail.com', PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false,
 } }));
 jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), getUserById: jest.fn(), getUserByDiscordId: jest.fn(), getManualPositions: jest.fn(),
   getUserByEmail: jest.fn(), upsertUserByEmail: jest.fn(), getRecentNews: jest.fn(),
@@ -632,4 +632,21 @@ it('requires authentication on journal reads, edits and model calls', async () =
   expect((await fetch(base + '/api/trade/journal/' + resourceId, { method: 'PUT' })).status).toBe(401);
   expect((await api('/trade/journal?period=day&date=2026-12-12')).status).toBe(200);
   expect((await api('/trade/journal?period=day&date=2026-12-12&userId=' + other)).status).toBe(400);
+});
+
+it.each(['http://localhost:3010', 'http://127.0.0.1:3010'])('allows the configured workbench origin %s at login', async origin => {
+  jest.mocked(db.getUserByEmail).mockResolvedValueOnce(activeUser);
+  const response = await fetch(`${base}/api/auth/token`, { method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'trader@gmail.com' }) });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+  expect(await response.json()).toMatchObject({ token: expect.any(String) });
+});
+
+it('rejects an unlisted origin before processing the login', async () => {
+  const response = await fetch(`${base}/api/auth/token`, { method: 'POST',
+    headers: { Origin: 'http://localhost:3012', 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'trader@gmail.com' }) });
+  expect(response.status).toBe(403);
+  expect(response.headers.has('access-control-allow-origin')).toBe(false);
+  expect(db.getUserByEmail).not.toHaveBeenCalled();
 });
