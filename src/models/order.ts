@@ -66,6 +66,7 @@ export interface PositionProtection {
 
 export type OrderStatus =
   | 'pending'
+  | 'reconciliation'
   | 'submitted'
   | 'filled'
   | 'partial_filled'

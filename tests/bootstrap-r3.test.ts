@@ -1,3 +1,4 @@
+jest.mock('../src/services/scheduler/order-recovery', () => ({ startOrderRecovery: jest.fn(), drainOrderRecovery: jest.fn() }));
 jest.mock('../src/services/scheduler/daily-equity', () => ({ startDailyEquityScheduler: jest.fn(), drainDailyEquity: jest.fn() }));
 import type { Server } from 'http';
 

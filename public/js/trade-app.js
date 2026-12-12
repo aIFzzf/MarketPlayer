@@ -361,11 +361,11 @@
   }
   function renderMonitor() {
     const orders = $('active-orders'); orders.replaceChildren();
-    const active = orderView === 'history' ? state.orders : state.orders.filter(order => ['pending', 'submitted', 'partial_filled'].includes(order.status));
+    const active = orderView === 'history' ? state.orders : state.orders.filter(order => ['pending', 'submitted', 'partial_filled', 'reconciliation'].includes(order.status));
     if (!active.length) orders.append(node('p', orderView === 'history' ? '暂无订单历史' : '暂无活动委托', 'empty'));
     active.forEach(order => {
       const card = node('article', null, 'monitor-card');
-      card.append(node('strong', order.symbol + ' · ' + (order.direction === 'buy' ? '买入' : '卖出')), node('p', order.status + ' · ' + number(order.filledQuantity || 0) + ' / ' + number(order.quantity) + ' · ' + (order.orderRole || 'entry'), 'muted'));
+      card.append(node('strong', order.symbol + ' · ' + (order.direction === 'buy' ? '买入' : '卖出')), node('p', (order.status === 'reconciliation' ? '待核对，请先向券商确认，勿重复提交' : order.status) + ' · ' + number(order.filledQuantity || 0) + ' / ' + number(order.quantity) + ' · ' + (order.orderRole || 'entry'), 'muted'));
       const deepLink = window.DashUtils.safeUrl(order.deepLink, true);
       if (deepLink) { const link = node('a', 'Mode B · 打开券商 ↗', 'secondary'); link.href = deepLink; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
       card.append(node('p', stamp(order.createdAt) + (order.failureMessage ? ' · ' + order.failureMessage : ''), 'muted'));

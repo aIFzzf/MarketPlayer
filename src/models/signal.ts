@@ -39,6 +39,7 @@ export interface SignalDelivery {
 
 export type DeliveryStatus =
   | 'pending'
+  | 'reconciliation'
   | 'sent'
   | 'confirmed'
   | 'ignored'

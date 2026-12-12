@@ -1,3 +1,4 @@
+import { submitOnce } from './submission';
 import { config } from '../../config';
 import { queueBinding } from './queued-intent';
 import { randomUUID } from 'crypto';
@@ -102,7 +103,7 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     // Recheck expiry in the UPDATE because quotes and risk checks may take time.
     const orderToken = delivery.status === 'order_failed' ? randomUUID() : delivery.orderToken;
     const claimed = await queryOne<SignalDelivery>(`UPDATE signal_deliveries SET status = 'confirmed', confirmed_at = NOW(),
-      adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5, queued_intent = $7::jsonb,
+      adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5, queued_intent = $7::jsonb, next_dispatch_at = NULL,
       override_risk_warning_at = CASE WHEN $4 THEN NOW() ELSE NULL END
       WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'order_failed')
       AND ($6::boolean OR EXISTS (SELECT 1 FROM signals s WHERE s.id = signal_deliveries.signal_id
@@ -113,15 +114,16 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     if (!claimed) throw new TradeError(409, 'Delivery already handled or signal expired');
     publishTradingEvent('delivery', claimed, userId);
     if (queued) {
-      await queued.enqueue(claimed);
+      try { await queued.enqueue(claimed); }
+      catch { logger.warn(`Confirmed delivery ${claimed.id} awaiting queue recovery`); }
       return claimed;
     }
     let order = await db.createOrder({ deliveryId: delivery.id, userId, broker: adapter.broker,
       symbol, market, direction, quantity, referencePrice, limitPrice: preview?.price ?? input.entryPrice ?? input.price,
       orderType: 'LO', orderRole: 'entry', preOrderRiskCheck: risk });
     const automatic = await createEntryProtection(order, { ...signal, ...protection });
-    const result = preview ? await adapter.executeOrder(user, order, { confirmed: true, preview })
-      : await adapter.executeOrder(user, order);
+    const result = await submitOnce(order, claimed, () => preview
+      ? adapter.executeOrder(user, order, { confirmed: true, preview }) : adapter.executeOrder(user, order));
     if (!result.success) {
       await db.updateOrderStatus(order.id, 'failed', { failureType: result.failureType, failureMessage: result.failureMessage });
       publishTradingEvent('order', { ...order, status: 'failed', failureMessage: result.failureMessage }, userId);

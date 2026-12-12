@@ -22,6 +22,7 @@ export async function runMigrations(): Promise<void> {
     '015_news_events.sql',
     '016_order_intent.sql',
     '017_equity_flow.sql',
+    '018_order_recovery.sql',
   ];
 
   logger.info('Starting database migrations...');

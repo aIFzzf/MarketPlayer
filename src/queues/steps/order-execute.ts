@@ -1,3 +1,4 @@
+import { submitOnce } from '../../services/trading/submission';
 import { verifyQueuedIntent } from '../../services/trading/queued-intent';
 import { UnrecoverableError } from 'bullmq';
 import { SignalDelivery, Signal, RiskCheckResult } from '../../models/signal';
@@ -36,7 +37,7 @@ export async function stepExecuteOrder(
     validateTradingContext(user, signal, Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct), liveSnapshot);
     requireAcceptedRisk(riskCheck, delivery.overrideRiskWarning);
   }
-  if (order && (order.status === 'cancelled' || (order.status === 'failed' && order.failureType !== 'retryable'))) {
+  if (order && (!order.brokerOrderId || ['cancelled', 'failed', 'reconciliation'].includes(order.status))) {
     throw new UnrecoverableError('Entry requires reconciliation before another submission');
   }
   if (!order) {
@@ -56,7 +57,8 @@ export async function stepExecuteOrder(
   if (!order.brokerOrderId) {
     await updateOrderRetryCount(order.id, attempt - 1);
     await verifyQueuedIntent(delivery, signal);
-    const result = await adapter.executeOrder(user, order);
+    const entry = order;
+    const result = await submitOnce(entry, delivery, () => adapter.executeOrder(user, entry));
     if (!result.success) {
       await updateOrderStatus(order.id, 'failed', { failureType: result.failureType, failureMessage: result.failureMessage });
       publishTradingEvent('order', { ...order, status: 'failed', failureType: result.failureType, failureMessage: result.failureMessage }, user.id);

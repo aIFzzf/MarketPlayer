@@ -313,3 +313,18 @@ it('refuses a direct preview after a binding change', async () => {
   await expect(submitDirectOrder(user.id, { ...input, previewToken, confirmed: true })).rejects.toThrow('binding changed');
   expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
+
+it('retains the confirmed intent when the fast-path enqueue fails', async () => {
+  const enqueue = jest.fn().mockRejectedValue(new Error('Redis offline'));
+  await expect(confirmDeliveryOrder(user.id, delivery.id, {}, { orderToken: 'token', enqueue }))
+    .resolves.toMatchObject({ status: 'confirmed' });
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
+
+it('marks lost broker replies for reconciliation without resubmitting', async () => {
+  adapter.executeOrder.mockRejectedValueOnce(new Error('connection reset'));
+  await expect(confirmDeliveryOrder(user.id, delivery.id)).rejects.toThrow('待核对');
+  expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
+  expect(db.updateOrderStatus).toHaveBeenCalledWith('entry', 'reconciliation', expect.anything());
+  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'reconciliation');
+});

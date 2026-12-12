@@ -64,7 +64,7 @@ export async function runPreTradeRisk(user: User, input: Pick<OrderPreview, 'bro
     suggestedPositionPct: positionPct, accountSnapshot: snapshot, manualPositions: await db.getManualPositions(user.id) });
   const account = await db.getBrokerAccount(user.id, input.broker);
   const recent = await queryOne<{ id: string }>(`SELECT id FROM orders WHERE user_id = $1 AND broker = $2
-    AND symbol = $3 AND market = $4 AND direction = $5 AND created_at > $6
+    AND symbol = $3 AND market = $4 AND direction = $5 AND (created_at > $6 OR status IN ('pending', 'reconciliation'))
     ORDER BY created_at DESC LIMIT 1`, [user.id, input.broker, input.symbol, input.market, input.direction, new Date(Date.now() - ORDER_DEBOUNCE_MS)]);
   const limits = getRiskLimits(user);
   const single = risk.projectedSinglePositionPct <= limits.singlePositionLimit;

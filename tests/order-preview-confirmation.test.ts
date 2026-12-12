@@ -206,10 +206,14 @@ it('rejects changed lot rules and a preview expiring during the live check', asy
 it('debounces independent previews and ambiguous failures until the window elapses', async () => {
   const a = await confirmed(); const b = await confirmed();
   adapter.executeOrder.mockResolvedValueOnce({ success: false, failureType: 'system_error' });
-  await expect(placeDirectOrder(owner, a)).rejects.toMatchObject({ status: 502 });
+  await expect(placeDirectOrder(owner, a)).rejects.toMatchObject({ status: 409, details: { status: 'reconciliation' } });
   await expect(placeDirectOrder(owner, b)).rejects.toMatchObject({ status: 409 });
   expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
   clock += ORDER_DEBOUNCE_MS;
+  jest.mocked(queryOne).mockResolvedValueOnce({ id: 'unresolved' });
+  expect((await previewOrder(owner, input)).riskCheck.gates.duplicateOrder.passed).toBe(false);
+  expect(queryOne).toHaveBeenLastCalledWith(expect.stringContaining("'pending', 'reconciliation'"), expect.anything());
+  // After broker reconciliation clears the persisted hold a new confirmation is allowed.
   await placeDirectOrder(owner, await confirmed());
   expect(adapter.executeOrder).toHaveBeenCalledTimes(2);
 });

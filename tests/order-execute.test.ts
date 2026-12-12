@@ -85,8 +85,8 @@ it('persists deepLink in its dedicated column', async () => {
 
 it('requires a fresh confirmation after a broker failure and never retries automatically', async () => {
   adapter.executeOrder.mockResolvedValueOnce({ success: false, failureType: 'retryable', failureMessage: 'network' });
-  await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 1, maxAttempts: 3 })).rejects.toThrow('network');
-  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'order_failed');
+  await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 1, maxAttempts: 3 })).rejects.toThrow('待核对');
+  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'reconciliation');
   jest.mocked(queryOne).mockResolvedValue({ id: 'entry', broker: 'longbridge', status: 'failed', failureType: 'retryable' });
   await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 2, maxAttempts: 3 })).rejects.toThrow('fresh user confirmation');
   expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
@@ -97,7 +97,7 @@ it('rejects unconfirmed queue deliveries before any broker call', async () => {
   expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
 
-it.each(['retryable', 'insufficient_funds'])('marks terminal %s failures after the allowed attempt', async failureType => {
+it.each(['price_deviation', 'insufficient_funds'])('marks terminal %s failures after the allowed attempt', async failureType => {
   adapter.executeOrder.mockResolvedValue({ success: false, failureType, failureMessage: 'failed' });
   await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 1, maxAttempts: 3 })).rejects.toThrow('failed');
   expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'order_failed');
@@ -140,3 +140,9 @@ jest.mock('../src/services/longbridge/connection', () => ({
   getLongbridgeCredentials: jest.fn(async () => ({ appKey: 'test' })),
   getLongbridgeOrderMode: jest.fn(async () => config.LONGBRIDGE_ORDER_MODE),
 }));
+
+it('does not replay an entry interrupted before its receipt was persisted', async () => {
+  jest.mocked(queryOne).mockResolvedValue({ id: 'entry', broker: 'longbridge', status: 'pending' });
+  await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk)).rejects.toThrow('reconciliation');
+  expect(adapter.executeOrder).not.toHaveBeenCalled();
+});
