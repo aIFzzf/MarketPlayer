@@ -160,6 +160,11 @@ it('runs ten deterministic walk-forward rounds across US, HK and Gold with six p
   expect(aapl.at(-1)!.outOfSample.end).toBe(520);
   const repeated = await runQuantAutoRegression();
   expect(repeated).toEqual(report);
+  expect(report.summary.worstMaxDrawdownPct).toBeLessThan(15);
+  const emaKdj = report.results.filter(row => row.strategy === 'ema_kdj_and');
+  expect(emaKdj.filter(row => row.market === 'us').reduce((sum, row) => sum + row.metrics.closedTrades, 0)).toBeGreaterThan(0);
+  expect(emaKdj.filter(row => row.market === 'hk').reduce((sum, row) => sum + row.metrics.closedTrades, 0)).toBeGreaterThan(0);
+  expect(emaKdj.filter(row => row.market === 'commodity').reduce((sum, row) => sum + row.metrics.closedTrades, 0)).toBeGreaterThan(0);
   expect(regressionMarkdown(report)).toContain('commodity (Gold)');
   expect(transaction).not.toHaveBeenCalled();
 }, 30000);
