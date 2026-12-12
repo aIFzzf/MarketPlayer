@@ -45,7 +45,7 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
   return withUserTradingLock(userId, async () => {
     const user = await db.getUserById(userId);
     validateActiveUser(user);
-    const preview = !deliveryId ? consumeOrderPreview(userId, input as DirectOrderInput) : undefined;
+    const preview = !deliveryId ? await consumeOrderPreview(userId, input as DirectOrderInput) : undefined;
     if (deliveryId && input.previewToken) throw new TradeError(400, 'Preview tokens must be confirmed through the direct orders endpoint');
     let delivery: SignalDelivery | null = null;
     let signal: Signal | null = null;
@@ -92,7 +92,7 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     requireAcceptedRisk(risk, input.overrideWarning);
     if (preview) {
       await verifyPreviewBinding(userId, preview);
-      reserveOrderSubmission(userId, preview);
+      await reserveOrderSubmission(userId, preview);
     }
     if (!signal) signal = await db.createSignal({ symbol, market, direction: direction === 'buy' ? 'long' : 'short',
       confidence: 100, suggestedPositionPct: positionPct, reasoning: 'Direct order',

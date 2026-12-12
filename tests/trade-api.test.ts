@@ -1,3 +1,4 @@
+jest.mock('../src/services/trading/preview-store', () => jest.requireActual('./fixtures/preview-store'));
 import { getLongbridgeOrderMode } from '../src/services/longbridge/connection';
 import { getQuantityRule } from '../src/services/trading/quantity';
 import { AddressInfo } from 'net';

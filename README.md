@@ -4,9 +4,9 @@
 
 [开发进度](#progress) · [任务看板](#backlog) · [多人及多 AI 协作](#handoff) · [本地运行](#start) · [交易边界](#orders) · [专项文档](#docs)
 
-> **交接基线**　2026-12-12 · 分支 `codex/marketplayer-batch-2` · 第二批起点 `ac18c1f`。本页统一维护进度、任务和验收记录。[旧项目状态](PROJECT_STATUS.md)、[早期测试总结](TEST_SUMMARY.md) 和阶段报告保留作历史参考。接手前检查当前分支与基线的差异。
+> **交接基线**　2026-12-12 · 分支 `codex/marketplayer-batch-3` · 第三批起点 `e23259a`。本页统一维护进度、任务和验收记录。[旧项目状态](PROJECT_STATUS.md)、[早期测试总结](TEST_SUMMARY.md) 和阶段报告保留作历史参考。接手前检查当前分支与基线的差异。
 
-**当前优先级**　先让同一笔交易在不同入口得到一致的风控和执行结果，同时开始积累可信的行情、资产和信号记录。本批在 `codex/marketplayer-batch-2` 验收并逐项推送，完成表示分支内通过，合并状态以 GitHub 为准。
+**当前优先级**　先让同一笔交易在不同入口得到一致的风控和执行结果，同时开始积累可信的行情、资产和信号记录。本批在 `codex/marketplayer-batch-3` 验收并逐项推送，完成表示分支内通过，合并状态以 GitHub 为准。
 
 <a id="progress"></a>
 ## 开发进度
@@ -19,7 +19,7 @@
 | 资讯 | [调度](src/services/scheduler/news-fetcher.ts)、[数据源](src/services/news/)、[分析与分发](src/queues/news-queue.ts) 覆盖美股、港股、A 股和 BTC。已增加周报预告、平台公告和 PR 稿过滤 | 已支持同标题事件合并，待补语义聚类和成本统计 |
 | AI 与规则 | [模型与分析](src/services/ai/)、[规则](src/services/rules/)、[指标](src/services/indicators/) | 已记录模型、提示词哈希和五个周期的表现，待制作分组成绩单 |
 | 账户 | [登录、账户绑定和偏好](src/api/routes/account.ts)、[券商适配层](src/services/broker/)、[富途](src/services/futu/)、[长桥](src/services/longbridge/)、[Binance](src/services/binance/) | 各通道的预览、提交、撤单与回报能力不同。需补充账户切换和权限变化测试 |
-| 交易 | [预览与确认](src/services/trading/)、[异步执行](src/queues/order-queue.ts)、[风控](src/services/risk/engine.ts)、[保护与手动平仓](src/services/sl-tp/engine.ts) | 待完成跨进程预览和无回执订单的人工核对工作台 |
+| 交易 | [预览与确认](src/services/trading/)、[异步执行](src/queues/order-queue.ts)、[风控](src/services/risk/engine.ts)、[保护与手动平仓](src/services/sl-tp/engine.ts) | 待完成无回执订单的人工核对工作台 |
 | 通知与工具 | [通知分发](src/services/notification/)、[Discord](src/services/discord/)、[飞书](src/services/feishu/)、[邮件](src/services/email/)、[MCP 工具注册](src/mcp/server.ts) | 按事件及渠道核验权限、投递、重复提醒与失败记录 |
 | 量化与复盘 | [回测、扫描、模拟交易、滚动回测](src/services/quant/)、[每日复盘调度](src/services/scheduler/daily-review-scheduler.ts) | 当前滚动回测比较固定策略，合成行情保留明细并从研究统计中排除。需隔离数据并增加前向验证 |
 | 客户端 | [交易工作台](public/trade.html)、[仪表盘](public/dashboard.html)、[图表](public/js/trade-chart.js)、[桌面端](electron/main.js) | 资产历史、收益归因、待核对订单和前端模块拆分 |
@@ -32,6 +32,8 @@
 - **TRD-04**　迁移 018 将已确认记录作为持久化待投递任务，按原令牌补投。已有入场单绝不重发，结果未知显示待核对。只自动修复本地有回执的状态，无回执需向券商人工核实。8 套件 191 用例通过。
 
 - **SIG-01**　迁移 019 新增研究元数据和五周期结果。覆盖已忽略、过期、已执行信号，按交付用户隔离。
+
+- **TRD-05**　预览和防重复窗口改用共享 Redis。存储不可用时拒绝提交。使用 MP_TEST_REDIS_SOCKET 指定隔离 Redis 套接字可复跑双连接并发测试。
 
 ### 最近一次本地验证
 
@@ -58,7 +60,7 @@
 | TRD-02 · P0 | 分支通过 / Codex | [确认](src/services/trading/orders.ts) 时保存队列条件，[执行](src/queues/steps/order-execute.ts) 核对绑定和固定参数。[队列载荷](src/queues/order-queue.ts) 只有交付 ID 和令牌 | 确认时固定券商、账户、方向、数量、限价、有效期。更改配置、切换账户或关键参数变化时不得静默改投。覆盖富途、长桥和缺失预览授权 | — |
 | TRD-03 · P0 | 分支通过 / Codex | [预览](src/services/trading/order-preview.ts) 与[普通风控](src/services/risk/engine.ts) 共享日亏损判断 | 明确交易日、币种、出入金及缺失数据政策。各入口对缺失、恰达上限、跨日和减仓有一致且可解释的测试结果 | DATA-01 |
 | TRD-04 · P0 | 分支通过 / Codex | [确认落库](src/services/trading/orders.ts) 和 [任务入队](src/queues/steps/order-interact.ts) 由[定时恢复](src/services/scheduler/order-recovery.ts) 补偿中断窗口 | 建议用事务消息表记录待投递任务。模拟 Redis 离线、进程中断、重复投递、券商受理后响应丢失。恢复后可核对，结果未知时禁止盲目重发 | TRD-02 确认记录格式 |
-| TRD-05 · P1 | 待领 / — | [预览与防重复窗口](src/services/trading/order-preview.ts) 依赖进程内 Map | 多实例可原子消费同一预览且仅成功一次。测试过期、重放、跨用户和篡改，不削弱 [MCP 授权校验](src/services/broker/order-confirmation.ts) | TRD-02 |
+| TRD-05 · P1 | 分支通过 / Codex | [预览与防重复窗口](src/services/trading/order-preview.ts) 使用 Redis 原子操作 | 多实例可原子消费同一预览且仅成功一次。测试过期、重放、跨用户和篡改，不削弱 [MCP 授权校验](src/services/broker/order-confirmation.ts) | TRD-02 |
 
 ### V2.2–V2.5 · 数据、产品与研究
 
@@ -222,7 +224,7 @@ npx ts-node scripts/test-skills.ts
 ## 交易边界
 
 - **直接委托**：先调用 `POST /api/trade/orders/preview`。用户核对券商、标的、方向、数量、价格和风控结果后，携原始参数、`previewToken` 和 `confirmed: true` 调用 `POST /api/trade/orders`。当前为限价单，数量按市场和券商规则调整。
-- **预览时效**：一次性令牌有效 5 分钟，当前保存在进程内。重启或切换进程需重新预览。提交时复核账户连接、仓位、日亏损及 10 秒重复委托窗口。已知差异见 TRD-01 至 TRD-05。
+- **预览时效**：一次性令牌有效 5 分钟，使用共享 Redis 加密存储，同一环境的进程须共享 ENCRYPTION_KEY，升级前签发的令牌需重新预览。提交时复核账户连接、仓位、日亏损及 10 秒重复委托窗口。已知差异见 TRD-01 至 TRD-05。
 - **信号交付**：交付记录可经人工确认后立即执行或入队。队列有重试机制，任务完成或券商受理都不代表已经成交。OAuth MCP 路径另有一次性预览授权要求。
 - **止盈止损**：当前长桥非 OAuth 的 A 模式可创建保护跟踪。行情触发阈值时发送通知，手动平仓是单独的交易操作，可能向券商提交退出单。详见 [保护创建条件](src/services/trading/lifecycle.ts) 和 [保护引擎](src/services/sl-tp/engine.ts)。
 

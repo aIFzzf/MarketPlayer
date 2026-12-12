@@ -1,3 +1,4 @@
+jest.mock('../src/services/trading/preview-store', () => jest.requireActual('./fixtures/preview-store'));
 import express from 'express';
 import { Server } from 'http';
 import { AddressInfo } from 'net';
@@ -179,10 +180,10 @@ it.each([{ quantity: 11 }, { symbol: 'MSFT' }, { market: 'hk' }, { direction: 's
 });
 it('rejects forged, expired, reused and cross-user tokens', async () => {
   const terms = await confirmed();
-  expect(() => consumeOrderPreview(other, terms)).toThrow();
-  expect(() => consumeOrderPreview(owner, { ...terms, previewToken: 'forged' })).toThrow();
+  await expect(consumeOrderPreview(other, terms)).rejects.toThrow();
+  await expect(consumeOrderPreview(owner, { ...terms, previewToken: 'forged' })).rejects.toThrow();
   clock += PREVIEW_TTL_MS;
-  expect(() => consumeOrderPreview(owner, terms)).toThrow();
+  await expect(consumeOrderPreview(owner, terms)).rejects.toThrow();
   const fresh = await confirmed();
   await placeDirectOrder(owner, fresh);
   await expect(placeDirectOrder(owner, fresh)).rejects.toMatchObject({ status: 409 });
@@ -350,7 +351,7 @@ it('requires a verified capability even when confirmed and an official code are 
   const context = await getLongbridgeContext(owner);
   const req = { symbol: 'AAPL.US', side: 'Buy' as const, orderType: 'LO' as const, quantity: 10, price: 100 };
   await expect(context.submitOrder(req, { confirmed: true, preview })).rejects.toThrow('single-use');
-  const authority = consumeOrderPreview(owner, { ...input, previewToken: preview.previewToken, confirmed: true });
+  const authority = await consumeOrderPreview(owner, { ...input, previewToken: preview.previewToken, confirmed: true });
   await expect(context.submitOrder({ ...req, quantity: 11 }, { confirmed: true, preview: authority })).rejects.toThrow('single-use');
   await expect(context.submitOrder(req, { confirmed: false, preview: authority } as never)).rejects.toThrow('single-use');
   await context.submitOrder(req, { confirmed: true, preview: authority });
@@ -362,7 +363,7 @@ it('consumes the capability before an ambiguous OAuth execution failure', async 
   const call = oauthLongbridge();
   call.mockRejectedValue(new Error('network timeout'));
   const preview = await previewOrder(owner, input);
-  const authority = consumeOrderPreview(owner, { ...input, previewToken: preview.previewToken, confirmed: true });
+  const authority = await consumeOrderPreview(owner, { ...input, previewToken: preview.previewToken, confirmed: true });
   const context = await getLongbridgeContext(owner);
   const req = { symbol: 'AAPL.US', side: 'Buy' as const, orderType: 'LO' as const, quantity: 10, price: 100 };
   await expect(context.submitOrder(req, { confirmed: true, preview: authority })).rejects.toThrow('network timeout');
@@ -409,7 +410,7 @@ it.each(['futu', 'binance'] as const)('guards %s MCP execution and reconciles ca
   expect(refresh).toHaveBeenCalledWith(owner, true);
   expect(call.mock.calls.filter(([name]) => name === submit)).toHaveLength(1);
   expect(call.mock.calls.filter(([name]) => name === query)).toHaveLength(1);
-  const verified = consumeOrderPreview(owner, await confirmed({ ...terms, direction: 'sell' }));
+  const verified = await consumeOrderPreview(owner, await confirmed({ ...terms, direction: 'sell' }));
   const confirmation: McpExecutionConfirmation = { confirmed: true, preview: verified };
   refresh.mockRejectedValueOnce(new Error('positions offline'));
   invalidate.mockRejectedValueOnce(new Error('cache offline'));

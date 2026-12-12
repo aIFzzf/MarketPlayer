@@ -1,3 +1,4 @@
+jest.mock('../src/services/trading/preview-store', () => jest.requireActual('./fixtures/preview-store'));
 import { verifyQueuedIntent } from '../src/services/trading/queued-intent';
 import { previewOrder } from '../src/services/trading/order-preview';
 import { getLongbridgeOrderMode } from '../src/services/longbridge/connection';
