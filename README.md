@@ -15,9 +15,9 @@
 
 | 模块 | 已有能力与代码入口 | 仍需验证或补齐 |
 | --- | --- | --- |
-| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–019](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
+| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–020](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
 | 资讯 | [调度](src/services/scheduler/news-fetcher.ts)、[数据源](src/services/news/)、[分析与分发](src/queues/news-queue.ts) 覆盖美股、港股、A 股和 BTC。已增加周报预告、平台公告和 PR 稿过滤 | 已支持同标题事件合并，待补语义聚类和成本统计 |
-| AI 与规则 | [模型与分析](src/services/ai/)、[规则](src/services/rules/)、[指标](src/services/indicators/) | 已记录模型、提示词哈希和五个周期的表现，待制作分组成绩单 |
+| AI 与规则 | [模型与分析](src/services/ai/)、[规则](src/services/rules/)、[指标](src/services/indicators/) | 已记录模型、提示词哈希和五个周期的表现，支持分组成绩单 |
 | 账户 | [登录、账户绑定和偏好](src/api/routes/account.ts)、[券商适配层](src/services/broker/)、[富途](src/services/futu/)、[长桥](src/services/longbridge/)、[Binance](src/services/binance/) | 各通道的预览、提交、撤单与回报能力不同。需补充账户切换和权限变化测试 |
 | 交易 | [预览与确认](src/services/trading/)、[异步执行](src/queues/order-queue.ts)、[风控](src/services/risk/engine.ts)、[保护与手动平仓](src/services/sl-tp/engine.ts) | 待完成无回执订单的人工核对工作台 |
 | 通知与工具 | [通知分发](src/services/notification/)、[Discord](src/services/discord/)、[飞书](src/services/feishu/)、[邮件](src/services/email/)、[MCP 工具注册](src/mcp/server.ts) | 按事件及渠道核验权限、投递、重复提醒与失败记录 |
@@ -35,6 +35,8 @@
 
 - **TRD-05**　预览和防重复窗口改用共享 Redis。存储不可用时拒绝提交。使用 MP_TEST_REDIS_SOCKET 指定隔离 Redis 套接字可复跑双连接并发测试。
 
+- **SIG-02**　交易工作台 → 投资复盘 → 信号成绩单。迁移 020 后新采样的观察点支持基准差和行情极值。最近 100 条信号按市场、模型、事件或置信度分组，缺失样本不计入分母。旧观察点不补造数据。
+
 ### 最近一次本地验证
 
 2026-12-12，在 Node.js 22.14.0 和已安装依赖上运行。CI 采用 Node.js 20，另有构建步骤。
@@ -45,7 +47,7 @@
 | `npm test -- --runInBand --silent` | 53 个套件、1,733 个测试全部通过 |
 | `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、55 个警告 |
 
-构建通过，独立临时 PostgreSQL 15 已连续执行 001–019 两轮迁移，并验证订单补投、迟到回执、资金流、信号幂等写入和用户隔离。未执行桌面打包、外部推送或真实券商联调。测试通过仅说明现有断言成立，下面列出的场景仍需单独覆盖。
+构建通过，独立临时 PostgreSQL 15 已连续执行 001–020 两轮迁移，并验证订单补投、迟到回执、资金流、信号幂等写入和用户隔离。未执行桌面打包、外部推送或真实券商联调。测试通过仅说明现有断言成立，下面列出的场景仍需单独覆盖。
 
 <a id="backlog"></a>
 ## 任务看板
@@ -71,7 +73,7 @@
 | SIG-01 · P1 | 分支通过 / Codex | V2.2 信号生成时保存来源、模型、提示词版本、方向、置信度、时间和当时可得价格 | 对执行、忽略、过期信号均可追踪。按 15 分钟、1 小时、1/3/5 交易日幂等补算，停牌或缺价标记待补 | — |
 | NEWS-01 · P1 | 分支通过 / Codex [回归](tests/news-event.test.ts) | V2.3 多源事件聚合与时间线 | 同一事件保留多个来源和首发时间，重复稿不重复分析，实质更新可再次提醒。用固定样本验证误合并和漏合并 | — |
 | UI-01 · P2 | 待领 / — | V2.3 多券商资产页、净值与基准、持仓归因 | 原币与折算值可核对，能识别陈旧数据和缺失账户，部分券商离线时仍能查看其余账户 | DATA-01 |
-| SIG-02 · P2 | 待领 / — | V2.4 AI 信号成绩单 | 按模型、市场、事件及置信度分组，展示样本数、命中率、基准差、最大有利与不利变动。区分模拟结果与实际成交 | SIG-01 |
+| SIG-02 · P2 | 分支通过 / Codex | V2.4 AI 信号成绩单 | 按模型、市场、事件及置信度分组，展示样本数、命中率、基准差、最大有利与不利变动。区分模拟结果与实际成交 | SIG-01 |
 | REV-01 · P2 | 待领 / — | V2.5 交易日志与每日、每周复盘 | 可从一笔成交追溯到资讯、信号、人工决定、执行偏差、费用和退出记录。缺失关联时明确标注 | SIG-01、TRD-04 |
 | QNT-02 · P2 | 待领 / — | V2.5 策略版本、组合回测与模拟盘前向验证 | 固定数据与参数可重现，记录费用、滑点、复权和交易日历。研究结果不能直接触发实盘委托 | QNT-01 |
 
@@ -87,7 +89,7 @@
 <a id="handoff"></a>
 ## 多人及多 AI 协作
 
-**分支验收**　第一批 TRD-01、QNT-01、DATA-01、NEWS-01 与第二批 TRD-02、TRD-03、TRD-04、SIG-01 均已通过本地验收。下一批建议 TRD-05、SIG-02、UI-01。涉及多个新表的任务先约定迁移编号，当前最高为 019。
+**分支验收**　第一批 TRD-01、QNT-01、DATA-01、NEWS-01 与第二批 TRD-02、TRD-03、TRD-04、SIG-01 均已通过本地验收。下一批建议 TRD-05、SIG-02、UI-01。涉及多个新表的任务先约定迁移编号，当前最高为 020。
 
 1. **同步并领取**。查看 `git status -sb`、`git log -5 --oneline`、看板及在途 PR。由协调者在共享分支登记任务 ID、负责人、分支及文件范围。不同本地副本的 README 不会自动同步，先核对是否已有认领。
 2. **隔离工作区**。每个任务使用独立分支和目录，例如 `codex/trd-01-sell-risk`。共享的模型、迁移、API 和队列字段先约定格式与兼容方案。不同任务不要覆盖彼此的未提交改动。

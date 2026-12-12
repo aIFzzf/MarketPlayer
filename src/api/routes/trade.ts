@@ -37,11 +37,15 @@ const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
 
 router.get('/trade/signal-outcomes', endpoint(async (_req, res) => {
   const rows = await query(`SELECT s.id, s.symbol, s.market, s.direction, s.confidence, s.created_at, s.research,
-    d.status AS delivery_status, s.evaluate_after,
+    d.status AS delivery_status, s.evaluate_after, n.trigger_type AS event_type,
+    EXISTS (SELECT 1 FROM orders f WHERE f.delivery_id = d.id AND f.user_id = d.user_id
+      AND f.order_role = 'entry' AND (f.status = 'filled' OR f.filled_quantity > 0)) AS has_fill,
     COALESCE((SELECT jsonb_object_agg(o.horizon, jsonb_build_object('price', o.observed_price,
-      'barTimestamp', o.observed_at, 'signedReturnPct', o.signed_return_pct))
+      'barTimestamp', o.observed_at, 'signedReturnPct', o.signed_return_pct,
+      'benchmarkReturnPct', o.benchmark_return_pct, 'favorablePct', o.favorable_pct, 'adversePct', o.adverse_pct))
       FROM signal_outcomes o WHERE o.signal_id = s.id), '{}'::jsonb) AS outcomes
     FROM signals s JOIN signal_deliveries d ON d.signal_id = s.id
+    LEFT JOIN news_items n ON n.id = s.news_item_id
     WHERE d.user_id = $1 AND s.research IS NOT NULL ORDER BY s.created_at DESC LIMIT 100`, [userId(res)]);
   res.set('Cache-Control', 'no-store').json(rows);
 }));

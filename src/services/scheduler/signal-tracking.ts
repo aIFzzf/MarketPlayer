@@ -47,6 +47,19 @@ export function evaluateSignal(signal: Sample, minutes: Candlestick[], daily: Ca
   return points;
 }
 
+// Intraday bars describe the path, not a fill. Exclude the partial starting bar
+// and anything after the target. Daily targets include their final session.
+export function pathMetrics(signal: Sample, point: Point, bars: Candlestick[]) {
+  const start = +signal.createdAt / 1000;
+  const end = +point.observedAt / 1000;
+  const base = signal.research?.referencePrice;
+  const prices = bars.filter(bar => bar.timestamp >= start && bar.timestamp + 300 <= end + (point.horizon.endsWith('d') ? 300 : 0))
+    .flatMap(bar => [bar.high, bar.low]).filter(price => Number.isFinite(price) && price > 0);
+  if (!base || !prices.length) return [null, null];
+  const changes = prices.map(price => (price / base - 1) * (signal.direction === 'long' ? 100 : -100));
+  return [Math.max(0, point.signedReturnPct, ...changes), Math.min(0, point.signedReturnPct, ...changes)];
+}
+
 export async function trackSignals(): Promise<void> {
   // All generated signals are eligible, regardless of delivery or execution status.
   const due = await query<Sample>(`WITH due AS (
@@ -80,10 +93,21 @@ export async function trackSignals(): Promise<void> {
         candlesticks(symbol, market, '1d'),
         market === 'btc' ? Promise.resolve([]) : candlesticks(calendars[market], 'index', '1d'),
       ]);
+      const benchmark = market === 'btc' ? [] : await fiveMinuteBars(calendars[market], 'index').catch(() => []);
+      const prior = benchmark.filter(b => b.timestamp + 300 <= start && b.timestamp + 900 >= start).at(-1);
+      const comparisons = prior && prior.close > 0 ? evaluateSignal({
+        ...signal, research: { ...research, referencePrice: prior.close },
+      }, benchmark, calendar, calendar, now) : [];
       for (const point of evaluateSignal(signal, minutes, daily, calendar, now)) {
-        await query(`INSERT INTO signal_outcomes(signal_id,horizon,observed_at,observed_price,signed_return_pct)
-          VALUES ($1,$2,$3,$4,$5) ON CONFLICT (signal_id,horizon) DO NOTHING`,
-        [signal.id, point.horizon, point.observedAt, point.price, point.signedReturnPct]);
+        const comparison = comparisons.find(row => row.horizon === point.horizon);
+        const isDaily = point.horizon.endsWith('d');
+        const dailyPath = isDaily ? daily.filter(b => b.timestamp >= start && b.timestamp <= +point.observedAt / 1000) : [];
+        const [best, worst] = pathMetrics(signal, point, minutes.concat(dailyPath));
+
+        await query(`INSERT INTO signal_outcomes(signal_id,horizon,observed_at,observed_price,signed_return_pct,
+          benchmark_return_pct,favorable_pct,adverse_pct)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (signal_id,horizon) DO NOTHING`,
+        [signal.id, point.horizon, point.observedAt, point.price, point.signedReturnPct, comparison?.signedReturnPct ?? null, best, worst]);
       }
       await query(`UPDATE signals SET evaluate_after = NULL WHERE id = $1
         AND (SELECT count(*) FROM signal_outcomes WHERE signal_id = $1) = 5`, [signal.id]);

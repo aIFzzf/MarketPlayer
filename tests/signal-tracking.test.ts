@@ -1,4 +1,4 @@
-import { evaluateSignal, trackSignals } from '../src/services/scheduler/signal-tracking';
+import { evaluateSignal, trackSignals, pathMetrics } from '../src/services/scheduler/signal-tracking';
 import { query } from '../src/db/postgres';
 import { fiveMinuteBars } from '../src/services/market-data/public-fallback';
 
@@ -36,9 +36,17 @@ it('backfills a missing baseline from the last already closed bar and inserts on
     if (sql.includes('SET research')) return [{ research: signal.research }];
     return [];
   });
-  jest.mocked(fiveMinuteBars).mockResolvedValue([bar(-300, 100), bar(-60, 123), bar(900)]);
+  jest.mocked(fiveMinuteBars).mockResolvedValueOnce([bar(-300, 100), bar(-60, 123), bar(900)]).mockResolvedValue([]);
   await trackSignals();
   expect(query).toHaveBeenCalledWith(expect.stringContaining('SET research'), ['s', 100, origin]);
   expect(query).toHaveBeenCalledWith(expect.stringContaining('ON CONFLICT (signal_id,horizon) DO NOTHING'),
-    ['s', '15m', new Date((origin + 900) * 1000), 95, expect.any(Number)]);
+    ['s', '15m', new Date((origin + 900) * 1000), 95, expect.any(Number), null, null, null]);
+});
+
+it('uses only bars between creation and the horizon and reverses short excursions', () => {
+  const point = evaluateSignal(signal, [bar(900)], [], [], later)[0];
+  const path = [bar(-300), { ...bar(300), high: 110, low: 80 }, { ...bar(900), high: 999 }];
+  const [best, worst] = pathMetrics(signal, point, path);
+  expect(best).toBeCloseTo(20);
+  expect(worst).toBeCloseTo(-10);
 });
