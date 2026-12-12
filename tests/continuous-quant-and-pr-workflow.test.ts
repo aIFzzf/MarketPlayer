@@ -98,9 +98,10 @@ describe('Continuous Quant Training', () => {
 
     expect(run.runId).toMatch(/^quant-/);
     expect(run.rounds).toBe(10);
-    expect(run.bestStrategyByMarket.us).toBeDefined();
-    expect(run.bestStrategyByMarket.hk).toBeDefined();
-    expect(run.bestStrategyByMarket.commodity).toBeDefined();
+    expect(run.bestStrategyByMarket).toEqual({});
+    expect(run.summary.hasSamples).toBe(false);
+    expect(run.comparison).toBeUndefined();
+    expect(run.findings.map(f => f.code)).toEqual(['SYNTHETIC_DATA_FALLBACK']);
 
     // Synthetic fallback should be detected when fetchMarketData is false
     const codes = run.findings.map(f => f.code);
@@ -137,7 +138,7 @@ describe('Continuous Quant Training', () => {
           symbol: 'AAPL.US',
           market: 'us',
           strategy: 'ema_kdj_and',
-          dataSource: 'synthetic',
+          dataSource: 'fetched',
           inSample: { start: 0, end: 120 },
           outOfSample: { start: 120, end: 140 },
           testStartTime: 1,
@@ -157,6 +158,7 @@ describe('Continuous Quant Training', () => {
         },
       ],
       summary: {
+        hasSamples: true as const, sampleCount: 1, excludedSynthetic: 0,
         avgReturnPct: -5,
         avgAlphaPct: -7,
         avgSharpe: -0.5,
@@ -173,6 +175,7 @@ describe('Continuous Quant Training', () => {
       finishedAt: '2026-01-01T00:01:00.000Z',
       rounds: 10,
       summary: {
+        hasSamples: true as const, sampleCount: 1, excludedSynthetic: 0,
         avgReturnPct: 4,
         avgAlphaPct: 1,
         avgSharpe: 0.8,
@@ -185,11 +188,13 @@ describe('Continuous Quant Training', () => {
       findings: [],
     };
 
+    const legacy = { ...previousRun, summary: { ...previousRun.summary, hasSamples: undefined } };
+    expect(detectTrainingFindings(report, legacy as unknown as typeof previousRun)
+      .some(f => f.code === 'PERFORMANCE_REGRESSION')).toBe(false);
     const findings = detectTrainingFindings(report, previousRun);
     const codes = findings.map(f => f.code);
     expect(codes).toEqual(
       expect.arrayContaining([
-        'SYNTHETIC_DATA_FALLBACK',
         'ZERO_TRADE_STRATEGY',
         'NEGATIVE_ALPHA',
         'HIGH_DRAWDOWN',

@@ -21,7 +21,7 @@
 | 账户 | [登录、账户绑定和偏好](src/api/routes/account.ts)、[券商适配层](src/services/broker/)、[富途](src/services/futu/)、[长桥](src/services/longbridge/)、[Binance](src/services/binance/) | 各通道的预览、提交、撤单与回报能力不同。需补充账户切换和权限变化测试 |
 | 交易 | [预览与确认](src/services/trading/)、[异步执行](src/queues/order-queue.ts)、[风控](src/services/risk/engine.ts)、[保护与手动平仓](src/services/sl-tp/engine.ts) | TRD-01 至 TRD-04，重点看卖单、券商选择、日亏损和异常恢复 |
 | 通知与工具 | [通知分发](src/services/notification/)、[Discord](src/services/discord/)、[飞书](src/services/feishu/)、[邮件](src/services/email/)、[MCP 工具注册](src/mcp/server.ts) | 按事件及渠道核验权限、投递、重复提醒与失败记录 |
-| 量化与复盘 | [回测、扫描、模拟交易、滚动回测](src/services/quant/)、[每日复盘调度](src/services/scheduler/daily-review-scheduler.ts) | 当前滚动回测比较固定策略，合成行情仍参与汇总。需隔离数据并增加前向验证 |
+| 量化与复盘 | [回测、扫描、模拟交易、滚动回测](src/services/quant/)、[每日复盘调度](src/services/scheduler/daily-review-scheduler.ts) | 当前滚动回测比较固定策略，合成行情保留明细并从研究统计中排除。需隔离数据并增加前向验证 |
 | 客户端 | [交易工作台](public/trade.html)、[仪表盘](public/dashboard.html)、[图表](public/js/trade-chart.js)、[桌面端](electron/main.js) | 资产历史、收益归因、待核对订单和前端模块拆分 |
 | 工程与运维 | [PR 检查](.github/workflows/ci.yml)、[定时资讯](.github/workflows/market-news.yml)、[巡检逻辑](src/services/ops/hourly-discovery.ts) | 补运行指标，区分仓库中的实现与实际启用的任务 |
 
@@ -57,7 +57,7 @@
 | ID | 状态 / 负责人 | 交付内容 | 验收条件 | 依赖 |
 | --- | --- | --- | --- | --- |
 | DATA-01 · P0 | 待领 / — | V2.2 每日资产快照，供 TRD-03 使用 | 按用户、券商、账户和交易日幂等保存期初权益、资金流、币种、汇率与采样时间。缺失值可辨识，覆盖跨日和重复采集 | — |
-| QNT-01 · P1 | 待领 / — | V2.2 [滚动回测](src/services/quant/regression.ts) 区分工程测试和真实研究 | [持续评估](src/services/quant/continuous-trainer.ts) 与报告都排除合成数据的研究排名、汇总和跨期比较。全合成时显示无有效样本 | — |
+| QNT-01 · P1 | 分支通过 / Codex [回归](tests/paper-and-regression.test.ts) | V2.2 [滚动回测](src/services/quant/regression.ts) 区分工程测试和真实研究 | [持续评估](src/services/quant/continuous-trainer.ts) 与报告都排除合成数据的研究排名、汇总和跨期比较。全合成时显示无有效样本 | — |
 | SIG-01 · P1 | 待领 / — | V2.2 信号生成时保存来源、模型、提示词版本、方向、置信度、时间和当时可得价格 | 对执行、忽略、过期信号均可追踪。按 15 分钟、1 小时、1/3/5 交易日幂等补算，停牌或缺价标记待补 | — |
 | NEWS-01 · P1 | 待领 / — | V2.3 多源事件聚合与时间线 | 同一事件保留多个来源和首发时间，重复稿不重复分析，实质更新可再次提醒。用固定样本验证误合并和漏合并 | — |
 | UI-01 · P2 | 待领 / — | V2.3 多券商资产页、净值与基准、持仓归因 | 原币与折算值可核对，能识别陈旧数据和缺失账户，部分券商离线时仍能查看其余账户 | DATA-01 |
@@ -201,6 +201,8 @@ npx ts-node scripts/test-skills.ts
 - **止盈止损**：当前长桥非 OAuth 的 A 模式可创建保护跟踪。行情触发阈值时发送通知，手动平仓是单独的交易操作，可能向券商提交退出单。详见 [保护创建条件](src/services/trading/lifecycle.ts) 和 [保护引擎](src/services/sl-tp/engine.ts)。
 
 ## 量化回测与自选股策略扫描
+
+滚动回测的 `summary` 只统计 fetched 和 provided 切片，调用方负责核实自带行情来源。查看 `sampleCount` 与 `excludedSynthetic` 了解覆盖范围。若 `hasSamples=false`，收益、回撤等指标为 null，无策略排名或跨期比较。旧记录未标明样本来源时也不参与比较。合成行情明细仍供工程测试使用。
 
 交易工作台的“风控与规则”弹窗提供历史回测和“🔍 扫描自选股策略”。两者均需交易 JWT；回测使用当前图表标的及周期，扫描使用全部自选股及当前周期。支持 EMA、KDJ、MACD 交叉、RSI 区间/阈值、BOLL 突破和 AND/OR 组合。
 

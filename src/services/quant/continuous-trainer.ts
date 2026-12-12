@@ -109,7 +109,9 @@ function recordInMemory(run: ContinuousTrainingRun): void {
   }
 }
 
-function buildComparison(current: RegressionReport['summary'], previous: ContinuousTrainingRun): TrainingComparison {
+function buildComparison(current: RegressionReport['summary'], previous: ContinuousTrainingRun): TrainingComparison | undefined {
+  // Pre-migration summaries may include synthetic bars. Never compare them.
+  if (!current.hasSamples || !previous.summary.hasSamples) return undefined;
   return {
     previousRunId: previous.runId,
     avgReturnPctDelta: roundMetric(current.avgReturnPct - previous.summary.avgReturnPct),
@@ -145,9 +147,11 @@ export function detectTrainingFindings(
     });
   }
 
-  const strategiesInReport = [...new Set(report.results.map(row => row.strategy))];
+  if (!report.summary.hasSamples) return findings;
+  const eligible = report.results.filter(row => row.dataSource !== 'synthetic');
+  const strategiesInReport = [...new Set(eligible.map(row => row.strategy))];
   for (const strategy of strategiesInReport) {
-    const strategyRounds = report.results.filter(row => row.strategy === strategy);
+    const strategyRounds = eligible.filter(row => row.strategy === strategy);
     const totalTrades = strategyRounds.reduce((sum, row) => sum + row.metrics.paperTrades, 0);
     if (totalTrades === 0) {
       findings.push({
@@ -184,7 +188,7 @@ export function detectTrainingFindings(
     });
   }
 
-  if (previousRun) {
+  if (previousRun?.summary.hasSamples) {
     const alphaDelta = report.summary.avgAlphaPct - previousRun.summary.avgAlphaPct;
     const drawdownDelta = report.summary.worstMaxDrawdownPct - previousRun.summary.worstMaxDrawdownPct;
     if (alphaDelta <= -2 || drawdownDelta >= 5) {
