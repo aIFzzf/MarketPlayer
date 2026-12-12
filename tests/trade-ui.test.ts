@@ -558,6 +558,18 @@ function benchmarkHarness(search = '', initial: Record<string, string> = { mp_au
   return h;
 }
 
+it('resolves index aliases on deep links and form submission before requesting candles', async () => {
+  const h = benchmarkHarness('?market=index&symbol=SPX');
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('symbol').value).toBe('^GSPC');
+  h.get('symbol').value = ' dji ';
+  h.get('symbol-form').fire('submit'); await settleUI();
+  expect(h.get('symbol').value).toBe('^DJI');
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/market/candlesticks?symbol=%5EDJI&market=index&timeframe=1d')).toBe(true);
+  expect(h.get('quote-price').textContent).toContain('105');
+  expect(h.get('place-order').disabled).toBe(true);
+});
+
 it('loads authenticated benchmark cards on sign-in and overview refresh, rendering signed badges and missing quotes safely', async () => {
   const h = benchmarkHarness('', {});
   h.run('trade-app.js'); await settleUI();

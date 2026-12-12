@@ -26,8 +26,11 @@ import { previewOrder } from '../../services/trading/order-preview';
 const router = Router();
 router.use(['/market', '/trade'], requireTradingAuth);
 const marketQuery = z.object({ symbol: z.string().trim().min(1).max(32), market: z.enum(CHART_MARKETS) });
-function validateMarketSymbol(symbol: string, market: ChartMarket): void {
-  try { normalizeSymbol(symbol, market); } catch {
+function chartSymbol(symbol: string, market: ChartMarket): string {
+  try {
+    const normalized = normalizeSymbol(symbol, market);
+    return market === 'index' ? normalized : symbol;
+  } catch {
     throw new TradeError(400, 'Invalid symbol for market');
   }
 }
@@ -112,8 +115,7 @@ router.post('/trade/notifications/test', endpoint(async (req, res) => {
 
 router.get('/market/candlesticks', endpoint(async (req, res) => {
   const { symbol, market, timeframe } = marketQuery.extend({ timeframe: z.enum(['1d', '1w', '1m']).default('1d') }).parse(req.query);
-  validateMarketSymbol(symbol, market);
-  res.json(await getMarketAnalysis(symbol, market, timeframe));
+  res.json(await getMarketAnalysis(chartSymbol(symbol, market), market, timeframe));
 }));
 router.post('/market/analyze', endpoint(async (req, res) => {
   const { symbol, market, timeframe, includeAi } = marketQuery.extend({
@@ -140,10 +142,10 @@ router.post('/market/analyze', endpoint(async (req, res) => {
 }));
 router.get('/market/quote', endpoint(async (req, res) => {
   const { symbol, market } = marketQuery.parse(req.query);
-  validateMarketSymbol(symbol, market);
-  const quote = await getQuote(symbol, market);
+  const ticker = chartSymbol(symbol, market);
+  const quote = await getQuote(ticker, market);
   if (!quote) throw new TradeError(503, 'Quote unavailable');
-  res.json({ ...quote, ...getMarketClassification(symbol, market), display: getBenchmarkDisplay(quote.symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
+  res.json({ ...quote, ...getMarketClassification(ticker, market), display: getBenchmarkDisplay(quote.symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());

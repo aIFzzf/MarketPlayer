@@ -6,6 +6,13 @@
   const readOnly = () => !tradingMarkets.includes(state.market);
   const marketLabels = { us: '美股', hk: '港股', a: 'A股', jp: '日股', eu: '欧洲股市', kr: '韩国股市', crypto: '虚拟货币', commodity: '大宗商品', macro: '宏观/汇率' };
   const indexGroups = { '^GSPC': 'us', '^IXIC': 'us', '^DJI': 'us', '^HSI': 'hk', '^HSTECH': 'hk', '000001.SS': 'a', '399001.SZ': 'a', '^N225': 'jp', '^STOXX50E': 'eu', '^GDAXI': 'eu', '^FTSE': 'eu', '^KS11': 'kr', '^KQ11': 'kr' };
+  const indexAliases = { SPX: '^GSPC', SSE: '000001.SS', SZSE: '399001.SZ' };
+  function chartSymbol(symbol, market) {
+    const input = symbol.trim().toUpperCase();
+    if (market !== 'index') return input;
+    if (Object.hasOwn(indexAliases, input)) return indexAliases[input];
+    return Object.hasOwn(indexGroups, '^' + input) ? '^' + input : input;
+  }
   const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market === 'fx' ? 'macro' : item.market;
   let benchmarkFilter = 'all';
   let benchmarksCollapsed = false;
@@ -36,7 +43,7 @@
   }
   let pendingSignalId = query.get('signalId');
   if (chartMarkets.includes(query.get('market'))) state.market = query.get('market');
-  if (query.get('symbol')?.trim() && query.get('symbol').trim().length <= 32) state.symbol = query.get('symbol').trim().toUpperCase();
+  if (query.get('symbol')?.trim() && query.get('symbol').trim().length <= 32) state.symbol = chartSymbol(query.get('symbol'), state.market);
   let orderView = 'active';
   let chart;
   let chartError;
@@ -1165,6 +1172,7 @@
     resolveSignalLevels();
     updatePreview();
   }
+  let chartNotice;
   async function loadChart(preserveRange = false) {
     if (!state.token || !chart) return;
     chartAbort?.abort(); chartAbort = new AbortController();
@@ -1182,13 +1190,21 @@
       chart?.setData(data);
       if (range) chart.priceChart.timeScale().setVisibleLogicalRange(range);
       quoteReceived(data.quote, data.display);
+      if (chartNotice && $('notice').textContent === chartNotice) notice('');
+      chartNotice = null;
       $('chart-status').textContent = data.candlesticks.length ? state.symbol + ' · ' + state.timeframe + ' · 更新 ' + new Date().toLocaleTimeString('zh-CN') + ' · 点击图表填价' : '暂无 K 线数据';
       const metrics = $('chip-metrics'); metrics.replaceChildren();
       const chips = data.chipDistribution;
       [['平均成本', price(chips?.avgCost)], ['获利比例', chips ? number(chips.profitRatio * 100) + '%' : '—'], ['70% 集中度', chips ? number(chips.concentration70 * 100) + '%' : '—'], ['90% 集中度', chips ? number(chips.concentration90 * 100) + '%' : '—'], ['支撑位', price(chips?.supportLevel)], ['压力位', price(chips?.resistanceLevel)]].forEach(([label, value]) => { const cell = node('div', label, 'muted'); cell.append(node('strong', value)); metrics.append(cell); });
       renderMonitor();
     } catch (error) {
-      if (session === state.session && revision === chartRevision && error.name !== 'AbortError') { $('chart-status').textContent = '行情加载失败 · ' + error.message; notice(error.message, true); }
+      if (session === state.session && revision === chartRevision && error.name !== 'AbortError') {
+        const message = state.market === 'index' && error.message === 'Invalid symbol for market'
+          ? '未识别该指数。可输入 DJI、SPX、HSI 等，查询个股请切换到对应市场。' : error.message;
+        $('chart-status').textContent = '行情加载失败 · ' + message;
+        chartNotice = message;
+        notice(message, true);
+      }
     } finally { sessionSignal.removeEventListener('abort', cancel); }
   }
   function subscribe(type, symbol = state.symbol, market = state.market) {
@@ -1236,7 +1252,7 @@
     if (!symbol || !chartMarkets.includes(market)) return;
     clearBacktest();
     subscribe('unsubscribe');
-    state.symbol = symbol.trim().toUpperCase(); state.market = market; state.quote = null;
+    state.symbol = chartSymbol(symbol, market); state.market = market; state.quote = null;
     $('symbol').value = state.symbol; $('market').value = market;
     $('quote-price').textContent = '—'; $('quote-change').textContent = '—'; $('chip-metrics').replaceChildren();
     clearAnalysis(); renderWatchlist();

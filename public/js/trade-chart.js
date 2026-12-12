@@ -330,6 +330,7 @@
       this.backtestMarkers = [];
       this.setData({ candlesticks: [] });
       this.lastPrice = null;
+      this.drawChips();
       this.quoteLine.applyOptions({ lineVisible: false, axisLabelVisible: false });
       this.setActivity([], []);
       this.setLevels({}, []);
