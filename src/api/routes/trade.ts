@@ -5,7 +5,7 @@ import { requireTradingAuth, AuthPayload } from '../auth';
 import * as db from '../../db/queries';
 import { query } from '../../db/postgres';
 import { getMarketAnalysis } from '../../services/market-data/analysis';
-import { getBenchmarks, getQuote } from '../../services/market-data';
+import { getBenchmarks, getQuote, getCandlesticks } from '../../services/market-data';
 import { buildDailyMarketReview, pushDailyMarketReview } from '../../services/market-data/daily-review';
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { getBenchmarkDisplay, getMarketClassification } from '../../services/market-data/benchmarks';
@@ -34,6 +34,20 @@ const idSchema = z.string().uuid();
 const userId = (res: Response): string => (res.locals.auth as AuthPayload).userId;
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
+
+router.get('/trade/equity-history', endpoint(async (_req, res) => {
+  const samples = await query(`SELECT b.broker, to_char(d.trading_day, 'YYYY-MM-DD') AS day,
+    d.latest_equity::float8 AS equity, d.units_per_usd::float8 AS rate, d.currency, d.sampled_at
+    FROM broker_accounts b LEFT JOIN daily_equity d
+      ON d.account_id = b.id AND d.user_id = b.user_id AND d.broker = b.broker
+      AND d.trading_day >= (NOW() AT TIME ZONE 'Asia/Shanghai')::date - 89
+    WHERE b.user_id = $1 AND b.is_active AND b.broker IN ('longbridge','futu','binance')
+    ORDER BY d.trading_day, b.broker, d.sampled_at DESC`, [userId(res)]);
+  const benchmark = samples.some(row => row.day)
+    ? await getCandlesticks('^GSPC', 'index', '1d').catch(() => []) : [];
+  res.set('Cache-Control', 'no-store').json({ samples, benchmark: benchmark.slice(-100)
+    .map(({ timestamp, close }) => ({ timestamp, close })) });
+}));
 
 router.get('/trade/signal-outcomes', endpoint(async (_req, res) => {
   const rows = await query(`SELECT s.id, s.symbol, s.market, s.direction, s.confidence, s.created_at, s.research,

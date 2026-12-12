@@ -12,7 +12,100 @@
       change: mean(points.map(p => p.signedReturnPct)), excess: mean(excess),
       best: highs.length ? Math.max(...highs) : null, worst: lows.length ? Math.min(...lows) : null };
   }
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { score }; return; }
+  const brokers = { longbridge: '长桥', futu: '富途', binance: 'Binance' };
+  function equitySeries(samples, benchmark) {
+    const expected = new Set(samples.map(row => row.broker));
+    const days = new Map();
+    for (const row of samples) {
+      if (!row.day) continue;
+      if (!days.has(row.day)) days.set(row.day, new Map());
+      const group = days.get(row.day);
+      if (!group.has(row.broker)) group.set(row.broker, row);
+    }
+    const points = [];
+    for (const [day, group] of days) {
+      const rows = [...group.values()];
+      const valid = group.size === expected.size && rows.every(r => Number.isFinite(r.equity) && r.rate > 0);
+      const cutoff = Math.min(...rows.map(r => Date.parse(r.sampledAt)));
+      // Align to the latest completed regular US session before the first account sample.
+      const match = benchmark.filter(bar => bar.timestamp * 1000 + 6.5 * 3600000 <= cutoff &&
+        cutoff - bar.timestamp * 1000 < 5 * 86400000 && bar.close > 0).at(-1);
+      points.push({ day, value: valid ? rows.reduce((sum, r) => sum + r.equity / r.rate, 0) : null,
+        benchmark: match?.close ?? null });
+    }
+    return points;
+  }
+  function equityChart(points) {
+    const panel = el('div', null, 'panel');
+    const valid = points.filter(p => p.value != null);
+    if (valid.length < 2) {
+      panel.append(el('p', '至少需要两个完整采样日才能绘图。请检查 DAILY_EQUITY_CRON 和账户绑定。', 'empty'));
+      return panel;
+    }
+    const base = valid.find(p => p.benchmark && p.value > 0);
+    const rows = points.map(p => ({ ...p, index: base && p.benchmark ? p.benchmark / base.benchmark * base.value : null }));
+    const values = rows.flatMap(p => [p.value, p.index]).filter(Number.isFinite);
+    const max = Math.max(...values), min = Math.min(...values), range = max - min || 1;
+    const namespace = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(namespace, 'svg');
+    svg.setAttribute('viewBox', '0 0 900 212');
+    svg.setAttribute('aria-label', '资产净值与标普 500 同起点折算曲线');
+    const line = (d, color, width) => {
+      const path = document.createElementNS(namespace, 'path');
+      path.setAttribute('d', d); path.setAttribute('stroke', color); path.setAttribute('fill', 'none');
+      path.setAttribute('stroke-width', width); svg.append(path);
+    };
+    for (const y of [16, 61, 106, 151, 196]) line('M0 ' + y + ' H900', '#29384d', 1);
+    for (const key of ['index', 'value']) {
+      let path = '', pen = 'M';
+      rows.forEach(row => {
+        if (row[key] == null) { pen = 'M'; return; }
+        const x = 5 + 890 * (Date.parse(row.day) - Date.parse(rows[0].day)) / (Date.parse(rows.at(-1).day) - Date.parse(rows[0].day));
+        const y = 196 - 180 * (row[key] - min) / range;
+        path += pen + x + ' ' + y; pen = 'L';
+        const circle = document.createElementNS(namespace, 'circle');
+        circle.setAttribute('cx', x); circle.setAttribute('cy', y); circle.setAttribute('r', rows.length > 35 ? 2 : 4);
+        circle.setAttribute('fill', key === 'value' ? '#56dfb3' : '#7bb5ff');
+        const tip = document.createElementNS(namespace, 'title');
+        tip.textContent = row.day + ' · $' + num(row[key]); circle.append(tip); svg.append(circle);
+      });
+      line(path, key === 'value' ? '#56dfb3' : '#7bb5ff', key === 'value' ? 3 : 2);
+    }
+    const legend = el('div', null, 'controls');
+    legend.append(el('span', '● 账户净值', 'up'), el('span', base ? '● 标普 500（等值起点）' : '基准暂缺', 'benchmark'),
+      el('small', rows[0].day + ' — ' + rows.at(-1).day));
+    panel.append(legend, svg, el('p', '图中范围 $' + num(min) + ' 至 $' + num(max) + ' · 按上海日末最近采样折算，净值包含出入金。'));
+    return panel;
+  }
+  function equity(data, history) {
+    const accounts = data?.aggregatedAccount;
+    const positions = [];
+    const list = Object.entries(brokers).map(([broker, name]) => {
+      const account = accounts?.accounts[broker];
+      if (!account) return [name, '未连接或不可用', '—', '—', '—', '—'];
+      const currency = account.currency || (broker === 'binance' ? 'USDT' : 'USD');
+      const rate = accounts.unitsPerUsd?.[currency];
+      const stamp = Date.parse(account.fetchedAt);
+      const stale = !Number.isFinite(stamp) || Date.now() - stamp > 300000;
+      for (const pos of account.positions) positions.push([name, pos.symbol, num(pos.quantity),
+        pos.currency || currency, num(pos.costPrice), num(pos.currentPrice), el('span', num(pos.unrealizedPnl), tone(pos.unrealizedPnl))]);
+      return [name, el('span', stale ? '数据陈旧' : account.source === 'cache' ? '缓存' : '实时', stale ? 'down' : 'up'),
+        num(account.totalAssets) + ' ' + currency, rate ? String(rate) : '—', rate ? num(account.totalAssets / rate) : '—',
+        Number.isFinite(stamp) ? new Date(stamp).toLocaleString('zh-CN') : '—'];
+    });
+    const live = accounts?.connectedCount ? accounts : null;
+    const points = equitySeries(history?.samples || [], history?.benchmark || []);
+    const missing = points.filter(p => p.value == null).length;
+    view.replaceChildren(metrics(['已读取净资产 · USD', num(live?.totalNetAssets)], ['可用现金 · USD', num(live?.totalAvailableCash)],
+      ['持仓占比', live ? num(live.totalPositionPct) + '%' : '—'], ['可用账户', (accounts?.connectedCount || 0) + ' / 3']),
+    el('p', '只汇总已读取账户。汇率为每美元对应的原币单位，可能使用缓存或参考汇率。'),
+    el('h2', '近 90 天净值 · USD'), history ? equityChart(points) : el('p', '历史净值暂不可用'),
+    el('p', '已采样 ' + points.length + ' 天，其中 ' + missing + ' 天因账户或汇率不完整未计入净值。'),
+    el('h2', '账户明细'), table(['券商', '状态', '原币权益', '汇率', '折算 USD', '采样时间'], list),
+    el('h2', '持仓浮盈亏 · 原币'), table(['券商', '标的', '数量', '币种', '成本价', '现价', '未实现盈亏'], positions),
+    el('h2', '历史采样'), table(['日期', '净资产 USD', '标普 500 收盘点位'], points.reverse().map(p => [p.day, num(p.value), num(p.benchmark)])));
+  }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { score, equitySeries }; return; }
   const el = (tag, text, cls) => {
     const item = document.createElement(tag);
     if (text != null) item.textContent = text;
@@ -94,6 +187,11 @@
     return response.json();
   }
   const tabs = {
+    equity: async signal => {
+      const [account, history] = await Promise.allSettled([get('account/summary?baseCurrency=USD', signal), get('trade/equity-history', signal)]);
+      if (account.status === 'rejected' && history.status === 'rejected') throw new Error('资产数据暂不可用');
+      return () => equity(account.value, history.value);
+    },
     signals: async signal => { const rows = await get('trade/signal-outcomes', signal); return () => signals(rows); },
   };
   let active;

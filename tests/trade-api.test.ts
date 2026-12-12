@@ -616,3 +616,12 @@ it('scopes signal outcomes to authenticated deliveries', async () => {
   expect((await api('/trade/signal-outcomes')).status).toBe(200);
   expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE d.user_id = $1'), [owner]);
 });
+
+it('limits equity history to the signed-in owner and keeps samples when the benchmark is offline', async () => {
+  expect((await api('/trade/equity-history', undefined, null)).status).toBe(401);
+  const samples = [{ day: '2026-01-02', broker: 'futu', equity: 100 }];
+  jest.mocked(query).mockResolvedValueOnce(samples);
+  jest.mocked(marketData.getCandlesticks).mockRejectedValueOnce(new Error('offline'));
+  expect((await api('/trade/equity-history')).body).toEqual({ samples, benchmark: [] });
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE b.user_id = $1'), [owner]);
+});

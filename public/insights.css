@@ -34,3 +34,5 @@ tr:last-child td{border:0}
 meter{width:80px;margin-right:10px;accent-color:var(--up)}
 .empty{text-align:center;padding:40px 12px}
 @media(max-width:680px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.metric,.panel{padding:12px}nav{gap:14px;font-size:13px}.controls{gap:8px}h1{font-size:24px}main{padding-top:16px}th,td{padding:9px}}
+.benchmark{color:var(--accent)}
+.panel svg{display:block;width:100%;margin:12px 0}
