@@ -30,7 +30,7 @@ describe('M1 persistence', () => {
 
   it('persists signal percentages and permits clearing them without writing undefined fields', async () => {
     await createSignal({ stopLossPct: 5, takeProfitPct: 10, trailingStopPct: 2 });
-    expect(jest.mocked(queryOne).mock.calls[0][1]?.slice(8)).toEqual([5, 10, 2]);
+    expect(jest.mocked(queryOne).mock.calls[0][1]?.slice(8)).toEqual([5, 10, 2, null]);
     await updateSignal('signal', { stopLossPct: null, takeProfitPct: undefined, trailingStopPct: 0 });
     expect(query).toHaveBeenCalledWith(
       'UPDATE signals SET stop_loss_pct = $1, trailing_stop_pct = $2 WHERE id = $3',

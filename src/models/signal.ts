@@ -1,6 +1,16 @@
 import { TradingMarket, Market } from '../types/market';
 
+export interface SignalResearch {
+  model: string;
+  promptHash: string;
+  source?: string;
+  referencePrice?: number;
+  quoteAt?: number;
+  suggestedPrice?: number;
+}
+
 export interface Signal {
+  research?: SignalResearch;
   id: string;
   newsItemId?: string;
   symbol: string;

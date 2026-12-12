@@ -609,3 +609,9 @@ it('drains an in-flight WebSocket subscription before shutdown resolves', async 
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+it('scopes signal outcomes to authenticated deliveries', async () => {
+  expect((await api('/trade/signal-outcomes', undefined, null)).status).toBe(401);
+  expect((await api('/trade/signal-outcomes')).status).toBe(200);
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE d.user_id = $1'), [owner]);
+});

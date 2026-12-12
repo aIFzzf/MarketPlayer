@@ -23,6 +23,7 @@ export async function runMigrations(): Promise<void> {
     '016_order_intent.sql',
     '017_equity_flow.sql',
     '018_order_recovery.sql',
+    '019_signal_tracking.sql',
   ];
 
   logger.info('Starting database migrations...');

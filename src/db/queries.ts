@@ -343,8 +343,9 @@ export async function createSignal(data: Partial<Signal>): Promise<Signal> {
     INSERT INTO signals (
       news_item_id, symbol, market, direction,
       confidence, suggested_position_pct, reasoning, expires_at,
-      stop_loss_pct, take_profit_pct, trailing_stop_pct
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      stop_loss_pct, take_profit_pct, trailing_stop_pct, research, evaluate_after
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb,
+      CASE WHEN $12::jsonb IS NOT NULL THEN NOW() + interval '15 minutes' END)
     RETURNING *
   `, [
     data.newsItemId,
@@ -358,6 +359,7 @@ export async function createSignal(data: Partial<Signal>): Promise<Signal> {
     data.stopLossPct,
     data.takeProfitPct,
     data.trailingStopPct,
+    data.research ? JSON.stringify(data.research) : null,
   ]);
   if (!result) throw new Error('Failed to create signal');
   return result;

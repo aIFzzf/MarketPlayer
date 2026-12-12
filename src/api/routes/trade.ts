@@ -35,6 +35,16 @@ const userId = (res: Response): string => (res.locals.auth as AuthPayload).userI
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
 
+router.get('/trade/signal-outcomes', endpoint(async (_req, res) => {
+  const rows = await query(`SELECT s.id, s.symbol, s.market, s.direction, s.confidence, s.created_at, s.research,
+    d.status AS delivery_status, s.evaluate_after,
+    COALESCE((SELECT jsonb_object_agg(o.horizon, jsonb_build_object('price', o.observed_price,
+      'barTimestamp', o.observed_at, 'signedReturnPct', o.signed_return_pct))
+      FROM signal_outcomes o WHERE o.signal_id = s.id), '{}'::jsonb) AS outcomes
+    FROM signals s JOIN signal_deliveries d ON d.signal_id = s.id
+    WHERE d.user_id = $1 AND s.research IS NOT NULL ORDER BY s.created_at DESC LIMIT 100`, [userId(res)]);
+  res.set('Cache-Control', 'no-store').json(rows);
+}));
 router.get('/trade/market-review', endpoint(async (_req, res) => {
   res.set('Cache-Control', 'no-store').json(await buildDailyMarketReview());
 }));
