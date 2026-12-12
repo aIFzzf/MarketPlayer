@@ -7,7 +7,7 @@ jest.mock('../src/db/postgres', () => ({ getPool: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), error: jest.fn() } }));
 
 const files = ['001_initial_schema.sql', '002_signals_orders.sql', '003_orders_logs.sql',
-  '004_widen_external_id.sql', '005_add_feishu_support.sql', '006_add_email_support.sql', '007_orders_sl_tp_and_oco.sql', '008_omnichannel_notifications.sql', '009_trading_rules_and_watchlist.sql', '010_email_login.sql', '011_user_watchlist.sql', '012_paper_trading.sql', '013_quant_training.sql', '014_daily_equity.sql', '015_news_events.sql', '016_order_intent.sql', '017_equity_flow.sql', '018_order_recovery.sql', '019_signal_tracking.sql', '020_signal_metrics.sql'];
+  '004_widen_external_id.sql', '005_add_feishu_support.sql', '006_add_email_support.sql', '007_orders_sl_tp_and_oco.sql', '008_omnichannel_notifications.sql', '009_trading_rules_and_watchlist.sql', '010_email_login.sql', '011_user_watchlist.sql', '012_paper_trading.sql', '013_quant_training.sql', '014_daily_equity.sql', '015_news_events.sql', '016_order_intent.sql', '017_equity_flow.sql', '018_order_recovery.sql', '019_signal_tracking.sql', '020_signal_metrics.sql', '021_trade_journal.sql'];
 const client = { query: jest.fn(), release: jest.fn() };
 let read: jest.SpyInstance;
 beforeEach(() => {
@@ -18,7 +18,7 @@ beforeEach(() => {
 });
 afterEach(() => read.mockRestore());
 
-it('applies every migration 001 through 020 in order and releases each client', async () => {
+it('applies every migration 001 through 021 in order and releases each client', async () => {
   await runMigrations();
   expect(read.mock.calls.map(([file]) => path.basename(String(file)))).toEqual(files);
   expect(client.query).toHaveBeenCalledTimes(files.length);

@@ -625,3 +625,11 @@ it('limits equity history to the signed-in owner and keeps samples when the benc
   expect((await api('/trade/equity-history')).body).toEqual({ samples, benchmark: [] });
   expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE b.user_id = $1'), [owner]);
 });
+
+it('requires authentication on journal reads, edits and model calls', async () => {
+  expect((await api('/trade/journal', undefined, null)).status).toBe(401);
+  expect((await api('/trade/journal/review', {}, null)).status).toBe(401);
+  expect((await fetch(base + '/api/trade/journal/' + resourceId, { method: 'PUT' })).status).toBe(401);
+  expect((await api('/trade/journal?period=day&date=2026-12-12')).status).toBe(200);
+  expect((await api('/trade/journal?period=day&date=2026-12-12&userId=' + other)).status).toBe(400);
+});

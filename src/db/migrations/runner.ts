@@ -25,6 +25,7 @@ export async function runMigrations(): Promise<void> {
     '018_order_recovery.sql',
     '019_signal_tracking.sql',
     '020_signal_metrics.sql',
+    '021_trade_journal.sql',
   ];
 
   logger.info('Starting database migrations...');

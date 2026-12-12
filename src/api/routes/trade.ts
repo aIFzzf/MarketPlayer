@@ -1,3 +1,4 @@
+import { readJournal, saveJournalEntry } from '../../services/trading/journal';
 import { recentEventsSql } from '../../services/news/event';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
@@ -34,6 +35,18 @@ const idSchema = z.string().uuid();
 const userId = (res: Response): string => (res.locals.auth as AuthPayload).userId;
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
+
+router.get('/trade/journal', endpoint(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await readJournal(userId(res), req.query));
+}));
+router.post('/trade/journal/review', endpoint(async (req, res) => {
+  const { summary } = await readJournal(userId(res), req.body);
+  const { reviewExecution } = await import('../../services/ai/analyzer');
+  res.set('Cache-Control', 'no-store').json(await reviewExecution(summary));
+}));
+router.put('/trade/journal/:id', endpoint(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await saveJournalEntry(userId(res), idSchema.parse(req.params.id), req.body));
+}));
 
 router.get('/trade/equity-history', endpoint(async (_req, res) => {
   const samples = await query(`SELECT b.broker, to_char(d.trading_day, 'YYYY-MM-DD') AS day,

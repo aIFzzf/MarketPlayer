@@ -186,7 +186,100 @@
     if (!response.ok) throw new Error('请求失败，请稍后重试');
     return response.json();
   }
+  const orderLabels = { submitted: '已提交', pending: '待处理', partial_filled: '部分成交', filled: '已成交',
+    cancelled: '已撤单', failed: '失败', reconciliation: '待核对' };
+  const roles = { entry: '入场', exit: '退出', stop_loss: '止损', take_profit: '止盈' };
+  let journalPeriod = 'week';
+  let journalDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  async function write(path, method, payload, signal) {
+    const response = await window.MarketAuth.fetch('/api/trade/journal/' + path, {
+      method, signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error('操作失败，请核对输入和登录状态。');
+    return response.json();
+  }
+  function journalRow(row, signal) {
+    const detail = el('details', null, 'panel journal');
+    const title = el('summary');
+    title.append(el('b', row.symbol + ' · ' + (row.direction === 'buy' ? '买入' : '卖出')),
+      el('span', brokers[row.broker] + ' · ' + (roles[row.orderRole] || '未分类')),
+      el('span', orderLabels[row.status] || row.status, row.status === 'reconciliation' ? 'down' : ''),
+      el('small', new Date(row.createdAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })));
+    const fill = row.status === 'filled' && !row.filledQuantity ? row.quantity : row.filledQuantity;
+    const deviation = fill > 0 && row.executedPrice > 0 && row.referencePrice > 0
+      ? num((row.executedPrice / row.referencePrice - 1) * (row.direction === 'buy' ? 1 : -1) * 10000) : '—';
+    detail.append(title, metrics(['参考价', num(row.referencePrice)], ['成交均价', num(row.executedPrice)],
+      ['成交 / 委托', num(fill) + ' / ' + num(row.quantity)], ['执行偏差 · bp', deviation]));
+    const context = el('p', row.headline ? row.source + ' · ' + row.headline : '无关联资讯');
+    try {
+      const url = new URL(row.url);
+      if (['http:', 'https:'].includes(url.protocol)) {
+        const anchor = el('a', ' 阅读原文 ↗'); anchor.href = url.href;
+        anchor.target = '_blank'; anchor.rel = 'noopener noreferrer'; context.append(anchor);
+      }
+    } catch { /* no valid article URL */ }
+    detail.append(context, el('p', [row.model, row.reasoning || '无关联信号'].filter(Boolean).join(' · ')),
+      el('p', row.confirmedAt ? '交付确认 ' + new Date(row.confirmedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) +
+        (row.overrideRiskWarning ? ' · 已确认风险警告' : '') : '无关联确认记录'),
+      el('p', '订单 ' + row.id + (row.parentOrderId ? ' · 原单 ' + row.parentOrderId : '')));
+    if (row.orderRole === 'entry') detail.append(el('p', row.exits.length ? '关联退出单' : '暂无关联退出单'));
+    for (const exit of row.exits) detail.append(el('p', [roles[exit.role], orderLabels[exit.status], exit.id,
+      '成交数量 ' + num(exit.quantity), '成交价 ' + num(exit.price)].join(' · ')));
+    const form = el('form'), note = el('textarea'), fee = el('input'), currency = el('input');
+    const field = (name, input) => { const label = el('label', name); label.append(input); return label; };
+    note.value = row.note || ''; note.maxLength = 2000; note.rows = 3; note.placeholder = '记录决策原因、执行偏差和退出条件';
+    fee.type = 'number'; fee.min = '0'; fee.max = '99999999999'; fee.step = '0.00000001'; fee.placeholder = '未知留空';
+    fee.value = row.fee ?? ''; currency.value = row.feeCurrency || ''; currency.placeholder = 'USD / HKD';
+    currency.maxLength = 8; currency.pattern = '[a-zA-Z]{3,8}';
+    const save = el('button', '保存日志'), feedback = el('span');
+    feedback.setAttribute('role', 'status');
+    const controls = el('div', null, 'controls');
+    controls.append(field('费用', fee), field('币种', currency), save, feedback);
+    form.append(field('交易笔记', note), controls);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (fee.value && !currency.value) { feedback.textContent = '请填写费用币种'; return; }
+      save.disabled = true;
+      const payload = { note: note.value.trim(), fee: fee.value === '' ? null : Number(fee.value),
+        feeCurrency: fee.value === '' ? null : currency.value.toUpperCase() };
+      try {
+        await write(encodeURIComponent(row.id), 'PUT', payload, signal);
+        feedback.textContent = '已保存，刷新后更新汇总';
+      } catch (err) { feedback.textContent = err.message; } finally { save.disabled = false; }
+    };
+    detail.append(form); return detail;
+  }
+  function journal(data, signal) {
+    const controls = el('div', null, 'controls'), date = el('input');
+    date.type = 'date'; date.value = journalDate; date.setAttribute('aria-label', '复盘日期');
+    date.onchange = () => { if (date.value) { journalDate = date.value; load(); } };
+    controls.append(select('复盘周期', { day: '每日', week: '每周' }, journalPeriod, v => { journalPeriod = v; load(); }),
+      date, el('small', data.start + ' 至 ' + data.end + ' · 上海时间'));
+    const s = data.summary;
+    const fees = Object.entries(s.fees).map(([key, val]) => num(val) + ' ' + key).join('，');
+    const narrative = el('div', null, 'panel'), ai = el('button', '生成 AI 复盘'), result = el('p');
+    ai.disabled = !s.orders;
+    ai.onclick = async () => {
+      ai.disabled = true; result.textContent = '正在生成…';
+      try {
+        const r = await write('review', 'POST', { period: journalPeriod, date: journalDate }, signal);
+        result.textContent = r.status === 'completed' ? r.model + ' · ' + r.text :
+          r.status === 'unconfigured' ? '尚未配置 AI 服务。' : '暂时无法生成复盘，汇总仍可查看。';
+      } catch (err) { result.textContent = err.message; } finally { ai.disabled = false; }
+    };
+    narrative.append(el('p', '按委托创建时间统计，含部分成交。执行偏差按单等权，正数表示成交价较参考价不利。'),
+      el('p', '已录费用 ' + (fees || '—') + ' · ' + s.missingFees + ' 笔成交单缺费用。'),
+      ai, el('small', ' 点击后仅向配置的模型发送汇总指标，不含标的、笔记或账户信息。'), result);
+    view.replaceChildren(controls, metrics(['委托数', s.orders], ['有成交', s.filled], ['待核对', s.pendingReview],
+      ['平均偏差 · bp（' + s.priced + ' 笔）', num(s.meanCostBps)]), narrative, el('h2', '委托详情与笔记'));
+    if (!data.rows.length) view.append(el('p', '该周期暂无委托，可以切换日期。', 'empty panel'));
+    data.rows.forEach(row => view.append(journalRow(row, signal)));
+  }
   const tabs = {
+    journal: async signal => {
+      const data = await get('trade/journal?' + new URLSearchParams({ date: journalDate, period: journalPeriod }), signal);
+      return () => journal(data, signal);
+    },
     equity: async signal => {
       const [account, history] = await Promise.allSettled([get('account/summary?baseCurrency=USD', signal), get('trade/equity-history', signal)]);
       if (account.status === 'rejected' && history.status === 'rejected') throw new Error('资产数据暂不可用');

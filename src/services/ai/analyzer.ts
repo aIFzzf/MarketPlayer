@@ -262,3 +262,22 @@ export async function generateSignal(
   };
 }
 
+
+/** Only aggregate execution statistics may leave the app. Never send notes or order identifiers. */
+export async function reviewExecution(summary: ReturnType<typeof import('../trading/journal').executionSummary>) {
+  if (!summary.orders) return { status: 'empty' };
+  if (!config.AI_API_KEY?.trim() && !(config.AI_PROVIDER === 'anthropic' && config.ANTHROPIC_API_KEY?.trim())) {
+    return { status: 'unconfigured' };
+  }
+  try {
+    await checkAndIncrementCostCounter('journal');
+    const { orders, filled, pendingReview, priced, meanCostBps, missingFees } = summary;
+    const result = await getAIProvider().sendMessage([{ role: 'user', content:
+      '请用简短中文复盘委托执行质量，只描述下列汇总事实和应核实的数据。filled 含部分成交单，priced 是可计算偏差的成交单数，meanCostBps 是相对参考价的平均执行偏差（正数为不利），missingFees 为缺费用的成交单数。不要推断盈亏或推荐交易。' +
+      JSON.stringify({ orders, filled, pendingReview, priced, meanCostBps, missingFees }) }],
+    { maxTokens: 450, temperature: 0.2, timeoutMs: 10000 });
+    if (!result.content.trim()) return { status: 'unavailable' };
+    await logAICost({ callType: 'journal', model: result.model, ...result.usage });
+    return { status: 'completed', model: result.model, text: result.content.trim() };
+  } catch { return { status: 'unavailable' }; }
+}

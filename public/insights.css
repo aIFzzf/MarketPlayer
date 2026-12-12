@@ -36,3 +36,13 @@ meter{width:80px;margin-right:10px;accent-color:var(--up)}
 @media(max-width:680px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.metric,.panel{padding:12px}nav{gap:14px;font-size:13px}.controls{gap:8px}h1{font-size:24px}main{padding-top:16px}th,td{padding:9px}}
 .benchmark{color:var(--accent)}
 .panel svg{display:block;width:100%;margin:12px 0}
+.journal{margin-bottom:10px;overflow-wrap:anywhere}
+.journal summary{cursor:pointer;display:grid;grid-template-columns:1.3fr 1fr 1fr auto;gap:12px}
+.journal summary b:before{content:"▸ ";color:var(--accent)}
+.journal[open] summary b:before{content:"▾ "}
+.panel p{margin-bottom:6px;white-space:pre-line}
+.panel>button,.journal form{margin:12px 0}
+textarea{display:block;width:100%;margin:6px 0 12px;resize:vertical}
+.journal input{width:140px;margin-left:8px}
+button:disabled{opacity:.5;cursor:default}
+@media(max-width:680px){.journal summary{grid-template-columns:1fr 1fr}.journal input{width:108px}}
