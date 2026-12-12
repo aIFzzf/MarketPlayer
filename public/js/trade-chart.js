@@ -23,6 +23,88 @@
     return [...unique.values()].sort((a, b) => a.timestamp - b.timestamp);
   };
 
+  class OrderLevels {
+    constructor(chart, onPrice) {
+      this.chart = chart;
+      this.host = document.getElementById('level-overlay');
+      this.handles = [
+        ['entry-price', 'entryPrice', '入场'],
+        ['stop-loss', 'stopLossPrice', '止损', 'loss-zone'],
+        ['take-profit', 'takeProfitPrice', '止盈', 'profit-zone'],
+      ].map(([id, key, label, zone]) => {
+        const button = document.getElementById('handle-' + id);
+        const band = zone && document.getElementById(zone);
+        button.title = '拖动调整' + label + '价，或点击后在图上重新定位';
+        button.addEventListener('pointerdown', event => {
+          if (this.drag || event.button !== 0 || !this.levels.editable) return;
+          button.setPointerCapture(event.pointerId);
+          this.drag = { id, pointer: event.pointerId, start: event.clientY, value: Number(this.levels[key]) };
+        });
+        const move = event => {
+          const drag = this.drag;
+          if (!drag || drag.pointer !== event.pointerId || drag.id !== id) return;
+          const delta = event.clientY - drag.start;
+          if (!drag.moved && Math.abs(delta) < 3) return;
+          drag.moved = true;
+          const y = chart.candles.priceToCoordinate(drag.value) + delta;
+          const value = chart.candles.coordinateToPrice(Math.max(0, Math.min(chart.host.clientHeight, y)));
+          if (value > 0) drag.price = Number(value.toFixed(6));
+          this.draw();
+        };
+        button.addEventListener('pointermove', move);
+        button.addEventListener('pointerup', event => {
+          move(event);
+          const drag = this.drag;
+          if (!drag || drag.pointer !== event.pointerId || drag.id !== id) return;
+          this.drag = null;
+          if (drag.price > 0) onPrice(drag.price, id);
+          else if (!drag.moved) document.getElementById('draw-' + id).click();
+        });
+        button.addEventListener('lostpointercapture', event => {
+          if (this.drag?.pointer === event.pointerId) this.drag = null;
+        });
+        button.addEventListener('click', event => {
+          if (event.detail === 0) document.getElementById('draw-' + id).click();
+        });
+        return { id, key, label, button, band };
+      });
+      this.levels = {};
+    }
+
+    draw() {
+      const { candles, priceChart, bars } = this.chart;
+      const levels = this.levels;
+      if (!levels.editable) this.drag = null;
+      const points = this.handles.map(({ id, key }) => {
+        const price = this.drag?.id === id && this.drag.price ? this.drag.price : Number(levels[key]);
+        const y = bars.length && price > 0 ? candles.priceToCoordinate(price) : null;
+        return { price, y };
+      });
+      const axis = priceChart.priceScale('right').width();
+      const signature = JSON.stringify([points, axis, levels.editable, levels.direction, this.drag?.id]);
+      if (signature === this.signature) return;
+      this.signature = signature;
+      this.host.style.right = axis + 'px';
+      const entry = points[0];
+      this.handles.forEach(({ button, band, label, id }, i) => {
+        const { price, y } = points[i];
+        button.hidden = !levels.editable || y == null;
+        if (!button.hidden) {
+          button.textContent = label + ' ' + Number(price.toFixed(6));
+          button.style.top = y + 'px';
+          button.classList.toggle('dragging', this.drag?.id === id);
+        }
+        if (!band) return;
+        const sign = (levels.direction === 'sell' ? -1 : 1) * (i === 1 ? -1 : 1);
+        band.hidden = y == null || entry.y == null || (price - entry.price) * sign <= 0;
+        if (!band.hidden) {
+          band.style.top = Math.min(entry.y, y) + 'px';
+          band.style.height = Math.abs(entry.y - y) + 'px';
+        }
+      });
+    }
+  }
+
   // v4 uses separate charts for panes. Keep their logical time ranges in sync.
   window.TradeChart = class TradeChart {
     constructor(onPrice) {
@@ -91,6 +173,7 @@
         } catch (error) { reportError(error); } finally { syncing = false; }
       }));
       this.panes.forEach(([chart]) => chart.subscribeCrosshairMove(param => this.updateLegend(param.time)));
+      if (document.getElementById('level-overlay')) this.orderLevels = new OrderLevels(this, onPrice);
       this.priceChart.subscribeClick(param => {
         if (!param.point) return;
         const price = this.candles.coordinateToPrice(param.point.y);
@@ -111,7 +194,7 @@
       // There is no price-scale-change event in v4. Sample coordinates each frame,
       // repainting only when scaling, scrolling, data or the container changes.
       const frame = () => {
-        try { this.drawChips(); } catch (error) { reportError(error); }
+        try { this.drawChips(); this.orderLevels?.draw(); } catch (error) { reportError(error); }
         this.frameId = requestAnimationFrame(frame);
       };
       this.frameId = requestAnimationFrame(frame);
@@ -209,6 +292,7 @@
     }
 
     setLevels(levels, protections) {
+      if (this.orderLevels) this.orderLevels.levels = levels;
       this.lines.forEach(line => this.candles.removePriceLine(line));
       this.lines = [];
       const prices = [];
@@ -327,6 +411,7 @@
     }
 
     clear() {
+      if (this.orderLevels) this.orderLevels.drag = null;
       this.backtestMarkers = [];
       this.setData({ candlesticks: [] });
       this.lastPrice = null;

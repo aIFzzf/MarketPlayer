@@ -92,8 +92,14 @@
       </form>
       <div class="chart-controls">
         <div id="timeframes" role="group" aria-label="K线周期"><button type="button" data-timeframe="1d" aria-pressed="true">日线</button><button type="button" data-timeframe="1w" aria-pressed="false">周线</button><button type="button" data-timeframe="1m" aria-pressed="false">月线</button></div>
-        <label>图上取价<select id="chart-price-target"><option value="entry-price">入场价</option><option value="stop-loss">止损价</option><option value="take-profit">止盈价</option></select></label>
+        <div class="line-tools" role="group" aria-label="绘制委托水平线">
+          <button type="button" id="draw-entry-price" aria-pressed="false">入场</button>
+          <button type="button" id="draw-stop-loss" aria-pressed="false">止损</button>
+          <button type="button" id="draw-take-profit" aria-pressed="false">止盈</button>
+          <button type="button" id="clear-lines">清除画线</button>
+        </div>
       </div>
+      <p class="muted hint" id="line-hint" role="status">选择价格线后点击图表，拖动标签可微调。</p>
       <div class="actions">
         <label class="checkbox"><input id="overlay-ma20" type="checkbox">MA20</label>
         <label class="checkbox"><input id="overlay-boll" type="checkbox">BOLL</label>
@@ -107,7 +113,12 @@
       <section class="analysis-card" aria-label="智能分析"><p id="analysis-status" class="hint" role="status" aria-live="polite">选择标的后点击智能分析</p><div id="analysis-result"></div><button id="analysis-fill" type="button" class="secondary" disabled>一键带入买卖点</button></section>
       <p id="chart-status" class="muted hint" role="status" aria-live="polite">等待行情 · 点击图表可填入价格</p>
       <p id="chart-legend" class="chart-legend" aria-label="历史 K 线行情">日期 — · 开 O — · 高 H — · 低 L — · 收 C — · 量 V — · 涨跌幅 —</p>
-      <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
+      <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><div id="level-overlay">
+        <div id="loss-zone" hidden></div><div id="profit-zone" hidden></div>
+        <button type="button" id="handle-entry-price" hidden>入场</button>
+        <button type="button" id="handle-stop-loss" hidden>止损</button>
+        <button type="button" id="handle-take-profit" hidden>止盈</button>
+      </div><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
       <div class="macd-wrap"><div id="macd-chart"></div><span class="chart-label"><span class="dif">DIF</span> / <span class="dea">DEA</span> / MACD</span></div>
       <div id="kdj-pane" class="kdj-wrap" hidden><div id="kdj-chart"></div><span class="chart-label">KDJ(9,3,3) · <span class="dif">K</span> / <span class="dea">D</span> / <span class="kdj-j">J</span></span></div>
       <div id="chip-metrics" class="chip-metrics" aria-label="筹码分布指标"></div>
@@ -128,10 +139,10 @@
           <p id="rr-preview" class="rr" aria-live="polite">R:R —</p>
           <label class="checkbox"><input id="override-warning" type="checkbox">确认覆盖风控警告（无法覆盖拦截）</label>
           <button id="place-order" type="submit" class="primary">预览并确认委托</button>
-          <button id="confirm-delivery" type="button" class="secondary" hidden>确认推送并下单</button>
+          <button id="confirm-delivery" type="button" class="secondary" hidden>按原推送确认（忽略调整）</button>
         </fieldset>
       </form>
-      <p class="muted hint">直接委托须先预览，再确认提交。Confirm 与 Adjust 是手动下单操作。SL/TP 仅跟踪并提醒，每笔新委托均需用户确认。</p>
+      <p class="muted hint">画线只修改委托草稿。仅长桥非 OAuth 的 A 模式支持止盈止损提醒，不会自动平仓。</p>
       <div id="order-tabs" class="actions section-title" role="group" aria-label="委托视图"><button type="button" data-order-view="active" aria-pressed="true">活动委托</button><button type="button" data-order-view="history" aria-pressed="false">Order History · 全部订单</button></div><div id="active-orders"><p class="empty">暂无活动委托</p></div>
       <h2 class="section-title">OCO 持仓保护</h2><div id="active-protections"><p class="empty">暂无活动保护</p></div>
     </aside>
@@ -147,11 +158,12 @@
   <dialog id="order-confirm-modal" class="management-modal" aria-labelledby="order-confirm-title">
     <div class="panel-heading"><h2 id="order-confirm-title">确认委托详情</h2></div>
     <dl id="order-confirm-details" class="order-confirm-details"></dl>
+    <p id="order-confirm-protection" class="hint"></p>
     <p id="order-confirm-lot-note" class="muted hint"></p>
     <h3>5 道风控检查</h3>
     <ul id="order-confirm-risk-gates" class="risk-gates"></ul>
     <p id="order-confirm-status" class="hint" role="status" aria-live="polite"></p>
-    <div class="actions"><button id="order-confirm-submit" type="button" class="primary" disabled>确认下单购买</button><button id="order-confirm-cancel" type="button" class="secondary">取消</button></div>
+    <div class="actions"><button id="order-confirm-submit" type="button" class="primary" disabled>确认下单</button><button id="order-confirm-cancel" type="button" class="secondary">取消</button></div>
   </dialog>
   <dialog id="notification-settings" aria-labelledby="notification-settings-title" aria-describedby="notification-settings-hint">
     <div class="panel-heading"><h2 id="notification-settings-title">🔔 通知设置</h2><button id="notification-settings-close" type="button" class="secondary" aria-label="关闭通知设置">关闭 ✕</button></div>

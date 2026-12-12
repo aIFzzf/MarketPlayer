@@ -476,7 +476,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   });
   const fetchMock = jest.fn(async (url: string, options?: any): Promise<any> =>
     url === '/api/trade/orders/preview' ? previewMock(url, options) : { ok: true, status: 200, json: async () => ({}) });
-  const chart = { setBacktestTrades: jest.fn(), setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
+  const chart = { pick: (_price: number, _id?: string) => {}, setBacktestTrades: jest.fn(), setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
   const context = vm.createContext({
     document: { getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false },
     location: { search, href: 'http://localhost/dashboard/trade.html' + search, protocol: 'http:', reload: jest.fn(), assign: jest.fn() },
@@ -485,7 +485,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
     addEventListener: (type: string, handler: (event: any) => unknown) => { events[type] = handler; },
     setTimeout: jest.fn(), clearTimeout: jest.fn(), setInterval: jest.fn(), clearInterval: jest.fn(),
     fetch: (url: string, options?: any) => fetchMock(url, options), confirm: jest.fn(() => true), Headers, URL, URLSearchParams, AbortController, WebSocket: Socket,
-    TradeChart: class { constructor() { return chart; } }, console,
+    TradeChart: class { constructor(pick: typeof chart.pick) { chart.pick = pick; return chart; } }, console,
   });
   context.window = context;
   const run = (script: string) => vm.runInContext(readFileSync(path.join(root, 'public/js', script), 'utf8'), context);
@@ -542,7 +542,8 @@ function benchmarkHarness(search = '', initial: Record<string, string> = { mp_au
   const h = uiHarness(search, initial);
   h.fetchMock.mockImplementation(async (url: string) => {
     let data: unknown;
-    if (url === '/api/market/benchmarks') data = benchmarkSnapshots();
+    if (url === '/api/trade/orders/preview') data = { previewToken: 'test-preview' };
+    else if (url === '/api/market/benchmarks') data = benchmarkSnapshots();
     else if (url === '/api/trade/overview') data = { accountSnapshot: {}, signals: [], deliveries: [], orders: [], protections: [], recentNews: [] };
     else {
       const params = new URL(url, 'http://localhost').searchParams;
@@ -1279,7 +1280,7 @@ it('loads an admin dashboard signal outside personal deliveries without routing 
   const h = uiHarness('?market=us&symbol=AAPL&signalId=admin-signal', { mp_auth_token: 'admin-token' });
   const signal = { id: 'admin-signal', symbol: 'AAPL', market: 'us', direction: 'long', status: 'generated', suggestedPositionPct: 5, stopLossPct: 3, takeProfitPct: 10 };
   const overview = { accountSnapshot: {}, signals: [], deliveries: [], orders: [], protections: [], recentNews: [] };
-  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200, json: async () => url === '/api/trade/overview' ? overview : url.startsWith('/api/admin/dashboard/signals') ? [signal] : { candlesticks: [], quote: { market: 'us', symbol: 'AAPL', price: 100 } } }));
+  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200, json: async () => url === '/api/trade/overview' ? overview : url.startsWith('/api/admin/dashboard/signals') ? [signal] : url === '/api/trade/orders/preview' ? { previewToken: 'admin-preview' } : { candlesticks: [], quote: { market: 'us', symbol: 'AAPL', price: 100 } } }));
   h.run('trade-app.js'); await settleUI();
   expect(h.get('ticket-context').textContent).toContain('直接下单');
   expect(h.get('stop-loss').value).toBe(97);
@@ -1340,7 +1341,7 @@ function clickAction(h: ReturnType<typeof uiHarness>, host: string, action: stri
 }
 const requestBody = (h: ReturnType<typeof uiHarness>, url: string, method: string) => JSON.parse(h.fetchMock.mock.calls.find(([path, options]) => path === url && options.method === method)![1].body);
 
-function confirmationHarness(preview: any = {}) {
+function confirmationHarness(preview: any = { previewToken: 'test-preview' }) {
   const h = benchmarkHarness();
   const original = h.fetchMock.getMockImplementation()!;
   h.fetchMock.mockImplementation(async (url: string, options: any) => {
@@ -1391,7 +1392,7 @@ it('renders partial previews with client values and unknown gates, and treats Es
 });
 
 it('prevents blocked confirmations and shows preview and submission failures without automatic retries', async () => {
-  const h = confirmationHarness({ riskCheck: { status: 'blocked', blockReasons: ['资金不足'] } }); h.run('trade-app.js'); await settleUI();
+  const h = confirmationHarness({ previewToken: 'blocked', riskCheck: { status: 'blocked', blockReasons: ['资金不足'] } }); h.run('trade-app.js'); await settleUI();
   h.get('order-form').fire('submit'); await settleUI();
   expect(h.get('order-confirm-submit').disabled).toBe(true);
   expect(h.get('order-confirm-status').textContent).toContain('资金不足');
@@ -1404,7 +1405,7 @@ it('prevents blocked confirmations and shows preview and submission failures wit
   expect(h.get('notice').textContent).toContain('预览不可用'); expect(h.get('order-confirm-modal').open).toBe(false);
   expect(placedOrders(h)).toHaveLength(0);
   h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/orders/preview'
-    ? { ok: true, status: 200, json: async () => ({}) } : url === '/api/trade/orders'
+    ? { ok: true, status: 200, json: async () => ({ previewToken: 'expired' }) } : url === '/api/trade/orders'
       ? { ok: false, status: 409, json: async () => ({ error: '预览已过期' }) } : original(url, options));
   h.get('order-form').fire('submit'); await settleUI(); h.get('order-confirm-submit').fire('click'); await settleUI();
   expect(h.get('order-confirm-status').textContent).toContain('预览已过期');
@@ -2430,4 +2431,69 @@ it('merges live revisions with historical sources in chronological order', async
   const feed = h.get('news-feed');
   expect(feed.children).toHaveLength(1);
   expect(feed.textContent).toMatch(/2 篇报道.*FirstWire.*SecondWire/s);
+});
+
+it.each(['buy', 'sell'])('draws %s levels and confirms only the captured prices and normalized size', async direction => {
+  const h = confirmationHarness({ previewToken: 'drawn', normalizedQuantity: 8, price: 100, riskCheck: { status: 'pass' } });
+  h.run('trade-app.js'); await settleUI();
+  h.get('direction').value = direction;
+  h.get('size-mode').value = 'quantity'; h.get('order-size').value = '9';
+  const sign = direction === 'buy' ? 1 : -1;
+  const stop = 100 - sign * 5, profit = 100 + sign * 10;
+  h.chart.pick(88);
+  expect(h.get('entry-price').value).toBe('');
+  h.get('draw-entry-price').fire('click'); h.chart.pick(100);
+  h.get('draw-stop-loss').fire('click'); h.chart.pick(100 - sign * 4);
+  h.get('draw-take-profit').fire('click'); h.chart.pick(profit);
+  h.chart.pick(stop, 'stop-loss');
+  expect(h.get('rr-preview').textContent).toContain('1 : 2');
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(placedOrders(h)).toHaveLength(0);
+  const details = h.get('order-confirm-details').textContent;
+  expect(details).toContain('止损 ' + stop);
+  expect(details).toContain('预估盈亏 -40');
+  expect(details).toContain('预估盈亏 80');
+  expect(h.get('order-confirm-protection').textContent).toContain('不自动平仓');
+  expect(h.get('order-confirm-submit').textContent).toBe(direction === 'buy' ? '确认买入' : '确认卖出');
+  h.chart.pick(111, 'entry-price');
+  h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/trade/orders', 'POST')).toMatchObject({ direction, entryPrice: 100,
+    stopLossPrice: stop, takeProfitPrice: profit, confirmed: true, previewToken: 'drawn' });
+});
+
+it('ignores invalid levels, clears lines, and cannot reuse a drawing on an index', async () => {
+  const h = confirmationHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('draw-stop-loss').fire('click'); h.chart.pick(120);
+  expect(h.get('entry-price').value).toBe(105);
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.fetchMock.mock.calls.some(([url]) => url.endsWith('/preview'))).toBe(false);
+  h.get('clear-lines').fire('click');
+  expect(h.get('stop-loss').value).toBe('');
+  h.get('draw-stop-loss').fire('click'); h.chart.pick(90);
+  h.get('market').value = 'index'; h.get('symbol').value = 'DJI';
+  h.get('symbol-form').fire('submit'); await settleUI();
+  expect(h.get('draw-stop-loss').disabled).toBe(true);
+  h.chart.pick(100, 'stop-loss');
+  expect(h.get('stop-loss').value).toBe('');
+  expect(placedOrders(h)).toHaveLength(0);
+});
+
+it('does not send an adjusted delivery when the chart confirmation is canceled', async () => {
+  const h = multiAccountHarness(); h.run('trade-app.js'); await settleUI();
+  const click = h.context.document.addEventListener.mock.calls.find(([type]: [string]) => type === 'click')[1];
+  const target = new UIElement('button'); target.dataset = { action: 'adjust', id: 'account-delivery' };
+  click({ target });
+  h.get('draw-stop-loss').fire('click'); h.chart.pick(95);
+  h.context.confirm.mockReturnValue(false);
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.context.confirm).toHaveBeenCalledWith(expect.stringContaining('止损 95'));
+  expect(h.fetchMock.mock.calls.some(([url]) => url.endsWith('/adjust'))).toBe(false);
+});
+
+it('rejects a direct preview without a token even after the confirm action', async () => {
+  const h = confirmationHarness({}); h.run('trade-app.js'); await settleUI();
+  h.get('order-form').fire('submit'); await settleUI();
+  h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(h.get('notice').textContent).toContain('缺少预览凭证');
+  expect(placedOrders(h)).toHaveLength(0);
 });
