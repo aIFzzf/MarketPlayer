@@ -1,3 +1,4 @@
+import { newsIdentity, recentEventsSql } from '../services/news/event';
 import { query, queryOne } from '../db/postgres';
 import { User, BrokerAccount, ManualPosition, NotificationSettings, RiskSettings, WatchlistItem, TradingRule } from '../models/user';
 import { Signal, SignalDelivery, NewsItem } from '../models/signal';
@@ -264,19 +265,28 @@ export async function claimTradingRule(rule: TradingRule): Promise<TradingRule |
 // ==================== 资讯相关 ====================
 
 export async function getRecentNews(limit = 30): Promise<NewsItem[]> {
-  return query<NewsItem>('SELECT * FROM news_items ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1', [limit]);
+  return query<NewsItem>(recentEventsSql, [limit]);
 }
 
 export const getRecentNewsItems = getRecentNews;
 
 export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem | null> {
+  const identity = newsIdentity(data);
   return queryOne<NewsItem>(`
+    WITH inserted AS (
     INSERT INTO news_items (
       source, external_id, title, content, url,
-      market, symbols, trigger_type, published_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      market, symbols, trigger_type, published_at, event_key
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     ON CONFLICT (source, external_id) DO NOTHING
     RETURNING *
+    ), claimed AS (
+      INSERT INTO news_event_revisions (revision, news_item_id)
+      SELECT $11::text, id FROM inserted WHERE $11::text IS NOT NULL
+      ON CONFLICT (revision) DO NOTHING RETURNING news_item_id
+    )
+    SELECT inserted.*, ($11::text IS NULL OR EXISTS (SELECT 1 FROM claimed)) AS first_revision
+    FROM inserted
   `, [
     data.source,
     data.externalId,
@@ -286,7 +296,7 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
     data.market,
     data.symbols,
     data.triggerType,
-    data.publishedAt,
+    data.publishedAt, identity?.key ?? null, identity?.revision ?? null,
   ]);
 }
 

@@ -2405,3 +2405,17 @@ it.each(['cancelled', 'blocked', 'invalid'])('never submits a direct order when 
   h.get('order-form').fire('submit'); await settleUI();
   expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/orders')).toBe(false);
 });
+
+it('merges live revisions with historical sources in chronological order', async () => {
+  const h = uiHarness('', { mp_auth_token: 'user-token' });
+  const item = { id: 'a', eventKey: 'event', title: 'Apple raises earnings guidance', source: 'FirstWire', publishedAt: '2026-12-12T10:00:00Z' };
+  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200,
+    json: async () => url === '/api/trade/overview' ? { recentNews: [{ ...item, timeline: [item] }] } : {},
+  }));
+  h.run('trade-app.js'); await settleUI();
+  h.sockets[0].onmessage({ data: JSON.stringify({ type: 'news', data: { newsItem:
+    { ...item, id: 'b', source: 'SecondWire', publishedAt: '2026-12-12T11:00:00Z' } } }) });
+  const feed = h.get('news-feed');
+  expect(feed.children).toHaveLength(1);
+  expect(feed.textContent).toMatch(/2 篇报道.*FirstWire.*SecondWire/s);
+});

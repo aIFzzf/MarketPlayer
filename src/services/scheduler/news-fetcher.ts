@@ -108,6 +108,8 @@ async function persistAndQueue(
     const created = await createNewsItem(item);
     if (created) {
       persistedCount++;
+      // Keep every source in the timeline, but notify/analyze a headline revision only once.
+      if (created.firstRevision === false) continue;
       // Capture must not be blocked by signal cooldowns, AI budgets or queue outages.
       try {
         if (!config.ENABLE_AI_SIGNAL) {

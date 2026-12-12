@@ -173,7 +173,7 @@ describe('news ingestion and disabled AI', () => {
   });
   it('queries by publication time before ingestion time with the default 30-item limit', async () => {
     await db.getRecentNewsItems();
-    expect(query).toHaveBeenCalledWith('SELECT * FROM news_items ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1', [30]);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('SELECT * FROM news_items ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1'), [30]);
   });
 });
 

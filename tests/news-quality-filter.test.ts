@@ -159,6 +159,14 @@ describe('quality filtering before translation, persistence and delivery queuein
     expect(translateNewsItemsToChinese).toHaveBeenCalledWith([catalyst]);
   });
 
+  it('retains repeated sources without requeueing and accepts a later revision', async () => {
+    jest.mocked(createNewsItem).mockResolvedValueOnce({ id: 'copy', firstRevision: false } as NewsItem);
+    expect(await runUSStockFetch()).toBe(1);
+    expect(enqueueNewsItem).not.toHaveBeenCalled();
+    expect(await runUSStockFetch()).toBe(1);
+    expect(enqueueNewsItem).toHaveBeenCalledTimes(1);
+  });
+
   it('supports disabling ingestion filtering', async () => {
     config.NEWS_FILTER_COMMENTARY = false;
     expect(await runUSStockFetch()).toBe(2);

@@ -321,16 +321,41 @@
     const host = $('news-feed'); host.replaceChildren();
     const visibleNews = filterCommentary ? state.news.filter(({ newsItem }) => window.NewsQualityFilter.isHighSignalNews(newsItem).pass) : state.news;
     if (!visibleNews.length) host.append(node('p', state.news.length ? '暂无高信号资讯' : '等待实时资讯推送', 'empty'));
-    visibleNews.forEach(({ newsItem, analysis }) => {
+    const events = new Map();
+    for (const row of visibleNews) {
+      const key = row.newsItem.eventKey || row.newsItem.id;
+      if (!events.has(key)) events.set(key, { ...row, sources: new Map() });
+      const group = events.get(key);
+      for (const item of row.newsItem.timeline || []) group.sources.set(item.id, item);
+      group.sources.set(row.newsItem.id, row.newsItem);
+    }
+    events.forEach(({ newsItem, analysis, sources }) => {
       const card = node('article', null, 'feed-card');
       const symbol = analysis?.symbol || newsItem.symbols?.[0];
       if (symbol && chartMarkets.includes(analysis?.market || newsItem.market)) {
         const title = button(newsItem.title, 'load-news', newsItem.id); title.className = 'feed-title'; title.disabled = false; card.append(title);
       } else card.append(node('strong', newsItem.title));
       card.append(node('p', analysis?.summary || newsItem.aiSummary || '', 'muted'), node('p', (newsItem.source || '') + ' · ' + stamp(newsItem.publishedAt), 'muted'));
-      if (newsItem.url) {
-        try { const url = new URL(newsItem.url); if (['https:', 'http:'].includes(url.protocol)) { const link = node('a', '阅读原文 ↗'); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); } } catch { /* Invalid source URL: omit the link. */ }
-      }
+      const addSource = (host, item) => {
+        if (!item.url) return;
+        try {
+          const url = new URL(item.url);
+          if (!['https:', 'http:'].includes(url.protocol)) return;
+          const link = node('a', '阅读原文 ↗');
+          link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; host.append(link);
+        } catch { /* Invalid source URL: omit the link. */ }
+      };
+      if (sources.size > 1) {
+        const rows = [...sources.values()].sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt));
+        const details = node('details');
+        details.append(node('summary', rows.length + ' 篇报道 · 最早 ' + stamp(rows[0].publishedAt)));
+        for (const item of rows) {
+          const entry = node('p', stamp(item.publishedAt) + ' · ' + item.source + ' · ' + item.title + ' ', 'muted');
+          addSource(entry, item);
+          details.append(entry);
+        }
+        card.append(details);
+      } else addSource(card, newsItem);
       host.append(card);
     });
   }

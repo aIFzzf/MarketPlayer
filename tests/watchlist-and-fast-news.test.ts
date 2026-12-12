@@ -132,7 +132,7 @@ it('registers migration 009 for replay and declares tables, defaults, uniqueness
   await runMigrations();
   await runMigrations();
   expect(client.query.mock.calls.filter(([text]) => text === sql)).toHaveLength(2);
-  expect(client.release).toHaveBeenCalledTimes(26);
+  expect(client.release).toHaveBeenCalledTimes(client.query.mock.calls.length);
 });
 
 it('searches Yahoo by company name with bounded requests and returns only supported, canonical listings', async () => {

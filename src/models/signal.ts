@@ -63,6 +63,8 @@ export interface RiskCheckResult {
 }
 
 export interface NewsItem {
+  eventKey?: string | null;
+  firstRevision?: boolean;
   id: string;
   source: string;
   externalId?: string;
