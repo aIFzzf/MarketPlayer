@@ -3,7 +3,7 @@ import { getAccountSnapshot } from '../src/services/broker';
 import { recordDailyEquity } from '../src/services/broker/daily-equity';
 import { collectDailyEquity } from '../src/services/scheduler/daily-equity';
 
-jest.mock('../src/db/postgres', () => ({ query: jest.fn() }));
+jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn() }));
 jest.mock('../src/services/broker', () => ({ getAccountSnapshot: jest.fn() }));
 jest.mock('../src/services/broker/fx', () => ({ getUsdExchangeRates: async () => ({ HKD: 7.8 }) }));
 jest.mock('../src/config', () => ({ config: { COLD_START_MODE: false } }));
@@ -32,4 +32,34 @@ it('isolates broker failures and forces a live sample from the next account', as
   await collectDailyEquity();
   expect(getAccountSnapshot).toHaveBeenLastCalledWith('user', 'futu', true);
   expect(jest.mocked(query).mock.calls[1][1]).toEqual(['user', 'futu', 'binding', '2026-12-11', 'HKD', 100, snapshot.fetchedAt, null, 7.8]);
+});
+
+import { dailyLossFromEquity } from '../src/services/broker/daily-equity';
+import { queryOne } from '../src/db/postgres';
+import { checkRisk } from '../src/services/risk/engine';
+import { User } from '../src/models/user';
+
+describe('daily loss gate', () => {
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(+snapshot.fetchedAt);
+    jest.mocked(queryOne).mockResolvedValue({ openingEquity: '100', openingCashFlow: '10' });
+  });
+  afterEach(() => jest.restoreAllMocks());
+  it.each([[117, 30], [77, -10], [97, 10]])('removes deposits and withdrawals at equity %d', async (totalAssets, dailyNetCashFlow) => {
+    expect(await dailyLossFromEquity('u', { ...snapshot, totalAssets, dailyNetCashFlow })).toBe(3);
+    expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('b.is_active'), ['u', 'futu', '2026-12-11', 'HKD', snapshot.fetchedAt]);
+  });
+  it('rejects yesterday and unknown cash flows without a lookup', async () => {
+    expect(await dailyLossFromEquity('u', snapshot)).toBeUndefined();
+    expect(await dailyLossFromEquity('u', { ...snapshot, fetchedAt: new Date(+snapshot.fetchedAt - 1), dailyNetCashFlow: 0 })).toBeUndefined();
+    expect(queryOne).not.toHaveBeenCalled();
+  });
+  it.each(['buy','sell'] as const)('blocks missing or at-limit data for %s', async direction => {
+    const input = { user: { id: 'u', maxDailyLossPct: 3, riskPreference: 'balanced' } as User,
+      symbol: 'AAPL', market: 'us', direction, suggestedPositionPct: 1, manualPositions: [] };
+    for (const dailyLossPct of [undefined, NaN, 3, 4]) {
+      const result = await checkRisk({ ...input, accountSnapshot: { ...snapshot, dailyLossPct } });
+      expect(result).toMatchObject({ status: 'blocked', dailyLossPassed: false });
+    }
+  });
 });

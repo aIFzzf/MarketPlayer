@@ -69,7 +69,7 @@ export async function runPreTradeRisk(user: User, input: Pick<OrderPreview, 'bro
   const limits = getRiskLimits(user);
   const single = risk.projectedSinglePositionPct <= limits.singlePositionLimit;
   const total = risk.projectedTotalPositionPct <= limits.totalPositionLimit;
-  const loss = user.maxDailyLossPct == null || (Number.isFinite(snapshot.dailyLossPct) && snapshot.dailyLossPct! < Number(user.maxDailyLossPct));
+  const loss = user.maxDailyLossPct == null || risk.dailyLossPassed === true;
   const duplicate = !recent && !submissions.has(duplicateKey(user.id, input));
   const connected = !!account?.isActive && !config.COLD_START_MODE && snapshot.source === 'live' && snapshot.broker === input.broker
     && Number.isFinite(snapshot.totalAssets) && snapshot.totalAssets > 0 && Number.isFinite(snapshot.availableCash);

@@ -25,5 +25,7 @@ export interface AccountSnapshot {
   unrealizedPnl?: number;
   /** Positive percentage points lost today, when the provider supplies daily P&L. */
   dailyLossPct?: number;
+  /** Signed cumulative external cash flow since Shanghai midnight, in account currency. */
+  dailyNetCashFlow?: number;
 }
 

@@ -171,7 +171,7 @@ describe('risk limits', () => {
   });
   it.each([undefined, -1, 0, 2.99, 3, 4])('enforces optional daily loss at the inclusive boundary (%s)', async dailyLossPct => {
     user.maxDailyLossPct = 3;
-    expect((await risk({ dailyLossPct })).status).toBe(dailyLossPct != null && dailyLossPct >= 3 ? 'blocked' : 'pass');
+    expect((await risk({ dailyLossPct })).status).toBe(dailyLossPct == null || dailyLossPct >= 3 ? 'blocked' : 'pass');
   });
   it('uses provider daily loss when supplied and leaves unconfigured limits disabled', async () => {
     expect((await risk({ dailyLossPct: 50 })).status).toBe('pass');

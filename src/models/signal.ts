@@ -48,6 +48,8 @@ export type DeliveryStatus =
   | 'completed';
 
 export interface RiskCheckResult {
+  dailyLossPassed?: boolean;
+  dailyLossPct?: number;
   status: 'pass' | 'warning' | 'blocked';
   currentSinglePositionPct: number;
   projectedSinglePositionPct: number;

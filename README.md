@@ -15,7 +15,7 @@
 
 | 模块 | 已有能力与代码入口 | 仍需验证或补齐 |
 | --- | --- | --- |
-| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–016](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
+| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–017](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
 | 资讯 | [调度](src/services/scheduler/news-fetcher.ts)、[数据源](src/services/news/)、[分析与分发](src/queues/news-queue.ts) 覆盖美股、港股、A 股和 BTC。已增加周报预告、平台公告和 PR 稿过滤 | 已支持同标题事件合并，待补语义聚类和成本统计 |
 | AI 与规则 | [模型与分析](src/services/ai/)、[规则](src/services/rules/)、[指标](src/services/indicators/) | 模型和提示词版本追踪、信号到期后的效果评估 |
 | 账户 | [登录、账户绑定和偏好](src/api/routes/account.ts)、[券商适配层](src/services/broker/)、[富途](src/services/futu/)、[长桥](src/services/longbridge/)、[Binance](src/services/binance/) | 各通道的预览、提交、撤单与回报能力不同。需补充账户切换和权限变化测试 |
@@ -27,6 +27,8 @@
 
 - **TRD-02**　迁移 016 固定队列委托条件，旧任务缺少确认记录时拒绝执行。富途和长桥 OAuth 需要走直接预览。账户绑定或长桥模式变化需重新确认。6 套件 141 用例通过。
 
+- **TRD-03**　迁移 017 增加期初资金流。配置上限后，数据缺失、缓存或达到上限均拦截普通买卖委托（包括减仓），未配置时不新增限制。未提供可靠资金流的券商无法使用快照回退。6 套件 166 用例通过。
+
 ### 最近一次本地验证
 
 2026-12-12，在 Node.js 22.14.0 和已安装依赖上运行。CI 采用 Node.js 20，另有构建步骤。
@@ -37,7 +39,7 @@
 | `npm test -- --runInBand --silent` | 51 个套件、1,714 个测试全部通过 |
 | `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、55 个警告 |
 
-构建通过，独立临时 PostgreSQL 15 已连续执行 001–016 两轮迁移，并验证快照乱序写入和新闻时间线。未执行桌面打包、外部推送或真实券商联调。测试通过仅说明现有断言成立，下面列出的场景仍需单独覆盖。
+构建通过，独立临时 PostgreSQL 15 已连续执行 001–017 两轮迁移，并验证快照乱序写入和新闻时间线。未执行桌面打包、外部推送或真实券商联调。测试通过仅说明现有断言成立，下面列出的场景仍需单独覆盖。
 
 <a id="backlog"></a>
 ## 任务看板
@@ -50,7 +52,7 @@
 | --- | --- | --- | --- | --- |
 | TRD-01 · P0 | 分支通过 / Codex [回归](tests/queue-risk-direction.test.ts) | [队列复核](src/queues/steps/order-risk.ts) 与分发、MCP 检查已传入买卖方向，[风控](src/services/risk/engine.ts) 对缺省方向按买入计算 | 同一快照下，直接与队列路径对买入、减仓、清仓结论一致。覆盖现金不足时卖出及超持仓卖出 | — |
 | TRD-02 · P0 | 分支通过 / Codex | [确认](src/services/trading/orders.ts) 默认长桥，[执行](src/queues/steps/order-execute.ts) 读取首选券商。[队列载荷](src/queues/order-queue.ts) 只有交付 ID 和令牌 | 确认时固定券商、账户、方向、数量、限价、有效期。更改配置、切换账户或关键参数变化时不得静默改投。覆盖富途、长桥和缺失预览授权 | — |
-| TRD-03 · P0 | 待领 / — | [预览](src/services/trading/order-preview.ts) 在配置日亏损上限但数据缺失时拦截，[普通风控](src/services/risk/engine.ts) 会跳过。尚未找到快照填充该值的实现 | 明确交易日、币种、出入金及缺失数据政策。各入口对缺失、恰达上限、跨日和减仓有一致且可解释的测试结果 | DATA-01 |
+| TRD-03 · P0 | 分支通过 / Codex | [预览](src/services/trading/order-preview.ts) 在配置日亏损上限但数据缺失时拦截，[普通风控](src/services/risk/engine.ts) 会跳过。尚未找到快照填充该值的实现 | 明确交易日、币种、出入金及缺失数据政策。各入口对缺失、恰达上限、跨日和减仓有一致且可解释的测试结果 | DATA-01 |
 | TRD-04 · P0 | 待领 / — | [确认落库](src/services/trading/orders.ts) 和 [任务入队](src/queues/steps/order-interact.ts) 分两步执行，存在中断窗口 | 建议用事务消息表记录待投递任务。模拟 Redis 离线、进程中断、重复投递、券商受理后响应丢失。恢复后可核对，结果未知时禁止盲目重发 | TRD-02 确认记录格式 |
 | TRD-05 · P1 | 待领 / — | [预览与防重复窗口](src/services/trading/order-preview.ts) 依赖进程内 Map | 多实例可原子消费同一预览且仅成功一次。测试过期、重放、跨用户和篡改，不削弱 [MCP 授权校验](src/services/broker/order-confirmation.ts) | TRD-02 |
 
@@ -79,7 +81,7 @@
 <a id="handoff"></a>
 ## 多人及多 AI 协作
 
-**第一批分支验收**　TRD-01、QNT-01、DATA-01、NEWS-01 已在开发分支验收。建议下一批并行领取 TRD-02、TRD-03、SIG-01，先协调共用的确认、风控和迁移文件。涉及多个新表的任务先约定迁移编号，当前最高为 016。
+**第一批分支验收**　TRD-01、QNT-01、DATA-01、NEWS-01 已在开发分支验收。建议下一批并行领取 TRD-02、TRD-03、SIG-01，先协调共用的确认、风控和迁移文件。涉及多个新表的任务先约定迁移编号，当前最高为 017。
 
 1. **同步并领取**。查看 `git status -sb`、`git log -5 --oneline`、看板及在途 PR。由协调者在共享分支登记任务 ID、负责人、分支及文件范围。不同本地副本的 README 不会自动同步，先核对是否已有认领。
 2. **隔离工作区**。每个任务使用独立分支和目录，例如 `codex/trd-01-sell-risk`。共享的模型、迁移、API 和队列字段先约定格式与兼容方案。不同任务不要覆盖彼此的未提交改动。
@@ -174,7 +176,7 @@ PostgreSQL、Redis 及有效配置。首次运行前，将配置好的 `.env` �
 
 迁移 [014](src/db/migrations/014_daily_equity.sql) 增加 daily_equity 表。按需设置 `DAILY_EQUITY_CRON="0 * * * *"` 启用每小时采集，默认关闭，冷启动模式下不运行。清空该变量并重启即可停止采集，旧版本可保留新增表。仅处理活跃用户的已绑定券商账户，按绑定 ID 汇总，券商内部子账户沿用适配器的合计口径。
 
-按上海自然日保留首个和最新有效样本，期初为首个观测值，不能当作交易所开盘权益。汇率沿用账户汇总的每美元折算单位及其回退值。接口可记录当日累计净资金流，现有适配器未提供时记 null，不能当成零。该数据尚未用于日亏损拦截，见 TRD-03。
+按上海自然日保留首个和最新有效样本，期初为首个观测值，不能当作交易所开盘权益。汇率沿用账户汇总的每美元折算单位及其回退值。接口可记录当日累计净资金流，现有适配器未提供时记 null，不能当成零。日亏损优先使用实时券商数据，缺失时仅在期初和当前净资金流均已核实时使用快照计算。
 
 ### 定时任务与外部服务
 
