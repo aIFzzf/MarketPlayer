@@ -33,6 +33,7 @@ export async function stepPreOrderRisk(
     user,
     symbol: signal.symbol,
     market: signal.market,
+    direction: signal.direction === 'short' ? 'sell' : 'buy',
     suggestedPositionPct: Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
     accountSnapshot: liveSnapshot,
     manualPositions,

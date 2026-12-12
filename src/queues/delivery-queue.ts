@@ -115,6 +115,7 @@ export const deliveryWorker = new Worker<DeliveryJobData>(
         user: fullUser,
         symbol: signal.symbol,
         market: signal.market,
+        direction: signal.direction === 'short' ? 'sell' : 'buy',
         suggestedPositionPct: signal.suggestedPositionPct,
         accountSnapshot,
         manualPositions,

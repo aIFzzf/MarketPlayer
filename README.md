@@ -6,7 +6,7 @@
 
 > **交接基线**　2026-12-12 · 分支 `v2-refactor` · 代码提交 `39c5cd2`。本页统一维护进度、任务和验收记录。[旧项目状态](PROJECT_STATUS.md)、[早期测试总结](TEST_SUMMARY.md) 和阶段报告保留作历史参考。接手前检查当前分支与基线的差异。
 
-**当前优先级**　先让同一笔交易在不同入口得到一致的风控和执行结果，同时开始积累可信的行情、资产和信号记录。建议首先领取 **TRD-01**。本轮只更新文档，以下待办均未据此完成。
+**当前优先级**　先让同一笔交易在不同入口得到一致的风控和执行结果，同时开始积累可信的行情、资产和信号记录。本批在 `codex/marketplayer-batch-1` 验收并逐项推送，完成表示分支内通过，合并状态以 GitHub 为准。
 
 <a id="progress"></a>
 ## 开发进度
@@ -46,7 +46,7 @@
 
 | ID | 状态 / 负责人 | 问题与入口 | 验收条件 | 依赖 |
 | --- | --- | --- | --- | --- |
-| TRD-01 · P0 | 待领 / — | [队列复核](src/queues/steps/order-risk.ts) 未传买卖方向，[风控](src/services/risk/engine.ts) 对缺省方向按买入计算 | 同一快照下，直接与队列路径对买入、减仓、清仓结论一致。覆盖现金不足时卖出及超持仓卖出 | — |
+| TRD-01 · P0 | 分支通过 / Codex [回归](tests/queue-risk-direction.test.ts) | [队列复核](src/queues/steps/order-risk.ts) 与分发、MCP 检查已传入买卖方向，[风控](src/services/risk/engine.ts) 对缺省方向按买入计算 | 同一快照下，直接与队列路径对买入、减仓、清仓结论一致。覆盖现金不足时卖出及超持仓卖出 | — |
 | TRD-02 · P0 | 待领 / — | [确认](src/services/trading/orders.ts) 默认长桥，[执行](src/queues/steps/order-execute.ts) 读取首选券商。[队列载荷](src/queues/order-queue.ts) 只有交付 ID 和令牌 | 确认时固定券商、账户、方向、数量、限价、有效期。更改配置、切换账户或关键参数变化时不得静默改投。覆盖富途、长桥和缺失预览授权 | — |
 | TRD-03 · P0 | 待领 / — | [预览](src/services/trading/order-preview.ts) 在配置日亏损上限但数据缺失时拦截，[普通风控](src/services/risk/engine.ts) 会跳过。尚未找到快照填充该值的实现 | 明确交易日、币种、出入金及缺失数据政策。各入口对缺失、恰达上限、跨日和减仓有一致且可解释的测试结果 | DATA-01 |
 | TRD-04 · P0 | 待领 / — | [确认落库](src/services/trading/orders.ts) 和 [任务入队](src/queues/steps/order-interact.ts) 分两步执行，存在中断窗口 | 建议用事务消息表记录待投递任务。模拟 Redis 离线、进程中断、重复投递、券商受理后响应丢失。恢复后可核对，结果未知时禁止盲目重发 | TRD-02 确认记录格式 |

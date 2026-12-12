@@ -31,6 +31,7 @@ export async function check_risk(params: {
     user,
     symbol,
     market,
+    direction: direction === 'short' ? 'sell' : 'buy',
     suggestedPositionPct: positionPct,
     accountSnapshot: snapshot,
     manualPositions,
