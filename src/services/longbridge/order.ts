@@ -117,13 +117,15 @@ export function buildPlaceOrderRequest(order: Order): LongbridgePlaceOrderReques
     ? ref * (order.direction === 'buy' ? (1 + slipPct) : (1 - slipPct))
     : undefined;
 
+  const orderType = (order.orderType ?? (price != null ? 'LO' : 'MO')) as LongbridgePlaceOrderRequest['orderType'];
   return {
     symbol: normalizeLongbridgeSymbol(order.symbol, order.market),
     side: order.direction === 'buy' ? 'Buy' : 'Sell',
-    orderType: (order.orderType ?? (price != null ? 'LO' : 'MO')) as LongbridgePlaceOrderRequest['orderType'],
+    orderType,
     quantity: order.quantity,
-    price: order.limitPrice ?? (order.orderType === 'MO' || order.orderType === 'MIT' || price == null
-      ? undefined : Number(price.toFixed(order.market === 'us' ? 4 : 3))),
+    price: orderType === 'MO'
+      ? undefined
+      : (order.limitPrice ?? (orderType === 'MIT' || price == null ? undefined : Number(price.toFixed(order.market === 'us' ? 4 : 3)))),
     triggerPrice: order.triggerPrice ?? undefined,
     trailingAmount: order.trailingAmount, trailingPercent: order.trailingPercent, limitOffset: order.limitOffset,
     outsideRth: order.outsideRth,

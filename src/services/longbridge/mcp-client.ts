@@ -144,19 +144,25 @@ export class LongbridgeMcpContext implements LongbridgeTradeContext {
   }
   async submitOrder(req: LongbridgePlaceOrderRequest, confirmation?: McpExecutionConfirmation): Promise<LongbridgeOrderResult> {
     if (!confirmation?.preview.confirmationCode?.trim()) throw new Error('Confirmed order preview with confirmationCode is required');
-    // OAuth previews currently support only ordinary day limit orders. Reject
+    // OAuth previews support day limit (LO) and day market (MO) orders. Reject
     // extra terms rather than silently changing the officially previewed order.
-    if (req.orderType !== 'LO' || (req.timeInForce ?? 'Day') !== 'Day'
+    if (!['LO', 'MO'].includes(req.orderType) || (req.timeInForce ?? 'Day') !== 'Day'
+      || (req.orderType === 'LO' && (req.price == null || !Number.isFinite(req.price)))
+      || (req.orderType === 'MO' && req.price != null)
       || [req.triggerPrice, req.outsideRth, req.trailingAmount, req.trailingPercent, req.limitOffset].some(value => value != null)) {
       throw new Error('Order does not match the confirmed preview');
     }
+    const orderType = req.orderType as 'LO' | 'MO';
     const preview = consumeMcpOrderConfirmation(this.userId, { broker: 'longbridge', symbol: req.symbol,
-      direction: req.side === 'Buy' ? 'buy' : 'sell', normalizedQuantity: req.quantity, price: req.price! }, confirmation);
-    const result = orderPayload(await this.client.callTool('submit_order', {
-      symbol: req.symbol, side: req.side, order_type: req.orderType,
-      submitted_quantity: String(req.quantity), submitted_price: String(req.price), time_in_force: 'Day',
+      direction: req.side === 'Buy' ? 'buy' : 'sell', normalizedQuantity: req.quantity, orderType,
+      ...(orderType === 'LO' ? { price: req.price! } : {}) }, confirmation);
+    const args: Record<string, unknown> = {
+      symbol: req.symbol, side: req.side, order_type: orderType,
+      submitted_quantity: String(req.quantity), time_in_force: 'Day',
       execute: preview.confirmationCode,
-    }));
+    };
+    if (orderType === 'LO') args.submitted_price = String(req.price);
+    const result = orderPayload(await this.client.callTool('submit_order', args));
     return { orderId: z.string().min(1).parse(result.order_id ?? result.orderId) };
   }
   async cancelOrder(id: string): Promise<void> {

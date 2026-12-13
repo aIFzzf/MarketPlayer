@@ -52,25 +52,33 @@ export class FutuAdapter implements BrokerAdapter {
         invalidatePositionCache: this.invalidatePositionCache.bind(this), cancelOrder: this.cancelOrder,
         executeOrder: async (user, order, confirmation) => {
           try {
-            if (user.id !== userId || order.userId !== userId || (order.orderType ?? 'LO') !== 'LO') throw new Error('Order account or type mismatch');
+            const orderType = order.orderType ?? 'LO';
+            if (user.id !== userId || order.userId !== userId || !['LO', 'MO'].includes(orderType)) throw new Error('Order account or type mismatch');
             if (order.market === 'btc') throw new Error('Unsupported Futu market');
             const normalized = normalizeSymbol(order.symbol, order.market);
             const separator = normalized.lastIndexOf('.');
             const exchange = normalized.slice(separator + 1);
             const code = `${exchange}.${normalized.slice(0, separator)}`;
             const price = order.limitPrice ?? order.referencePrice;
-            if (!price || !Number.isFinite(price)) throw new Error('Missing Futu limit price');
+            if (orderType === 'LO' && (!price || !Number.isFinite(price))) throw new Error('Missing Futu limit price');
             consumeMcpOrderConfirmation(userId, { broker: this.broker, symbol: normalized, direction: order.direction,
-              normalizedQuantity: order.quantity, price }, confirmation);
+              normalizedQuantity: order.quantity, orderType: orderType as 'LO' | 'MO',
+              ...(orderType === 'LO' ? { price } : {}) }, confirmation);
             const placeArgs = tool.name === 'trading_order_place'
               ? {
-                  acc_id: accId, code, side: order.direction.toUpperCase(), order_type: 'LIMIT',
-                  qty: String(order.quantity), price: String(price), time_in_force: 'DAY',
+                  acc_id: accId, code, side: order.direction.toUpperCase(),
+                  order_type: orderType === 'MO' ? 'MARKET' : 'LIMIT',
+                  qty: String(order.quantity),
+                  ...(orderType === 'LO' ? { price: String(price) } : {}),
+                  time_in_force: 'DAY',
                   remark: `MarketPlayer order=${order.id}`,
                 }
               : {
-                  acc_id: accId, code, trd_side: order.direction.toUpperCase(), order_type: 'NORMAL',
-                  qty: order.quantity, price, remark: `MarketPlayer order=${order.id}`,
+                  acc_id: accId, code, trd_side: order.direction.toUpperCase(),
+                  order_type: orderType === 'MO' ? 'MARKET' : 'NORMAL',
+                  qty: order.quantity,
+                  ...(orderType === 'LO' ? { price } : {}),
+                  remark: `MarketPlayer order=${order.id}`,
                 };
             const result = mcpOrderResult(await client.callTool(tool.name, placeArgs));
             if (!result.success) return result;

@@ -420,6 +420,8 @@ class UIElement {
   hidden = false;
   href = '';
   placeholder = '';
+  min = '';
+  step = '';
   open = false;
   private text = '';
   classList = { add: jest.fn(), remove: jest.fn() };
@@ -603,7 +605,7 @@ it.each([['index', '^GSPC', 0], ['commodity', 'GC=F', 1], ['btc', 'BTC-USD', 2]]
     h.get('benchmark-strip').children[cardIndex].fire('click'); await settleUI();
     expect(h.get('market').value).toBe(market);
     expect(h.get('symbol').value).toBe(symbol);
-    expect(h.get('entry-price').value).toBe('');
+    expect(h.get('entry-price').value).toBe(market === 'btc' ? 90000 : '');
     expect(h.get('benchmark-strip').children[cardIndex].attributes['aria-pressed']).toBe('true');
     for (const timeframe of ['1d', '1w', '1m']) {
       if (timeframe !== '1d') {
@@ -1361,7 +1363,7 @@ it('requires preview and explicit confirmation, discards canceled previews and s
   h.run('trade-app.js'); await settleUI();
   h.get('size-mode').value = 'quantity'; h.get('order-size').value = '23'; h.get('entry-price').value = '100';
   h.get('order-form').fire('submit'); h.get('order-form').fire('submit'); await settleUI();
-  expect(requestBody(h, '/api/trade/orders/preview', 'POST')).toEqual({ broker: 'longbridge', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100 });
+  expect(requestBody(h, '/api/trade/orders/preview', 'POST')).toEqual({ broker: 'longbridge', orderType: 'LO', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100 });
   expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/orders/preview')).toHaveLength(1);
   expect(h.get('order-confirm-modal').open).toBe(true);
   expect(h.get('order-confirm-details').textContent).toContain('longbridge');
@@ -1377,7 +1379,7 @@ it('requires preview and explicit confirmation, discards canceled previews and s
   h.get('order-size').value = '99'; h.get('direction').value = 'sell';
   h.get('order-confirm-submit').fire('click'); h.get('order-confirm-submit').fire('click'); await settleUI();
   expect(placedOrders(h)).toHaveLength(1);
-  expect(requestBody(h, '/api/trade/orders', 'POST')).toEqual({ broker: 'longbridge', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100, confirmed: true, previewToken: 'preview-1' });
+  expect(requestBody(h, '/api/trade/orders', 'POST')).toEqual({ broker: 'longbridge', orderType: 'LO', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100, confirmed: true, previewToken: 'preview-1' });
   expect(h.get('order-confirm-modal').open).toBe(false);
 });
 
@@ -1853,7 +1855,7 @@ it.each([
   expect(h.get('watchlist-add').disabled).toBe(true);
   expect(h.get('watchlist-add').textContent).toContain('已加入自选');
   expect(h.get('stock-search-status').textContent).toContain('已加入自选 · ' + symbol);
-  expect(h.get('entry-price').value).toBe(''); expect(h.get('stop-loss').value).toBe('');
+  expect(h.get('entry-price').value).toBe(['us', 'hk', 'a', 'btc'].includes(market) ? 105 : ''); expect(h.get('stop-loss').value).toBe('');
   expect(h.get('quote-price').textContent).toBe('105');
   expect(h.get('chart-status').textContent).toContain(symbol + ' · 1d');
   expect(h.chart.setData).toHaveBeenLastCalledWith(chartData);
@@ -2444,7 +2446,7 @@ it.each(['buy', 'sell'])('draws %s levels and confirms only the captured prices 
   const sign = direction === 'buy' ? 1 : -1;
   const stop = 100 - sign * 5, profit = 100 + sign * 10;
   h.chart.pick(88);
-  expect(h.get('entry-price').value).toBe('');
+  expect(h.get('entry-price').value).toBe(105);
   h.get('draw-entry-price').fire('click'); h.chart.pick(100);
   h.get('draw-stop-loss').fire('click'); h.chart.pick(100 - sign * 4);
   h.get('draw-take-profit').fire('click'); h.chart.pick(profit);
@@ -2517,4 +2519,86 @@ it('groups matching headlines across markets and keeps changed numbers and both 
   expect(h.get('news-feed').textContent).toMatch(/2 篇报道.*WireOne.*WireTwo.*11%/s);
   h.get('news-filter-commentary').checked = false; h.get('news-filter-commentary').fire('change');
   expect(h.get('news-feed').textContent).not.toContain('DemoWire');
+});
+
+it('toggles buy/sell and LO/MO controls, auto-fills limit price, hides price on MO, and reflects order type in confirmation', async () => {
+  const h = confirmationHarness({
+    previewToken: 'mo-preview', orderType: 'MO', normalizedQuantity: 10, price: 105, estimatedNotional: 1050,
+    lotRuleNote: 'US whole shares', adjustmentWarnings: ['市价单将按市场最优价成交，实际成交价可能存在滑点'],
+    riskCheck: { status: 'pass', gates: Array.from({ length: 5 }, (_, i) => ({ label: '检查 ' + i, status: 'pass' })) },
+  });
+  h.run('trade-app.js'); await settleUI();
+
+  // Default state: LO + buy, auto-filled limit price from latest quote (105), sensible step & min
+  expect(h.get('direction').value).toBe('buy');
+  expect(h.get('direction-buy').attributes['aria-pressed']).toBe('true');
+  expect(h.get('direction-sell').attributes['aria-pressed']).toBe('false');
+  expect(h.get('order-type-lo').attributes['aria-pressed']).toBe('true');
+  expect(h.get('order-type-mo').attributes['aria-pressed']).toBe('false');
+  expect(h.get('entry-price-label').textContent).toBe('限价');
+  expect(h.get('entry-price').value).toBe(105);
+  expect(h.get('entry-price').min).toBe('0');
+  expect(h.get('entry-price').step).toBe('0.01');
+  expect(h.get('entry-price-wrap').hidden).toBe(false);
+  expect(h.get('market-price-hint').hidden).toBe(true);
+  expect(h.get('place-order').textContent).toBe('预览 · 限价买入');
+  expect(h.get('place-order').className).toContain('btn-buy');
+  expect(h.chart.setLevels).toHaveBeenLastCalledWith(expect.objectContaining({ entryPrice: 105, direction: 'buy' }), []);
+
+  // Reject 0 or sub-tick price on LO and never draw 0 on chart
+  h.get('entry-price').value = '0.000001';
+  h.get('order-form').fire('input');
+  expect(h.chart.setLevels).toHaveBeenLastCalledWith(expect.objectContaining({ entryPrice: 105 }), []);
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.get('notice').textContent).toContain('最小变动价位');
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/orders/preview')).toBe(false);
+
+  // Switch to sell + MO: hides & disables price input, shows market hint, updates button label & red style
+  h.get('direction-sell').fire('click');
+  expect(h.get('direction').value).toBe('sell');
+  expect(h.get('direction-sell').attributes['aria-pressed']).toBe('true');
+  expect(h.get('place-order').textContent).toBe('预览 · 限价卖出');
+  expect(h.get('place-order').className).toContain('btn-sell');
+
+  h.get('order-type-mo').fire('click');
+  expect(h.get('order-type').value).toBe('MO');
+  expect(h.get('order-type-mo').attributes['aria-pressed']).toBe('true');
+  expect(h.get('entry-price-wrap').hidden).toBe(true);
+  expect(h.get('entry-price').disabled).toBe(true);
+  expect(h.get('market-price-hint').hidden).toBe(false);
+  expect(h.get('market-price-hint').textContent).toContain('105');
+  expect(h.get('place-order').textContent).toBe('预览 · 市价卖出');
+  expect(h.get('draw-entry-price').disabled).toBe(true);
+  expect(h.chart.setLevels).toHaveBeenLastCalledWith(expect.objectContaining({ entryPrice: 105, direction: 'sell' }), []);
+
+  // Submit MO preview & verify payload omits entryPrice and modal shows MO details
+  h.get('size-mode').value = 'quantity'; h.get('order-size').value = '10';
+  h.get('order-form').fire('submit'); await settleUI();
+  const previewBody = requestBody(h, '/api/trade/orders/preview', 'POST');
+  expect(previewBody).toEqual({ broker: 'longbridge', orderType: 'MO', symbol: 'AAPL', market: 'us', direction: 'sell', quantity: 10 });
+  expect(previewBody).not.toHaveProperty('entryPrice');
+  expect(h.get('order-confirm-modal').open).toBe(true);
+  expect(h.get('order-confirm-details').textContent).toContain('市价单 (MO)');
+  expect(h.get('order-confirm-details').textContent).toContain('卖出 / 做空');
+  expect(h.get('order-confirm-details').textContent).toContain('预估 105');
+  expect(h.get('order-confirm-lot-note').textContent).toContain('滑点');
+  expect(h.get('order-confirm-submit').textContent).toBe('确认卖出');
+  expect(h.get('order-confirm-submit').className).toContain('btn-sell');
+
+  // Confirm MO order
+  h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/trade/orders', 'POST')).toEqual({
+    broker: 'longbridge', orderType: 'MO', symbol: 'AAPL', market: 'us', direction: 'sell', quantity: 10, confirmed: true, previewToken: 'mo-preview',
+  });
+
+  // Switch back to LO & buy: price input re-enabled and step='any' on btc market
+  h.get('order-type-lo').fire('click');
+  h.get('direction-buy').fire('click');
+  expect(h.get('entry-price-wrap').hidden).toBe(false);
+  expect(h.get('entry-price').disabled).toBe(false);
+  expect(h.get('place-order').textContent).toBe('预览 · 限价买入');
+  h.get('benchmark-strip').children[2].fire('click'); await settleUI();
+  expect(h.get('market').value).toBe('btc');
+  expect(h.get('entry-price').step).toBe('any');
+  expect(h.get('entry-price').value).toBe(90000);
 });

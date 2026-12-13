@@ -11,6 +11,7 @@ export interface QueuedIntent {
   symbol: string;
   market: Signal['market'];
   direction: 'buy' | 'sell';
+  orderType?: 'LO' | 'MO';
   quantity: number;
   price: number;
   expires: number;

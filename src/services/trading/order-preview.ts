@@ -25,7 +25,7 @@ export interface PreviewRiskCheck extends RiskCheckResult {
 }
 export interface OrderPreview {
   previewToken: string; broker: 'longbridge' | 'futu' | 'binance'; symbol: string;
-  market: DirectOrderInput['market']; direction: DirectOrderInput['direction']; orderType: 'LO';
+  market: DirectOrderInput['market']; direction: DirectOrderInput['direction']; orderType: 'LO' | 'MO';
   requestedQuantity: number; normalizedQuantity: number; price: number; estimatedNotional: number;
   lotRuleNote: string; adjustmentWarnings: string[]; riskCheck: PreviewRiskCheck;
   confirmationCode?: string; expiresAt: string;
@@ -93,7 +93,8 @@ export async function previewOrder(userId: string, orderInput: DirectOrderInput)
   const snapshot = await adapter.getAccountSnapshotForOrder(userId).catch(() => {
     throw new TradeError(409, `${broker} account unavailable; reconnect the broker before trading`);
   });
-  const sized = await sizeOrder(symbol, input.market, snapshot, { ...input, broker }, userId);
+  const orderType = input.orderType ?? 'LO';
+  const sized = await sizeOrder(symbol, input.market, snapshot, { ...input, broker, orderType }, userId);
   resolveProtection({ direction: input.direction === 'buy' ? 'long' : 'short' }, input, sized.referencePrice);
   const terms = { broker, symbol, market: input.market, direction: input.direction,
     normalizedQuantity: sized.quantity, price: sized.referencePrice };
@@ -106,10 +107,12 @@ export async function previewOrder(userId: string, orderInput: DirectOrderInput)
         const ready = await ensureLongbridgeOAuth(userId, credentials);
         const client = new LongbridgeMcpClient(ready.mcpUrl, ready.accessToken);
         // Deliberately omit execute: this call may ONLY request the official preview.
-        const result = orderPayload(await client.callTool('submit_order', {
-          symbol, side: input.direction === 'buy' ? 'Buy' : 'Sell', order_type: 'LO',
-          submitted_quantity: String(sized.quantity), submitted_price: String(sized.referencePrice), time_in_force: 'Day',
-        }));
+        const mcpArgs: Record<string, unknown> = {
+          symbol, side: input.direction === 'buy' ? 'Buy' : 'Sell', order_type: orderType,
+          submitted_quantity: String(sized.quantity), time_in_force: 'Day',
+        };
+        if (orderType === 'LO') mcpArgs.submitted_price = String(sized.referencePrice);
+        const result = orderPayload(await client.callTool('submit_order', mcpArgs));
         const code = result.confirmation_code ?? result.confirmationCode;
         if (typeof code !== 'string' || !code.trim()) throw new Error('Missing confirmation code');
         confirmationCode = code;
@@ -117,9 +120,13 @@ export async function previewOrder(userId: string, orderInput: DirectOrderInput)
     }
   }
   const expiresAt = Date.now() + PREVIEW_TTL_MS;
-  const preview: OrderPreview = { ...terms, previewToken: randomBytes(32).toString('base64url'), orderType: 'LO',
+  const adjustmentWarnings = [
+    ...sized.adjustmentWarnings,
+    ...(orderType === 'MO' ? ['市价单将按市场最优价成交，实际成交价可能存在滑点'] : []),
+  ];
+  const preview: OrderPreview = { ...terms, previewToken: randomBytes(32).toString('base64url'), orderType,
     requestedQuantity: sized.requestedQuantity, estimatedNotional: sized.quantity * sized.referencePrice,
-    lotRuleNote: sized.lotRuleNote, adjustmentWarnings: sized.adjustmentWarnings, riskCheck,
+    lotRuleNote: sized.lotRuleNote, adjustmentWarnings, riskCheck,
     ...(confirmationCode ? { confirmationCode } : {}), expiresAt: new Date(expiresAt).toISOString() };
   await savePreview(identity(userId, preview.previewToken, input), JSON.stringify({ binding, preview }), PREVIEW_TTL_MS);
   return preview;
