@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>研究委员会 · MarketPlayer</title>
+  <link rel="stylesheet" href="/dashboard/committee.css">
+  <script defer src="/js/auth.js"></script>
+  <script defer src="/js/committee.js"></script>
+</head>
+<body>
+  <header><strong>MarketPlayer</strong><nav><a href="/dashboard/trade.html">交易工作台</a><a href="/dashboard/macro.html#research">宏观研究</a><a href="/dashboard/macro.html#quant">个股回测</a></nav></header>
+  <main>
+    <h1>研究委员会</h1>
+    <p>对照六组证据，记录分歧，五个交易日后复盘。仅用于研究，不生成委托。</p>
+    <form id="research">
+      <fieldset id="inputs" disabled>
+        <div class="row">
+          <select id="market" aria-label="市场"><option value="us">美股</option><option value="hk">港股</option><option value="a">A 股</option></select>
+          <input id="symbol" aria-label="股票代码" value="AAPL" required maxlength="24">
+          <button class="primary">生成报告</button>
+          <label><input type="checkbox" id="refresh"> 更新日线</label>
+        </div>
+        <label><input type="checkbox" id="ai"> 启用 AI 辩论，将代码、公开市场证据与新闻标题发送给已配置的模型，最多调用三次，可能产生费用。</label>
+      </fieldset>
+    </form>
+    <p id="status" role="status"></p>
+    <div class="row"><label for="history">近期报告</label><select id="history" disabled></select><button id="save" disabled>导出 JSON</button></div>
+    <article id="report"></article>
+  </main>
+</body>
+</html>

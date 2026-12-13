@@ -86,3 +86,5 @@ __pycache__/
 
 # Local public research snapshots
 /data/research/
+
+!src/db/migrations/022_research_committee.sql

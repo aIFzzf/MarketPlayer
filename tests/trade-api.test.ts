@@ -507,6 +507,12 @@ it('returns recent news and full order details from the overview', async () => {
 });
 
 it('requires login for research and rejects invalid windows before querying storage', async () => {
+  const committee = '/market/research/committee';
+  expect((await api(committee, undefined, null)).status).toBe(401);
+  expect((await api(committee, {}, null)).status).toBe(401);
+  expect((await api(committee + '/abc/review', {}, null)).status).toBe(401);
+  expect((await api(committee + '/abc/review', {})).status).toBe(400);
+  expect((await api(committee, { market: 'us', symbol: 'AAPL', userId: 'other' })).status).toBe(400);
   expect((await api('/market/research', undefined, null)).status).toBe(401);
   expect((await api('/market/research/sync', {}, null)).status).toBe(401);
   expect((await api('/market/research/backtest', {}, null)).status).toBe(401);

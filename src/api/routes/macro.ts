@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { committeeInput, convene, history, review } from '../../services/research/committee';
 import { EquityArchive } from '../../services/research/equities';
 import { labParams, runLab } from '../../services/research/lab';
 import { ResearchWarehouse, validDay } from '../../services/research/warehouse';
@@ -58,6 +60,33 @@ router.post('/research/backtest', async (req, res) => {
     if (error instanceof RangeError) res.status(422).json({ error: error.message });
     else if ((error as NodeJS.ErrnoException).code === 'ENOENT') res.status(503).json({ error: '请检查 Python 3 和研究文件是否安装' });
     else res.status(503).json({ error: '回测失败，请检查标的、复权日线来源或研究库。未使用模拟数据替代。' });
+  } finally { running--; }
+});
+router.get('/research/committee', async (_req, res) => {
+  try { res.set('Cache-Control', 'no-store').json(await history(res.locals.auth.userId)); }
+  catch { res.status(503).json({ error: '无法读取研究历史，请检查数据库迁移 022' }); }
+});
+router.post('/research/committee', async (req, res) => {
+  const input = committeeInput.safeParse(req.body);
+  if (!input.success) { res.status(400).json({ error: '请核对市场和股票代码' }); return; }
+  if (running >= 3) { res.status(429).json({ error: '研究任务繁忙，请稍后重试' }); return; }
+  running++;
+  try { res.set('Cache-Control', 'no-store').json(await convene(res.locals.auth.userId, input.data, warehouse, equities)); }
+  catch { res.status(503).json({ error: '报告生成失败，请检查有效日线、Python 或数据库迁移 022' }); }
+  finally { running--; }
+});
+router.post('/research/committee/:id/review', async (req, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) { res.status(400).json({ error: '报告编号无效' }); return; }
+  if (running >= 3) { res.status(429).json({ error: '研究任务繁忙，请稍后重试' }); return; }
+  running++;
+  try {
+    const row = await review(res.locals.auth.userId, id.data, equities);
+    if (!row) res.status(404).json({ error: '未找到报告' });
+    else res.set('Cache-Control', 'no-store').json(row);
+  } catch (error) {
+    if (error instanceof RangeError) res.status(422).json({ error: error.message });
+    else res.status(503).json({ error: '无法更新复盘，请检查日线来源与数据库' });
   } finally { running--; }
 });
 export default router;
