@@ -451,7 +451,9 @@
     }
     $('news-filter-count').textContent = (priorityOnly ? '精选 ' : '全部 ') + events.size + ' 个事件';
     events.forEach(({ newsItem, analysis, sources }) => {
-      const card = node('article', null, 'feed-card');
+      const isVip = newsItem.source === 'vip_social' || /^\[VIP[·•]/.test((newsItem.title || '').trim());
+      const card = node('article', null, isVip ? 'feed-card vip-card' : 'feed-card');
+      if (isVip) card.append(node('span', '🔴 VIP 突发', 'vip-badge'));
       const symbol = analysis?.symbol || newsItem.symbols?.[0];
       if (symbol && chartMarkets.includes(analysis?.market || newsItem.market)) {
         const title = button(newsItem.title, 'load-news', newsItem.id); title.className = 'feed-title'; title.disabled = false; card.append(title);

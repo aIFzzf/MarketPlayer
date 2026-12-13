@@ -1,0 +1,338 @@
+import { proxyAwareFetch } from '../../../utils/http';
+import { parseRSSItems } from '../utils/rss';
+import { logger } from '../../../utils/logger';
+import { NewsItem } from '../../../models/signal';
+
+export type VipPlatform = 'x' | 'truthsocial' | 'rss';
+
+export interface VipAccount {
+  handle: string;
+  name: string;
+  role: string;
+  platforms: VipPlatform[];
+  googleNewsQuery: string;
+}
+
+export interface VipMarketMatchResult {
+  match: boolean;
+  symbols: string[];
+  matchedKeywords: string[];
+}
+
+interface RawVipPost {
+  externalId: string;
+  title: string;
+  content?: string;
+  url: string;
+  publishedAt: Date;
+}
+
+const FETCH_TIMEOUT_MS = 5_000;
+const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+export const DEFAULT_VIP_ACCOUNTS: VipAccount[] = [
+  {
+    handle: 'realDonaldTrump',
+    name: '特朗普',
+    role: '美国总统 / Truth Social & X',
+    platforms: ['x', 'truthsocial', 'rss'],
+    googleNewsQuery: '("Donald Trump" OR "Truth Social") (tariff OR Fed OR China OR oil OR crypto OR stock OR treasury)',
+  },
+  {
+    handle: 'elonmusk',
+    name: '马斯克',
+    role: 'Tesla / SpaceX / xAI CEO',
+    platforms: ['x', 'rss'],
+    googleNewsQuery: '("Elon Musk") (Tesla OR TSLA OR Bitcoin OR DOGE OR crypto OR AI OR chip OR China OR tariff)',
+  },
+  {
+    handle: 'federalreserve',
+    name: '美联储',
+    role: 'Federal Reserve / FOMC',
+    platforms: ['x', 'rss'],
+    googleNewsQuery: '("Federal Reserve" OR "Jerome Powell" OR "FOMC") ("rate cut" OR "rate hike" OR inflation OR CPI OR treasury OR yield OR recession)',
+  },
+  {
+    handle: 'SecScottBessent',
+    name: '美国财长',
+    role: 'U.S. Treasury Secretary',
+    platforms: ['x', 'rss'],
+    googleNewsQuery: '("Scott Bessent" OR "Treasury Secretary") (tariff OR treasury OR yield OR dollar OR China OR debt OR tax OR Fed)',
+  },
+];
+
+let configuredVipAccounts: VipAccount[] = DEFAULT_VIP_ACCOUNTS.map(account => ({
+  ...account,
+  platforms: [...account.platforms],
+}));
+
+export function getVipAccounts(): VipAccount[] {
+  return configuredVipAccounts.map(account => ({
+    ...account,
+    platforms: [...account.platforms],
+  }));
+}
+
+export function setVipAccounts(accounts: VipAccount[]): VipAccount[] {
+  configuredVipAccounts = accounts
+    .filter(account => Boolean(account?.handle?.trim() && account?.name?.trim()))
+    .map(account => ({
+      ...account,
+      handle: account.handle.trim(),
+      name: account.name.trim(),
+      platforms: account.platforms?.length ? [...account.platforms] : ['rss'],
+    }));
+  return getVipAccounts();
+}
+
+interface KeywordRule {
+  label: string;
+  pattern: RegExp;
+  exclude?: RegExp;
+  symbols: string[];
+}
+
+const MARKET_MOVING_RULES: KeywordRule[] = [
+  {
+    label: 'tariff',
+    pattern: /\b(tariffs?|trade\s+war|import\s+dut(?:y|ies)|reciprocal\s+tariffs?|customs\s+dut(?:y|ies))\b|关税|贸易战|加征关税|对等关税/i,
+    symbols: ['SPY.US', '3033.HK', 'GC=F'],
+  },
+  {
+    label: 'fed',
+    pattern: /\b(fomc|federal\s+reserve|the\s+fed|fed\s+(?:chair|rate|rates|cut|cuts|hike|hikes|policy|meeting|minutes|officials?|pivot|pause|decision)|rate\s+cuts?|rate\s+hikes?|interest\s+rates?|jerome\s+powell|powell|kevin\s+warsh|warsh|monetary\s+policy|quantitative\s+(?:tightening|easing)|basis\s+points)\b|美联储|降息|加息|利率|鲍威尔|沃什|货币政策|基点/i,
+    symbols: ['SPY.US', 'GC=F'],
+  },
+  {
+    label: 'china',
+    pattern: /\b(china|chinese|beijing|us-china|sino-us|sanctions?|export\s+controls?|entity\s+list|hang\s+seng)\b|中国|中美|制裁|出口管制|实体清单|恒生|港股/i,
+    symbols: ['3033.HK', 'SPY.US'],
+  },
+  {
+    label: 'oil',
+    pattern: /\b(crude\s+oil|oil\s+prices?|oil\s+supply|oil\s+sanctions?|oil|crude|brent|wti|opec\+?|hormuz|natural\s+gas)\b|原油|油价|欧佩克|石油|霍尔木兹/i,
+    exclude: /\b(olive\s+oil|cooking\s+oil|essential\s+oil|motor\s+oil|baby\s+oil)\b/i,
+    symbols: ['GC=F', 'SPY.US'],
+  },
+  {
+    label: 'gold',
+    pattern: /\b(gold|bullion|precious\s+metals?|safe[- ]haven)\b|黄金|金价|避险/i,
+    exclude: /\b(gold\s+medal|golden\s+retriever|goldfish|gold\s+star)\b/i,
+    symbols: ['GC=F'],
+  },
+  {
+    label: 'chip_ai',
+    pattern: /\b(chips?|semiconductors?|chipmakers?|nvidia|nvda|gpus?|tsmc|artificial\s+intelligence|\bai\s+(?:chips?|models?|datacenter|export|ban|stocks?))\b|芯片|半导体|英伟达|人工智能|算力/i,
+    exclude: /\b(potato\s+chips?|chocolate\s+chips?|fish\s+and\s+chips|chip\s+shot)\b/i,
+    symbols: ['NVDA.US', 'SPY.US'],
+  },
+  {
+    label: 'tesla',
+    pattern: /\b(tesla|tsla|robotaxi|cybertruck|fsd|autonomous\s+driving)\b|特斯拉|自动驾驶/i,
+    symbols: ['TSLA.US'],
+  },
+  {
+    label: 'apple',
+    pattern: /\b(apple|aapl|iphone)\b|苹果公司/i,
+    exclude: /\b(apple\s+pie|apple\s+cider|apple\s+tree)\b/i,
+    symbols: ['SPY.US'],
+  },
+  {
+    label: 'crypto',
+    pattern: /\b(crypto(?:currency|currencies)?|bitcoin|btc|ethereum|eth|dogecoin|doge|stablecoins?|strategic\s+(?:bitcoin|crypto)\s+reserve|digital\s+assets?)\b|加密货币|比特币|以太坊|狗狗币|稳定币|数字资产/i,
+    symbols: ['BTC-USD'],
+  },
+  {
+    label: 'macro_fiscal',
+    pattern: /\b(inflation|cpi|ppi|pce|recession|treasur(?:y|ies)|bond\s+yields?|yields?|national\s+debt|debt\s+ceiling|tax\s+(?:cut|cuts|hike|hikes|bill|plan|policy|rate|rates)|fiscal|stimulus|gdp|payrolls?|unemployment|stock\s+market|wall\s+street|s&p\s*500|nasdaq|dow\s+jones|dollar\s+index)\b|通胀|衰退|美债|国债|收益率|债务|债务上限|减税|加税|财政|刺激|非农|失业率|股市|华尔街|标普|纳斯达克|美元/i,
+    symbols: ['SPY.US', 'GC=F'],
+  },
+];
+
+export function isMarketMovingVipPost(text: string): VipMarketMatchResult {
+  const normalized = (text || '').trim();
+  if (!normalized) {
+    return { match: false, symbols: [], matchedKeywords: [] };
+  }
+
+  const matchedKeywords: string[] = [];
+  const symbols = new Set<string>();
+
+  for (const rule of MARKET_MOVING_RULES) {
+    if (rule.exclude && rule.exclude.test(normalized)) continue;
+    const hit = normalized.match(rule.pattern);
+    if (!hit) continue;
+    matchedKeywords.push(hit[0]);
+    for (const symbol of rule.symbols) {
+      symbols.add(symbol);
+    }
+  }
+
+  return {
+    match: matchedKeywords.length > 0,
+    symbols: [...symbols],
+    matchedKeywords,
+  };
+}
+
+function stripHtml(text: string): string {
+  return text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function formatVipTitle(accountName: string, rawTitle: string): string {
+  const clean = stripHtml(rawTitle);
+  const prefix = `[VIP·${accountName}] `;
+  if (clean.startsWith(prefix)) return clean;
+  if (/^\[VIP[·•][^\]]+\]\s*/.test(clean)) return clean;
+  return `${prefix}${clean}`;
+}
+
+interface XRecentSearchResponse {
+  data?: Array<{
+    id: string;
+    text: string;
+    created_at?: string;
+  }>;
+}
+
+async function fetchFromXApi(account: VipAccount, bearerToken: string): Promise<RawVipPost[]> {
+  const query = `from:${account.handle} -is:retweet`;
+  const url = `https://api.twitter.com/2/tweets/search/recent?query=${encodeURIComponent(query)}&max_results=10&tweet.fields=created_at`;
+  try {
+    const res = await proxyAwareFetch(url, {
+      headers: {
+        Authorization: `Bearer ${bearerToken}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json() as XRecentSearchResponse;
+    const tweets = Array.isArray(data?.data) ? data.data : [];
+    return tweets
+      .filter(tweet => Boolean(tweet?.id && tweet?.text))
+      .map(tweet => {
+        const tweetUrl = `https://x.com/${account.handle}/status/${tweet.id}`;
+        const publishedAt = tweet.created_at ? new Date(tweet.created_at) : new Date();
+        return {
+          externalId: `x:${tweet.id}`,
+          title: tweet.text.replace(/\s+/g, ' ').trim().slice(0, 220),
+          content: tweet.text.trim(),
+          url: tweetUrl,
+          publishedAt: Number.isNaN(publishedAt.getTime()) ? new Date() : publishedAt,
+        };
+      });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.warn(`VIP X API fetch failed for @${account.handle}: ${msg}`);
+    return [];
+  }
+}
+
+async function fetchRssFeed(url: string, label: string, limit = 10): Promise<RawVipPost[]> {
+  try {
+    const res = await proxyAwareFetch(url, {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'application/rss+xml, application/xml, text/xml, */*',
+      },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const xml = await res.text();
+    return parseRSSItems(xml, limit).map(item => ({
+      externalId: item.link,
+      title: item.title,
+      content: stripHtml(item.description || '') || undefined,
+      url: item.link,
+      publishedAt: item.publishedAt,
+    }));
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : String(error);
+    logger.warn(`VIP RSS fetch failed (${label}): ${msg}`);
+    return [];
+  }
+}
+
+async function fetchAccountPosts(account: VipAccount): Promise<Array<{ account: VipAccount; post: RawVipPost }>> {
+  const tasks: Array<Promise<RawVipPost[]>> = [];
+
+  const xBearerToken = process.env.X_BEARER_TOKEN?.trim();
+  if (xBearerToken && account.platforms.includes('x')) {
+    tasks.push(fetchFromXApi(account, xBearerToken));
+  }
+
+  const rsshubBase = process.env.RSSHUB_BASE_URL?.trim().replace(/\/+$/, '');
+  if (rsshubBase) {
+    if (account.platforms.includes('x')) {
+      tasks.push(fetchRssFeed(`${rsshubBase}/twitter/user/${encodeURIComponent(account.handle)}`, `rsshub:x:${account.handle}`));
+    }
+    if (account.platforms.includes('truthsocial')) {
+      tasks.push(fetchRssFeed(`${rsshubBase}/truthsocial/user/${encodeURIComponent(account.handle)}`, `rsshub:truthsocial:${account.handle}`));
+    }
+  }
+
+  // Free public Google News targeted breaking RSS fallback (zero paid API keys required).
+  const googleUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(account.googleNewsQuery)}&hl=en-US&gl=US&ceid=US:en`;
+  tasks.push(fetchRssFeed(googleUrl, `google_news:${account.handle}`, 10));
+
+  const settled = await Promise.allSettled(tasks);
+  const collected: Array<{ account: VipAccount; post: RawVipPost }> = [];
+  for (const result of settled) {
+    if (result.status !== 'fulfilled') continue;
+    for (const post of result.value) {
+      collected.push({ account, post });
+    }
+  }
+  return collected;
+}
+
+export async function fetchVipSocialNews(accounts?: VipAccount[]): Promise<Partial<NewsItem>[]> {
+  const targets = accounts ?? getVipAccounts();
+  if (!targets.length) return [];
+
+  const batches = await Promise.allSettled(targets.map(account => fetchAccountPosts(account)));
+  const seen = new Set<string>();
+  const items: Partial<NewsItem>[] = [];
+
+  for (const batch of batches) {
+    if (batch.status !== 'fulfilled') continue;
+    for (const { account, post } of batch.value) {
+      const checkText = [post.title, post.content].filter(Boolean).join('\n');
+      const verdict = isMarketMovingVipPost(checkText);
+      if (!verdict.match) continue;
+
+      const title = formatVipTitle(account.name, post.title);
+      const dedupeKeys = [
+        post.externalId?.trim(),
+        post.url?.trim(),
+        title.toLowerCase(),
+      ].filter((key): key is string => Boolean(key));
+
+      if (dedupeKeys.some(key => seen.has(key))) continue;
+      for (const key of dedupeKeys) seen.add(key);
+
+      items.push({
+        source: 'vip_social',
+        externalId: post.externalId || post.url,
+        title,
+        content: post.content,
+        url: post.url,
+        market: 'macro',
+        symbols: verdict.symbols,
+        triggerType: 'news',
+        aiProcessed: false,
+        publishedAt: post.publishedAt,
+      });
+    }
+  }
+
+  items.sort((a, b) => {
+    const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : -Infinity;
+    const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : -Infinity;
+    return tb - ta;
+  });
+
+  logger.info(`Fetched ${items.length} market-moving VIP social items across ${targets.length} accounts`);
+  return items;
+}

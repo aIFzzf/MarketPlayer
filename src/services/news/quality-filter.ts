@@ -3,7 +3,7 @@ import type { NewsItem } from '../../models/signal';
 export interface NewsQualityResult {
   pass: boolean;
   reason?: string;
-  category?: 'catalyst' | 'macro' | 'earnings' | 'market' | 'commentary' | 'pr';
+  category?: 'vip' | 'catalyst' | 'macro' | 'earnings' | 'market' | 'commentary' | 'pr';
 }
 
 // Use the browser-safe implementation on both sides, including in packaged builds.

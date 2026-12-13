@@ -142,6 +142,29 @@ export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void
   }));
 }
 
+export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Promise<void> {
+  if (isDemoNews(newsItem)) return;
+  publishTradingEvent('news', { newsItem });
+  const users = await getAllUsers().catch(() => [] as User[]);
+  const targets = users.filter(user =>
+    user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
+    && user.notificationPreferences?.events?.news !== false);
+  if (!targets.length) return;
+  const symbolsLine = newsItem.symbols?.length ? `关联标的: ${newsItem.symbols.join(', ')}` : '';
+  const excerpt = newsItem.content ? newsItem.content.slice(0, 220) : '';
+  const body = [symbolsLine, excerpt].filter(Boolean).join('\n') || newsItem.title;
+  const title = newsItem.title.startsWith('🔴') ? newsItem.title : `🔴 ${newsItem.title}`;
+  const payload: NotificationPayload = {
+    ...createNotificationPayload('news', title, body, {
+      market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url, vip: true,
+    }),
+    urgency: 'high',
+  };
+  await Promise.allSettled(targets.map(async user => {
+    if (await claimHeadline(user.id, newsItem)) await pushNotification(user, payload);
+  }));
+}
+
 export async function sendTextToUser(user: User, text: string, payload = createNotificationPayload('order', 'MarketPlayer 通知', text)): Promise<PushResult> {
   return pushLegacyCompatible(user, payload);
 }

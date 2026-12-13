@@ -336,8 +336,11 @@ body.is-authenticated .authbar { display:none; }
 .feed-panel>.panel-heading:first-child,.ticket-panel>.panel-heading:first-child { min-height:30px; padding-bottom:10px; border-bottom:1px solid var(--border); }
 .badge { display:inline-flex; align-items:center; gap:5px; padding:2px 5px; border:1px solid #4bd9ac26; border-radius:4px; color:var(--green); background:#4bd9ac08; font-size:9px; font-weight:650; letter-spacing:.8px; }
 .badge::before { content:""; width:4px; height:4px; border-radius:50%; background:currentColor; }
-.feed { max-height:470px; overflow:auto; overscroll-behavior:contain; }
+.feed { max-height:470px; margin-top:8px; padding:6px 2px 4px; overflow:auto; overscroll-behavior:contain; scroll-padding-top:6px; }
 .feed-card,.monitor-card { margin:8px 0; padding:10px; border:1px solid var(--border); border-radius:6px; background:#0b101838; overflow-wrap:anywhere; }
+.feed-card:first-child,.monitor-card:first-child { margin-top:0; }
+.feed-card.vip-card { border-color:rgba(255, 92, 114, 0.48); border-left:3px solid #ff5c72; background:rgba(255, 92, 114, 0.08); }
+.vip-badge { display:flex; width:fit-content; align-items:center; gap:4px; margin:0 0 6px; padding:2px 7px; border:1px solid rgba(255, 92, 114, 0.55); border-radius:4px; background:rgba(220, 38, 38, 0.22); color:#ff8c9a; font-size:10px; font-weight:700; letter-spacing:.4px; line-height:1.4; }
 .feed-card:hover,.monitor-card:hover { border-color:var(--border-strong); }
 .feed-card.selected { padding-left:9px; border-left:2px solid var(--blue); background:#82adff08; }
 button.feed-title { min-height:0; padding:0; border:0; background:transparent; color:var(--text); text-align:left; white-space:normal; font-size:12px; font-weight:600; line-height:1.65; }

@@ -28,6 +28,7 @@
 
   // The bundled MCP demo cycles through fixed example.com/news/<number> records.
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
+  const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
   const directory = /\bprofile and biography\b|简介和传记|个人简历|^Bloomberg (?:Talks|TV|Radio|Podcasts?)\b/i;
   const speculation = /\b(?:could|might|may soon|rumou?rs?|reportedly|in talks|predictions?|forecasts? for|preview|expected to|price target|worried|urges?|calls for|threatens? to|argues?|support for|what's next|investors? should)\b|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|可能|敦促|要求(?:降息|加息)|的理由|的支持|担心|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|[?？]/i;
   // Require an event in the headline. Body keywords, source prestige and AI
@@ -49,6 +50,8 @@
   }
 
   function priorityNews(item) {
+    if (isDemoNews(item)) return { pass: false, reason: 'demo' };
+    if (isVipNews(item)) return { pass: true, category: 'vip' };
     const base = isHighSignalNews(item);
     if (!base.pass) return base;
     const original = item.content?.match(/(?:^|\n)原始标题:\s*([^\n]+)/)?.[1];
@@ -71,6 +74,7 @@
 
   function isHighSignalNews(item) {
     if (isDemoNews(item)) return { pass: false, reason: 'demo' };
+    if (isVipNews(item)) return { pass: true, category: 'vip' };
     const headlines = getHeadlines(item);
     const content = item.content || '';
     if (headlines.some(title => directory.test(title)) || /\/news\/(?:videos|podcasts)\//i.test(item.url || '')) {
@@ -109,5 +113,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, priorityNews, headlineKey };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey };
 });
