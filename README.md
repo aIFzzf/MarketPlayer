@@ -4,9 +4,23 @@
 
 [开发进度](#progress) · [任务看板](#backlog) · [多人及多 AI 协作](#handoff) · [本地运行](#start) · [交易边界](#orders) · [专项文档](#docs)
 
-> **交接基线**　2026-12-12 · 分支 `codex/marketplayer-batch-3` · 第三批起点 `e23259a`。本页统一维护进度、任务和验收记录。[旧项目状态](PROJECT_STATUS.md)、[早期测试总结](TEST_SUMMARY.md) 和阶段报告保留作历史参考。接手前检查当前分支与基线的差异。
+> **交接基线**　2026-12-13 · `main`。GitHub 上 8 个开发分支已整合。新任务从最新的 `origin/main` 建分支。[合并前的主分支说明](https://github.com/aIFzzf/MarketPlayer/blob/67a3fdd/README.md) 保留了早期数据、脚本和运维背景。
 
-**当前优先级**　先让同一笔交易在不同入口得到一致的风控和执行结果，同时开始积累可信的行情、资产和信号记录。本批在 `codex/marketplayer-batch-3` 验收并逐项推送，完成表示分支内通过，合并状态以 GitHub 为准。
+### 本次合并
+
+| 来源 | 合并内容 |
+| --- | --- |
+| `feature/continuous-improvement-2026-04-08` | 保留因子、情绪、策略学习、行情缓存、Python 券商工具及旧面板。原有共享接口要求管理员身份 |
+| `v2-refactor` 与两个 `proposal/*` 分支 | [#2](https://github.com/aIFzzf/MarketPlayer/pull/2) 策略条件与 [#1](https://github.com/aIFzzf/MarketPlayer/pull/1) 历史行情回退。优先读取有效缓存，按可用性尝试 Yahoo、Stooq 和长桥。回退到合成数据时明确警告，研究排名和统计排除合成样本 |
+| `codex/marketplayer-batch-1` 至 `batch-3` | [#4](https://github.com/aIFzzf/MarketPlayer/pull/4) 整合交易预览与人工确认、风控、订单恢复、新闻筛选、信号跟踪、资产和复盘 |
+| `codex/macro-monitor` | [#3](https://github.com/aIFzzf/MarketPlayer/pull/3) 加入 16 项指标、美债曲线、CSV、拖动排序和页面阈值提醒 |
+
+**升级提示**
+
+- 登录后使用 [交易工作台](http://localhost:3000/dashboard/trade.html)、[宏观看板](http://localhost:3000/dashboard/macro.html)、[投资复盘](http://localhost:3000/dashboard/insights.html) 或 [管理面板](http://localhost:3000/dashboard/dashboard.html)。端口取自 `PORT`。旧通知的 `/trade.html` 会保留市场、代码和信号参数跳转。
+- 升级前备份 PostgreSQL，先在隔离库验证启动迁移。主服务沿用新版鉴权、预览与确认、账户绑定、通知渠道及 WebSocket。旧管理员面板移到 [legacy](public/legacy/)，新闻面板使用轮询。旧版共享股票池、情绪建议和组合查询依赖原有业务表及数据，001–021 不会创建完整的旧业务库。新版个人自选股使用 `user_watchlist`。
+- 历史分支的行情缓存包含较短的倒序样本。复现实验前请检查日期区间、顺序和数据格式。[合并前的缓存](https://github.com/aIFzzf/MarketPlayer/tree/67a3fdd/data/cache/klines) 仍可按提交取回。仓库内的旧定时任务、PM2 配置和个人路径需要按实际环境核对，不会因合并自动部署。
+- 核对分支覆盖可运行 `git fetch origin` 和 `git branch -r --no-merged origin/main`。没有输出表示当前获取的远端分支均已在主分支历史中。分支若继续提交，需重新检查。
 
 <a id="progress"></a>
 ## 开发进度
@@ -43,15 +57,15 @@
 
 ### 最近一次本地验证
 
-2026-12-12，在 Node.js 22.14.0 和已安装依赖上运行。CI 采用 Node.js 20，另有构建步骤。
+2026-12-13，合并版在 Node.js 22.14.0 上执行，用 `npm ci --ignore-scripts` 安装依赖。CI 使用 Node.js 20。
 
 | 命令 | 结果 |
 | --- | --- |
 | `./node_modules/.bin/tsc --noEmit --incremental false --pretty false` | 通过 |
-| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 56 个套件、1,745 个测试全部通过 |
-| `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、55 个警告 |
+| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 60 个套件、1,824 个测试全部通过 |
+| `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、474 个警告 |
 
-构建通过，独立临时 PostgreSQL 15 已连续执行 001–021 两轮迁移，并验证账户历史、日志读写和用户隔离。另用独立 Redis 双连接验证原子消费，Chrome 模拟数据检查桌面与手机布局。未执行桌面打包、外部推送或真实券商联调。测试通过仅说明现有断言成立，下面列出的场景仍需单独覆盖。
+`npm run build` 通过。临时 PostgreSQL 15 按顺序执行 001–021 两轮，独立 Redis 套接字用于并发测试。回归覆盖旧接口鉴权、旧面板脚本、通知跳转、行情回退与合成样本隔离。未在生产库执行迁移，未测试真实券商下单、外部推送、历史 Python 工具链和桌面打包。
 
 <a id="backlog"></a>
 ## 任务看板
@@ -62,23 +76,23 @@
 
 | ID | 状态 / 负责人 | 问题与入口 | 验收条件 | 依赖 |
 | --- | --- | --- | --- | --- |
-| TRD-01 · P0 | 分支通过 / Codex [回归](tests/queue-risk-direction.test.ts) | [队列复核](src/queues/steps/order-risk.ts) 与分发、MCP 检查已传入买卖方向，[风控](src/services/risk/engine.ts) 对缺省方向按买入计算 | 同一快照下，直接与队列路径对买入、减仓、清仓结论一致。覆盖现金不足时卖出及超持仓卖出 | — |
-| TRD-02 · P0 | 分支通过 / Codex | [确认](src/services/trading/orders.ts) 时保存队列条件，[执行](src/queues/steps/order-execute.ts) 核对绑定和固定参数。[队列载荷](src/queues/order-queue.ts) 只有交付 ID 和令牌 | 确认时固定券商、账户、方向、数量、限价、有效期。更改配置、切换账户或关键参数变化时不得静默改投。覆盖富途、长桥和缺失预览授权 | — |
-| TRD-03 · P0 | 分支通过 / Codex | [预览](src/services/trading/order-preview.ts) 与[普通风控](src/services/risk/engine.ts) 共享日亏损判断 | 明确交易日、币种、出入金及缺失数据政策。各入口对缺失、恰达上限、跨日和减仓有一致且可解释的测试结果 | DATA-01 |
-| TRD-04 · P0 | 分支通过 / Codex | [确认落库](src/services/trading/orders.ts) 和 [任务入队](src/queues/steps/order-interact.ts) 由[定时恢复](src/services/scheduler/order-recovery.ts) 补偿中断窗口 | 建议用事务消息表记录待投递任务。模拟 Redis 离线、进程中断、重复投递、券商受理后响应丢失。恢复后可核对，结果未知时禁止盲目重发 | TRD-02 确认记录格式 |
-| TRD-05 · P1 | 分支通过 / Codex | [预览与防重复窗口](src/services/trading/order-preview.ts) 使用 Redis 原子操作 | 多实例可原子消费同一预览且仅成功一次。测试过期、重放、跨用户和篡改，不削弱 [MCP 授权校验](src/services/broker/order-confirmation.ts) | TRD-02 |
+| TRD-01 · P0 | 已合入 main / Codex [回归](tests/queue-risk-direction.test.ts) | [队列复核](src/queues/steps/order-risk.ts) 与分发、MCP 检查已传入买卖方向，[风控](src/services/risk/engine.ts) 对缺省方向按买入计算 | 同一快照下，直接与队列路径对买入、减仓、清仓结论一致。覆盖现金不足时卖出及超持仓卖出 | — |
+| TRD-02 · P0 | 已合入 main / Codex | [确认](src/services/trading/orders.ts) 时保存队列条件，[执行](src/queues/steps/order-execute.ts) 核对绑定和固定参数。[队列载荷](src/queues/order-queue.ts) 只有交付 ID 和令牌 | 确认时固定券商、账户、方向、数量、限价、有效期。更改配置、切换账户或关键参数变化时不得静默改投。覆盖富途、长桥和缺失预览授权 | — |
+| TRD-03 · P0 | 已合入 main / Codex | [预览](src/services/trading/order-preview.ts) 与[普通风控](src/services/risk/engine.ts) 共享日亏损判断 | 明确交易日、币种、出入金及缺失数据政策。各入口对缺失、恰达上限、跨日和减仓有一致且可解释的测试结果 | DATA-01 |
+| TRD-04 · P0 | 已合入 main / Codex | [确认落库](src/services/trading/orders.ts) 和 [任务入队](src/queues/steps/order-interact.ts) 由[定时恢复](src/services/scheduler/order-recovery.ts) 补偿中断窗口 | 建议用事务消息表记录待投递任务。模拟 Redis 离线、进程中断、重复投递、券商受理后响应丢失。恢复后可核对，结果未知时禁止盲目重发 | TRD-02 确认记录格式 |
+| TRD-05 · P1 | 已合入 main / Codex | [预览与防重复窗口](src/services/trading/order-preview.ts) 使用 Redis 原子操作 | 多实例可原子消费同一预览且仅成功一次。测试过期、重放、跨用户和篡改，不削弱 [MCP 授权校验](src/services/broker/order-confirmation.ts) | TRD-02 |
 
 ### V2.2–V2.5 · 数据、产品与研究
 
 | ID | 状态 / 负责人 | 交付内容 | 验收条件 | 依赖 |
 | --- | --- | --- | --- | --- |
-| DATA-01 · P0 | 分支通过 / Codex [回归](tests/daily-equity.test.ts) | V2.2 每日资产快照，供 TRD-03 使用 | 按用户、券商、账户和交易日幂等保存期初权益、资金流、币种、汇率与采样时间。缺失值可辨识，覆盖跨日和重复采集 | — |
-| QNT-01 · P1 | 分支通过 / Codex [回归](tests/paper-and-regression.test.ts) | V2.2 [滚动回测](src/services/quant/regression.ts) 区分工程测试和真实研究 | [持续评估](src/services/quant/continuous-trainer.ts) 与报告都排除合成数据的研究排名、汇总和跨期比较。全合成时显示无有效样本 | — |
-| SIG-01 · P1 | 分支通过 / Codex | V2.2 信号生成时保存来源、模型、提示词版本、方向、置信度、时间和当时可得价格 | 对执行、忽略、过期信号均可追踪。按 15 分钟、1 小时、1/3/5 交易日幂等补算，停牌或缺价标记待补 | — |
-| NEWS-01 · P1 | 分支通过 / Codex [回归](tests/news-event.test.ts) | V2.3 多源事件聚合与时间线 | 同一事件保留多个来源和首发时间，重复稿不重复分析，实质更新可再次提醒。用固定样本验证误合并和漏合并 | — |
-| UI-01 · P2 | 分支通过 / Codex | V2.3 多券商资产页、净值与基准、持仓归因 | 原币与折算值可核对，能识别陈旧数据和缺失账户，部分券商离线时仍能查看其余账户 | DATA-01 |
-| SIG-02 · P2 | 分支通过 / Codex | V2.4 AI 信号成绩单 | 按模型、市场、事件及置信度分组，展示样本数、命中率、基准差、最大有利与不利变动。区分模拟结果与实际成交 | SIG-01 |
-| REV-01 · P2 | 分支通过 / Codex | V2.5 交易日志与每日、每周复盘 | 可从一笔成交追溯到资讯、信号、人工决定、执行偏差、费用和退出记录。缺失关联时明确标注 | SIG-01、TRD-04 |
+| DATA-01 · P0 | 已合入 main / Codex [回归](tests/daily-equity.test.ts) | V2.2 每日资产快照，供 TRD-03 使用 | 按用户、券商、账户和交易日幂等保存期初权益、资金流、币种、汇率与采样时间。缺失值可辨识，覆盖跨日和重复采集 | — |
+| QNT-01 · P1 | 已合入 main / Codex [回归](tests/paper-and-regression.test.ts) | V2.2 [滚动回测](src/services/quant/regression.ts) 区分工程测试和真实研究 | [持续评估](src/services/quant/continuous-trainer.ts) 与报告都排除合成数据的研究排名、汇总和跨期比较。全合成时显示无有效样本 | — |
+| SIG-01 · P1 | 已合入 main / Codex | V2.2 信号生成时保存来源、模型、提示词版本、方向、置信度、时间和当时可得价格 | 对执行、忽略、过期信号均可追踪。按 15 分钟、1 小时、1/3/5 交易日幂等补算，停牌或缺价标记待补 | — |
+| NEWS-01 · P1 | 已合入 main / Codex [回归](tests/news-event.test.ts) | V2.3 多源事件聚合与时间线 | 同一事件保留多个来源和首发时间，重复稿不重复分析，实质更新可再次提醒。用固定样本验证误合并和漏合并 | — |
+| UI-01 · P2 | 已合入 main / Codex | V2.3 多券商资产页、净值与基准、持仓归因 | 原币与折算值可核对，能识别陈旧数据和缺失账户，部分券商离线时仍能查看其余账户 | DATA-01 |
+| SIG-02 · P2 | 已合入 main / Codex | V2.4 AI 信号成绩单 | 按模型、市场、事件及置信度分组，展示样本数、命中率、基准差、最大有利与不利变动。区分模拟结果与实际成交 | SIG-01 |
+| REV-01 · P2 | 已合入 main / Codex | V2.5 交易日志与每日、每周复盘 | 可从一笔成交追溯到资讯、信号、人工决定、执行偏差、费用和退出记录。缺失关联时明确标注 | SIG-01、TRD-04 |
 | QNT-02 · P2 | 待领 / — | V2.5 策略版本、组合回测与模拟盘前向验证 | 固定数据与参数可重现，记录费用、滑点、复权和交易日历。研究结果不能直接触发实盘委托 | QNT-01 |
 
 ### V3.0 · 工程演进
@@ -88,7 +102,7 @@
 | CORE-01 · P2 | 待领 / — | 统一下单状态迁移与对账，保留各入口授权差异。用同一组场景回放 Web、消息和 MCP 路径 | TRD-01 至 TRD-05 |
 | UI-02 · P2 | 待领 / — | 按账户、行情、订单和通知拆分 [trade-app.js](public/js/trade-app.js)。维持已有 API 合约，回归 Web 与 Electron | 与 UI-01 错开共享文件 |
 | OPS-01 · P2 | 待领 / — | 记录队列积压、行情新鲜度、模型费用、待核对订单。验证数据库就绪后才消费任务，关闭后无遗留 Worker | — |
-| QA-01 · P2 | 待领 / — | 分模块清理 55 个基线警告，补充券商返回结构、64 位账户 ID、港股每手数量和授权过期的契约样例 | 与对应模块负责人协调 |
+| QA-01 · P2 | 待领 / — | 分模块清理 474 个基线警告，补充券商返回结构、64 位账户 ID、港股每手数量和授权过期的契约样例 | 与对应模块负责人协调 |
 
 <a id="handoff"></a>
 ## 多人及多 AI 协作
@@ -99,7 +113,7 @@
 
 **行情修复（2026-12-12）**　交易页选择「大盘指数」后可直接输入 DJI、SPX、HSI 等简称。页面和报价、K 线接口统一识别已支持的指数，个股仍需选择对应市场。通过类型检查及 trade-ui、trade-api、market-data-fallback 共 430 项测试，公开行情源实测 DJI 返回报价和 501 根日线。
 
-**分支验收**　第一批 TRD-01、QNT-01、DATA-01、NEWS-01 与第二批 TRD-02、TRD-03、TRD-04、SIG-01 均已通过本地验收。第三批 TRD-05、SIG-02、UI-01、REV-01 也已通过，累计 12/17。剩余 QNT-02、CORE-01、UI-02、OPS-01、QA-01。涉及多个新表的任务先约定迁移编号，当前最高为 021。
+**主分支进度**　第一批 TRD-01、QNT-01、DATA-01、NEWS-01 与第二批 TRD-02、TRD-03、TRD-04、SIG-01 均已通过本地验收。第三批 TRD-05、SIG-02、UI-01、REV-01 也已通过，累计 12/17。剩余 QNT-02、CORE-01、UI-02、OPS-01、QA-01。涉及多个新表的任务先约定迁移编号，当前最高为 021。
 
 1. **同步并领取**。查看 `git status -sb`、`git log -5 --oneline`、看板及在途 PR。由协调者在共享分支登记任务 ID、负责人、分支及文件范围。不同本地副本的 README 不会自动同步，先核对是否已有认领。
 2. **隔离工作区**。每个任务使用独立分支和目录，例如 `codex/trd-01-sell-risk`。共享的模型、迁移、API 和队列字段先约定格式与兼容方案。不同任务不要覆盖彼此的未提交改动。
@@ -190,7 +204,7 @@ npm run dev
 curl http://localhost:3000/api/health
 ```
 
-打开 [交易工作台](http://localhost:3000/trade.html) 或 [仪表盘](http://localhost:3000/dashboard.html)。可单独运行 `npm run migrate` 迁移数据库，构建后使用 `npm start` 启动编译版本。
+打开 [交易工作台](http://localhost:3000/trade.html) 或 [仪表盘](http://localhost:3000/dashboard.html)。用 `npm run build` 构建后可运行 `npm start`，主服务会在启动时执行迁移。
 
 ### macOS 桌面应用（Electron）
 
