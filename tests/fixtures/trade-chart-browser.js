@@ -44,7 +44,10 @@ document.addEventListener('DOMContentLoaded', () => {
       check(coloredPixels('price-chart', [[255, 124, 139]]) > 100, 'red candles blank');
       // One-pixel indicator lines are antialiased against the dark background.
       check(coloredPixels('macd-chart', [[130, 173, 255], [237, 187, 107]], 40) > 20, 'MACD blank');
-      check(document.getElementById('kdj-pane').hidden, 'KDJ visible by default');
+      check(!document.getElementById('kdj-pane').hidden, 'KDJ hidden by default');
+      check(document.getElementById('overlay-ema20').checked && document.getElementById('overlay-ema120').checked && document.getElementById('indicator-kdj').checked, 'EMA20/120/KDJ not checked by default');
+      check(!document.getElementById('show-markers').checked, 'markers checked by default');
+      chart.setKDJVisible(false);
       chart.priceChart.timeScale().setVisibleLogicalRange({ from: 10, to: 40 });
       chart.setKDJVisible(true);
       await pause();

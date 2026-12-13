@@ -107,10 +107,10 @@
       <div class="actions">
         <label class="checkbox"><input id="overlay-ma20" type="checkbox">MA20</label>
         <label class="checkbox"><input id="overlay-boll" type="checkbox">BOLL</label>
-        <label class="checkbox"><input id="overlay-ema20" type="checkbox">EMA20</label>
-        <label class="checkbox"><input id="overlay-ema120" type="checkbox">EMA120</label>
-        <label class="checkbox"><input id="indicator-kdj" type="checkbox" aria-controls="kdj-pane">KDJ(9,3,3)</label>
-        <label class="checkbox"><input id="show-markers" type="checkbox" checked>买卖点标注</label>
+        <label class="checkbox"><input id="overlay-ema20" type="checkbox" checked>EMA20</label>
+        <label class="checkbox"><input id="overlay-ema120" type="checkbox" checked>EMA120</label>
+        <label class="checkbox"><input id="indicator-kdj" type="checkbox" aria-controls="kdj-pane" checked>KDJ(9,3,3)</label>
+        <label class="checkbox"><input id="show-markers" type="checkbox">买卖点标注</label>
         <button id="chart-reset-zoom" type="button">重置缩放 / 查看全部</button>
         <button id="analyze" type="button" disabled>📊 智能分析</button><label class="checkbox"><input id="analysis-include-ai" type="checkbox">包含 AI 综合解读</label>
       </div>
@@ -124,7 +124,7 @@
         <button type="button" id="handle-take-profit" hidden>止盈</button>
       </div><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
       <div class="macd-wrap"><div id="macd-chart"></div><span class="chart-label"><span class="dif">DIF</span> / <span class="dea">DEA</span> / MACD</span></div>
-      <div id="kdj-pane" class="kdj-wrap" hidden><div id="kdj-chart"></div><span class="chart-label">KDJ(9,3,3) · <span class="dif">K</span> / <span class="dea">D</span> / <span class="kdj-j">J</span></span></div>
+      <div id="kdj-pane" class="kdj-wrap"><div id="kdj-chart"></div><span class="chart-label">KDJ(9,3,3) · <span class="dif">K</span> / <span class="dea">D</span> / <span class="kdj-j">J</span></span></div>
       <div id="chip-metrics" class="chip-metrics" aria-label="筹码分布指标"></div>
       <p class="muted hint">筹码为换手衰减估算；K线与指标每分钟刷新，实时报价以价格线显示。<a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">Charts by TradingView</a></p>
     </section>

@@ -1724,6 +1724,9 @@
   $('overlay-ema20').addEventListener('change', emaOverlays); $('overlay-ema120').addEventListener('change', emaOverlays);
   $('indicator-kdj').addEventListener('change', () => chart?.setKDJVisible($('indicator-kdj').checked));
   $('show-markers').addEventListener('change', () => chart?.setMarkerVisibility($('show-markers').checked));
+  emaOverlays();
+  chart?.setKDJVisible($('indicator-kdj').checked);
+  chart?.setMarkerVisibility($('show-markers').checked);
   $('chart-reset-zoom').addEventListener('click', () => chart?.resetZoom());
   $('broker-binance-oauth-start').addEventListener('click', () => { void beginBinanceOAuth(); });
   $('broker-binance-disconnect').addEventListener('click', () => { void disconnectBinance(); });
