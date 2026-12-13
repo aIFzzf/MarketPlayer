@@ -92,6 +92,10 @@ interface KeywordRule {
   symbols: string[];
 }
 
+const VIP_NOISE_PATTERN = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|the\s+sun|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?|girlfriend|dating|wedding|birthday|divorce|mansion|yacht)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
+
+const COMPANY_CATALYST_PATTERN = /\b(earnings?|revenues?|profits?|loss(?:es)?|eps|guidance|deliver(?:y|ies)|sales|recall(?:s|ed)?|sec\b|doj\b|nhtsa|lawsuit|sued|probe|investigation|antitrust|tariff|sanction|export|ban|price\s+(?:cut|hike)|production|factory|gigafactory|layoffs?|stock|shares?|market\s+cap|billion|million|surge[sd]?|plunge[sd]?|tumble[sd]?|rally|buyback|ipo|acquisition|merger|deal|contract|approv(?:al|ed)|margin|ceo\s+resign)\b|财报|营收|利润|盈利|亏损|指引|交付|销量|召回|监管|调查|起诉|反垄断|关税|制裁|出口|禁令|降价|涨价|停产|产能|工厂|裁员|股价|市值|大涨|大跌|暴涨|暴跌|回购|上市|收购|并购|订单|合同|获批|毛利率/i;
+
 const MARKET_MOVING_RULES: KeywordRule[] = [
   {
     label: 'tariff',
@@ -151,7 +155,7 @@ const MARKET_MOVING_RULES: KeywordRule[] = [
 
 export function isMarketMovingVipPost(text: string): VipMarketMatchResult {
   const normalized = (text || '').trim();
-  if (!normalized) {
+  if (!normalized || VIP_NOISE_PATTERN.test(normalized)) {
     return { match: false, symbols: [], matchedKeywords: [] };
   }
 
@@ -162,6 +166,9 @@ export function isMarketMovingVipPost(text: string): VipMarketMatchResult {
     if (rule.exclude && rule.exclude.test(normalized)) continue;
     const hit = normalized.match(rule.pattern);
     if (!hit) continue;
+    if ((rule.label === 'tesla' || rule.label === 'apple') && !COMPANY_CATALYST_PATTERN.test(normalized)) {
+      continue;
+    }
     matchedKeywords.push(hit[0]);
     for (const symbol of rule.symbols) {
       symbols.add(symbol);

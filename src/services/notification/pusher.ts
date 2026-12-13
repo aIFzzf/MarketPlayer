@@ -145,7 +145,7 @@ export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void
 }
 
 export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Promise<void> {
-  if (isDemoNews(newsItem)) return;
+  if (isDemoNews(newsItem) || !priorityNews(newsItem).pass) return;
   const impact = analyzeNewsImpact(newsItem);
   publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact } });
   const users = await getAllUsers().catch(() => [] as User[]);
