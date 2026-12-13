@@ -83,3 +83,6 @@ SETUP_COMPLETE.md
 # Python caches
 __pycache__/
 *.pyc
+
+# Local public research snapshots
+/data/research/
