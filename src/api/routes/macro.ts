@@ -1,0 +1,24 @@
+import { Router } from 'express';
+import { macroHistory, macroIds } from '../../services/market-data/macro';
+import { treasuryHistory } from '../../services/market-data/treasury';
+
+// Mount after the host application's authentication middleware.
+const router = Router();
+router.get('/macro/:id', async (req, res) => {
+  const id = String(req.params.id);
+  if (!macroIds.includes(id)) {
+    res.status(400).json({ error: '未知宏观指标' });
+    return;
+  }
+  try { res.json(await macroHistory(id)); }
+  catch { res.status(503).json({ error: '指标数据暂不可用' }); }
+});
+router.get('/treasury', async (_req, res) => {
+  const history = await treasuryHistory().catch(() => null);
+  if (!history?.rows.length) {
+    res.status(503).json({ error: '美国财政部数据暂不可用' });
+    return;
+  }
+  res.json(history);
+});
+export default router;

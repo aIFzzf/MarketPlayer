@@ -1,3 +1,4 @@
+import macroRouter from './macro';
 import express, { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { query, queryOne } from '../../db/postgres';
@@ -11,6 +12,7 @@ import technicalRoutes from './technical';
 const router = express.Router();
 
 // 挂载技术指标路由
+router.use('/market', requireAuth, requireAdmin, macroRouter);
 router.use('/technical', technicalRoutes);
 router.use('/portfolio', portfolioRoutes);
 
