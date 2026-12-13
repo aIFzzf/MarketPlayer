@@ -276,6 +276,13 @@
     data.rows.forEach(row => view.append(journalRow(row, signal)));
   }
   const tabs = {
+    treasury: async signal => {
+      const data = await get('market/treasury', signal).catch(() => null);
+      return () => {
+        const dispose = window.Treasury.render(data, { view, el, metrics, table, select });
+        signal.addEventListener('abort', dispose, { once: true });
+      };
+    },
     journal: async signal => {
       const data = await get('trade/journal?' + new URLSearchParams({ date: journalDate, period: journalPeriod }), signal);
       return () => journal(data, signal);
@@ -295,6 +302,7 @@
     document.querySelectorAll('nav a').forEach(a => {
       if (a.hash === '#' + tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
+    document.querySelector('h1').textContent = tab === 'treasury' ? '宏观看板' : '投资复盘';
     view.replaceChildren();
     if (!window.MarketAuth.getToken()) { status.textContent = '请先返回交易工作台登录。'; return; }
     status.textContent = '正在读取数据…';

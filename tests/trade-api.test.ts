@@ -650,3 +650,12 @@ it('rejects an unlisted origin before processing the login', async () => {
   expect(response.headers.has('access-control-allow-origin')).toBe(false);
   expect(db.getUserByEmail).not.toHaveBeenCalled();
 });
+
+it('protects daily Treasury observations and handles missing provider data', async () => {
+  expect((await api('/market/treasury', undefined, null)).status).toBe(401);
+  jest.mocked(axios.get).mockRejectedValue(new Error('offline'));
+  expect((await api('/market/treasury')).status).toBe(503);
+  const year = new Date().getUTCFullYear();
+  jest.mocked(axios.get).mockResolvedValue({ data: 'Date,2 Yr,10 Yr\n01/02/' + year + ',4.12,4.01' });
+  expect((await api('/market/treasury')).body).toMatchObject({ rows: [{ day: year + '-01-02', rates: { '2Y': 4.12, '10Y': 4.01 } }] });
+});

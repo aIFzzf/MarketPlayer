@@ -1,3 +1,4 @@
+import { treasuryHistory } from '../../services/market-data/treasury';
 import { readJournal, saveJournalEntry } from '../../services/trading/journal';
 import { recentEventsSql } from '../../services/news/event';
 import type { NewsItem } from '../../models/signal';
@@ -148,6 +149,11 @@ router.get('/market/quote', endpoint(async (req, res) => {
   const quote = await getQuote(ticker, market);
   if (!quote) throw new TradeError(503, 'Quote unavailable');
   res.json({ ...quote, ...getMarketClassification(ticker, market), display: getBenchmarkDisplay(quote.symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
+}));
+router.get('/market/treasury', endpoint(async (_req, res) => {
+  const history = await treasuryHistory();
+  if (!history.rows.length) throw new TradeError(503, '美国财政部数据暂不可用');
+  res.json(history);
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());
