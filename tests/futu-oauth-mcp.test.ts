@@ -134,7 +134,7 @@ it('discovers metadata, registers a public client, validates PKCE S256 and encry
   expect(registration.body).toMatchObject({ token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'], redirect_uris: [origin + '/api/account/broker/futu/oauth/callback'] });
   expect(url.searchParams.get('code_challenge_method')).toBe('S256');
-  expect(url.searchParams.get('scope')).toBe('quote:read trade:read accid:*');
+  expect(url.searchParams.get('scope')).toBe('quote:read trade:read trade:write accid:*');
   const callbackPath = '/broker/futu/oauth/callback?' + new URLSearchParams({ state: url.searchParams.get('state')!, code: 'once-code' });
   const callback = await request(callbackPath, { headers: { Cookie: cookie } });
   expect(callback.headers.get('location')).toBe('/dashboard/trade.html?futu_oauth=success');

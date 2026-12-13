@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { getSecurityInfo } from '../market-data';
+import { normalizeSymbol } from '../market-data/symbol';
 import { getBrokerAccount } from '../../db/queries';
 import { decrypt } from '../../utils/encryption';
 import { BinanceMcpClient } from '../binance/mcp-client';
@@ -10,6 +11,19 @@ import type { Broker } from '../broker';
 import type { TradingMarket } from '../../types/market';
 
 export interface QuantityRule { step: number; minimum?: number; maximum?: number; note: string }
+
+const HK_FALLBACK_LOT_SIZES: Record<string, number> = {
+  '3968.HK': 500, '700.HK': 100, '9988.HK': 100, '3690.HK': 100, '1810.HK': 200,
+  '9618.HK': 50, '9888.HK': 50, '1211.HK': 500, '941.HK': 500, '2318.HK': 500,
+  '5.HK': 400, '3033.HK': 200, '7226.HK': 100, '2800.HK': 500,
+};
+
+function getHkFallbackLotSize(symbol: string): number | undefined {
+  let key: string;
+  try { key = normalizeSymbol(symbol, 'hk'); }
+  catch { key = symbol.trim().toUpperCase(); }
+  return Object.hasOwn(HK_FALLBACK_LOT_SIZES, key) ? HK_FALLBACK_LOT_SIZES[key] : undefined;
+}
 
 export async function getQuantityRule(userId: string, broker: Broker, symbol: string, market: TradingMarket): Promise<QuantityRule> {
   if (market === 'btc') {
@@ -36,10 +50,13 @@ export async function getQuantityRule(userId: string, broker: Broker, symbol: st
   if (market === 'a') return { step: 100, note: 'A-share quantities use 100-share lots' };
   if (market === 'us') return { step: 1, note: 'US equities require whole shares; fractional trading is not enabled' };
   const info = await getSecurityInfo(symbol, market).catch(() => null);
-  if (!info || !Number.isSafeInteger(info.lotSize) || info.lotSize <= 0) {
+  const lotSize = info && Number.isSafeInteger(info.lotSize) && info.lotSize > 0
+    ? info.lotSize
+    : getHkFallbackLotSize(symbol);
+  if (!lotSize) {
     throw new TradeError(409, 'HK board lot unavailable; cannot safely normalize quantity');
   }
-  return { step: info.lotSize, note: `HK board lot: ${info.lotSize} shares` };
+  return { step: lotSize, note: `HK board lot: ${lotSize} shares` };
 }
 
 // Convert decimal/scientific notation to an exact ratio, avoiding floating-point

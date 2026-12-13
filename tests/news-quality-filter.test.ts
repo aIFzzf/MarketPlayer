@@ -107,7 +107,10 @@ describe('high-signal news quality', () => {
     { title: '美联储的独立性', content: 'Why the Fed is independent - WRAL' },
     { title: '甲骨文股价上涨', content: 'Article body\n\n原始标题: Oracle stock... Analysts say... MarketWatch' },
     { title: '企业增加人工智能投入', content: 'Allspring, Bessemer Trust commit to AI' },
-  ])('classifies translated historical headlines using preserved originals: %j', item => {
+    { title: '外汇、债券未来一周：大量利率决策、关键数据成为焦点 - 华尔街日报', source: 'google_news_macro' },
+    { title: 'TradingView 推出港交所期权 - FX News Group', source: 'google_news' },
+    { title: 'Week Ahead: Central Banks and CPI Data in Focus', source: 'WSJ' },
+  ])('classifies translated historical headlines and low-signal roundups/PR: %j', item => {
     expect(isHighSignalNews(item).pass).toBe(false);
   });
 

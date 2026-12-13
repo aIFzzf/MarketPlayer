@@ -4,7 +4,7 @@ import { logger } from '../../utils/logger';
 import { config } from '../../config';
 import { getBrokerAccount } from '../../db/queries';
 import { decryptFutuOAuthCredentials, ensureFutuOAuth } from './oauth';
-import { FutuMcpContext } from './mcp-client';
+import { FutuMcpContext, FutuUnauthorizedError } from './mcp-client';
 
 const POSITION_CACHE_TTL = 60; // 60秒
 
@@ -35,8 +35,15 @@ export async function getAccountSnapshot(
     } catch { /* Live reads continue when Redis is unavailable. */ }
   }
   
-  // 实时拉取
-  const snapshot = await new FutuMcpContext(current.mcpUrl, current.accessToken).snapshot();
+  // 实时拉取（若遇到 401 则强制刷新一次 OAuth Token，刷新失败则标记需要重新授权）
+  let snapshot: AccountSnapshot;
+  try {
+    snapshot = await new FutuMcpContext(current.mcpUrl, current.accessToken).snapshot();
+  } catch (error) {
+    if (!(error instanceof FutuUnauthorizedError)) throw error;
+    const refreshed = await ensureFutuOAuth(userId, current, true);
+    snapshot = await new FutuMcpContext(refreshed.mcpUrl, refreshed.accessToken).snapshot();
+  }
   snapshot.source = 'live';
   
   // 写入缓存
