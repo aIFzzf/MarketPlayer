@@ -188,6 +188,9 @@
       panel.replaceChildren(controls);
       const unit = indicators[a][1], rows = compare(data[a]?.rows || [], data[b]?.rows || [], mode, days);
       const label = mode === 'single' ? unit : mode === 'index' ? '起点 100' : mode === 'ratio' ? '比值' : unit === '%' ? '百分点' : unit;
+      if (data[a]?.stale || (mode !== 'single' && data[b]?.stale)) {
+        panel.append(el('p', '数据有缺年或使用了旧缓存，请核对图表末日并刷新重试。', 'short-rate'));
+      }
       if (mode === 'diff' && unit !== indicators[b][1]) panel.append(el('p', '相减需要相同单位，请切换指标。'));
       else if (!rows.some(row => row.values.some(Number.isFinite))) panel.append(el('p', '暂无可比数据。请检查数据源、共同日期、分母或正数基期。'));
       else {

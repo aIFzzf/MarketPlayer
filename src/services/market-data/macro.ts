@@ -73,7 +73,7 @@ export async function macroHistory(id: string): Promise<Result> {
   const task = read(id).then(({ rows, stale }) => {
     if (!rows.length) throw new Error('No observations');
     const result = { rows, fetchedAt: Date.now(), stale };
-    cache.set(id, result);
+    if (!stale) cache.set(id, result);
     return result;
   }).catch(error => {
     if (prior) return { ...prior, stale: true };

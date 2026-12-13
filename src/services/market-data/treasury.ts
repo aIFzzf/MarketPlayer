@@ -41,9 +41,12 @@ async function annual(year: number) {
   if (active) return active;
   const url = 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/' +
     year + '/all?type=daily_treasury_yield_curve&field_tdr_date_value=' + year + '&page&_format=csv';
-  const request = axios.get<string>(url, { responseType: 'text', timeout: 10000, maxContentLength: 1000000 })
-    .then(({ data }) => {
-      const rows = parseTreasury(data, year);
+  const download = () => axios.get<string>(url, { responseType: 'text', timeout: 10000, maxContentLength: 1000000 })
+    .then(({ data }) => parseTreasury(data, year));
+  const request = download().catch(error => {
+    if (year !== new Date().getUTCFullYear()) throw error;
+    return download();
+  }).then(rows => {
       cache.set(year, { rows, expires: Date.now() + 3600000 });
       return rows;
     }).finally(() => pending.delete(year));
