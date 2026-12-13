@@ -160,6 +160,15 @@ npm run generate-keys
 | `PREFERRED_BROKER`、`FUTU_TRD_ENV` | 首选券商为长桥或富途，默认长桥。富途交易环境默认 SIMULATE，该配置仅针对富途 |
 | `PORT`、`PUBLIC_BASE_URL`、`MCP_SERVER_PORT` | API 默认 3000，公开地址用于回调和通知链接。主服务按端口配置启动可选 MCP 工具服务 |
 
+### 宏观监控与美债曲线（2026-12-13）
+
+登录后打开 [/dashboard/macro.html](public/macro.html)。默认将美债 10 年和纳斯达克综合指数按首个共同日期折算为 100，可换成比特币等指标。支持单项原值、双线对比、同单位相减和比值。利率相减用百分点，美债专页利差用基点。只配对相同观测日，区间截至最后匹配日期，分母为零时留空。月度观测日可能早于发布日期，不宜用作当时已知值回测。
+
+- 登录接口 `GET /api/market/macro/:id` 仅接受 [16 个指标](src/services/market-data/macro.ts)。美债来自[美国财政部](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve)，资产负债表、TGA、隔夜逆回购、M2、季调 CPI 与 PCE 同比、非农就业月增、失业率来自 [FRED](https://fred.stlouisfed.org/series/WALCL)，其余日线来自 Yahoo Finance。服务端内存缓存一小时。抓取失败可回退旧值，缓存回退或美债缺年时标记并暂停该指标的阈值判断。
+- 拖动卡片或点击箭头排序，比较设置、排序和单项原值阈值保存在本浏览器和站点，同浏览器账号共享。打开或刷新时按最新观测值判断，仅在页面提示，无后台通知或交易动作。
+- 美债曲线与 CSV 使用 `GET /api/market/treasury`，支持保存视图、期限对比和本地 CSV 导入导出。CSV 首行示例 `Date,2Y,10Y`，数据行示例 `2026-01-02,4.25,4.50`，限 5000 行、1 MB，仅支持美债期限列。
+- 验收命令为 `npm test -- --runInBand tests/macro.test.ts tests/treasury.test.ts`。
+
 **可定制宏观看板（2026-12-13）**　登录后从交易页打开「宏观看板」或访问 `/dashboard/insights.html#treasury`。可选 3M、6M、1Y、2Y、3Y、5Y、7Y、10Y、20Y、30Y，默认展示近一年 10Y − 2Y。按同日长期收益率减短期收益率计算基点，负值表示倒挂。点击表格日期查看该日各期限的收益率曲线。原有 10Y − 3M 指标保持不变。
 
 - [数据服务](src/services/market-data/treasury.ts) 通过登录接口 `GET /api/market/treasury` 返回[美国财政部日表](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve)中本年和前五年的数据。服务端按年缓存一小时，获取失败时标识受影响年份并尽量返回旧缓存。缺失期限不补零、不跨日配对。

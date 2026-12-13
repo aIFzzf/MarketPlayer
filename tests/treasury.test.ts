@@ -17,13 +17,16 @@ it('coalesces concurrent requests and falls back to previously fetched years on 
   jest.useFakeTimers().setSystemTime(new Date('2026-12-01'));
   const get = jest.mocked(axios.get);
   try {
+    let attempts = 0;
     get.mockImplementation(async url => {
       if (!url.includes('/2026/')) throw new Error('down');
+      if (++attempts === 1) throw new Error('transient outage');
       return { data: header + '\n01/02/2026,3.22,,4.30,4.40' };
     });
     const [a, b] = await Promise.all([treasuryHistory(), treasuryHistory()]);
     expect(a).toEqual(b);
-    expect(get).toHaveBeenCalledTimes(6);
+    expect(get).toHaveBeenCalledTimes(7);
+    expect(attempts).toBe(2);
     expect(a.unavailable).toHaveLength(5);
     jest.advanceTimersByTime(3600001);
     get.mockRejectedValue(new Error('down'));
