@@ -259,6 +259,13 @@ main { width: min(1320px, 94%); }
   color: #8a9bb5;
   font-size: 12px;
   font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.lei-cat-tab:hover {
+  border-color: #3c5680;
+  color: #dbe7f9;
 }
 .lei-cat-tab.active {
   border-color: #5b9bff;

@@ -6,7 +6,28 @@
     { id: 'consumption', icon: '🛒', label: '消费与预期', title: '消费与经济预期（Consumption & Expectations）', desc: '占美国 GDP 约 70%，决定需求韧性与盈利前景' },
     { id: 'investment', icon: '🏗️', label: '投资与信贷', title: '投资、地产与信贷（Investment & Credit）', desc: '资本开支、制造业新订单、地产开工与金融条件' },
     { id: 'market', icon: '📈', label: '利差与股市', title: '利率预期与权益市场（Rates & Equities）', desc: '收益率曲线定价未来政策路径，股市领先基本面 3–6 个月' },
+    { id: 'global_liquidity', icon: '🌏', label: '跨境利差与港股', title: '跨境利差与港股流动性（FX Rate Spreads & HK Liquidity）', desc: '美日/美欧/中美利差驱动汇率与套息资金，香港银行总结余锚定港股流动性' },
   ];
+
+  function sourceLabel(source, verbose) {
+    if (source === 'FRED') return verbose ? 'FRED 实测' : 'FRED';
+    if (source === 'HKMA') return verbose ? 'HKMA 官方实测' : 'HKMA';
+    return verbose ? '基准参考' : '参考基线';
+  }
+
+  function primaryLinkLabel(url, verbose) {
+    if (String(url || '').includes('hkma.gov.hk')) {
+      return verbose ? '在 HKMA 金管局查看官方日度货币统计 ↗' : 'HKMA 官方数据 ↗';
+    }
+    return verbose ? '在 TradingEconomics 查看官方历史发布日历 ↗' : 'TradingEconomics ↗';
+  }
+
+  function secondaryLinkLabel(ind, verbose) {
+    if (ind.id === 'rate_spread') {
+      return verbose ? '联邦基金利率 ↗' : '利率 ↗';
+    }
+    return verbose ? '美国 10Y 国债收益率 ↗' : '美债 10Y ↗';
+  }
 
   function esc(value) {
     return String(value ?? '')
@@ -435,7 +456,7 @@
       const firstDate = ind.dates?.[0] || '';
       const lastDate = ind.latestDate || ind.dates?.[ind.dates.length - 1] || '';
       const secondaryLinkHtml = ind.secondaryUrl
-        ? ` · <a href="${esc(ind.secondaryUrl)}" target="_blank" rel="noopener" style="font-weight:600;">联邦基金利率 ↗</a>`
+        ? ` · <a href="${esc(ind.secondaryUrl)}" target="_blank" rel="noopener" style="font-weight:600;">${esc(secondaryLinkLabel(ind, true))}</a>`
         : '';
 
       modalBody.innerHTML = `
@@ -443,7 +464,7 @@
           <strong style="font-size:26px;font-variant-numeric:tabular-nums;">${esc(ind.value)}</strong>
           <span style="color:#8a9bb5;">${esc(ind.prev)}</span>
           <span class="lei-pill ${esc(ind.status)}">${esc(ind.badge)}</span>
-          <span style="margin-left:auto;font-size:11px;color:#8a9bb5;">${esc(ind.source === 'FRED' ? 'FRED 实测' : '基准参考')} · ${esc(lastDate)}</span>
+          <span style="margin-left:auto;font-size:11px;color:#8a9bb5;">${esc(sourceLabel(ind.source, true))} · ${esc(lastDate)}</span>
         </div>
         <div class="lei-chart-box lei-modal-chart" style="margin-bottom:12px;">
           <svg viewBox="0 0 620 150" aria-label="12期历史走势">
@@ -456,7 +477,7 @@
         <p style="margin:0 0 8px;color:#e6edf7;"><strong>核心逻辑：</strong>${esc(ind.note)}</p>
         <p style="margin:0 0 14px;color:#b8cbe6;"><strong>交易与资产配置启示：</strong>${esc(ind.implication)}</p>
         <div>
-          <a href="${esc(ind.url)}" target="_blank" rel="noopener" style="font-weight:600;">在 TradingEconomics 查看官方历史发布日历 ↗</a>${secondaryLinkHtml}
+          <a href="${esc(ind.url)}" target="_blank" rel="noopener" style="font-weight:600;">${esc(primaryLinkLabel(ind.url, true))}</a>${secondaryLinkHtml}
         </div>
       `;
       backdrop.classList.add('open');
@@ -497,10 +518,10 @@
                 </div>
                 <div class="lei-ind-note">${esc(ind.note)}</div>
                 <div class="lei-ind-foot">
-                  <span>${esc(ind.latestDate)} · ${ind.source === 'FRED' ? 'FRED' : '参考基线'}</span>
+                  <span>${esc(ind.latestDate)} · ${esc(sourceLabel(ind.source, false))}</span>
                   <span class="lei-ind-links">
-                    <a href="${esc(ind.url)}" target="_blank" rel="noopener">TradingEconomics ↗</a>
-                    ${ind.secondaryUrl ? `<a href="${esc(ind.secondaryUrl)}" target="_blank" rel="noopener">利率 ↗</a>` : ''}
+                    <a href="${esc(ind.url)}" target="_blank" rel="noopener">${esc(primaryLinkLabel(ind.url, false))}</a>
+                    ${ind.secondaryUrl ? `<a href="${esc(ind.secondaryUrl)}" target="_blank" rel="noopener">${esc(secondaryLinkLabel(ind, false))}</a>` : ''}
                   </span>
                 </div>
               </article>

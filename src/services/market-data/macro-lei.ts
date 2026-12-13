@@ -1,5 +1,21 @@
-export type MacroLeiCategory = 'labor' | 'consumption' | 'investment' | 'market';
+export type MacroLeiCategory = 'labor' | 'consumption' | 'investment' | 'market' | 'global_liquidity';
 export type MacroLeiStatus = 'pos' | 'warn' | 'neg';
+
+export interface MacroLeiCategoryMeta {
+  id: MacroLeiCategory;
+  icon: string;
+  label: string;
+  title: string;
+  desc: string;
+}
+
+export const MACRO_LEI_CATEGORIES: MacroLeiCategoryMeta[] = [
+  { id: 'labor', icon: '👷', label: '劳动力', title: '劳动力市场（Labor Market）', desc: '就业与工时是经济拐点最敏感的先行与同步锚' },
+  { id: 'consumption', icon: '🛒', label: '消费与预期', title: '消费与经济预期（Consumption & Expectations）', desc: '占美国 GDP 约 70%，决定需求韧性与盈利前景' },
+  { id: 'investment', icon: '🏗️', label: '投资与信贷', title: '投资、地产与信贷（Investment & Credit）', desc: '资本开支、制造业新订单、地产开工与金融条件' },
+  { id: 'market', icon: '📈', label: '利差与股市', title: '利率预期与权益市场（Rates & Equities）', desc: '收益率曲线定价未来政策路径，股市领先基本面 3–6 个月' },
+  { id: 'global_liquidity', icon: '🌏', label: '跨境利差与港股', title: '跨境利差与港股流动性（FX Rate Spreads & HK Liquidity）', desc: '美日/美欧/中美利差驱动汇率与套息资金，香港银行总结余锚定港股流动性' },
+];
 
 export interface FredPoint {
   day: string;
@@ -23,7 +39,7 @@ export interface MacroLeiIndicator {
   series: number[];
   dates: string[];
   latestDate: string;
-  source: 'FRED' | 'baseline';
+  source: 'FRED' | 'HKMA' | 'baseline';
   url: string;
   secondaryUrl?: string;
 }
@@ -89,7 +105,13 @@ const FRED_SERIES_IDS = [
   'DGS10',
   'FEDFUNDS',
   'SP500',
+  'IRLTLT01JPM156N',
+  'IRLTLT01EZM156N',
+  'IRLTLT01CNM156N',
 ] as const;
+
+export const HKMA_AGGREGATE_BALANCE_URL =
+  'https://api.hkma.gov.hk/public/market-data-and-statistics/daily-monetary-statistics/daily-figures-interbank-liquidity?pagesize=60';
 
 type FredSeriesId = (typeof FRED_SERIES_IDS)[number];
 
@@ -385,6 +407,88 @@ function baselineIndicators(): MacroLeiIndicator[] {
       source: 'baseline',
       url: 'https://tradingeconomics.com/united-states/stock-market',
     },
+    {
+      id: 'us_jp_spread',
+      cat: 'global_liquidity',
+      name: '美日 10Y 利率差（US - JP）',
+      en: 'US 10Y minus Japan 10Y Yield Spread · FX Carry',
+      fredSeries: 'DGS10-IRLTLT01JPM156N',
+      value: '+2.85%',
+      prev: '前值 +3.05%',
+      numericValue: 2.85,
+      numericPrev: 3.05,
+      status: 'warn',
+      badge: '套息震荡',
+      note: 'US 10Y (4.37%) - JP 10Y (1.52%)，决定美元兑日元动能与日元套息交易（Carry Trade）稳定性。',
+      implication: '套息交易平仓风险与 USD/JPY 动能风向标；美日利差快速收窄往往触发纳斯达克与全球科技股剧烈波动。',
+      series: [3.42, 3.38, 3.31, 3.28, 3.24, 3.19, 3.15, 3.12, 3.08, 3.1, 3.05, 2.85],
+      dates: [...BASELINE_DATES],
+      latestDate: BASELINE_DATES[BASELINE_DATES.length - 1],
+      source: 'baseline',
+      url: 'https://tradingeconomics.com/japan/government-bond-yield',
+      secondaryUrl: 'https://tradingeconomics.com/united-states/government-bond-yield',
+    },
+    {
+      id: 'us_eu_spread',
+      cat: 'global_liquidity',
+      name: '美欧 10Y 利率差（US - EU）',
+      en: 'US 10Y minus Euro Area 10Y Yield Spread · DXY',
+      fredSeries: 'DGS10-IRLTLT01EZM156N',
+      value: '+1.82%',
+      prev: '前值 +1.74%',
+      numericValue: 1.82,
+      numericPrev: 1.74,
+      status: 'pos',
+      badge: '美元温和',
+      note: 'US 10Y (4.37%) - 欧元区 10Y (2.55%)，是美元指数（DXY）与 EUR/USD 趋势的核心定价锚。',
+      implication: '美欧利差持续走阔推升 DXY 并压制非美权益与黄金；利差收窄则利好欧元、新兴市场与大宗商品。',
+      series: [1.55, 1.6, 1.68, 1.62, 1.7, 1.75, 1.72, 1.78, 1.8, 1.76, 1.74, 1.82],
+      dates: [...BASELINE_DATES],
+      latestDate: BASELINE_DATES[BASELINE_DATES.length - 1],
+      source: 'baseline',
+      url: 'https://tradingeconomics.com/euro-area/government-bond-yield',
+      secondaryUrl: 'https://tradingeconomics.com/united-states/government-bond-yield',
+    },
+    {
+      id: 'us_cn_spread',
+      cat: 'global_liquidity',
+      name: '中美 10Y 利率差（US - CN）',
+      en: 'US 10Y minus China 10Y Yield Spread · CNY & HK',
+      fredSeries: 'DGS10-IRLTLT01CNM156N',
+      value: '+2.55%',
+      prev: '前值 +2.48%',
+      numericValue: 2.55,
+      numericPrev: 2.48,
+      status: 'warn',
+      badge: '汇压中性',
+      note: 'US 10Y (4.37%) - 中国 10Y (1.82%)，直接影响人民币汇率（USD/CNY）压力与外资配置港股/A股节奏。',
+      implication: '中美利差走阔加大 USD/CNY 贬值与外资流出压力；利差收窄通常伴随港股与 A 股估值修复。',
+      series: [2.18, 2.24, 2.3, 2.35, 2.4, 2.38, 2.42, 2.45, 2.5, 2.46, 2.48, 2.55],
+      dates: [...BASELINE_DATES],
+      latestDate: BASELINE_DATES[BASELINE_DATES.length - 1],
+      source: 'baseline',
+      url: 'https://tradingeconomics.com/china/government-bond-yield',
+      secondaryUrl: 'https://tradingeconomics.com/united-states/government-bond-yield',
+    },
+    {
+      id: 'hk_aggregate_balance',
+      cat: 'global_liquidity',
+      name: '香港银行体系总结余（HKMA）',
+      en: 'HKMA Aggregate Balance · HKD Liquidity',
+      value: '448.2 亿港元',
+      prev: '前值 447.8 亿港元',
+      numericValue: 448.2,
+      numericPrev: 447.8,
+      status: 'neg',
+      badge: '流动性偏紧',
+      note: '金管局银行体系总结余（HKMA 官方日度数据），低于 500 亿港元反映港元流动性偏紧、HIBOR 易承压。',
+      implication: '港股（^HSI / 700.HK / 3968.HK）直接流动性锚：< 500 亿港元提示港元偏紧与 HIBOR 上行压力，扩张期则支撑港股估值修复。',
+      series: [451.0, 450.4, 449.8, 449.5, 448.9, 448.6, 448.4, 448.1, 447.9, 448.0, 447.8, 448.2],
+      dates: [...BASELINE_DATES],
+      latestDate: BASELINE_DATES[BASELINE_DATES.length - 1],
+      source: 'baseline',
+      url: 'https://www.hkma.gov.hk/eng/data-publications-and-research/data-and-statistics/daily-monetary-statistics/',
+    },
   ];
 }
 
@@ -539,6 +643,84 @@ export function computeRateSpreadSeries(
   };
 }
 
+export interface CrossBorderSpreadPoint {
+  day: string;
+  us10y: number;
+  foreign10y: number;
+  spread: number;
+}
+
+export function computeCrossBorderSpreadSeries(
+  us10y: FredPoint[],
+  foreign10y: FredPoint[],
+): CrossBorderSpreadPoint[] {
+  if (!us10y.length || !foreign10y.length) return [];
+
+  const usByMonth = new Map<string, FredPoint>();
+  for (const pt of us10y) {
+    usByMonth.set(monthKey(pt.day), pt);
+  }
+
+  const foreignByMonth = new Map<string, FredPoint>();
+  for (const pt of foreign10y) {
+    foreignByMonth.set(monthKey(pt.day), pt);
+  }
+
+  const usMonths = [...usByMonth.keys()].sort();
+  const foreignMonths = [...foreignByMonth.keys()].sort();
+  const out: CrossBorderSpreadPoint[] = [];
+
+  for (const ym of usMonths) {
+    const usPt = usByMonth.get(ym)!;
+    let fPt = foreignByMonth.get(ym);
+    if (!fPt) {
+      for (let i = foreignMonths.length - 1; i >= 0; i--) {
+        if (foreignMonths[i] <= ym) {
+          fPt = foreignByMonth.get(foreignMonths[i]);
+          break;
+        }
+      }
+    }
+    if (!fPt) continue;
+    const us = Number(usPt.value.toFixed(2));
+    const foreign = Number(fPt.value.toFixed(2));
+    const spread = Number((us - foreign).toFixed(2));
+    out.push({ day: usPt.day, us10y: us, foreign10y: foreign, spread });
+  }
+
+  return out;
+}
+
+export function parseHkmaAggregateBalance(payload: unknown): FredPoint[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const result = (payload as { result?: unknown }).result;
+  if (!result || typeof result !== 'object') return [];
+  const records = (result as { records?: unknown }).records;
+  if (!Array.isArray(records)) return [];
+
+  const points = new Map<string, number>();
+  for (const rec of records) {
+    if (!rec || typeof rec !== 'object') continue;
+    const rawDay = (rec as { end_of_date?: unknown }).end_of_date;
+    const rawBalance = (rec as { closing_aggregate_balance?: unknown }).closing_aggregate_balance;
+    if (typeof rawDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rawDay)) continue;
+    if (!Number.isFinite(Date.parse(rawDay)) || new Date(rawDay).toISOString().slice(0, 10) !== rawDay) {
+      continue;
+    }
+    if (rawBalance === null || rawBalance === undefined) continue;
+    const rawStr = typeof rawBalance === 'number' ? String(rawBalance) : String(rawBalance).trim();
+    if (!rawStr) continue;
+    const num = Number(rawStr);
+    if (!Number.isFinite(num) || num < 0) continue;
+    // HKMA reports closing_aggregate_balance in HK$ millions; divide by 100 to get 亿港元 (100M HKD)
+    points.set(rawDay, Number((num / 100).toFixed(1)));
+  }
+
+  return [...points.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, value]) => ({ day, value }));
+}
+
 async function fetchFredSeries(seriesId: FredSeriesId): Promise<FredPoint[] | null> {
   try {
     const response = await fetch(
@@ -548,6 +730,20 @@ async function fetchFredSeries(seriesId: FredSeriesId): Promise<FredPoint[] | nu
     if (!response.ok) return null;
     const csv = await response.text();
     const parsed = parseFredCsv(csv, seriesId);
+    return parsed.length ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchHkmaAggregateBalance(): Promise<FredPoint[] | null> {
+  try {
+    const response = await fetch(HKMA_AGGREGATE_BALANCE_URL, {
+      signal: AbortSignal.timeout(FRED_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    const json: unknown = await response.json();
+    const parsed = parseHkmaAggregateBalance(json);
     return parsed.length ? parsed : null;
   } catch {
     return null;
@@ -570,7 +766,10 @@ function tail12(points: FredPoint[]): { series: number[]; dates: string[]; lates
   };
 }
 
-function buildOverviewFromSeries(seriesMap: Partial<Record<FredSeriesId, FredPoint[]>>): MacroLeiOverview {
+function buildOverviewFromSeries(
+  seriesMap: Partial<Record<FredSeriesId, FredPoint[]>>,
+  hkmaBalancePts?: FredPoint[] | null,
+): MacroLeiOverview {
   const indicators = baselineIndicators();
   const byId = new Map(indicators.map(item => [item.id, item]));
   let liveCount = 0;
@@ -578,6 +777,7 @@ function buildOverviewFromSeries(seriesMap: Partial<Record<FredSeriesId, FredPoi
   for (const id of FRED_SERIES_IDS) {
     if (seriesMap[id]?.length) liveCount++;
   }
+  if (hkmaBalancePts?.length) liveCount++;
 
   // 1. NFP (PAYEMS MoM change in thousands) + UNRATE
   const unratePts = seriesMap.UNRATE;
@@ -790,6 +990,92 @@ function buildOverviewFromSeries(seriesMap: Partial<Record<FredSeriesId, FredPoi
     }
   }
 
+  // 12. US - JP 10Y Yield Spread (DGS10 - IRLTLT01JPM156N)
+  if (seriesMap.DGS10?.length && seriesMap.IRLTLT01JPM156N?.length) {
+    const rows = computeCrossBorderSpreadSeries(seriesMap.DGS10, seriesMap.IRLTLT01JPM156N);
+    if (rows.length >= 2) {
+      const last12 = rows.slice(-12);
+      const latest = last12[last12.length - 1];
+      const prev = last12[last12.length - 2];
+      const delta = Number((latest.spread - prev.spread).toFixed(2));
+      const ind = byId.get('us_jp_spread')!;
+      ind.series = last12.map(p => p.spread);
+      ind.dates = last12.map(p => p.day);
+      ind.latestDate = latest.day;
+      ind.numericValue = latest.spread;
+      ind.numericPrev = prev.spread;
+      ind.value = formatSigned(latest.spread, 2, '%');
+      ind.prev = `前值 ${formatSigned(prev.spread, 2, '%')}`;
+      ind.status = delta <= -0.3 || latest.spread < 2.2 ? 'neg' : latest.spread <= 3.2 ? 'warn' : 'pos';
+      ind.badge = delta <= -0.3 ? '套息平仓警戒' : latest.spread < 2.2 ? '利差收窄' : latest.spread <= 3.2 ? '套息震荡' : '利差充裕';
+      ind.note = `US 10Y (${latest.us10y.toFixed(2)}%) - JP 10Y (${latest.foreign10y.toFixed(2)}%)，决定美元兑日元动能与日元套息交易（Carry Trade）稳定性。`;
+      ind.source = 'FRED';
+    }
+  }
+
+  // 13. US - EU 10Y Yield Spread (DGS10 - IRLTLT01EZM156N)
+  if (seriesMap.DGS10?.length && seriesMap.IRLTLT01EZM156N?.length) {
+    const rows = computeCrossBorderSpreadSeries(seriesMap.DGS10, seriesMap.IRLTLT01EZM156N);
+    if (rows.length >= 2) {
+      const last12 = rows.slice(-12);
+      const latest = last12[last12.length - 1];
+      const prev = last12[last12.length - 2];
+      const ind = byId.get('us_eu_spread')!;
+      ind.series = last12.map(p => p.spread);
+      ind.dates = last12.map(p => p.day);
+      ind.latestDate = latest.day;
+      ind.numericValue = latest.spread;
+      ind.numericPrev = prev.spread;
+      ind.value = formatSigned(latest.spread, 2, '%');
+      ind.prev = `前值 ${formatSigned(prev.spread, 2, '%')}`;
+      ind.status = latest.spread > 2.2 ? 'neg' : latest.spread >= 0.8 && latest.spread <= 1.9 ? 'pos' : 'warn';
+      ind.badge = latest.spread > 2.2 ? '强美元压制' : latest.spread <= 1.9 ? '美元温和' : '利差偏宽';
+      ind.note = `US 10Y (${latest.us10y.toFixed(2)}%) - 欧元区 10Y (${latest.foreign10y.toFixed(2)}%)，是美元指数（DXY）与 EUR/USD 趋势的核心定价锚。`;
+      ind.source = 'FRED';
+    }
+  }
+
+  // 14. US - CN 10Y Yield Spread (DGS10 - IRLTLT01CNM156N)
+  if (seriesMap.DGS10?.length && seriesMap.IRLTLT01CNM156N?.length) {
+    const rows = computeCrossBorderSpreadSeries(seriesMap.DGS10, seriesMap.IRLTLT01CNM156N);
+    if (rows.length >= 2) {
+      const last12 = rows.slice(-12);
+      const latest = last12[last12.length - 1];
+      const prev = last12[last12.length - 2];
+      const ind = byId.get('us_cn_spread')!;
+      ind.series = last12.map(p => p.spread);
+      ind.dates = last12.map(p => p.day);
+      ind.latestDate = latest.day;
+      ind.numericValue = latest.spread;
+      ind.numericPrev = prev.spread;
+      ind.value = formatSigned(latest.spread, 2, '%');
+      ind.prev = `前值 ${formatSigned(prev.spread, 2, '%')}`;
+      ind.status = latest.spread <= 1.8 ? 'pos' : latest.spread <= 2.6 ? 'warn' : 'neg';
+      ind.badge = latest.spread <= 1.8 ? '利差收窄' : latest.spread <= 2.6 ? '汇压中性' : '倒挂承压';
+      ind.note = `US 10Y (${latest.us10y.toFixed(2)}%) - 中国 10Y (${latest.foreign10y.toFixed(2)}%)，直接影响人民币汇率（USD/CNY）压力与外资配置港股/A股节奏。`;
+      ind.source = 'FRED';
+    }
+  }
+
+  // 15. HKMA Aggregate Balance (HK$ millions -> 亿港元)
+  if (hkmaBalancePts?.length) {
+    const t = tail12(hkmaBalancePts);
+    if (t) {
+      const ind = byId.get('hk_aggregate_balance')!;
+      ind.series = t.series;
+      ind.dates = t.dates;
+      ind.latestDate = t.latest.day;
+      ind.numericValue = t.latest.value;
+      ind.numericPrev = t.prev.value;
+      ind.value = `${t.latest.value.toFixed(1)} 亿港元`;
+      ind.prev = `前值 ${t.prev.value.toFixed(1)} 亿港元`;
+      ind.status = t.latest.value >= 800 ? 'pos' : t.latest.value >= 500 ? 'warn' : 'neg';
+      ind.badge = t.latest.value >= 800 ? '流动性充裕' : t.latest.value >= 500 ? '流动性中性' : '流动性偏紧';
+      ind.note = `金管局银行体系总结余 ${ind.value}（HKMA 官方日度数据），低于 500 亿港元反映港元流动性偏紧、HIBOR 易承压。`;
+      ind.source = 'HKMA';
+    }
+  }
+
   const posCount = indicators.filter(i => i.status === 'pos').length;
   const warnCount = indicators.filter(i => i.status === 'warn').length;
   const negCount = indicators.filter(i => i.status === 'neg').length;
@@ -807,8 +1093,9 @@ function buildOverviewFromSeries(seriesMap: Partial<Record<FredSeriesId, FredPoi
   const claimsInd = byId.get('jobless_claims')!;
   const latestSpreadBp = Math.round((latest10Y - latestFedFunds) * 100);
 
+  const totalSources = FRED_SERIES_IDS.length + 1;
   const source: MacroLeiOverview['source'] =
-    liveCount === FRED_SERIES_IDS.length ? 'live' : liveCount > 0 ? 'partial' : 'fallback';
+    liveCount === totalSources ? 'live' : liveCount > 0 ? 'partial' : 'fallback';
 
   return {
     fetchedAt: new Date().toISOString(),
@@ -857,14 +1144,17 @@ export async function getMacroLeiOverview(forceRefresh = false): Promise<MacroLe
   }
 
   const task = (async () => {
-    const entries = await Promise.all(
-      FRED_SERIES_IDS.map(async id => [id, await fetchFredSeries(id)] as const),
-    );
+    const [entries, hkmaBalancePts] = await Promise.all([
+      Promise.all(
+        FRED_SERIES_IDS.map(async id => [id, await fetchFredSeries(id)] as const),
+      ),
+      fetchHkmaAggregateBalance(),
+    ]);
     const seriesMap: Partial<Record<FredSeriesId, FredPoint[]>> = {};
     for (const [id, pts] of entries) {
       if (pts) seriesMap[id] = pts;
     }
-    const overview = buildOverviewFromSeries(seriesMap);
+    const overview = buildOverviewFromSeries(seriesMap, hkmaBalancePts);
     cachedOverview = { data: overview, expiresAt: Date.now() + CACHE_TTL_MS };
     return overview;
   })().finally(() => {

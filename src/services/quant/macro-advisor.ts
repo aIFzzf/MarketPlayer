@@ -141,6 +141,8 @@ export function classifyMacroRegime(overview: MacroLeiOverview): MacroRegimeClas
   const nfpInd = findIndicator(overview, 'nfp');
   const hoursInd = findIndicator(overview, 'weekly_hours');
   const permitsInd = findIndicator(overview, 'building_permits');
+  const usCnSpreadInd = findIndicator(overview, 'us_cn_spread');
+  const hkBalanceInd = findIndicator(overview, 'hk_aggregate_balance');
 
   const claimsVal = claimsInd?.numericValue;
   const ismVal = ismInd?.numericValue ?? 50;
@@ -190,6 +192,18 @@ export function classifyMacroRegime(overview: MacroLeiOverview): MacroRegimeClas
     drivers.push(
       `FOMC 点阵图指向降息路径（当前 ${currentFedFunds.toFixed(2)}% → 2027 中位数 ${dot2027Median.toFixed(3)}%）`,
     );
+  }
+  if (hkBalanceInd) {
+    const hkTone =
+      hkBalanceInd.numericValue < 500
+        ? '港元偏紧'
+        : hkBalanceInd.numericValue >= 800
+          ? '流动性充裕'
+          : '流动性中性';
+    drivers.push(`香港银行总结余 ${hkBalanceInd.value}（${hkTone}）`);
+  }
+  if (usCnSpreadInd) {
+    drivers.push(`中美 10Y 利差 ${usCnSpreadInd.value}（${usCnSpreadInd.badge}）`);
   }
 
   if (score < 35 || severeCreditStress || severeLaborStress) {
@@ -401,13 +415,45 @@ const MARKET_TEMPLATES: Record<MacroRegimeId, Record<AdvisorMarketKey, MarketReg
   },
 };
 
+function buildHkLiquidityNote(overview: MacroLeiOverview): string {
+  const hkBalanceInd = findIndicator(overview, 'hk_aggregate_balance');
+  const usCnSpreadInd = findIndicator(overview, 'us_cn_spread');
+  const parts: string[] = [];
+
+  if (hkBalanceInd) {
+    const val = hkBalanceInd.numericValue;
+    if (val < 500) {
+      parts.push(`香港银行总结余 ${hkBalanceInd.value}（<500亿港元，港元流动性偏紧/HIBOR 承压，宜控制追高节奏）`);
+    } else if (val >= 800) {
+      parts.push(`香港银行总结余 ${hkBalanceInd.value}（流动性充裕，支撑港股估值修复）`);
+    } else {
+      parts.push(`香港银行总结余 ${hkBalanceInd.value}（港元流动性中性）`);
+    }
+  }
+
+  if (usCnSpreadInd) {
+    const spread = usCnSpreadInd.numericValue;
+    if (spread > 2.6) {
+      parts.push(`中美 10Y 利差 ${usCnSpreadInd.value}（利差偏宽，注意 USD/CNY 与外资流向扰动）`);
+    } else if (spread <= 1.8) {
+      parts.push(`中美 10Y 利差 ${usCnSpreadInd.value}（利差收窄，利好外资回流港股）`);
+    } else {
+      parts.push(`中美 10Y 利差 ${usCnSpreadInd.value}（汇率压力可控）`);
+    }
+  }
+
+  return parts.length ? ` 跨境流动性：${parts.join('；')}。` : '';
+}
+
 export function buildMacroQuantAdvice(overview: MacroLeiOverview): MacroQuantAdvice {
   const classification = classifyMacroRegime(overview);
   const templates = MARKET_TEMPLATES[classification.regime];
   const markets: AdvisorMarketKey[] = ['us', 'hk', 'commodity', 'defensive'];
+  const hkLiquidityNote = buildHkLiquidityNote(overview);
 
   const marketAdvice: MarketQuantAdvice[] = markets.map(market => {
     const tpl = templates[market];
+    const rationale = market === 'hk' ? `${tpl.rationale}${hkLiquidityNote}` : tpl.rationale;
     return {
       market,
       marketLabel: MARKET_LABELS[market],
@@ -417,7 +463,7 @@ export function buildMacroQuantAdvice(overview: MacroLeiOverview): MacroQuantAdv
       recommendedStrategy: tpl.recommendedStrategy,
       avoidStrategies: [...tpl.avoidStrategies],
       symbols: [...MARKET_SYMBOLS[market]],
-      rationale: tpl.rationale,
+      rationale,
       riskControls: {
         stopLossPct: classification.riskOverlay.stopLossPct,
         takeProfitPct: classification.riskOverlay.takeProfitPct,

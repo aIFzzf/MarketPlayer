@@ -6,12 +6,17 @@ import express from 'express';
 import macroRouter from '../src/api/routes/macro';
 import {
   clearMacroLeiCache,
+  computeCrossBorderSpreadSeries,
   computeMonthlyDiff,
   computeMonthlyPctChange,
   computeRateSpreadSeries,
   getMacroLeiOverview,
+  HKMA_AGGREGATE_BALANCE_URL,
+  MACRO_LEI_CATEGORIES,
   parseFredCsv,
+  parseHkmaAggregateBalance,
 } from '../src/services/market-data/macro-lei';
+import { buildMacroQuantAdvice } from '../src/services/quant/macro-advisor';
 
 const root = path.join(__dirname, '..');
 
@@ -97,17 +102,21 @@ describe('Macro LEI service & route', () => {
     const first = await getMacroLeiOverview();
     expect(first.source).toBe('fallback');
     expect(first.liveCount).toBe(0);
-    expect(first.indicators).toHaveLength(11);
+    expect(first.indicators).toHaveLength(15);
     expect(new Set(first.indicators.map(i => i.cat))).toEqual(
-      new Set(['labor', 'consumption', 'investment', 'market']),
+      new Set(['labor', 'consumption', 'investment', 'market', 'global_liquidity']),
     );
+    expect(
+      first.indicators.filter(i => i.cat === 'global_liquidity').map(i => i.id),
+    ).toEqual(['us_jp_spread', 'us_eu_spread', 'us_cn_spread', 'hk_aggregate_balance']);
+    expect(MACRO_LEI_CATEGORIES.map(c => c.id)).toContain('global_liquidity');
     expect(first.dotPlot.latest.years).toEqual(['2026', '2027', '2028', '长期']);
     expect(first.spreadSeries['3y'].length).toBeGreaterThan(0);
     expect(first.regimeSummary.score).toBeGreaterThanOrEqual(0);
     expect(first.regimeSummary.score).toBeLessThanOrEqual(100);
 
     const callsAfterFirst = fetchMock.mock.calls.length;
-    expect(callsAfterFirst).toBe(12);
+    expect(callsAfterFirst).toBe(16);
 
     // Cached call should not re-fetch
     const second = await getMacroLeiOverview();
@@ -178,10 +187,10 @@ describe('Macro LEI service & route', () => {
     const port = (server.address() as AddressInfo).port;
 
     try {
-      // Only intercept external FRED requests; allow localhost requests to pass through
+      // Only intercept external FRED/HKMA requests; allow localhost requests to pass through
       global.fetch = jest.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.startsWith('https://fred.stlouisfed.org')) {
+        if (url.startsWith('https://fred.stlouisfed.org') || url.startsWith('https://api.hkma.gov.hk')) {
           return fetchMock(input, init);
         }
         return originalFetch(input, init);
@@ -190,7 +199,7 @@ describe('Macro LEI service & route', () => {
       const leiRes = await originalFetch(`http://127.0.0.1:${port}/api/market/macro/lei`);
       expect(leiRes.status).toBe(200);
       const leiBody = (await leiRes.json()) as { indicators: unknown[]; dotPlot: unknown; regimeSummary: unknown };
-      expect(leiBody.indicators).toHaveLength(11);
+      expect(leiBody.indicators).toHaveLength(15);
       expect(leiBody.dotPlot).toBeDefined();
       expect(leiBody.regimeSummary).toBeDefined();
 
@@ -215,5 +224,161 @@ describe('Macro LEI service & route', () => {
     expect(html).toContain('href="#treasury"');
     expect(html).toContain('href="#lei"');
     expect(html).toContain('src="/js/macro-lei.js"');
+
+    const leiJs = readFileSync(path.join(root, 'public/js/macro-lei.js'), 'utf8');
+    expect(leiJs).toContain('global_liquidity');
+    expect(leiJs).toContain('跨境利差与港股流动性');
+  });
+
+  it('parses HKMA Aggregate Balance JSON, converts HK$ million to 亿港元, and sorts chronologically', () => {
+    const payload = {
+      header: { success: true },
+      result: {
+        datasize: 4,
+        records: [
+          { end_of_date: '2026-03-03', closing_aggregate_balance: 45000 },
+          { end_of_date: '2026-03-01', closing_aggregate_balance: '44680' },
+          { end_of_date: '2026-03-02', closing_aggregate_balance: 44825 },
+          { end_of_date: 'bad-date', closing_aggregate_balance: 50000 },
+          { end_of_date: '2026-03-04', closing_aggregate_balance: null },
+        ],
+      },
+    };
+
+    expect(parseHkmaAggregateBalance(payload)).toEqual([
+      { day: '2026-03-01', value: 446.8 },
+      { day: '2026-03-02', value: 448.3 },
+      { day: '2026-03-03', value: 450.0 },
+    ]);
+    expect(parseHkmaAggregateBalance(null)).toEqual([]);
+    expect(parseHkmaAggregateBalance({ result: { records: 'invalid' } })).toEqual([]);
+  });
+
+  it('computes US-JP, US-EU, US-CN 10Y spreads and integrates live HKMA Aggregate Balance', async () => {
+    const spreadPts = computeCrossBorderSpreadSeries(
+      [
+        { day: '2026-01-15', value: 4.2 },
+        { day: '2026-02-15', value: 4.35 },
+        { day: '2026-03-15', value: 4.5 },
+      ],
+      [
+        { day: '2026-01-01', value: 1.2 },
+        { day: '2026-02-01', value: 1.35 },
+        { day: '2026-03-01', value: 1.5 },
+      ],
+    );
+    expect(spreadPts).toEqual([
+      { day: '2026-01-15', us10y: 4.2, foreign10y: 1.2, spread: 3.0 },
+      { day: '2026-02-15', us10y: 4.35, foreign10y: 1.35, spread: 3.0 },
+      { day: '2026-03-15', us10y: 4.5, foreign10y: 1.5, spread: 3.0 },
+    ]);
+
+    const csvBySeries: Record<string, string> = {
+      DGS10: [
+        'observation_date,DGS10',
+        '2026-02-15,4.30',
+        '2026-03-15,4.45',
+      ].join('\n'),
+      IRLTLT01JPM156N: [
+        'observation_date,IRLTLT01JPM156N',
+        '2026-02-01,1.30',
+        '2026-03-01,1.65',
+      ].join('\n'),
+      IRLTLT01EZM156N: [
+        'observation_date,IRLTLT01EZM156N',
+        '2026-02-01,2.50',
+        '2026-03-01,2.60',
+      ].join('\n'),
+      IRLTLT01CNM156N: [
+        'observation_date,IRLTLT01CNM156N',
+        '2026-02-01,1.80',
+        '2026-03-01,1.75',
+      ].join('\n'),
+    };
+
+    const hkmaPayload = {
+      result: {
+        records: [
+          { end_of_date: '2026-03-15', closing_aggregate_balance: 85200 },
+          { end_of_date: '2026-03-14', closing_aggregate_balance: 81000 },
+        ],
+      },
+    };
+
+    global.fetch = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === HKMA_AGGREGATE_BALANCE_URL) {
+        return { ok: true, json: async () => hkmaPayload } as Response;
+      }
+      const id = new URL(url).searchParams.get('id') || '';
+      if (csvBySeries[id]) {
+        return { ok: true, text: async () => csvBySeries[id] } as Response;
+      }
+      return { ok: false, status: 503, text: async () => '' } as Response;
+    }) as unknown as typeof fetch;
+
+    const overview = await getMacroLeiOverview(true);
+    expect(overview.source).toBe('partial');
+    expect(overview.liveCount).toBe(5);
+
+    const usJp = overview.indicators.find(i => i.id === 'us_jp_spread')!;
+    expect(usJp.cat).toBe('global_liquidity');
+    expect(usJp.source).toBe('FRED');
+    expect(usJp.value).toBe('+2.80%');
+    expect(usJp.url).toBe('https://tradingeconomics.com/japan/government-bond-yield');
+
+    const usEu = overview.indicators.find(i => i.id === 'us_eu_spread')!;
+    expect(usEu.cat).toBe('global_liquidity');
+    expect(usEu.source).toBe('FRED');
+    expect(usEu.value).toBe('+1.85%');
+    expect(usEu.url).toBe('https://tradingeconomics.com/euro-area/government-bond-yield');
+
+    const usCn = overview.indicators.find(i => i.id === 'us_cn_spread')!;
+    expect(usCn.cat).toBe('global_liquidity');
+    expect(usCn.source).toBe('FRED');
+    expect(usCn.value).toBe('+2.70%');
+    expect(usCn.status).toBe('neg');
+    expect(usCn.url).toBe('https://tradingeconomics.com/china/government-bond-yield');
+
+    const hkBal = overview.indicators.find(i => i.id === 'hk_aggregate_balance')!;
+    expect(hkBal.cat).toBe('global_liquidity');
+    expect(hkBal.source).toBe('HKMA');
+    expect(hkBal.value).toBe('852.0 亿港元');
+    expect(hkBal.prev).toBe('前值 810.0 亿港元');
+    expect(hkBal.status).toBe('pos');
+    expect(hkBal.url).toBe(
+      'https://www.hkma.gov.hk/eng/data-publications-and-research/data-and-statistics/daily-monetary-statistics/',
+    );
+  });
+
+  it('reflects us_cn_spread and hk_aggregate_balance in HK quant advice rationale and drivers', async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch;
+    const overview = await getMacroLeiOverview(true);
+
+    const tightAdvice = buildMacroQuantAdvice(overview);
+    const hkTight = tightAdvice.marketAdvice.find(m => m.market === 'hk')!;
+    expect(hkTight.rationale).toContain('香港银行总结余');
+    expect(hkTight.rationale).toContain('448.2 亿港元');
+    expect(hkTight.rationale).toContain('<500亿港元');
+    expect(hkTight.rationale).toContain('中美 10Y 利差');
+    expect(tightAdvice.drivers.some(d => d.includes('香港银行总结余'))).toBe(true);
+    expect(tightAdvice.drivers.some(d => d.includes('中美 10Y 利差'))).toBe(true);
+
+    // Simulate ample HKMA liquidity & narrowed US-CN spread
+    const ampleOverview = JSON.parse(JSON.stringify(overview)) as typeof overview;
+    const hkInd = ampleOverview.indicators.find(i => i.id === 'hk_aggregate_balance')!;
+    hkInd.numericValue = 920.0;
+    hkInd.value = '920.0 亿港元';
+    const cnInd = ampleOverview.indicators.find(i => i.id === 'us_cn_spread')!;
+    cnInd.numericValue = 1.6;
+    cnInd.value = '+1.60%';
+    cnInd.badge = '利差收窄';
+
+    const ampleAdvice = buildMacroQuantAdvice(ampleOverview);
+    const hkAmple = ampleAdvice.marketAdvice.find(m => m.market === 'hk')!;
+    expect(hkAmple.rationale).toContain('920.0 亿港元');
+    expect(hkAmple.rationale).toContain('流动性充裕');
+    expect(hkAmple.rationale).toContain('+1.60%');
+    expect(hkAmple.rationale).toContain('利差收窄');
   });
 });
