@@ -247,7 +247,7 @@ describe('Macro LEI service & route', () => {
 
     expect(parseHkmaAggregateBalance(payload)).toEqual([
       { day: '2026-03-01', value: 446.8 },
-      { day: '2026-03-02', value: 448.3 },
+      { day: '2026-03-02', value: 448.25 },
       { day: '2026-03-03', value: 450.0 },
     ]);
     expect(parseHkmaAggregateBalance(null)).toEqual([]);

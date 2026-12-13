@@ -702,7 +702,8 @@ export function parseHkmaAggregateBalance(payload: unknown): FredPoint[] {
   for (const rec of records) {
     if (!rec || typeof rec !== 'object') continue;
     const rawDay = (rec as { end_of_date?: unknown }).end_of_date;
-    const rawBalance = (rec as { closing_aggregate_balance?: unknown }).closing_aggregate_balance;
+    const recordObj = rec as { closing_balance?: unknown; closing_aggregate_balance?: unknown; opening_balance?: unknown };
+    const rawBalance = recordObj.closing_balance ?? recordObj.closing_aggregate_balance ?? recordObj.opening_balance;
     if (typeof rawDay !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rawDay)) continue;
     if (!Number.isFinite(Date.parse(rawDay)) || new Date(rawDay).toISOString().slice(0, 10) !== rawDay) {
       continue;
@@ -712,8 +713,8 @@ export function parseHkmaAggregateBalance(payload: unknown): FredPoint[] {
     if (!rawStr) continue;
     const num = Number(rawStr);
     if (!Number.isFinite(num) || num < 0) continue;
-    // HKMA reports closing_aggregate_balance in HK$ millions; divide by 100 to get 亿港元 (100M HKD)
-    points.set(rawDay, Number((num / 100).toFixed(1)));
+    // HKMA reports closing_balance in HK$ millions; divide by 100 to get 亿港元 (100M HKD)
+    points.set(rawDay, Number((num / 100).toFixed(2)));
   }
 
   return [...points.entries()]
