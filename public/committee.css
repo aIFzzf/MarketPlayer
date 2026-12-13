@@ -69,3 +69,21 @@ article :target { outline:2px solid #79acff; outline-offset:4px }
   .group strong { display:block; margin-bottom:6px }
   section { padding:14px }
 }
+
+#performance { margin:18px 0; padding:14px 18px; background:#121f30; border:1px solid #324963; border-radius:12px }
+#performance > summary { font-size:16px; font-weight:600 }
+#metrics { margin-top:16px }
+#metrics details { margin-top:12px }
+.metrics > div { background:#0b1626; padding:14px; border-radius:8px }
+.metrics h2 { color:#84d8c6; font-variant-numeric:tabular-nums }
+.score { display:grid; grid-template-columns:125px 1fr 96px 188px; align-items:center; gap:14px; padding:9px 0; border-bottom:1px solid #243348 }
+.score b { text-align:right; font-variant-numeric:tabular-nums }
+.track { background:#26384f; border-radius:5px; overflow:hidden }
+.track div { height:8px; background:#6daaff }
+#follow .track div { background:#69d7be }
+@media(max-width:720px) {
+  .score { grid-template-columns:1fr auto; gap:6px }
+  .score b { grid-column:2; grid-row:1 }
+  .track { grid-row:2; grid-column:1/-1 }
+  .score small { grid-column:1/-1 }
+}

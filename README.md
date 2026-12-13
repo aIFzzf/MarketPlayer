@@ -42,6 +42,17 @@
 
 [研究口径与接口](docs/research-architecture.md#v33-研究委员会) · [规则实现](src/services/research/committee.ts) · [测试](tests/committee.test.ts)
 
+### V3.4 · 研究绩效与五日模拟
+
+从 [研究委员会](http://localhost:3000/dashboard/committee.html) 展开「研究绩效与五日模拟」。沿用迁移 022，无新增数据库表。
+
+1. 按市场和美债 10Y−2Y 利差环境查看均线、动量、AI 正方、反方及主席的五日方向命中率。无明确预测、平盘和待复盘记录不参与命中率。宏观、新闻、风控仅提供证据或约束。
+2. 新报告在五日复盘区显示生成时的角色权重、历史样本数、加权方向和模拟持有或空仓。权重只使用生成前已完成的复盘，不改变独立风控和研究结论。
+3. 从逐笔记录点击「更新并复盘」。按最近 500 份报告去重统计，报告详情选择器仍展示最近 30 份。旧报告可贡献已有方向样本，不补算模拟持仓。
+4. 五日模拟是独立的等额观察，未接券商或模拟账户下单。样本可能重叠，手动复盘可能产生选择偏差。平均净收益不能当作组合累计收益。
+
+[评分与模拟实现](src/services/research/performance.ts) · [统计口径](docs/research-architecture.md#v34-研究绩效与五日模拟) · [测试](tests/committee-performance.test.ts)
+
 ### 首轮分支合并
 
 | 来源 | 合并内容 |
@@ -98,7 +109,7 @@
 | 命令 | 结果 |
 | --- | --- |
 | `./node_modules/.bin/tsc --noEmit --incremental false --pretty false` | 通过 |
-| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 64 个套件、1,858 个测试全部通过 |
+| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 65 个套件、1,863 个测试全部通过 |
 | `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、474 个警告 |
 
 `npm run build` 通过。临时 PostgreSQL 15 按顺序执行 001–022 两轮，独立 Redis 套接字用于并发测试。回归覆盖旧接口鉴权、旧面板脚本、通知跳转、行情回退与合成样本隔离。委员会验收使用隔离库、归档日线和测试新闻，覆盖账户隔离、移动端、导出及并发复盘，模型调用使用测试替身。未在生产库执行迁移，未测试真实券商下单、外部推送、历史 Python 工具链和桌面打包。

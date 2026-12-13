@@ -1,3 +1,4 @@
+import { performance, samples } from '../../services/research/performance';
 import { z } from 'zod';
 import { committeeInput, convene, history, review } from '../../services/research/committee';
 import { EquityArchive } from '../../services/research/equities';
@@ -61,6 +62,10 @@ router.post('/research/backtest', async (req, res) => {
     else if ((error as NodeJS.ErrnoException).code === 'ENOENT') res.status(503).json({ error: '请检查 Python 3 和研究文件是否安装' });
     else res.status(503).json({ error: '回测失败，请检查标的、复权日线来源或研究库。未使用模拟数据替代。' });
   } finally { running--; }
+});
+router.get('/research/committee/performance', async (_req, res) => {
+  try { res.set('Cache-Control', 'no-store').json(performance(await samples(res.locals.auth.userId))); }
+  catch { res.status(503).json({ error: '无法读取研究绩效' }); }
 });
 router.get('/research/committee', async (_req, res) => {
   try { res.set('Cache-Control', 'no-store').json(await history(res.locals.auth.userId)); }

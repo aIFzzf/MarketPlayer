@@ -94,6 +94,83 @@
       }
     }
   }
+  const direction = n => n > 0 ? '向上' : n < 0 ? '向下' : n === 0 ? '中性' : '无预测';
+  const percent = n => n == null ? '—' : n.toFixed(2) + '%';
+  const ratio = (hits, count) => count ? percent(100 * hits / count) : '样本不足';
+
+  function bars(parent, label, value, detail, fraction) {
+    const line = add(parent, 'div', '', 'score');
+    add(line, 'strong', label);
+    const track = add(line, 'div', '', 'track');
+    add(track, 'div').style.width = 100 * (fraction ?? 0) + '%';
+    add(line, 'b', value);
+    add(line, 'small', detail);
+  }
+
+  function snapshot(box, f) {
+    if (!f) {
+      add(box, 'p', '旧报告没有预先固定的权重，不计入模拟收益。');
+      return;
+    }
+    add(box, 'h3', '生成时的权重 · ' + f.scope);
+    for (const s of f.weights) {
+      bars(box, s.role + ' · ' + direction(s.direction), percent(100 * s.weight),
+        '历史命中 ' + s.hits + ' / ' + s.count + (s.count < 10 ? ' · 初始评分' : ''), s.weight);
+    }
+    add(box, 'p', '加权方向 ' + direction(f.direction) + '　·　模拟' + (f.long ? '持有五日' : '空仓'));
+    add(box, 'small', '仅当结论为可继续研究且加权方向向上时模拟持有。权重固定后不追溯修改。');
+  }
+
+  function dashboard(groups) {
+    const box = el('metrics');
+    box.replaceChildren();
+    const head = add(box, 'div', '', 'row heading');
+    add(head, 'h3', '按市场和美债利差分组');
+    const select = add(head, 'select');
+    select.setAttribute('aria-label', '绩效分组');
+    groups.forEach((group, i) => select.add(new Option(group.label, i)));
+    const body = add(box, 'div');
+    function draw() {
+      body.replaceChildren();
+      const g = groups[select.value], f = g.forward;
+      const cards = add(body, 'div', '', 'grid metrics');
+      function stat(title, number, note) {
+        const item = add(cards, 'div');
+        add(item, 'small', title);
+        add(item, 'h2', number);
+        add(item, 'small', note);
+      }
+      stat('已复盘 / 去重报告', g.completed + ' / ' + g.ledger.length, '待复盘 ' + (g.ledger.length - g.completed));
+      stat('加权方向命中率', ratio(f.hits, f.scored), '命中 ' + f.hits + ' / ' + f.scored);
+      stat('单次模拟平均净收益', percent(f.mean), '持有 ' + f.longs + ' · 空仓 ' + (f.count - f.longs));
+      add(body, 'h3', '五日方向命中率');
+      for (const s of g.stats) {
+        bars(body, s.role, ratio(s.hits, s.count), s.hits + ' / ' + s.count +
+          (s.count < 10 ? ' · 小样本' : ''), s.rate);
+      }
+      add(body, 'p', '中性、无预测、平盘和待复盘均不计命中率。宏观、新闻与风控没有独立方向预测。');
+      const info = add(body, 'details');
+      add(info, 'summary', '统计口径、权重与模拟成本');
+      add(info, 'p', '最近 500 份报告按市场、代码和交易所当地日期保留首份，全部分组合计排除 ' + groups[0].duplicates +
+        ' 份重复报告。仅手动复盘的样本有结果，观察期可能重叠或存在选择偏差。');
+      add(info, 'p', '生成时优先用同市场同利差环境的已复盘样本，不足 10 份时用同市场。每个角色少于 10 次有效预测时评分为 0.5，否则为（命中数 + 5）/（有效数 + 10）。只对本次有方向的角色归一化。');
+      add(info, 'p', '五日模拟按独立等额样本取平均，空仓记 0，持有时买卖各扣 3 bp 费用和 5 bp 滑点。未计入旧报告、未复盘记录或账户实际盈亏。');
+      const log = add(body, 'details');
+      add(log, 'summary', '查看逐笔记录与待复盘报告 · ' + g.ledger.length);
+      for (const item of g.ledger) {
+        const line = add(log, 'div', '', 'check');
+        add(line, 'strong', item.day + ' · ' + item.code);
+        add(line, 'span', item.long == null ? '旧报告' : direction(item.direction) + (item.long ? ' · 持有' : ' · 空仓'));
+        add(line, 'small', item.to ? item.from + ' → ' + item.to + '　标的 ' + percent(item.change) : '待复盘');
+        if (!item.to && !offline) {
+          const btn = add(line, 'button', '更新并复盘');
+          btn.onclick = () => load('/' + item.id + '/review', {});
+        } else add(line, 'b', '模拟 ' + percent(item.net));
+      }
+    }
+    select.onchange = draw;
+    draw();
+  }
   function render() {
     const root = el('report');
     root.replaceChildren();
@@ -144,19 +221,20 @@
     else {
       add(ai, 'p', r.reviews.length ? '模型观点仅供核查，不能修改风控结论。' : '模型不可用或引用格式无效，已保留规则报告。');
       for (const review of r.reviews) {
-        const title = add(ai, 'h3', review.role + '　');
+        const title = add(ai, 'h3', review.role + ' · ' + direction(review.direction) + '　');
         for (const ref of review.refs) link(title, '[' + ref + '] ', 'e-' + ref);
         add(ai, 'p', review.text);
         add(ai, 'small', review.model);
       }
     }
     const follow = section(root, 'follow', '06　五日复盘');
-    const direction = n => n > 0 ? '向上' : n < 0 ? '向下' : '中性';
+    snapshot(follow, r.forward);
     add(follow, 'strong', '原始信号　均线 ' + direction(r.trend) + '　·　动量 ' + direction(r.momentum));
     add(follow, 'p', '按交易所当地日期，从生成报告后首个有效交易日的复权开盘价算至第五日复权收盘价。平盘或无方向不计命中。');
     if (o) {
       const hit = x => x === null ? '不计' : x ? '命中' : '未命中';
       add(follow, 'h3', o.from + ' → ' + o.to + '　' + o.change.toFixed(2) + '%');
+      if (o.paper) add(follow, 'p', '加权方向 ' + hit(o.paper.hit) + '　·　模拟净收益 ' + percent(o.paper.net));
       add(follow, 'p', '均线方向 ' + hit(o.trendHit) + '　·　动量方向 ' + hit(o.momentumHit));
     } else if (offline) add(follow, 'p', '快照未包含复盘结果。');
     else {
@@ -176,6 +254,7 @@
   function controls() {
     el('inputs').disabled = !!request || !auth?.getToken();
     history.disabled = el('html').disabled = el('save').disabled = !!request || !rows.length;
+    el('metrics').querySelectorAll('button').forEach(button => { button.disabled = !!request; });
     if (el('review')) el('review').disabled = !!request;
   }
   async function load(path, body) {
@@ -195,9 +274,21 @@
       else if (!path) populate([data, ...rows].slice(0, 30));
       else {
         rows = rows.map(row => row.id === data.id ? data : row);
-        history.selectedOptions[0].textContent += ' · 已复盘';
-        render();
+        const option = Array.from(history.options).find(item => item.value === data.id);
+        if (option && !option.textContent.endsWith('已复盘')) option.textContent += ' · 已复盘';
+        if (history.value === data.id) render();
       }
+      el('performance').hidden = false;
+      el('metrics').textContent = '正在读取绩效…';
+      try {
+        const result = await auth.fetch(endpoint + '/performance', { signal: current.signal });
+        if (!result.ok) throw new Error();
+        const groups = await result.json();
+        if (request === current) dashboard(groups);
+      } catch {
+        if (request === current) el('metrics').textContent = '绩效读取失败，请刷新页面重试。';
+      }
+      if (request !== current) return;
       el('status').textContent = rows.length ? '' : '还没有报告。选择市场并输入代码，生成第一份报告。';
     } catch (err) {
       if (request === current) el('status').textContent = err.message;
@@ -225,6 +316,7 @@
     add(doc.head, 'style', Array.from(sheet.cssRules, rule => rule.cssText).join('\n'));
     const main = add(doc.body, 'main');
     add(main, 'h1', 'MarketPlayer · 研究委员会');
+    if (offline) add(main, 'p', el('status').textContent);
     const report = el('report').cloneNode(true);
     report.querySelector('#review')?.remove();
     main.append(report);
@@ -233,6 +325,11 @@
   if (offline) {
     el('research').hidden = true;
     el('status').textContent = '离线快照 · 未接新闻库，未启用 AI，复盘需在线生成报告。';
+    if (window.committeePerformance) {
+      el('performance').hidden = false;
+      el('performance').open = true;
+      dashboard(window.committeePerformance);
+    }
     populate(offline);
     controls();
     return;
@@ -246,6 +343,9 @@
   function reset() {
     request?.abort();
     request = null;
+    el('performance').hidden = true;
+    el('performance').open = false;
+    el('metrics').replaceChildren();
     populate([]);
     el('research').reset();
     controls();

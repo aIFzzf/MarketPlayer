@@ -508,6 +508,7 @@ it('returns recent news and full order details from the overview', async () => {
 
 it('requires login for research and rejects invalid windows before querying storage', async () => {
   const committee = '/market/research/committee';
+  expect((await api(committee + '/performance', undefined, null)).status).toBe(401);
   expect((await api(committee, undefined, null)).status).toBe(401);
   expect((await api(committee, {}, null)).status).toBe(401);
   expect((await api(committee + '/abc/review', {}, null)).status).toBe(401);
