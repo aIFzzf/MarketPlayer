@@ -30,3 +30,42 @@ h3 { font-size:17px; margin-top:6px }
 .warn h2,#status { color:#f3c685 }
 section button { margin-top:8px }
 @media(max-width:520px) { .row { gap:8px } fieldset { padding:12px } #symbol { width:95px } #history { width:100% } }
+
+.path { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:18px; margin-top:20px }
+.path a { position:relative; padding:12px; border:1px solid #304662; border-radius:9px; background:#111d2d; color:#95c1ff }
+.path a:hover,.path a:focus-visible { background:#1b304b; border-color:currentColor; text-decoration:none }
+.path a:not(:last-child)::after { content:"→"; position:absolute; right:-18px; top:32%; color:#7593b6 }
+.path small,.path strong { display:block }
+.path strong { margin-top:4px; font-size:16px }
+.path .muted { color:#a6b5cb }
+.path .red { color:#ff998b; border-color:#854643; background:#2a2029 }
+.path .amber,.amber { color:#ffca79 }
+.path .green,.green { color:#69d7be }
+.heading { justify-content:space-between }
+.heading a,summary,.summary a { font-size:14px; color:#8cbcff }
+summary { cursor:pointer }
+.sources { margin-bottom:4px }
+.sources strong { color:#bad6fa }
+[id] { scroll-margin-top:20px }
+article :target { outline:2px solid #79acff; outline-offset:4px }
+.group { margin-top:16px; background:#0e1725; border:1px solid #283a50; padding:12px 16px; border-radius:8px }
+.group h3 { display:inline-block; margin:0 16px 6px 0; font-size:16px }
+.chosen { border-color:#b98b4d }
+.chosen strong { color:#ffca79; font-size:14px }
+.check { display:grid; grid-template-columns:1.2fr 1fr 1.5fr auto; align-items:center; gap:10px; padding:9px 0; border-top:1px solid #22344a; font-variant-numeric:tabular-nums }
+.check small,.check b { font-size:14px }
+@media(max-width:920px) {
+  .path { grid-template-columns:repeat(3,minmax(0,1fr)); row-gap:10px }
+  .path a:nth-child(3)::after { content:none }
+}
+@media(max-width:680px) {
+  .path { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .path a:nth-child(3)::after { content:"→" }
+  .path a:nth-child(even)::after { content:none }
+  .check { grid-template-columns:1fr auto; gap:4px }
+  .check b { grid-area:1/2; text-align:right }
+  .check span,.check small { grid-column:1/-1 }
+  .group { padding:10px }
+  .group strong { display:block; margin-bottom:6px }
+  section { padding:14px }
+}

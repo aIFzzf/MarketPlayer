@@ -42,25 +42,47 @@ export function assess(result: unknown, news: News[] | null, now = Date.now()) {
   const last = curve[curve.length - 1];
   const excess = net - benchmark;
   const seen = new Set<string>();
-  const events = (news ?? []).filter(n => {
+  const candidates = (news ?? []).filter(n => {
     const key = headlineKey(n);
     if (!priorityNews(n).pass || seen.has(key)) return false;
     seen.add(key); return true;
-  }).slice(0, 4).map(n => ({ title: n.title.slice(0, 240), source: n.source, day: n.publishedAt.toISOString(),
+  });
+  const events = candidates.slice(0, 4).map(n => ({ title: n.title.slice(0, 240), source: n.source, day: n.publishedAt.toISOString(),
     url: /^https?:\/\//i.test(n.url ?? '') ? n.url : undefined }));
   const trend = Math.sign(last.fast - last.slow);
   const momentum = Math.sign(last.momentum);
-  const blockers: string[] = [];
-  if (now - Date.parse(last.day) > 7 * dayMs || Date.parse(last.day) > now) blockers.push('日线日期异常或超过 7 天');
-  if (curve.length < 120) blockers.push('回测不足 120 个交易日');
-  if (maxDrawdown <= -30) blockers.push('历史策略回撤达到 30%');
-  const gaps: string[] = [];
-  if (last.spread === null) gaps.push('缺少有效美债利差');
-  if (!events.length) gaps.push(news ? '近 7 日无匹配的重要新闻' : '新闻库不可用');
-  const disagreements: string[] = [];
-  if (trend * momentum < 0) disagreements.push('双均线方向与 20 日动量相反');
-  if (excess < 0) disagreements.push('扣费后策略落后买入持有 ' + (-excess).toFixed(2) + ' 个百分点');
-  if (net < 0) disagreements.push('模拟期内策略净收益为负');
+  // Save the same comparisons that produce the verdict. Never re-evaluate old reports against today's date.
+  const age = now - Date.parse(last.day);
+  const direction = (n: number) => n > 0 ? '向上' : n < 0 ? '向下' : '中性';
+  const precise = (n: number, threshold: number) =>
+    n !== threshold && Number(n.toFixed(2)) === threshold ? String(n) : n.toFixed(2);
+  const check = (ref: string, name: string, observed: string, condition: string, triggered: boolean, reason: string) =>
+    ({ ref, name, observed, condition, triggered, reason });
+  const stages = [
+    { name: '独立风控', verdict: '研究否决', checks: [
+      check('R', '日线时效', last.day, '未来日期或超过 7 天', age > 7 * dayMs || age < 0, '日线日期异常或超过 7 天'),
+      check('Q', '回测样本', curve.length + ' 日', '少于 120 个交易日', curve.length < 120, '回测不足 120 个交易日'),
+      check('R', '最大回撤', precise(maxDrawdown, -30) + '%', '≤ −30%', maxDrawdown <= -30, '历史策略回撤达到 30%'),
+    ] },
+    { name: '证据完整性', verdict: '证据不足', checks: [
+      check('M', '美债利差', last.spread === null ? '无观测' : last.spread + ' bp', '缺少有效利差',
+        last.spread === null, '缺少有效美债利差'),
+      check('N', '重点新闻', news ? events.length + ' 条' : '未连接', '无可用事件',
+        !events.length, news ? '近 7 日无匹配的重要新闻' : '新闻库不可用'),
+    ] },
+    { name: '分歧与反证', verdict: '需要复核', checks: [
+      check('T', '均线 / 动量', direction(trend) + ' / ' + direction(momentum), '方向相反',
+        trend * momentum < 0, '双均线方向与 20 日动量相反'),
+      check('Q', '相对买入持有', precise(excess, 0) + ' 个百分点', '低于 0', excess < 0,
+        '扣费后策略落后买入持有 ' + Math.abs(excess).toFixed(2) + ' 个百分点'),
+      check('Q', '策略净收益', precise(net, 0) + '%', '低于 0', net < 0, '模拟期内策略净收益为负'),
+    ] },
+  ];
+  const [blockers, gaps, disagreements] = stages.map(stage =>
+    stage.checks.filter(item => item.triggered).map(item => item.reason));
+  const decisive = stages.find(stage => stage.checks.some(item => item.triggered));
+  const trace = { assessedAt: new Date(now).toISOString(), signalDay: last.signalDay, macroDay: last.macroDay,
+    newsCount: news?.length ?? null, uniqueCount: candidates.length, stages };
   const evidence = [
     { id: 'M', role: '宏观', label: last.spread === null ? '缺数据' : last.spread < 0 ? '倒挂' : last.spread === 0 ? '持平' : '正利差',
       detail: last.spread === null ? '请同步宏观归档，信号日前 7 天内无共同观测。' :
@@ -76,9 +98,9 @@ export function assess(result: unknown, news: News[] | null, now = Date.now()) {
     { id: 'R', role: '独立风控', label: blockers.length ? '否决' : '未触发否决',
       detail: '历史最大回撤 ' + pct(maxDrawdown) + '，20 日年化波动 ' + pct(last.volatility) + '。' + blockers.join('；') },
   ];
-  const verdict = blockers.length ? '研究否决' : gaps.length ? '证据不足' : disagreements.length ? '需要复核' : '可继续研究';
+  const verdict = decisive?.verdict ?? '可继续研究';
   return { code, params, engine, runId, day: last.day, trend, momentum, events, evidence, blockers, gaps,
-    disagreements, verdict, policy: 'committee-v1' };
+    disagreements, verdict, trace, policy: 'committee-v1' };
 }
 
 export async function debate(report: ReturnType<typeof assess>, complete: Completion) {

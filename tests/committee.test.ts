@@ -66,3 +66,16 @@ it('scopes reads and never refreshes missing or already reviewed reports', async
   await review('owner', 'test', archive);
   expect(load).not.toHaveBeenCalled();
 });
+
+it('preserves all eight comparisons and applies the first matching stage without rounding', () => {
+  const result = assess({ ...lab, maxDrawdown: -29.999, net: -0.001 }, [], Date.parse(point.day) + 7 * 86400000);
+  const { stages } = result.trace;
+  expect(stages.flatMap(s => s.checks).map(c => c.triggered))
+    .toEqual([false, false, false, false, true, true, true, true]);
+  expect(result.verdict).toBe(stages[1].verdict);
+  expect(result.trace.newsCount).toBe(0);
+  const missing = assess(lab, null, now);
+  expect(missing.trace.newsCount).toBeNull();
+  expect(missing.trace.assessedAt).toBe(new Date(now).toISOString());
+  expect(report.trace.stages[2].checks[0]).toMatchObject({ ref: 'T', observed: '向上 / 向下' });
+});
