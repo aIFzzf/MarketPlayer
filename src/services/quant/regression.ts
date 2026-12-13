@@ -3,7 +3,7 @@ import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { logger } from '../../utils/logger';
 import type { Candlestick } from '../market-data/types';
 import { normalizeSymbol } from '../market-data/symbol';
-import { calculateBacktestIndicators, evaluateStrategy, quantStrategySchema, validateBars } from './backtest';
+import { calculateBacktestIndicators, evaluateCondition, evaluateStrategy, quantStrategySchema, validateBars } from './backtest';
 import { fetchHistoricalBarsWithFallback } from './history-provider';
 import { PaperTrader, PaperTrade, paperResetSchema } from './paper-trader';
 
