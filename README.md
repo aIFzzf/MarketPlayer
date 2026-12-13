@@ -53,6 +53,17 @@
 
 [评分与模拟实现](src/services/research/performance.ts) · [统计口径](docs/research-architecture.md#v34-研究绩效与五日模拟) · [测试](tests/committee-performance.test.ts)
 
+### 建议溯源与逐步评论
+
+升级到本版本前备份数据库，启动迁移 [023](src/db/migrations/023_decision_history.sql) 会创建技术分析及逐步评论表。登录后从工作台进入 [建议溯源](http://localhost:3000/dashboard/decisions.html)，也可从「智能分析」结果、推送信号卡、研究委员会报告直接跳到对应记录。
+
+1. 按代码查询历史。手动智能分析会归档当次 K 线、报价、流通股本（如有）、指标值、权重、分数、参考价格与可选 AI 解读。仅查看图表不会产生记录。分析结果提示未归档时请检查数据库。升级前未保存的技术建议无法恢复。
+2. 展开任一步，填写评论并提交「认可」「质疑」或「建议修正」。每一步从 v1 独立编号，可查看当次证据和旧版本。同来源、同市场、同代码和同周期的后续记录可跳回此前该步骤最近一次意见。反馈只在当前账户可见。
+3. 有效技术指标还可选择「排除该项试算」，对比原评分和试算方向。多项排除可以叠加，提交其他类型意见恢复单项。试算只影响当前记录的对照显示，不更改原始建议、其他分析、风控或订单。
+4. AI 复核默认关闭。勾选后把标的、该步骤标题、摘要和本次评论发送给已配置模型，可能产生费用。模型回复附在本次评论下，失败时仍保存评论。请勿填写密钥或敏感账户资料。
+
+[数据来源与版本规则](docs/research-architecture.md#建议溯源与逐步评论) · [接口](src/api/routes/decisions.ts) · [评分试算测试](tests/decision-history.test.ts)
+
 ### 首轮分支合并
 
 | 来源 | 合并内容 |
@@ -65,7 +76,7 @@
 **升级提示**
 
 - 登录后使用 [交易工作台](http://localhost:3000/dashboard/trade.html)、[宏观看板](http://localhost:3000/dashboard/macro.html)、[投资复盘](http://localhost:3000/dashboard/insights.html) 或 [管理面板](http://localhost:3000/dashboard/dashboard.html)。端口取自 `PORT`。旧通知的 `/trade.html` 会保留市场、代码和信号参数跳转。
-- 升级前备份 PostgreSQL，先在隔离库验证启动迁移。主服务沿用新版鉴权、预览与确认、账户绑定、通知渠道及 WebSocket。旧管理员面板移到 [legacy](public/legacy/)，新闻面板使用轮询。旧版共享股票池、情绪建议和组合查询依赖原有业务表及数据，001–022 不会创建完整的旧业务库。新版个人自选股使用 `user_watchlist`。
+- 升级前备份 PostgreSQL，先在隔离库验证启动迁移。主服务沿用新版鉴权、预览与确认、账户绑定、通知渠道及 WebSocket。旧管理员面板移到 [legacy](public/legacy/)，新闻面板使用轮询。旧版共享股票池、情绪建议和组合查询依赖原有业务表及数据，001–023 不会创建完整的旧业务库。新版个人自选股使用 `user_watchlist`。
 - 历史分支的行情缓存包含较短的倒序样本。复现实验前请检查日期区间、顺序和数据格式。[合并前的缓存](https://github.com/aIFzzf/MarketPlayer/tree/67a3fdd/data/cache/klines) 仍可按提交取回。仓库内的旧定时任务、PM2 配置和个人路径需要按实际环境核对，不会因合并自动部署。
 - 核对分支覆盖可运行 `git fetch origin` 和 `git branch -r --no-merged origin/main`。没有输出表示当前获取的远端分支均已在主分支历史中。分支若继续提交，需重新检查。
 
@@ -76,7 +87,7 @@
 
 | 模块 | 已有能力与代码入口 | 仍需验证或补齐 |
 | --- | --- | --- |
-| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–022](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
+| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–023](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
 | 资讯 | [调度](src/services/scheduler/news-fetcher.ts)、[数据源](src/services/news/)、[分析与分发](src/queues/news-queue.ts) 覆盖美股、港股、A 股和 BTC。已增加周报预告、平台公告和 PR 稿过滤 | 已支持同标题事件合并，待补语义聚类和成本统计 |
 | AI 与规则 | [模型与分析](src/services/ai/)、[规则](src/services/rules/)、[指标](src/services/indicators/) | 已记录模型、提示词哈希和五个周期的表现，支持分组成绩单 |
 | 账户 | [登录、账户绑定和偏好](src/api/routes/account.ts)、[券商适配层](src/services/broker/)、[富途](src/services/futu/)、[长桥](src/services/longbridge/)、[Binance](src/services/binance/) | 各通道的预览、提交、撤单与回报能力不同。需补充账户切换和权限变化测试 |
@@ -109,10 +120,10 @@
 | 命令 | 结果 |
 | --- | --- |
 | `./node_modules/.bin/tsc --noEmit --incremental false --pretty false` | 通过 |
-| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 65 个套件、1,863 个测试全部通过 |
+| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 66 个套件、1,869 个测试全部通过 |
 | `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、474 个警告 |
 
-`npm run build` 通过。临时 PostgreSQL 15 按顺序执行 001–022 两轮，独立 Redis 套接字用于并发测试。回归覆盖旧接口鉴权、旧面板脚本、通知跳转、行情回退与合成样本隔离。委员会验收使用隔离库、归档日线和测试新闻，覆盖账户隔离、移动端、导出及并发复盘，模型调用使用测试替身。未在生产库执行迁移，未测试真实券商下单、外部推送、历史 Python 工具链和桌面打包。
+`npm run build` 通过。临时 PostgreSQL 15 按顺序执行 001–023 两轮，独立 Redis 套接字用于并发测试。回归覆盖旧接口鉴权、旧面板脚本、通知跳转、行情回退与合成样本隔离。委员会验收使用隔离库、归档日线和测试新闻，覆盖账户隔离、移动端、导出及并发复盘，模型调用使用测试替身。未在生产库执行迁移，未测试真实券商下单、外部推送、历史 Python 工具链和桌面打包。
 
 <a id="backlog"></a>
 ## 任务看板

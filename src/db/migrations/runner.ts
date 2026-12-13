@@ -27,6 +27,7 @@ export async function runMigrations(): Promise<void> {
     '020_signal_metrics.sql',
     '021_trade_journal.sql',
     '022_research_committee.sql',
+    '023_decision_history.sql',
   ];
 
   logger.info('Starting database migrations...');

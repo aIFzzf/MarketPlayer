@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>建议溯源 · MarketPlayer</title>
+  <link rel="stylesheet" href="/dashboard/committee.css">
+  <link rel="stylesheet" href="/dashboard/decisions.css">
+  <script defer src="/js/auth.js"></script>
+  <script defer src="/js/decisions.js"></script>
+</head>
+<body>
+  <header><strong>MarketPlayer</strong><nav><a href="/dashboard/trade.html">交易工作台</a><a href="/dashboard/committee.html">研究委员会</a></nav></header>
+  <main>
+    <h1>建议溯源</h1>
+    <p>按时间还原建议。每一步都可以单独提交评论，保留原始依据和历次修订。试算与复核不会下单。</p>
+    <p id="status" role="status"></p>
+    <div class="workspace">
+      <aside>
+        <form id="search" class="row"><input id="symbol" placeholder="代码，如 AAPL" aria-label="搜索代码" maxlength="40"><button>搜索</button></form>
+        <div id="list"></div>
+        <div class="row"><button id="prev" disabled>上一页</button><button id="next" disabled>下一页</button></div>
+      </aside>
+      <article id="record"></article>
+    </div>
+  </main>
+</body>
+</html>

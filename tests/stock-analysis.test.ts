@@ -200,6 +200,15 @@ describe('POST /api/market/analyze', () => {
       body: await response.json() as Awaited<ReturnType<typeof getMarketAnalysis>> & { aiSynthesis: { status: string; reason?: string; summary?: string; model?: string } } };
   }
 
+  it('archives explicit analyses under the authenticated owner and handles storage outages', async () => {
+    jest.mocked(query).mockResolvedValueOnce([{ id: 'archived' }]);
+    expect((await analyze()).body).toMatchObject({ decisionId: 'archived' });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO technical_decisions'),
+      [owner, 'AAPL.US', 'us', '1d', 'buy', expect.stringContaining('composite-v1')]);
+    jest.mocked(query).mockRejectedValueOnce(new Error('storage error'));
+    expect((await analyze()).body).toMatchObject({ decisionId: null, technicalSignal: { action: 'buy' } });
+  });
+
   it('returns full technical analysis with daily defaults and skips AI unless requested', async () => {
     const result = await analyze();
     expect(result.status).toBe(200);

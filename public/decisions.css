@@ -1,0 +1,29 @@
+.workspace { display:grid; grid-template-columns:265px minmax(0,1fr); gap:24px; align-items:start }
+aside { position:sticky; top:12px }
+#symbol { flex:1; min-width:0 }
+#list { max-height:65vh; overflow:auto; margin:12px 0 }
+#list a { display:block; padding:12px; border-bottom:1px solid #293649; color:inherit }
+#list a:hover,#list a[aria-current] { background:#162940; text-decoration:none }
+#list a[aria-current] { border-left:3px solid #7eb4ff }
+#list small,.step summary small { display:block }
+article section:first-child { margin-top:0 }
+.step { border:1px solid #28384d; background:#101c2b; border-radius:10px; margin:12px 0; padding:14px 18px }
+.step[open] { border-color:#5279a9 }
+.step > summary { font-size:16px; font-weight:600 }
+.step summary small { font-size:14px; font-weight:400; margin-top:6px; white-space:pre-wrap }
+.step summary span { color:#6ed7be; font-size:13px; margin-left:12px }
+pre { padding:12px; background:#0b1521; border-radius:8px; white-space:pre-wrap; max-height:350px; overflow:auto; font-size:13px }
+textarea { display:block; width:100%; font:inherit; color:inherit; background:#0b1521; border:1px solid #405774; padding:10px; border-radius:8px; resize:vertical; margin:12px 0 }
+.step form,.commit { margin-top:14px; border-top:1px solid #2d405a; padding-top:14px }
+.commit p { color:#d8e5f8; white-space:pre-wrap }
+.step form label { display:block; font-size:14px; margin-bottom:8px }
+.step form button { margin-top:0 }
+.step [role=status] { color:#f3c685 }
+#trial:not(:empty) { border-top:1px solid #46627f; padding-top:10px; margin-top:10px; color:#f3c685 }
+@media(max-width:800px) {
+  .workspace { grid-template-columns:minmax(0,1fr); gap:16px }
+  aside { position:static }
+  #list { display:flex; max-height:none }
+  #list a { flex:0 0 214px }
+  .step { padding:12px }
+}

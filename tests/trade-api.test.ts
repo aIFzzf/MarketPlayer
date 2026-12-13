@@ -686,3 +686,13 @@ it('protects daily Treasury observations and handles missing provider data', asy
   jest.mocked(axios.get).mockResolvedValue({ data: 'Date,2 Yr,10 Yr\n01/02/' + year + ',4.12,4.01' });
   expect((await api('/market/treasury')).body).toMatchObject({ rows: [{ day: year + '-01-02', rates: { '2Y': 4.12, '10Y': 4.01 } }] });
 });
+
+it('authenticates decision history and strictly validates step comments', async () => {
+  const url = '/market/decisions/technical/11111111-1111-4111-8111-111111111111/comments';
+  expect((await api('/market/decisions', undefined, null)).status).toBe(401);
+  expect((await api(url, {}, null)).status).toBe(401);
+  const draft = { note: 'test', verdict: 'question', base: 0, fingerprint: 'a'.repeat(64), step: 'MACD' };
+  for (const invalid of [{ note: ' ' }, { userId: 'other' }, { base: -1 }, { verdict: 'buy' }, { note: 'x'.repeat(1501) }]) {
+    expect((await api(url, { ...draft, ...invalid })).status).toBe(400);
+  }
+});

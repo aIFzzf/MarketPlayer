@@ -1,3 +1,6 @@
+import decisionRouter from './decisions';
+import { archiveAnalysis } from '../../services/research/decisions';
+import type { StockAISynthesis } from '../../services/ai/analyzer';
 import macroRouter from './macro';
 import { readJournal, saveJournalEntry } from '../../services/trading/journal';
 import { recentEventsSql } from '../../services/news/event';
@@ -29,6 +32,7 @@ import { previewOrder } from '../../services/trading/order-preview';
 const router = Router();
 router.use(['/market', '/trade'], requireTradingAuth);
 router.use('/market', macroRouter);
+router.use('/market/decisions', decisionRouter);
 const marketQuery = z.object({ symbol: z.string().trim().min(1).max(32), market: z.enum(CHART_MARKETS) });
 function chartSymbol(symbol: string, market: ChartMarket): string {
   try {
@@ -131,18 +135,17 @@ router.post('/market/analyze', endpoint(async (req, res) => {
     throw new TradeError(400, 'Invalid symbol for market');
   }
   const analysis = await getMarketAnalysis(normalized, market, timeframe);
-  if (!includeAi) {
-    res.set('Cache-Control', 'no-store').json({ ...analysis, aiSynthesis: { status: 'skipped', reason: 'not_requested' } });
-    return;
+  let aiSynthesis: StockAISynthesis = { status: 'skipped', reason: 'not_requested' };
+  if (includeAi) {
+    try {
+      const { synthesizeStockAnalysis } = await import('../../services/ai/analyzer');
+      aiSynthesis = await synthesizeStockAnalysis(analysis);
+    } catch {
+      aiSynthesis = { status: 'failed', reason: 'provider_unavailable' };
+    }
   }
-  // Keep provider initialization/import failures isolated from successful technical analysis too.
-  try {
-    const { synthesizeStockAnalysis } = await import('../../services/ai/analyzer');
-    const aiSynthesis = await synthesizeStockAnalysis(analysis);
-    res.set('Cache-Control', 'no-store').json({ ...analysis, aiSynthesis });
-  } catch {
-    res.set('Cache-Control', 'no-store').json({ ...analysis, aiSynthesis: { status: 'failed', reason: 'provider_unavailable' } });
-  }
+  const decisionId = await archiveAnalysis(userId(res), analysis, aiSynthesis).catch(() => null);
+  res.set('Cache-Control', 'no-store').json({ ...analysis, aiSynthesis, decisionId });
 }));
 router.get('/market/quote', endpoint(async (req, res) => {
   const { symbol, market } = marketQuery.parse(req.query);

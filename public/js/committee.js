@@ -187,6 +187,13 @@
       if (items.length) add(summary, 'p', title + ' · ' + items.join('。'));
     }
     link(summary, '查看判定依据 ↓', 'rules');
+    if (!offline) {
+      const feedback = add(summary, 'a', '　逐步评论与修订 ↗');
+      feedback.href = '/dashboard/decisions.html?kind=committee&id=' + encodeURIComponent(row.id);
+      feedback.target = '_blank';
+      feedback.rel = 'noopener';
+      feedback.className = 'online-only';
+    }
     sources(root, r);
     const heading = add(root, 'div', '', 'row heading');
     heading.id = 'evidence';
@@ -318,7 +325,7 @@
     add(main, 'h1', 'MarketPlayer · 研究委员会');
     if (offline) add(main, 'p', el('status').textContent);
     const report = el('report').cloneNode(true);
-    report.querySelector('#review')?.remove();
+    report.querySelectorAll('#review,.online-only').forEach(node => node.remove());
     main.append(report);
     download(row, '<!doctype html>' + doc.documentElement.outerHTML, 'html', 'text/html;charset=utf-8');
   };
