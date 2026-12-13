@@ -687,3 +687,12 @@ docker exec -it marketplayer-redis-1 redis-cli ping
 Made with ❤️ by MarketPlayer Team
 
 </div>
+
+### 宏观监控与美债曲线（2026-12-13）
+
+管理员登录后打开 [/dashboard/macro.html](public/macro.html)。默认将美债 10 年和纳斯达克综合指数按首个共同日期折算为 100，可换成比特币等指标。支持单项原值、双线对比、同单位相减和比值。利率相减用百分点，美债专页利差用基点。只配对相同观测日，区间截至最后匹配日期，分母为零时留空。月度观测日可能早于发布日期，不宜用作当时已知值回测。
+
+- 登录接口 `GET /api/market/macro/:id` 仅接受 [16 个指标](src/services/market-data/macro.ts)。美债来自[美国财政部](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve)，资产负债表、TGA、隔夜逆回购、M2、季调 CPI 与 PCE 同比、非农就业月增、失业率来自 [FRED](https://fred.stlouisfed.org/series/WALCL)，其余日线来自 Yahoo Finance。服务端内存缓存一小时。抓取失败可回退旧值，缓存回退或美债缺年时标记并暂停该指标的阈值判断。
+- 拖动卡片或点击箭头排序，比较设置、排序和单项原值阈值保存在本浏览器和站点，同浏览器账号共享。打开或刷新时按最新观测值判断，仅在页面提示，无后台通知或交易动作。
+- 美债曲线与 CSV 使用 `GET /api/market/treasury`，支持保存视图、期限对比和本地 CSV 导入导出。CSV 首行示例 `Date,2Y,10Y`，数据行示例 `2026-01-02,4.25,4.50`，限 5000 行、1 MB，仅支持美债期限列。
+- 验收命令为 `npm test -- --runInBand tests/macro.test.ts tests/treasury.test.ts`。
