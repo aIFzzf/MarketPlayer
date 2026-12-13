@@ -43,19 +43,27 @@ export class BinanceAdapter implements BrokerAdapter {
       cancelOrder: this.cancelOrder.bind(this),
       executeOrder: async (user, order, confirmation) => {
         try {
-          if (user.id !== userId || order.userId !== userId || (order.orderType ?? 'LO') !== 'LO') throw new Error('Order account or type mismatch');
+          const orderType = order.orderType ?? 'LO';
+          if (user.id !== userId || order.userId !== userId || !['LO', 'MO'].includes(orderType)) throw new Error('Order account or type mismatch');
           if (order.market !== 'btc') throw new Error('Unsupported Binance market');
           const symbol = order.symbol.trim().toUpperCase().replace(/[-/]USD(T)?$/, 'USDT');
           const pair = symbol === 'BTC' ? 'BTCUSDT' : symbol;
           if (!/^[A-Z0-9]+USDT$/.test(pair)) throw new Error('Unsupported Binance spot symbol');
           const price = order.limitPrice ?? order.referencePrice;
-          if (!price || !Number.isFinite(price)) throw new Error('Missing Binance limit price');
+          if (orderType === 'LO' && (!price || !Number.isFinite(price))) throw new Error('Missing Binance limit price');
           consumeMcpOrderConfirmation(userId, { broker: this.broker, symbol: order.symbol, direction: order.direction,
-            normalizedQuantity: order.quantity, price }, confirmation);
-          const result = mcpOrderResult(await client.callTool(tool.name, {
-            symbol: pair, side: order.direction.toUpperCase(), type: 'LIMIT', timeInForce: 'GTC',
-            quantity: String(order.quantity), price: String(price), newClientOrderId: order.id,
-          }));
+            normalizedQuantity: order.quantity, orderType: orderType as 'LO' | 'MO',
+            ...(orderType === 'LO' ? { price } : {}) }, confirmation);
+          const placeArgs = orderType === 'MO'
+            ? {
+                symbol: pair, side: order.direction.toUpperCase(), type: 'MARKET',
+                quantity: String(order.quantity), newClientOrderId: order.id,
+              }
+            : {
+                symbol: pair, side: order.direction.toUpperCase(), type: 'LIMIT', timeInForce: 'GTC',
+                quantity: String(order.quantity), price: String(price), newClientOrderId: order.id,
+              };
+          const result = mcpOrderResult(await client.callTool(tool.name, placeArgs));
           if (!result.success) return result;
           const query = findOrderTool(tools, ['spot_get_order', 'get_spot_order', 'spot_query_order', 'query_order', 'get_order']);
           return reconcileMcpOrder(this, userId, result, query ? async () =>

@@ -22,6 +22,7 @@
       <button id="broker-open" type="button" class="secondary" aria-haspopup="dialog" disabled>💼 多账户管理</button>
       <button id="risk-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🛡️ 风控与规则</button>
       <button id="notification-settings-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🔔 通知设置</button>
+      <a href="/dashboard/insights.html#treasury">美债利差 ↗</a>
       <a href="/dashboard/insights.html">投资复盘 ↗</a>
       <a href="/dashboard/dashboard.html">后台监控 ↗</a>
     </div>
@@ -132,14 +133,30 @@
       <p id="ticket-readonly" class="ticket-readonly hint" role="status" hidden>此标的仅支持行情分析，不支持下单（大盘指数 / 大宗商品 / 日股 / 欧洲股市 / 韩国股市 / 虚拟货币）。可正常查看日 / 周 / 月 K 线、MACD 与筹码分布。</p>
       <form id="order-form">
         <fieldset id="ticket-fields" disabled>
-          <label>方向<select id="direction"><option value="buy">买入 / 做多</option><option value="sell">卖出 / 做空</option></select></label>
+          <div class="ticket-field">
+            <span class="ticket-field-label">方向</span>
+            <div id="direction-toggle" class="segmented-toggle direction-toggle" role="group" aria-label="交易方向">
+              <button id="direction-buy" type="button" class="segment-btn buy" data-direction="buy" aria-pressed="true">买入</button>
+              <button id="direction-sell" type="button" class="segment-btn sell" data-direction="sell" aria-pressed="false">卖出</button>
+            </div>
+            <select id="direction" class="sr-only" tabindex="-1" aria-hidden="true"><option value="buy">买入 / 做多</option><option value="sell">卖出 / 做空</option></select>
+          </div>
+          <div class="ticket-field">
+            <span class="ticket-field-label">委托类型</span>
+            <div id="order-type-toggle" class="segmented-toggle order-type-toggle" role="group" aria-label="委托类型">
+              <button id="order-type-lo" type="button" class="segment-btn" data-order-type="LO" aria-pressed="true">限价单 (LO)</button>
+              <button id="order-type-mo" type="button" class="segment-btn" data-order-type="MO" aria-pressed="false">市价单 (MO)</button>
+            </div>
+            <select id="order-type" class="sr-only" tabindex="-1" aria-hidden="true"><option value="LO">限价单 (LO)</option><option value="MO">市价单 (MO)</option></select>
+          </div>
           <div class="field-row"><label>数量方式<select id="size-mode"><option value="positionPct">资产比例 %</option><option value="quantity">股数 / 数量</option></select></label><label>委托规模<input id="order-size" type="number" min="0.01" max="100" step="0.01" value="5" required></label></div>
-          <label>入场价<input id="entry-price" type="number" min="0.000001" step="any" placeholder="留空按实时参考价"></label>
-          <div class="field-row"><label>止损价 SL<input id="stop-loss" type="number" min="0.000001" step="any"></label><label>止盈价 TP<input id="take-profit" type="number" min="0.000001" step="any"></label></div>
-          <label>移动止损 %<input id="trailing-stop" type="number" min="0.000001" max="99.999999" step="any" placeholder="可选"></label>
+          <label id="entry-price-wrap"><span id="entry-price-label">限价</span><input id="entry-price" type="number" min="0" step="0.01" placeholder="自动填入最新价"></label>
+          <p id="market-price-hint" class="market-price-hint hint" hidden>按市价成交（预估价 = 最新价 —）</p>
+          <div class="field-row"><label>止损价 SL<input id="stop-loss" type="number" min="0" step="any"></label><label>止盈价 TP<input id="take-profit" type="number" min="0" step="any"></label></div>
+          <label>移动止损 %<input id="trailing-stop" type="number" min="0.01" max="99.99" step="any" placeholder="可选"></label>
           <p id="rr-preview" class="rr" aria-live="polite">R:R —</p>
           <label class="checkbox"><input id="override-warning" type="checkbox">确认覆盖风控警告（无法覆盖拦截）</label>
-          <button id="place-order" type="submit" class="primary">预览并确认委托</button>
+          <button id="place-order" type="submit" class="primary btn-buy" data-direction="buy">预览 · 限价买入</button>
           <button id="confirm-delivery" type="button" class="secondary" hidden>按原推送确认（忽略调整）</button>
         </fieldset>
       </form>

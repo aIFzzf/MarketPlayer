@@ -16,6 +16,7 @@ function normalize<T extends { symbol: string; market: ChartMarket }>(input: T):
 }
 export const paperOrderSchema = instrumentSchema.extend({
   side: z.enum(['buy', 'sell']), quantity: positive, price: positive,
+  orderType: z.enum(['LO', 'MO']).optional(),
   stopLossPct: z.number().finite().positive().lt(100).optional(),
   takeProfitPct: z.number().finite().positive().max(10000).optional(),
   timestamp: timestamp.optional(),

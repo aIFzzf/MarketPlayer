@@ -101,6 +101,7 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       riskCheckResult: risk, sentAt: new Date(), status: 'pending' });
     // Expiry/ignore/confirm all use conditional updates: only one can win this claim.
     // Recheck expiry in the UPDATE because quotes and risk checks may take time.
+    const orderType = preview?.orderType ?? input.orderType ?? 'LO';
     const orderToken = delivery.status === 'order_failed' ? randomUUID() : delivery.orderToken;
     const claimed = await queryOne<SignalDelivery>(`UPDATE signal_deliveries SET status = 'confirmed', confirmed_at = NOW(),
       adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5, queued_intent = $7::jsonb, next_dispatch_at = NULL,
@@ -109,7 +110,7 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       AND ($6::boolean OR EXISTS (SELECT 1 FROM signals s WHERE s.id = signal_deliveries.signal_id
         AND s.status IN ('generated', 'sent') AND s.expires_at > NOW())) RETURNING *`,
     [delivery.id, userId, queued ? requestedPct : positionPct, input.overrideWarning ?? false, orderToken, !deliveryId,
-      queued ? JSON.stringify({ broker, binding, symbol, market, direction, quantity, price: referencePrice,
+      queued ? JSON.stringify({ broker, binding, symbol, market, direction, orderType, quantity, price: referencePrice,
         expires: new Date(signal.expiresAt).getTime() }) : null]);
     if (!claimed) throw new TradeError(409, 'Delivery already handled or signal expired');
     publishTradingEvent('delivery', claimed, userId);
@@ -119,8 +120,9 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       return claimed;
     }
     let order = await db.createOrder({ deliveryId: delivery.id, userId, broker: adapter.broker,
-      symbol, market, direction, quantity, referencePrice, limitPrice: preview?.price ?? input.entryPrice ?? input.price,
-      orderType: 'LO', orderRole: 'entry', preOrderRiskCheck: risk });
+      symbol, market, direction, quantity, referencePrice,
+      limitPrice: orderType === 'MO' ? undefined : (preview?.price ?? input.entryPrice ?? input.price),
+      orderType, orderRole: 'entry', preOrderRiskCheck: risk });
     const automatic = await createEntryProtection(order, { ...signal, ...protection });
     const result = await submitOnce(order, claimed, () => preview
       ? adapter.executeOrder(user, order, { confirmed: true, preview }) : adapter.executeOrder(user, order));

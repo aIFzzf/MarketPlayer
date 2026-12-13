@@ -45,10 +45,11 @@ export async function stepExecuteOrder(
       broker, quantity: intent.quantity, price: intent.price, positionPct: Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
     }, user.id);
     if (quantity !== intent.quantity) throw new UnrecoverableError('Lot rules changed; request fresh confirmation');
+    const orderType = intent.orderType ?? 'LO';
     order = await createOrder({
-      deliveryId: delivery.id, userId: user.id, broker, limitPrice: intent.price,
+      deliveryId: delivery.id, userId: user.id, broker, limitPrice: orderType === 'MO' ? undefined : intent.price,
       symbol: signal.symbol, market: signal.market, direction: signal.direction === 'long' ? 'buy' : 'sell',
-      quantity, referencePrice, preOrderRiskCheck: riskCheck, orderRole: 'entry', orderType: 'LO',
+      quantity, referencePrice, preOrderRiskCheck: riskCheck, orderRole: 'entry', orderType,
     });
   }
   if (order.broker !== adapter.broker) throw new UnrecoverableError('Preferred broker changed during order retry');

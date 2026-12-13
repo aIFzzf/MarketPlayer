@@ -423,3 +423,84 @@ it.each(['futu', 'binance'] as const)('guards %s MCP execution and reconciles ca
   expect(await prepared.executeOrder(user, { ...order, direction: 'sell' }, confirmation)).toMatchObject({ success: true, brokerOrderId: 'mcp-order' });
   expect(await prepared.executeOrder(user, { ...order, direction: 'sell' }, confirmation)).toMatchObject({ success: false });
 });
+
+it('supports market orders (MO) in schema, preview, fingerprint binding, and order persistence without limitPrice', async () => {
+  const moInput: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10, orderType: 'MO' };
+  const loInput: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10, orderType: 'LO' };
+  expect((await api('/preview', { ...moInput, entryPrice: 100 })).status).toBe(400);
+  expect((await api('/preview', { ...moInput, price: 100 })).status).toBe(400);
+  expect((await api('/preview', { ...moInput, orderType: 'INVALID' })).status).toBe(400);
+
+  const preview = await previewOrder(owner, moInput);
+  expect(preview).toMatchObject({ orderType: 'MO', price: 100, estimatedNotional: 1000, normalizedQuantity: 10 });
+  expect(preview.adjustmentWarnings.some(msg => msg.includes('滑点'))).toBe(true);
+
+  // Fingerprint binds orderType: MO token cannot be used for LO, and LO token cannot be used for MO.
+  await expect(placeDirectOrder(owner, { ...loInput, previewToken: preview.previewToken, confirmed: true })).rejects.toMatchObject({ status: 409 });
+  const loPreview = await previewOrder(owner, loInput);
+  await expect(placeDirectOrder(owner, { ...moInput, previewToken: loPreview.previewToken, confirmed: true })).rejects.toMatchObject({ status: 409 });
+
+  await placeDirectOrder(owner, { ...moInput, previewToken: preview.previewToken, confirmed: true });
+  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({
+    orderType: 'MO', referencePrice: 100, limitPrice: undefined,
+  }));
+});
+
+it('maps MO orders without price for Longbridge OAuth MCP, Futu MCP (official and legacy), and Binance MCP', async () => {
+  // 1. Longbridge OAuth MCP
+  const lbCall = oauthLongbridge();
+  const moInput: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'sell', quantity: 5, orderType: 'MO' };
+  const lbPreview = await previewOrder(owner, moInput);
+  const [previewTool, previewArgs] = jest.mocked(LongbridgeMcpClient.prototype.callTool).mock.calls[0];
+  expect(previewTool).toBe('submit_order');
+  expect(previewArgs).toEqual({ symbol: 'AAPL.US', side: 'Sell', order_type: 'MO', submitted_quantity: '5', time_in_force: 'Day' });
+  await placeDirectOrder(owner, { ...moInput, previewToken: lbPreview.previewToken, confirmed: true });
+  expect(lbCall).toHaveBeenCalledWith('submit_order', {
+    symbol: 'AAPL.US', side: 'Sell', order_type: 'MO', submitted_quantity: '5', time_in_force: 'Day', execute: 'official-code',
+  });
+
+  // 2. Futu MCP (official trading_order_place and legacy trade_place_order)
+  for (const futuTool of ['trading_order_place', 'trade_place_order'] as const) {
+    clock += ORDER_DEBOUNCE_MS + 1000;
+    snapshot.broker = 'futu';
+    jest.mocked(decrypt).mockReturnValue(JSON.stringify({ authType: 'oauth_mcp', mcpUrl: 'https://futu.example/mcp',
+      clientId: 'client', accessToken: 'token', expiresAt: clock + 3600000, orderMode: 'B' }));
+    const futu = new FutuAdapter();
+    jest.spyOn(futu, 'getAccountSnapshotForOrder').mockResolvedValue(snapshot);
+    jest.spyOn(futu, 'getAccountSnapshot').mockResolvedValue(snapshot);
+    jest.spyOn(futu, 'invalidatePositionCache').mockResolvedValue();
+    jest.spyOn(FutuMcpClient.prototype, 'listTools').mockResolvedValue([{ name: futuTool }]);
+    const futuCall = jest.spyOn(FutuMcpClient.prototype, 'callTool').mockImplementation(async name =>
+      name === 'account_authorized_trd_accs' ? { accounts: [{ acc_id: 'acc-1' }] } : { order_id: 'futu-mo', status: 'SUBMITTED' });
+    jest.mocked(getBrokerAdapter).mockReturnValue(futu);
+    const futuInput: DirectOrderInput = { symbol: 'AAPL', market: 'us', broker: 'futu', direction: 'buy', quantity: 10, orderType: 'MO' };
+    const futuPreview = await previewOrder(owner, futuInput);
+    await placeDirectOrder(owner, { ...futuInput, previewToken: futuPreview.previewToken, confirmed: true });
+    const placed = futuCall.mock.calls.find(([name]) => name === futuTool)!;
+    if (futuTool === 'trading_order_place') {
+      expect(placed[1]).toEqual({ acc_id: 'acc-1', code: 'US.AAPL', side: 'BUY', order_type: 'MARKET', qty: '10', time_in_force: 'DAY', remark: 'MarketPlayer order=order' });
+    } else {
+      expect(placed[1]).toEqual({ acc_id: 'acc-1', code: 'US.AAPL', trd_side: 'BUY', order_type: 'MARKET', qty: 10, remark: 'MarketPlayer order=order' });
+    }
+    expect(placed[1]).not.toHaveProperty('price');
+  }
+
+  // 3. Binance MCP
+  clock += ORDER_DEBOUNCE_MS + 1000;
+  snapshot.broker = 'binance';
+  jest.mocked(decrypt).mockReturnValue(JSON.stringify({ authType: 'oauth_mcp', mcpUrl: 'https://binance.example/mcp',
+    clientId: 'client', accessToken: 'token', expiresAt: clock + 3600000 }));
+  const binance = new BinanceAdapter();
+  jest.spyOn(binance, 'getAccountSnapshotForOrder').mockResolvedValue(snapshot);
+  jest.spyOn(binance, 'getAccountSnapshot').mockResolvedValue(snapshot);
+  jest.spyOn(binance, 'invalidatePositionCache').mockResolvedValue();
+  jest.mocked(BinanceMcpClient.prototype.listTools).mockResolvedValue([{ name: 'spot_new_order' }]);
+  const binanceCall = jest.mocked(BinanceMcpClient.prototype.callTool).mockResolvedValue({ orderId: 'bn-mo', status: 'FILLED' });
+  jest.mocked(getBrokerAdapter).mockReturnValue(binance);
+  const bnInput: DirectOrderInput = { symbol: 'BTC-USD', market: 'btc', broker: 'binance', direction: 'buy', quantity: 0.01, orderType: 'MO' };
+  const bnPreview = await previewOrder(owner, bnInput);
+  await placeDirectOrder(owner, { ...bnInput, previewToken: bnPreview.previewToken, confirmed: true });
+  expect(binanceCall).toHaveBeenCalledWith('spot_new_order', {
+    symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: '0.01', newClientOrderId: 'order',
+  });
+});

@@ -141,15 +141,16 @@ export async function cancelFutuOrder(
 }
 
 function buildPlaceOrderRequest(order: Order): FutuPlaceOrderRequest {
+  const isMarket = order.orderType === 'MO';
   const reference = order.referencePrice ?? 0;
   const slipPct = Math.max(0, config.FUTU_ORDER_PRICE_SLIPPAGE_PCT);
-  const price = applySlippage(reference, order.direction, slipPct, order.market);
+  const price = isMarket ? 0 : (order.limitPrice ?? applySlippage(reference, order.direction, slipPct, order.market));
   const qty = Math.max(1, Math.floor(order.quantity));
 
   return {
     trdMarket: mapTrdMarket(order.market),
     trdSide: order.direction === 'buy' ? 'BUY' : 'SELL',
-    orderType: 'NORMAL',
+    orderType: isMarket ? 'MARKET' : 'NORMAL',
     code: normalizeCode(order.symbol, order.market),
     qty,
     price,
