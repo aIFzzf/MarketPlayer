@@ -401,6 +401,12 @@
     if (!values.stopLossPrice && !values.takeProfitPrice && !hasEntry) values.entryPrice = null;
     chart?.setLevels({ ...values, direction: currentDirection(), editable: !!state.token && !state.busy && !readOnly() && !pendingOrder }, state.protections.filter(item => current(item) && item.status === 'active'));
   }
+  function traceLink(kind, id) {
+    const a = node('a', '查看依据与逐步评论 ↗');
+    a.href = '/dashboard/decisions.html?kind=' + kind + '&id=' + encodeURIComponent(id);
+    a.target = '_blank'; a.rel = 'noopener';
+    return a;
+  }
   function renderSignals() {
     const host = $('signal-feed'); host.replaceChildren();
     const rows = state.deliveries.map(delivery => ({ delivery, signal: state.signals.find(signal => signal.id === delivery.signalId) }));
@@ -412,6 +418,7 @@
       const title = button(signal.symbol + ' · ' + (signal.direction === 'long' ? '做多' : '做空') + ' · ' + number(signal.confidence) + '%', 'load-signal', delivery?.id || signal.id);
       title.className = 'feed-title'; title.disabled = false;
       card.append(title, node('p', signal.reasoning || 'AI 交易建议'), node('p', stamp(signal.createdAt) + ' · ' + (delivery?.status || signal.status) + (expiry(signal) ? ' · 已失效' : ''), 'muted'));
+      card.append(traceLink('signal', signal.id));
       const risk = delivery?.riskCheckResult;
       if (risk) card.append(node('p', '风控 ' + risk.status + ' · ' + [...(risk.warningMessages || []), ...(risk.blockReasons || [])].join('；'), risk.status === 'pass' ? 'muted' : 'negative'));
       if (delivery) {
@@ -784,6 +791,8 @@
         node('p', '入场 ' + price(signal.suggestedEntryPrice) + ' / SL ' + price(signal.suggestedStopLossPrice) + ' / TP ' + price(signal.suggestedTakeProfitPrice)));
       const reasons = node('ul'); (signal.reasons || []).forEach(reason => reasons.append(node('li', reason))); host.append(reasons);
       if (request.includeAi) host.append(node('p', data.aiSynthesis?.status === 'completed' ? 'AI 综合解读：' + data.aiSynthesis.summary : 'AI 综合解读暂不可用 · ' + (data.aiSynthesis?.reason || 'unavailable')));
+      host.append(data.decisionId ? traceLink('technical', data.decisionId) :
+        node('p', '本次分析未归档，请检查数据库迁移 023。', 'negative'));
       chart?.setData(data); quoteReceived(data.quote); renderMonitor(); updatePreview();
       featureStatus('analysis-status', request.symbol + ' · ' + request.timeframe + ' · 技术评分为启发式参考');
     });

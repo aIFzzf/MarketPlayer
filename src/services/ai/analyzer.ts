@@ -281,3 +281,15 @@ export async function reviewExecution(summary: ReturnType<typeof import('../trad
     return { status: 'completed', model: result.model, text: result.content.trim() };
   } catch { return { status: 'unavailable' }; }
 }
+
+// The committee sends only an instrument and its public research evidence.
+export async function committeeCompletion(prompt: string) {
+  if (!config.AI_API_KEY?.trim() && !(config.AI_PROVIDER === 'anthropic' && config.ANTHROPIC_API_KEY?.trim())) {
+    throw new Error('AI unavailable');
+  }
+  await checkAndIncrementCostCounter('committee');
+  const result = await getAIProvider().sendMessage([{ role: 'user', content: prompt }],
+    { maxTokens: 400, temperature: 0.1, timeoutMs: 10000 });
+  await logAICost({ callType: 'committee', model: result.model, ...result.usage });
+  return { model: result.model, text: result.content };
+}

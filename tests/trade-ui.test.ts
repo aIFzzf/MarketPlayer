@@ -34,6 +34,13 @@ it('serves the trading workbench with v4 charts and reachable local assets', asy
   expect(response.headers.get('content-type')).toMatch(/text\/html/);
   const html = await response.text();
   expect(html).toContain('src="/js/lightweight-charts.js"');
+  const nav = html.slice(html.indexOf('<nav class="top-nav"'), html.indexOf('</nav>'));
+  for (const page of ['decisions', 'committee']) {
+    expect(nav).toContain('href="/dashboard/' + page + '.html"');
+    expect((await fetch(base + '/dashboard/' + page + '.html')).status).toBe(200);
+    expect((await fetch(base + '/js/' + page + '.js')).status).toBe(200);
+  }
+  expect(html).toContain('查看分析历史与评论');
   expect(html).not.toContain('unpkg.com');
   expect(readFileSync(path.join(root, 'public/js/lightweight-charts.js')))
     .toEqual(readFileSync(path.join(root, 'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js')));

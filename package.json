@@ -4,8 +4,9 @@
   "description": "AI Trading Assistant for Chinese Investors",
   "main": "electron/main.js",
   "scripts": {
+    "research:sync": "ts-node src/scripts/research-sync.ts",
     "dev": "ts-node src/index.ts",
-    "build": "tsc && cp src/db/migrations/*.sql dist/db/migrations/",
+    "build": "tsc && cp src/db/migrations/*.sql dist/db/migrations/ && cp src/services/research/*.py dist/services/research/",
     "start": "node dist/index.js",
     "desktop": "npm run build && electron electron/main.js",
     "desktop:pack": "npm run build && electron-builder --mac --dir",
@@ -51,6 +52,7 @@
   "license": "MIT",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.24.0",
+    "@duckdb/node-api": "2.0.1-r.1",
     "@sentry/node": "^7.0.0",
     "@types/cors": "^2.8.19",
     "@types/jsonwebtoken": "^9.0.10",

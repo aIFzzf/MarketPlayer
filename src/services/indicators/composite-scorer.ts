@@ -28,12 +28,22 @@ export interface TechnicalSignal {
   action: 'buy' | 'sell' | 'hold';
   confidence: number;
   reasons: string[];
+  votes: { key: string; weight: number; value: number; reason: string }[];
+  coverage: number;
   suggestedEntryPrice: number | null;
   suggestedStopLossPrice: number | null;
   suggestedTakeProfitPrice: number | null;
   stopLossPct: number | null;
   takeProfitPct: number | null;
   chartMarkers: TechnicalChartMarker[];
+}
+
+export function technicalVerdict(delta: number, coverage: number, barCount: number) {
+  const score = Math.round(Math.max(0, Math.min(100, 50 + delta / 2)));
+  const ready = barCount >= 26 && coverage >= 60;
+  const bias: TechnicalSignal['bias'] = ready && score >= 65 ? 'bullish' : ready && score <= 35 ? 'bearish' : 'neutral';
+  const action: TechnicalSignal['action'] = bias === 'bullish' ? 'buy' : bias === 'bearish' ? 'sell' : 'hold';
+  return { score, bias, action, ready };
 }
 
 /** Deterministic heuristic, not a probability or an order. Weights: MACD 30, RSI 15,
@@ -43,10 +53,12 @@ export interface TechnicalSignal {
  */
 export function scoreSymbolTechnicals({ bars, macd, rsi, ma, bollinger, chipDistribution: chips }: TechnicalInputs): TechnicalSignal {
   const reasons: string[] = [];
+  const votes: TechnicalSignal['votes'] = [];
   let delta = 0;
   let coverage = 0;
   const price = bars.at(-1)?.close;
-  const vote = (weight: number, value: number, reason: string) => {
+  const vote = (key: string, weight: number, value: number, reason: string) => {
+    votes.push({ key, weight, value, reason });
     coverage += weight;
     delta += weight * value;
     reasons.push(reason);
@@ -56,34 +68,31 @@ export function scoreSymbolTechnicals({ bars, macd, rsi, ma, bollinger, chipDist
     if (macd.latest && bars.length >= 26) {
       const value = macd.latest.crossSignal === 'golden' ? 1 : macd.latest.crossSignal === 'death' ? -1
         : (compare(macd.latest.histogram, 0) + compare(macd.latest.dif, 0)) / 2;
-      vote(30, value, `MACD: ${macd.latest.crossSignal !== 'none' ? `${macd.latest.crossSignal} cross` : value > 0 ? 'positive momentum' : value < 0 ? 'negative momentum' : 'mixed/flat momentum'}`);
+      vote('MACD', 30, value, `MACD: ${macd.latest.crossSignal !== 'none' ? `${macd.latest.crossSignal} cross` : value > 0 ? 'positive momentum' : value < 0 ? 'negative momentum' : 'mixed/flat momentum'}`);
     }
     if (rsi.latest) {
       const value = rsi.latest.zone === 'oversold' ? 1 : rsi.latest.zone === 'overbought' ? -1 : compare(rsi.latest.value, 50) * 0.35;
-      vote(15, value, `RSI: ${rsi.latest.value.toFixed(1)} (${rsi.latest.zone})`);
+      vote('RSI', 15, value, `RSI: ${rsi.latest.value.toFixed(1)} (${rsi.latest.zone})`);
     }
     const averages = Object.entries(ma).filter(([, result]) => result.latest).sort(([a], [b]) => Number(a) - Number(b));
     if (averages.length) {
       const comparisons = averages.map(([, result]) => compare(price, result.latest!.value));
       for (let i = 1; i < averages.length; i++) comparisons.push(compare(averages[i - 1][1].latest!.value, averages[i][1].latest!.value));
       const value = comparisons.reduce((sum, item) => sum + item, 0) / comparisons.length;
-      vote(25, value, `MA: ${value > 0 ? 'bullish' : value < 0 ? 'bearish' : 'mixed/flat'} price and average alignment`);
+      vote('MA', 25, value, `MA: ${value > 0 ? 'bullish' : value < 0 ? 'bearish' : 'mixed/flat'} price and average alignment`);
     }
     if (bollinger.latest) {
       const { lower, upper, middle } = bollinger.latest;
       const value = compare(upper, lower) === 0 ? 0 : price <= lower ? 1 : price >= upper ? -1 : compare(price, middle) * 0.25;
-      vote(10, value, `Bollinger: ${value === 1 ? 'at/below lower band' : value === -1 ? 'at/above upper band' : 'inside bands'}`);
+      vote('Bollinger', 10, value, `Bollinger: ${value === 1 ? 'at/below lower band' : value === -1 ? 'at/above upper band' : 'inside bands'}`);
     }
     if (chips.bins.length && !chips.unavailableReason) {
       const costSide = compare(price, chips.avgCost);
       const value = costSide === 0 ? 0 : (costSide + compare(chips.profitRatio, 0.5)) / 2;
-      vote(20, value, `Chips: price ${costSide > 0 ? 'above' : costSide < 0 ? 'below' : 'at'} estimated average cost`);
+      vote('Chips', 20, value, `Chips: price ${costSide > 0 ? 'above' : costSide < 0 ? 'below' : 'at'} estimated average cost`);
     }
   }
-  const score = Math.round(Math.max(0, Math.min(100, 50 + delta / 2)));
-  const ready = bars.length >= 26 && coverage >= 60;
-  const bias = ready && score >= 65 ? 'bullish' : ready && score <= 35 ? 'bearish' : 'neutral';
-  const action = bias === 'bullish' ? 'buy' : bias === 'bearish' ? 'sell' : 'hold';
+  const { score, bias, action, ready } = technicalVerdict(delta, coverage, bars.length);
   if (!ready) reasons.push('Insufficient history or indicator coverage; hold');
   else if (action === 'hold') reasons.push('Indicators do not agree strongly enough; hold');
 
@@ -115,7 +124,7 @@ export function scoreSymbolTechnicals({ bars, macd, rsi, ma, bollinger, chipDist
     target = price * (1 + direction * takeProfitPct / 100);
     marker(bars[bars.length - 1].timestamp, price, action, 'composite');
   }
-  return { score, bias, action, confidence: Math.round(Math.abs(delta)), reasons,
+  return { score, bias, action, votes, coverage, confidence: Math.round(Math.abs(delta)), reasons,
     suggestedEntryPrice: entry, suggestedStopLossPrice: stop, suggestedTakeProfitPrice: target,
     stopLossPct, takeProfitPct, chartMarkers };
 }

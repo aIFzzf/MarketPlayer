@@ -14,7 +14,7 @@ export async function getMarketAnalysis(symbol: string, market: ChartMarket, tim
   const shares = security && security.circulatingShares > 0 ? security.circulatingShares : undefined;
   const display = getBenchmarkDisplay(normalizeSymbol(symbol, market), market);
   return {
-    symbol, market, ...getMarketClassification(symbol, market), ...(display ? { display } : {}), timeframe, candlesticks, quote,
+    symbol, market, ...getMarketClassification(symbol, market), ...(display ? { display } : {}), timeframe, candlesticks, quote, ...(shares ? { circulatingShares: shares } : {}),
     changePct: quote?.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null,
     ...calculateTechnicalIndicators(candlesticks, shares),
   };

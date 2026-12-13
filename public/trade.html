@@ -19,6 +19,8 @@
       <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
       <nav class="top-nav" aria-label="主导航">
         <a class="active" href="/dashboard/trade.html" aria-current="page">交易工作台</a>
+        <a href="/dashboard/decisions.html">建议溯源</a>
+        <a href="/dashboard/committee.html">研究委员会</a>
         <a href="/dashboard/quant.html">🧪 量化回测</a>
         <a href="/dashboard/macro.html">🌍 宏观看板</a>
         <a href="/dashboard/insights.html">📈 投资复盘</a>
@@ -114,7 +116,7 @@
         <button id="chart-reset-zoom" type="button">重置缩放 / 查看全部</button>
         <button id="analyze" type="button" disabled>📊 智能分析</button><label class="checkbox"><input id="analysis-include-ai" type="checkbox">包含 AI 综合解读</label>
       </div>
-      <section class="analysis-card" aria-label="智能分析"><p id="analysis-status" class="hint" role="status" aria-live="polite">选择标的后点击智能分析</p><div id="analysis-result"></div><button id="analysis-fill" type="button" class="secondary" disabled>一键带入买卖点</button></section>
+      <section class="analysis-card" aria-label="智能分析"><p id="analysis-status" class="hint" role="status" aria-live="polite">选择标的后点击智能分析</p><div id="analysis-result"></div><button id="analysis-fill" type="button" class="secondary" disabled>一键带入买卖点</button> <a href="/dashboard/decisions.html">查看分析历史与评论 ↗</a></section>
       <p id="chart-status" class="muted hint" role="status" aria-live="polite">等待行情 · 点击图表可填入价格</p>
       <p id="chart-legend" class="chart-legend" aria-label="历史 K 线行情">日期 — · 开 O — · 高 H — · 低 L — · 收 C — · 量 V — · 涨跌幅 —</p>
       <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><div id="level-overlay">

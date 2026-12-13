@@ -76,3 +76,7 @@ junit.xml
 PHASE1_COMPLETE.md
 SETUP_COMPLETE.md
 
+
+/data/research/
+!src/db/migrations/022_research_committee.sql
+!src/db/migrations/023_decision_history.sql
