@@ -5,6 +5,7 @@ import { backtestRequestSchema, runBacktest } from '../../services/quant/backtes
 import { scanRequestSchema, scanWatchlistStrategy } from '../../services/quant/scanner';
 import { paperTrader, paperOrderSchema, paperResetSchema } from '../../services/quant/paper-trader';
 import { regressionRequestSchema, runQuantAutoRegression } from '../../services/quant/regression';
+import { loopRequestSchema, runQuantBacktestLoop } from '../../services/quant/loop-optimizer';
 import {
   continuousTrainingRequestSchema,
   getTrainingHistory,
@@ -38,6 +39,12 @@ router.post('/regression', (req, res, next) => {
   void (async () => {
     const request = regressionRequestSchema.parse(req.body);
     res.json(await runQuantAutoRegression(request));
+  })().catch(next);
+});
+router.post('/loop', (req, res, next) => {
+  void (async () => {
+    const request = loopRequestSchema.parse(req.body ?? {});
+    res.json(await runQuantBacktestLoop(request));
   })().catch(next);
 });
 const historyQuerySchema = z.object({

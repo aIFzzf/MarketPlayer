@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b1018">
+  <title>🧪 量化模拟回测 &amp; Loop 寻优实验室 · MarketPlayer</title>
+  <link rel="stylesheet" href="/dashboard/quant.css">
+  <script defer src="/js/auth.js"></script>
+  <script defer src="/js/quant-lab.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a href="/dashboard/trade.html">交易工作台</a>
+        <a class="active" href="/dashboard/quant.html" aria-current="page">🧪 量化回测</a>
+        <a href="/dashboard/macro.html">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+        <a href="/dashboard/dashboard.html">🖥️ 后台监控</a>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span class="safety-badge" title="所有量化回测与 Loop 寻优均运行在独立模拟盘引擎中，绝不调用真实券商下单接口">🔒 100% 隔离模拟盘 · 零实盘下单</span>
+      <span id="auth-pill" class="auth-pill" data-state="checking">检测登录状态…</span>
+    </div>
+  </header>
+
+  <main class="quant-main">
+    <section id="auth-banner" class="auth-banner" hidden>
+      <div class="auth-banner-text">
+        <strong>需要登录后运行量化回测与模拟盘操作</strong>
+        <p class="muted">请先前往 <a href="/dashboard/trade.html#auth-form">交易工作台登录</a>，或直接使用下方谷歌邮箱快捷登录。</p>
+      </div>
+      <form id="quant-auth-form" class="inline-auth-form">
+        <input name="email" type="email" maxlength="254" placeholder="neozheng2336@gmail.com" value="neozheng2336@gmail.com" autocomplete="email" required>
+        <button type="submit" class="primary">登录账户</button>
+        <button type="button" data-auth-logout class="secondary">退出</button>
+        <span data-auth-status class="muted"></span>
+      </form>
+    </section>
+
+    <section class="page-header">
+      <div>
+        <h1>🧪 量化模拟回测 &amp; Loop 寻优实验室</h1>
+        <p class="muted">多品种 × 多策略 Walk-Forward 滚动回测矩阵 · 自动参数 Loop 寻优 · 100% 隔离模拟盘账本</p>
+      </div>
+      <div class="header-badges">
+        <span class="meta-chip" id="last-run-badge">尚未运行回测</span>
+      </div>
+    </section>
+
+    <!-- Isolated Paper Account Summary Strip -->
+    <section id="paper-account-strip" class="paper-strip panel" aria-label="独立模拟盘账户概览">
+      <div class="strip-head">
+        <div class="strip-title">
+          <h2>💼 隔离模拟盘账户</h2>
+          <span class="muted">独立虚拟资金账本 · 与实盘完全隔离</span>
+        </div>
+        <div class="strip-actions">
+          <button id="btn-paper-refresh" type="button" class="secondary">🔄 刷新模拟盘账户</button>
+          <button id="btn-paper-reset" type="button" class="danger-outline">重置模拟盘 ($100,000)</button>
+        </div>
+      </div>
+      <div class="paper-metrics-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">虚拟净资产 (Equity)</span>
+          <strong id="paper-equity" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">可用现金 (Cash)</span>
+          <strong id="paper-cash" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">已实现盈亏 (Realized)</span>
+          <strong id="paper-realized" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">未实现盈亏 (Unrealized)</span>
+          <strong id="paper-unrealized" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">模拟成交笔数</span>
+          <strong id="paper-trades" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">历史最大回撤</span>
+          <strong id="paper-drawdown" class="kpi-value">—</strong>
+        </div>
+      </div>
+      <p id="paper-status" class="muted hint" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- Controls Panel -->
+    <section id="quant-controls" class="panel controls-panel" aria-label="回测与寻优参数配置">
+      <div class="panel-head">
+        <h2>⚙️ 标的、策略与风控参数</h2>
+        <div class="panel-head-actions">
+          <label class="toggle-label">
+            <input id="opt-fetch-market" type="checkbox" checked>
+            拉取真实历史K线（不可用时自动降级确定性模拟K线）
+          </label>
+        </div>
+      </div>
+
+      <div class="controls-grid">
+        <!-- Symbols selector -->
+        <div class="control-block">
+          <div class="block-label">
+            <span>回测标的 (Symbols)</span>
+            <span class="muted" id="selected-symbols-count">已选 5 个</span>
+          </div>
+          <div id="symbol-checkboxes" class="chip-grid" role="group" aria-label="选择回测标的">
+            <label class="chip-check"><input type="checkbox" value="AAPL.US" data-market="us" checked><span>AAPL.US</span><small>美股</small></label>
+            <label class="chip-check"><input type="checkbox" value="SPY.US" data-market="us" checked><span>SPY.US</span><small>美股</small></label>
+            <label class="chip-check"><input type="checkbox" value="700.HK" data-market="hk" checked><span>700.HK</span><small>港股</small></label>
+            <label class="chip-check"><input type="checkbox" value="3033.HK" data-market="hk" checked><span>3033.HK</span><small>港股</small></label>
+            <label class="chip-check"><input type="checkbox" value="3968.HK" data-market="hk"><span>3968.HK</span><small>港股</small></label>
+            <label class="chip-check"><input type="checkbox" value="GC=F" data-market="commodity" checked><span>GC=F</span><small>黄金</small></label>
+          </div>
+          <div class="custom-symbol-row">
+            <input id="custom-symbol" type="text" maxlength="32" placeholder="自定义代码，如 NVDA.US / 9988.HK / BTC-USD" spellcheck="false">
+            <select id="custom-market" aria-label="自定义标的市场">
+              <option value="us">美股 (us)</option>
+              <option value="hk">港股 (hk)</option>
+              <option value="a">A股 (a)</option>
+              <option value="commodity">大宗商品 (commodity)</option>
+              <option value="crypto">加密 (crypto)</option>
+              <option value="btc">BTC (btc)</option>
+            </select>
+            <button id="btn-add-symbol" type="button" class="secondary">+ 添加标的</button>
+          </div>
+        </div>
+
+        <!-- Strategies selector -->
+        <div class="control-block">
+          <div class="block-label">
+            <span>回测策略 (Strategies)</span>
+            <span class="muted" id="selected-strategies-count">已选 6 个</span>
+          </div>
+          <div id="strategy-checkboxes" class="chip-grid" role="group" aria-label="选择量化策略">
+            <label class="chip-check"><input type="checkbox" value="kdj_cross" checked><span>kdj_cross</span><small>KDJ 金叉死叉</small></label>
+            <label class="chip-check"><input type="checkbox" value="ema_cross" checked><span>ema_cross</span><small>EMA20/120</small></label>
+            <label class="chip-check"><input type="checkbox" value="macd_cross" checked><span>macd_cross</span><small>MACD 交叉</small></label>
+            <label class="chip-check"><input type="checkbox" value="ema_kdj_and" checked><span>ema_kdj_and</span><small>EMA+KDJ 共振</small></label>
+            <label class="chip-check"><input type="checkbox" value="rsi_range" checked><span>rsi_range</span><small>RSI 超买超卖</small></label>
+            <label class="chip-check"><input type="checkbox" value="macd_rsi_or" checked><span>macd_rsi_or</span><small>MACD/RSI 组合</small></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Numeric Parameters -->
+      <div class="params-row">
+        <label class="param-field">
+          <span>滚动轮次 (rounds)</span>
+          <input id="param-rounds" type="number" min="2" max="10" step="1" value="10">
+        </label>
+        <label class="param-field">
+          <span>Loop 迭代数 (iterations)</span>
+          <input id="param-iterations" type="number" min="1" max="6" step="1" value="4">
+        </label>
+        <label class="param-field">
+          <span>止损 % (stopLossPct)</span>
+          <input id="param-sl" type="number" min="0.5" max="50" step="0.5" value="5">
+        </label>
+        <label class="param-field">
+          <span>止盈 % (takeProfitPct)</span>
+          <input id="param-tp" type="number" min="1" max="200" step="0.5" value="12">
+        </label>
+        <label class="param-field">
+          <span>止损冷却K线 (cooldownBars)</span>
+          <input id="param-cooldown" type="number" min="0" max="50" step="1" value="5">
+        </label>
+        <label class="param-field">
+          <span>手续费 bps (commissionBps)</span>
+          <input id="param-commission" type="number" min="0" max="500" step="1" value="5">
+        </label>
+        <label class="param-field">
+          <span>滑点 bps (slippageBps)</span>
+          <input id="param-slippage" type="number" min="0" max="500" step="1" value="5">
+        </label>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="actions-bar">
+        <button id="btn-run-regression" type="button" class="primary">▶ 运行多品种 × 多策略回测</button>
+        <button id="btn-run-loop" type="button" class="accent">🔁 启动自动 Loop 寻优</button>
+        <button id="btn-refresh-paper-inline" type="button" class="secondary">🔄 刷新模拟盘账户</button>
+        <span id="run-status" class="run-status" role="status" aria-live="polite">就绪：点击按钮运行回测或自动 Loop 寻优</span>
+      </div>
+      <div id="run-warnings" class="warnings-box" hidden></div>
+    </section>
+
+    <!-- Strategy x Symbol Heatmap Matrix -->
+    <section id="matrix-section" class="panel" aria-label="品种与策略回测热力矩阵">
+      <div class="panel-head">
+        <div>
+          <h2>📊 品种 × 策略回测热力矩阵 (Heatmap Matrix)</h2>
+          <p class="muted" id="matrix-subtitle">点击任意单元格可展开该标的 × 策略的 Walk-Forward 逐轮明细与模拟盘成交账本</p>
+        </div>
+        <div id="metric-pills" class="metric-pills" role="group" aria-label="切换热力图主指标">
+          <button type="button" data-metric="avgReturnPct" aria-pressed="true">平均收益</button>
+          <button type="button" data-metric="avgAlphaPct" aria-pressed="false">平均 Alpha</button>
+          <button type="button" data-metric="avgSharpe" aria-pressed="false">Sharpe</button>
+          <button type="button" data-metric="avgWinRatePct" aria-pressed="false">胜率</button>
+          <button type="button" data-metric="worstMaxDrawdownPct" aria-pressed="false">最大回撤</button>
+        </div>
+      </div>
+
+      <div id="matrix-table-wrap" class="table-wrap">
+        <div class="empty-state">尚未运行回测。点击上方 <strong>▶ 运行多品种 × 多策略回测</strong> 或 <strong>🔁 启动自动 Loop 寻优</strong> 查看完整热力矩阵。</div>
+      </div>
+
+      <!-- Inline Cell Detail Drawer -->
+      <div id="cell-detail-drawer" class="detail-drawer" hidden>
+        <div class="drawer-head">
+          <div>
+            <h3 id="drawer-title">明细</h3>
+            <p id="drawer-subtitle" class="muted"></p>
+          </div>
+          <button id="drawer-close" type="button" class="secondary">✕ 收起明细</button>
+        </div>
+        <div id="drawer-content" class="drawer-content"></div>
+      </div>
+    </section>
+
+    <!-- Loop Iteration Progress & Evolution Table -->
+    <section id="loop-section" class="panel" aria-label="Loop 参数寻优迭代对比">
+      <div class="panel-head">
+        <div>
+          <h2>🔁 Loop 参数寻优迭代对比 (Parameter Evolution)</h2>
+          <p class="muted" id="loop-subtitle">综合评分 = Sharpe×0.4 + 平均收益×0.3 + (胜率/20)×0.2 − 最大回撤×0.1，对比 Iteration #1 基线演进</p>
+        </div>
+        <button id="btn-apply-best" type="button" class="primary" hidden>🏆 采用此最优参数</button>
+      </div>
+      <div id="loop-table-wrap" class="table-wrap">
+        <div class="empty-state">尚未运行自动 Loop 寻优。点击 <strong>🔁 启动自动 Loop 寻优</strong> 自动测试多组风控参数（止损 / 止盈 / 冷却周期）并筛选最优组合。</div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -15,6 +15,7 @@ export const DEFAULT_REGRESSION_SYMBOLS = [
 const candleSchema = z.object({ timestamp: z.number().finite().nonnegative(), open: z.number().finite().positive(),
   high: z.number().finite().positive(), low: z.number().finite().positive(), close: z.number().finite().positive(),
   volume: z.number().finite().nonnegative() }).strict();
+const STOP_LOSS_COOLDOWN_BARS = 5;
 export const regressionRequestSchema = paperResetSchema.extend({
   rounds: z.number().int().min(1).max(50).default(10),
   inSampleBars: z.number().int().min(120).max(2000).default(120),
@@ -25,6 +26,7 @@ export const regressionRequestSchema = paperResetSchema.extend({
   fetchMarketData: z.boolean().default(false),
   stopLossPct: z.number().finite().positive().lt(100).default(5),
   takeProfitPct: z.number().finite().positive().max(10000).default(10),
+  cooldownBars: z.number().int().min(0).max(50).default(STOP_LOSS_COOLDOWN_BARS),
 }).strict().superRefine((input, context) => {
   const keys = new Set<string>();
   input.symbols.forEach((item, index) => {
@@ -113,7 +115,6 @@ async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<
 
 function average(values: number[]): number { return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0; }
 
-const STOP_LOSS_COOLDOWN_BARS = 5;
 const MAX_SLICE_DRAWDOWN_PCT = 10;
 const EMA_KDJ_CONFIRMATION_BARS = 5;
 const MEAN_REVERSION_PRESETS = new Set<StrategyPreset>(['rsi_range', 'macd_rsi_or']);
@@ -219,7 +220,7 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
           const barExits = await engine.processBar(userId, symbol, market, bar, pendingExit);
           for (const exitTrade of barExits) {
             if (exitTrade.reason === 'stop_loss') {
-              cooldownUntilIndex = index + STOP_LOSS_COOLDOWN_BARS;
+              cooldownUntilIndex = index + request.cooldownBars;
               consecutiveStopLosses += 1;
             } else if (exitTrade.realizedPnl > 0) {
               consecutiveStopLosses = 0;

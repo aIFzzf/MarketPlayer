@@ -1,0 +1,703 @@
+(function () {
+  'use strict';
+
+  const STRATEGY_LABELS = {
+    kdj_cross: 'KDJ 金叉死叉',
+    ema_cross: 'EMA 20/120',
+    macd_cross: 'MACD 交叉',
+    ema_kdj_and: 'EMA+KDJ 共振',
+    rsi_range: 'RSI 区间反转',
+    macd_rsi_or: 'MACD/RSI 组合',
+  };
+
+  const METRIC_CONFIG = {
+    avgReturnPct: { label: '平均收益', format: v => formatSignedPct(v), invert: false, neutral: 0, scale: 12 },
+    avgAlphaPct: { label: '平均 Alpha', format: v => formatSignedPct(v), invert: false, neutral: 0, scale: 10 },
+    avgSharpe: { label: 'Sharpe', format: v => formatNum(v, 2), invert: false, neutral: 0, scale: 2.5 },
+    avgWinRatePct: { label: '胜率', format: v => formatPct(v), invert: false, neutral: 50, scale: 35 },
+    worstMaxDrawdownPct: { label: '最大回撤', format: v => formatPct(v), invert: true, neutral: 6, scale: 10 },
+  };
+
+  const state = {
+    activeMetric: 'avgReturnPct',
+    matrix: [],
+    bestStrategyBySymbol: {},
+    selectedCellKey: null,
+    loopReport: null,
+    busy: false,
+  };
+
+  const $ = id => document.getElementById(id);
+
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatNum(value, digits = 2) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    return value.toFixed(digits);
+  }
+
+  function formatPct(value, digits = 2) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    return `${value.toFixed(digits)}%`;
+  }
+
+  function formatSignedPct(value, digits = 2) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    return `${value >= 0 ? '+' : ''}${value.toFixed(digits)}%`;
+  }
+
+  function formatSignedNum(value, digits = 2) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    return `${value >= 0 ? '+' : ''}${value.toFixed(digits)}`;
+  }
+
+  function formatCurrency(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      maximumFractionDigits: 2,
+    }).format(value);
+  }
+
+  function formatDate(ts) {
+    if (typeof ts !== 'number' || !Number.isFinite(ts)) return '—';
+    const d = new Date(ts * 1000);
+    return Number.isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 10);
+  }
+
+  function setStatus(message, tone = '') {
+    const el = $('run-status');
+    if (!el) return;
+    el.textContent = message;
+    el.className = 'run-status' + (tone ? ` ${tone}` : '');
+  }
+
+  function setBusy(busy) {
+    state.busy = busy;
+    const ids = ['btn-run-regression', 'btn-run-loop', 'btn-paper-refresh', 'btn-paper-reset', 'btn-refresh-paper-inline'];
+    ids.forEach(id => {
+      const btn = $(id);
+      if (btn) btn.disabled = busy;
+    });
+  }
+
+  function renderWarnings(warnings) {
+    const box = $('run-warnings');
+    if (!box) return;
+    if (!Array.isArray(warnings) || warnings.length === 0) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = `<strong>⚠️ 运行提示 (${warnings.length})</strong><ul>${warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
+  }
+
+  function updateSelectionCounts() {
+    const symbolsCount = document.querySelectorAll('#symbol-checkboxes input[type="checkbox"]:checked').length;
+    const strategiesCount = document.querySelectorAll('#strategy-checkboxes input[type="checkbox"]:checked').length;
+    const symEl = $('selected-symbols-count');
+    const strEl = $('selected-strategies-count');
+    if (symEl) symEl.textContent = `已选 ${symbolsCount} 个`;
+    if (strEl) strEl.textContent = `已选 ${strategiesCount} 个`;
+  }
+
+  function updateAuthUI() {
+    const token = window.MarketAuth ? window.MarketAuth.getToken() : '';
+    const pill = $('auth-pill');
+    const banner = $('auth-banner');
+    if (pill) {
+      pill.dataset.state = token ? 'authed' : 'unauthed';
+      pill.textContent = token ? '● 已登录' : '● 未登录';
+    }
+    if (banner) {
+      banner.hidden = Boolean(token);
+    }
+  }
+
+  async function apiFetch(url, options = {}) {
+    if (!window.MarketAuth) throw new Error('认证模块未加载');
+    const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+    const response = await window.MarketAuth.fetch(url, { ...options, headers });
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+    if (response.status === 401) {
+      updateAuthUI();
+      throw new Error('登录已失效或未登录，请先登录后重试。');
+    }
+    if (!response.ok) {
+      const detail = data?.details?.[0]?.message ? ` (${data.details[0].message})` : '';
+      throw new Error((data?.error || `请求失败 (${response.status})`) + detail);
+    }
+    return data;
+  }
+
+  function renderPaperSummary(account) {
+    const equityEl = $('paper-equity');
+    const cashEl = $('paper-cash');
+    const realizedEl = $('paper-realized');
+    const unrealizedEl = $('paper-unrealized');
+    const tradesEl = $('paper-trades');
+    const ddEl = $('paper-drawdown');
+
+    if (equityEl) equityEl.textContent = formatCurrency(account.equity);
+    if (cashEl) cashEl.textContent = formatCurrency(account.cash);
+    if (realizedEl) {
+      realizedEl.textContent = `${account.realizedPnl >= 0 ? '+' : ''}${formatCurrency(account.realizedPnl)}`;
+      realizedEl.className = `kpi-value ${account.realizedPnl >= 0 ? 'positive' : 'negative'}`;
+    }
+    if (unrealizedEl) {
+      unrealizedEl.textContent = `${account.unrealizedPnl >= 0 ? '+' : ''}${formatCurrency(account.unrealizedPnl)}`;
+      unrealizedEl.className = `kpi-value ${account.unrealizedPnl >= 0 ? 'positive' : 'negative'}`;
+    }
+    if (tradesEl) tradesEl.textContent = String(Array.isArray(account.ledger) ? account.ledger.length : 0);
+    if (ddEl) {
+      ddEl.textContent = formatPct(account.maxDrawdownPct);
+      ddEl.className = `kpi-value ${account.maxDrawdownPct > 10 ? 'negative' : ''}`;
+    }
+  }
+
+  async function refreshPaperAccount() {
+    const statusEl = $('paper-status');
+    if (!window.MarketAuth || !window.MarketAuth.getToken()) {
+      if (statusEl) statusEl.textContent = '登录后可查看或重置独立模拟盘账户。';
+      return;
+    }
+    try {
+      if (statusEl) statusEl.textContent = '正在刷新模拟盘账户…';
+      const account = await apiFetch('/api/trade/paper/summary', { method: 'GET' });
+      renderPaperSummary(account);
+      if (statusEl) {
+        statusEl.textContent = `已同步模拟盘 · 初始资金 ${formatCurrency(account.initialCapital)} · 手续费 ${account.commissionBps} bps · 滑点 ${account.slippageBps} bps`;
+      }
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `刷新模拟盘失败：${error.message}`;
+    }
+  }
+
+  async function resetPaperAccount() {
+    const statusEl = $('paper-status');
+    setBusy(true);
+    try {
+      const commissionBps = Number($('param-commission').value);
+      const slippageBps = Number($('param-slippage').value);
+      const account = await apiFetch('/api/trade/paper/reset', {
+        method: 'POST',
+        body: JSON.stringify({
+          initialCapital: 100000,
+          commissionBps: Number.isFinite(commissionBps) ? commissionBps : 5,
+          slippageBps: Number.isFinite(slippageBps) ? slippageBps : 5,
+        }),
+      });
+      renderPaperSummary(account);
+      if (statusEl) statusEl.textContent = '模拟盘账户已重置为 $100,000.00（持仓与流水已清空）。';
+    } catch (error) {
+      if (statusEl) statusEl.textContent = `重置模拟盘失败：${error.message}`;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function readFormInputs() {
+    const instruments = [...document.querySelectorAll('#symbol-checkboxes input[type="checkbox"]:checked')].map(el => ({
+      symbol: el.value,
+      market: el.dataset.market || 'us',
+    }));
+    const strategies = [...document.querySelectorAll('#strategy-checkboxes input[type="checkbox"]:checked')].map(el => el.value);
+
+    if (instruments.length === 0) throw new Error('请至少选择一个回测标的');
+    if (strategies.length === 0) throw new Error('请至少选择一个量化策略');
+
+    return {
+      instruments,
+      strategies,
+      rounds: Math.min(10, Math.max(2, parseInt($('param-rounds').value, 10) || 10)),
+      iterations: Math.min(6, Math.max(1, parseInt($('param-iterations').value, 10) || 4)),
+      stopLossPct: Number($('param-sl').value) || 5,
+      takeProfitPct: Number($('param-tp').value) || 12,
+      cooldownBars: Math.max(0, parseInt($('param-cooldown').value, 10) || 0),
+      commissionBps: Math.max(0, Number($('param-commission').value) || 0),
+      slippageBps: Math.max(0, Number($('param-slippage').value) || 0),
+      fetchMarketData: Boolean($('opt-fetch-market')?.checked),
+    };
+  }
+
+  function addCustomSymbol() {
+    const input = $('custom-symbol');
+    const marketSelect = $('custom-market');
+    const raw = (input?.value || '').trim().toUpperCase();
+    const market = marketSelect?.value || 'us';
+    if (!raw) return;
+
+    const existing = [...document.querySelectorAll('#symbol-checkboxes input[type="checkbox"]')].find(
+      el => el.value.toUpperCase() === raw && (el.dataset.market || 'us') === market,
+    );
+    if (existing) {
+      existing.checked = true;
+      input.value = '';
+      updateSelectionCounts();
+      return;
+    }
+
+    const label = document.createElement('label');
+    label.className = 'chip-check';
+    label.innerHTML = `<input type="checkbox" value="${escapeHtml(raw)}" data-market="${escapeHtml(market)}" checked><span>${escapeHtml(raw)}</span><small>${escapeHtml(market)}</small>`;
+    $('symbol-checkboxes').appendChild(label);
+    input.value = '';
+    updateSelectionCounts();
+  }
+
+  function computeCompositeScore(cell) {
+    return (
+      cell.avgSharpe * 0.4
+      + cell.avgReturnPct * 0.3
+      + (cell.avgWinRatePct / 20) * 0.2
+      - cell.worstMaxDrawdownPct * 0.1
+    );
+  }
+
+  function aggregateRegressionResults(results) {
+    const grouped = new Map();
+    for (const row of results || []) {
+      const key = `${row.market}:${row.symbol}::${row.strategy}`;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(row);
+    }
+
+    const matrix = [];
+    for (const rows of grouped.values()) {
+      const first = rows[0];
+      const avg = fn => rows.reduce((s, r) => s + fn(r), 0) / rows.length;
+      const cell = {
+        symbol: first.symbol,
+        market: first.market,
+        strategy: first.strategy,
+        rounds: rows.length,
+        avgReturnPct: avg(r => r.metrics.returnPct),
+        avgAlphaPct: avg(r => r.metrics.alphaPct),
+        avgSharpe: avg(r => r.metrics.sharpe),
+        avgWinRatePct: avg(r => r.metrics.winRatePct),
+        worstMaxDrawdownPct: Math.max(...rows.map(r => r.metrics.maxDrawdownPct)),
+        totalTrades: rows.reduce((s, r) => s + r.metrics.paperTrades, 0),
+        dataSource: first.dataSource,
+        roundDetails: rows,
+      };
+      cell.compositeScore = computeCompositeScore(cell);
+      matrix.push(cell);
+    }
+
+    const bestStrategyBySymbol = {};
+    for (const cell of matrix) {
+      const current = bestStrategyBySymbol[cell.symbol];
+      if (!current || cell.compositeScore > current.compositeScore) {
+        bestStrategyBySymbol[cell.symbol] = cell;
+      }
+    }
+
+    return { matrix, bestStrategyBySymbol };
+  }
+
+  function heatmapStyle(value, metricKey) {
+    const cfg = METRIC_CONFIG[metricKey] || METRIC_CONFIG.avgReturnPct;
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '';
+    const diff = cfg.invert ? (cfg.neutral - value) : (value - cfg.neutral);
+    const intensity = Math.min(0.32, Math.max(0.05, Math.abs(diff) / cfg.scale * 0.28));
+    if (diff >= 0) {
+      return `background: rgba(75, 217, 172, ${intensity.toFixed(3)});`;
+    }
+    return `background: rgba(255, 124, 139, ${intensity.toFixed(3)});`;
+  }
+
+  function renderMatrix() {
+    const wrap = $('matrix-table-wrap');
+    if (!wrap) return;
+    if (!state.matrix.length) {
+      wrap.innerHTML = '<div class="empty-state">暂无矩阵数据。</div>';
+      return;
+    }
+
+    const symbolsOrder = [];
+    const symbolMeta = new Map();
+    const strategiesOrder = [];
+    const cellMap = new Map();
+
+    for (const cell of state.matrix) {
+      if (!symbolMeta.has(cell.symbol)) {
+        symbolsOrder.push(cell.symbol);
+        symbolMeta.set(cell.symbol, { market: cell.market, dataSource: cell.dataSource });
+      }
+      if (!strategiesOrder.includes(cell.strategy)) {
+        strategiesOrder.push(cell.strategy);
+      }
+      cellMap.set(`${cell.symbol}::${cell.strategy}`, cell);
+    }
+
+    const metricKey = state.activeMetric;
+    const cfg = METRIC_CONFIG[metricKey] || METRIC_CONFIG.avgReturnPct;
+
+    let html = '<table class="matrix-table"><thead><tr><th>标的 / 数据源</th>';
+    for (const strategy of strategiesOrder) {
+      const label = STRATEGY_LABELS[strategy] || strategy;
+      html += `<th>${escapeHtml(strategy)}<div class="muted" style="font-size:11px;font-weight:400">${escapeHtml(label)}</div></th>`;
+    }
+    html += '</tr></thead><tbody>';
+
+    for (const symbol of symbolsOrder) {
+      const meta = symbolMeta.get(symbol);
+      const bestForSym = state.bestStrategyBySymbol[symbol]?.strategy;
+      const sourceLabel = meta.dataSource === 'fetched' ? '历史行情' : meta.dataSource === 'provided' ? '自定义K线' : '模拟K线';
+      html += `<tr><td class="symbol-col"><div>${escapeHtml(symbol)}</div><div class="symbol-meta"><span>${escapeHtml(meta.market.toUpperCase())}</span><span class="source-tag ${escapeHtml(meta.dataSource)}">${escapeHtml(sourceLabel)}</span></div></td>`;
+
+      for (const strategy of strategiesOrder) {
+        const key = `${symbol}::${strategy}`;
+        const cell = cellMap.get(key);
+        if (!cell) {
+          html += '<td class="matrix-cell muted">—</td>';
+          continue;
+        }
+        const value = cell[metricKey];
+        const isBest = bestForSym === strategy;
+        const isSelected = state.selectedCellKey === key;
+        const primaryColor = cfg.invert
+          ? (value <= cfg.neutral ? 'positive' : 'negative')
+          : (value >= cfg.neutral ? 'positive' : 'negative');
+
+        html += `<td class="matrix-cell${isSelected ? ' selected' : ''}" data-cell-key="${escapeHtml(key)}" style="${heatmapStyle(value, metricKey)}" tabindex="0" role="button" aria-label="查看 ${escapeHtml(symbol)} ${escapeHtml(strategy)} 详情">
+          <div class="cell-top">
+            <span class="cell-primary ${primaryColor}">${escapeHtml(cfg.format(value))}</span>
+            ${isBest ? '<span class="best-badge">🏆 Best</span>' : ''}
+          </div>
+          <div class="cell-sub">
+            <span>胜率 ${escapeHtml(formatPct(cell.avgWinRatePct, 1))}</span>
+            <span>回撤 ${escapeHtml(formatPct(cell.worstMaxDrawdownPct, 1))}</span>
+            <span>${escapeHtml(String(cell.totalTrades))}笔</span>
+          </div>
+        </td>`;
+      }
+      html += '</tr>';
+    }
+    html += '</tbody></table>';
+    wrap.innerHTML = html;
+
+    wrap.querySelectorAll('.matrix-cell[data-cell-key]').forEach(td => {
+      const open = () => {
+        const key = td.dataset.cellKey;
+        const cell = cellMap.get(key);
+        if (cell) openCellDrawer(key, cell);
+      };
+      td.addEventListener('click', open);
+      td.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          open();
+        }
+      });
+    });
+  }
+
+  function openCellDrawer(key, cell) {
+    state.selectedCellKey = key;
+    renderMatrix();
+
+    const drawer = $('cell-detail-drawer');
+    const title = $('drawer-title');
+    const subtitle = $('drawer-subtitle');
+    const content = $('drawer-content');
+    if (!drawer || !content) return;
+
+    drawer.hidden = false;
+    if (title) {
+      title.textContent = `${cell.symbol} × ${cell.strategy} (${STRATEGY_LABELS[cell.strategy] || cell.strategy})`;
+    }
+    if (subtitle) {
+      subtitle.textContent = `均值收益 ${formatSignedPct(cell.avgReturnPct)} · Alpha ${formatSignedPct(cell.avgAlphaPct)} · Sharpe ${formatNum(cell.avgSharpe, 2)} · 胜率 ${formatPct(cell.avgWinRatePct)} · 最大回撤 ${formatPct(cell.worstMaxDrawdownPct)} · 综合分 ${formatNum(cell.compositeScore, 3)}`;
+    }
+
+    const rounds = Array.isArray(cell.roundDetails) ? cell.roundDetails : [];
+    if (!rounds.length) {
+      content.innerHTML = '<p class="muted">当前单元格未包含逐轮明细。</p>';
+      return;
+    }
+
+    let roundsHtml = '<div><div class="drawer-subhead">Walk-Forward 逐轮回测明细</div><div class="table-wrap"><table><thead><tr><th>轮次</th><th>测试区间</th><th>策略收益</th><th>基准收益</th><th>Alpha</th><th>Sharpe</th><th>胜率</th><th>最大回撤</th><th>成交笔数</th></tr></thead><tbody>';
+    const ledgerRows = [];
+    for (const r of rounds) {
+      const m = r.metrics;
+      roundsHtml += `<tr>
+        <td>#${escapeHtml(String(r.round))}</td>
+        <td>${escapeHtml(formatDate(r.testStartTime))} ~ ${escapeHtml(formatDate(r.testEndTime))}</td>
+        <td class="${m.returnPct >= 0 ? 'positive' : 'negative'}">${escapeHtml(formatSignedPct(m.returnPct))}</td>
+        <td class="${m.benchmarkReturnPct >= 0 ? 'positive' : 'negative'}">${escapeHtml(formatSignedPct(m.benchmarkReturnPct))}</td>
+        <td class="${m.alphaPct >= 0 ? 'positive' : 'negative'}">${escapeHtml(formatSignedPct(m.alphaPct))}</td>
+        <td>${escapeHtml(formatNum(m.sharpe, 2))}</td>
+        <td>${escapeHtml(formatPct(m.winRatePct, 1))}</td>
+        <td>${escapeHtml(formatPct(m.maxDrawdownPct, 2))}</td>
+        <td>${escapeHtml(String(m.paperTrades))}</td>
+      </tr>`;
+      for (const trade of (r.ledger || [])) {
+        ledgerRows.push({ round: r.round, trade });
+      }
+    }
+    roundsHtml += '</tbody></table></div></div>';
+
+    let ledgerHtml = `<div><div class="drawer-subhead">模拟盘成交账本 (共 ${ledgerRows.length} 笔，最多展示前 50 笔)</div>`;
+    if (!ledgerRows.length) {
+      ledgerHtml += '<p class="muted">该策略在所选区间内无触发成交。</p></div>';
+    } else {
+      ledgerHtml += '<div class="table-wrap"><table><thead><tr><th>轮次</th><th>日期</th><th>方向</th><th>数量</th><th>参考价</th><th>成交价</th><th>手续费</th><th>已实现盈亏</th><th>触发原因</th></tr></thead><tbody>';
+      for (const { round, trade } of ledgerRows.slice(0, 50)) {
+        ledgerHtml += `<tr>
+          <td>#${escapeHtml(String(round))}</td>
+          <td>${escapeHtml(formatDate(trade.timestamp))}</td>
+          <td class="${trade.side === 'buy' ? 'positive' : 'negative'}">${escapeHtml(trade.side.toUpperCase())}</td>
+          <td>${escapeHtml(formatNum(trade.quantity, 4))}</td>
+          <td>${escapeHtml(formatNum(trade.referencePrice, 2))}</td>
+          <td>${escapeHtml(formatNum(trade.fillPrice, 2))}</td>
+          <td>${escapeHtml(formatNum(trade.commission, 2))}</td>
+          <td class="${trade.realizedPnl >= 0 ? 'positive' : 'negative'}">${trade.side === 'sell' ? escapeHtml(formatSignedNum(trade.realizedPnl, 2)) : '—'}</td>
+          <td>${escapeHtml(trade.reason)}</td>
+        </tr>`;
+      }
+      ledgerHtml += '</tbody></table></div></div>';
+    }
+
+    content.innerHTML = roundsHtml + ledgerHtml;
+  }
+
+  function applyParamsToForm(params, label) {
+    if (!params) return;
+    $('param-sl').value = String(params.stopLossPct);
+    $('param-tp').value = String(params.takeProfitPct);
+    $('param-cooldown').value = String(params.cooldownBars);
+    setStatus(`已采用参数组合【${label || '最优参数'}】：SL ${params.stopLossPct}% / TP ${params.takeProfitPct}% / Cooldown ${params.cooldownBars} 根K线`, 'success');
+  }
+
+  function renderLoopTable(report) {
+    const wrap = $('loop-table-wrap');
+    const applyBestBtn = $('btn-apply-best');
+    if (!wrap) return;
+    if (!report || !Array.isArray(report.iterations) || !report.iterations.length) {
+      wrap.innerHTML = '<div class="empty-state">暂无 Loop 寻优结果。</div>';
+      if (applyBestBtn) applyBestBtn.hidden = true;
+      return;
+    }
+
+    if (applyBestBtn && report.bestIteration) {
+      applyBestBtn.hidden = false;
+      applyBestBtn.onclick = () => applyParamsToForm(report.bestIteration.params, report.bestIteration.label);
+    }
+
+    let html = '<table class="loop-table"><thead><tr><th>迭代</th><th>风控参数 (SL / TP / Cooldown)</th><th>平均收益 (vs 基线)</th><th>Sharpe (vs 基线)</th><th>平均胜率 (vs 基线)</th><th>最差最大回撤 (vs 基线)</th><th>综合评分</th><th>操作</th></tr></thead><tbody>';
+
+    for (const iter of report.iterations) {
+      const isBaseline = iter.iteration === 1;
+      const badge = iter.isBest
+        ? '<span class="best-badge">🏆 最优参数组合</span>'
+        : isBaseline
+          ? '<span class="source-tag">Baseline</span>'
+          : '';
+
+      const deltaHtml = (val, fmt, invert = false) => {
+        if (isBaseline) return '<span class="delta-tag muted">基线</span>';
+        const good = invert ? val <= 0 : val >= 0;
+        return `<span class="delta-tag ${good ? 'positive' : 'negative'}">${escapeHtml(fmt(val))}</span>`;
+      };
+
+      html += `<tr class="${iter.isBest ? 'best-row' : ''}">
+        <td><strong>#${escapeHtml(String(iter.iteration))} ${escapeHtml(iter.label)}</strong><div>${badge}</div></td>
+        <td>
+          <span class="param-pill">SL ${escapeHtml(String(iter.params.stopLossPct))}%</span>
+          <span class="param-pill">TP ${escapeHtml(String(iter.params.takeProfitPct))}%</span>
+          <span class="param-pill">CD ${escapeHtml(String(iter.params.cooldownBars))}</span>
+        </td>
+        <td class="${iter.avgReturnPct >= 0 ? 'positive' : 'negative'}"><strong>${escapeHtml(formatSignedPct(iter.avgReturnPct))}</strong>${deltaHtml(iter.returnDeltaPct, formatSignedPct)}</td>
+        <td><strong>${escapeHtml(formatNum(iter.avgSharpe, 3))}</strong>${deltaHtml(iter.sharpeDelta, v => formatSignedNum(v, 3))}</td>
+        <td><strong>${escapeHtml(formatPct(iter.avgWinRatePct))}</strong>${deltaHtml(iter.winRateDeltaPct, formatSignedPct)}</td>
+        <td><strong>${escapeHtml(formatPct(iter.worstMaxDrawdownPct))}</strong>${deltaHtml(iter.drawdownDeltaPct, formatSignedPct, true)}</td>
+        <td><strong>${escapeHtml(formatNum(iter.compositeScore, 3))}</strong></td>
+        <td><button type="button" class="${iter.isBest ? 'primary' : 'secondary'}" data-apply-iter="${escapeHtml(String(iter.iteration))}">${iter.isBest ? '采用此最优参数' : '填入参数'}</button></td>
+      </tr>`;
+    }
+
+    html += '</tbody></table>';
+    wrap.innerHTML = html;
+
+    wrap.querySelectorAll('button[data-apply-iter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.applyIter);
+        const found = report.iterations.find(item => item.iteration === idx);
+        if (found) applyParamsToForm(found.params, found.label);
+      });
+    });
+  }
+
+  async function runRegression() {
+    let inputs;
+    try {
+      inputs = readFormInputs();
+    } catch (error) {
+      setStatus(error.message, 'error');
+      return;
+    }
+
+    setBusy(true);
+    setStatus(`正在运行 ${inputs.instruments.length} 标的 × ${inputs.strategies.length} 策略 × ${inputs.rounds} 轮回测…`, 'running');
+    renderWarnings([]);
+    const drawer = $('cell-detail-drawer');
+    if (drawer) drawer.hidden = true;
+    state.selectedCellKey = null;
+
+    try {
+      const report = await apiFetch('/api/trade/quant/regression', {
+        method: 'POST',
+        body: JSON.stringify({
+          rounds: inputs.rounds,
+          symbols: inputs.instruments,
+          strategies: inputs.strategies,
+          commissionBps: inputs.commissionBps,
+          slippageBps: inputs.slippageBps,
+          stopLossPct: inputs.stopLossPct,
+          takeProfitPct: inputs.takeProfitPct,
+          cooldownBars: inputs.cooldownBars,
+          fetchMarketData: inputs.fetchMarketData,
+        }),
+      });
+
+      const { matrix, bestStrategyBySymbol } = aggregateRegressionResults(report.results);
+      state.matrix = matrix;
+      state.bestStrategyBySymbol = bestStrategyBySymbol;
+      renderMatrix();
+      renderWarnings(report.warnings);
+
+      const badge = $('last-run-badge');
+      if (badge) {
+        badge.textContent = `单次回测完成 · ${matrix.length} 组合 · ${report.rounds} 轮`;
+      }
+      setStatus(`回测完成：共评估 ${report.results.length} 个 Walk-Forward 切片（SL ${inputs.stopLossPct}% / TP ${inputs.takeProfitPct}% / CD ${inputs.cooldownBars}）`, 'success');
+    } catch (error) {
+      setStatus(`回测失败：${error.message}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runLoopOptimization() {
+    let inputs;
+    try {
+      inputs = readFormInputs();
+    } catch (error) {
+      setStatus(error.message, 'error');
+      return;
+    }
+
+    setBusy(true);
+    setStatus(`正在执行 ${inputs.iterations} 轮自动参数 Loop 寻优（${inputs.instruments.length} 标的 × ${inputs.strategies.length} 策略 × ${inputs.rounds} 滚动轮次）…`, 'running');
+    renderWarnings([]);
+    const drawer = $('cell-detail-drawer');
+    if (drawer) drawer.hidden = true;
+    state.selectedCellKey = null;
+
+    try {
+      const report = await apiFetch('/api/trade/quant/loop', {
+        method: 'POST',
+        body: JSON.stringify({
+          rounds: inputs.rounds,
+          iterations: inputs.iterations,
+          instruments: inputs.instruments,
+          strategies: inputs.strategies,
+          commissionBps: inputs.commissionBps,
+          slippageBps: inputs.slippageBps,
+          fetchMarketData: inputs.fetchMarketData,
+        }),
+      });
+
+      state.loopReport = report;
+      state.matrix = report.bestMatrix || [];
+      state.bestStrategyBySymbol = report.bestStrategyBySymbol || {};
+      renderMatrix();
+      renderLoopTable(report);
+      renderWarnings(report.warnings);
+
+      const best = report.bestIteration;
+      const badge = $('last-run-badge');
+      if (badge && best) {
+        badge.textContent = `Loop 最优：#${best.iteration} ${best.label} (Score ${formatNum(best.compositeScore, 3)})`;
+      }
+      setStatus(
+        best
+          ? `Loop 寻优完成：最优组合为 #${best.iteration} ${best.label}（SL ${best.params.stopLossPct}% / TP ${best.params.takeProfitPct}% / CD ${best.params.cooldownBars}，综合分 ${formatNum(best.compositeScore, 3)}）`
+          : 'Loop 寻优完成。',
+        'success',
+      );
+    } catch (error) {
+      setStatus(`Loop 寻优失败：${error.message}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function init() {
+    if (window.MarketAuth) {
+      const authForm = $('quant-auth-form');
+      if (authForm) window.MarketAuth.mount(authForm);
+      window.MarketAuth.subscribe(() => {
+        updateAuthUI();
+        refreshPaperAccount();
+      });
+    }
+    updateAuthUI();
+    updateSelectionCounts();
+    refreshPaperAccount();
+
+    $('symbol-checkboxes')?.addEventListener('change', updateSelectionCounts);
+    $('strategy-checkboxes')?.addEventListener('change', updateSelectionCounts);
+    $('btn-add-symbol')?.addEventListener('click', addCustomSymbol);
+    $('custom-symbol')?.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        addCustomSymbol();
+      }
+    });
+
+    $('btn-run-regression')?.addEventListener('click', runRegression);
+    $('btn-run-loop')?.addEventListener('click', runLoopOptimization);
+    $('btn-paper-refresh')?.addEventListener('click', refreshPaperAccount);
+    $('btn-refresh-paper-inline')?.addEventListener('click', refreshPaperAccount);
+    $('btn-paper-reset')?.addEventListener('click', resetPaperAccount);
+
+    $('drawer-close')?.addEventListener('click', () => {
+      const drawer = $('cell-detail-drawer');
+      if (drawer) drawer.hidden = true;
+      state.selectedCellKey = null;
+      renderMatrix();
+    });
+
+    $('metric-pills')?.addEventListener('click', event => {
+      const btn = event.target.closest('button[data-metric]');
+      if (!btn) return;
+      state.activeMetric = btn.dataset.metric;
+      document.querySelectorAll('#metric-pills button[data-metric]').forEach(item => {
+        item.setAttribute('aria-pressed', String(item === btn));
+      });
+      renderMatrix();
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
