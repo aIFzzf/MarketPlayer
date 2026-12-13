@@ -18,6 +18,7 @@ export async function createSignalFromAnalysis(newsItem: NewsItem, analysis: Ana
     const result = await generateSignal(newsItem, analysis);
     if (!result) return null;
     const signal = await createSignal({ newsItemId: newsItem.id, symbol, market,
+      research: result.research && { ...result.research, source: newsItem.source },
       direction: result.direction, confidence: result.confidence,
       suggestedPositionPct: result.suggestedPositionPct, reasoning: result.reasoning,
       stopLossPct: result.stopLossPct, takeProfitPct: result.takeProfitPct,

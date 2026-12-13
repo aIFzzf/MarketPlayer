@@ -52,8 +52,13 @@ export interface RegressionRound {
 }
 export interface RegressionReport {
   rounds: number; results: RegressionRound[]; warnings: string[];
-  summary: { avgReturnPct: number; avgAlphaPct: number; avgSharpe: number; avgWinRatePct: number;
-    worstMaxDrawdownPct: number; totalPaperTrades: number; bestStrategyByMarket: Partial<Record<ChartMarket, StrategyPreset>> };
+  summary: { sampleCount: number; excludedSynthetic: number; totalPaperTrades: number;
+    bestStrategyByMarket: Partial<Record<ChartMarket, StrategyPreset>> } & (
+    | { hasSamples: true; avgReturnPct: number; avgAlphaPct: number; avgSharpe: number;
+        avgWinRatePct: number; worstMaxDrawdownPct: number }
+    | { hasSamples: false; avgReturnPct: null; avgAlphaPct: null; avgSharpe: null;
+        avgWinRatePct: null; worstMaxDrawdownPct: null }
+  );
 }
 export function strategyPreset(name: StrategyPreset) {
   const cross = (type: 'ema_cross' | 'kdj_cross' | 'macd_cross', direction: 'golden' | 'death') => ({ type, direction });
@@ -253,23 +258,36 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
       }
     }
   }
+  // Preserve all test ledgers for diagnostics, but never rank an internally generated series.
+  const eligible = results.filter(row => row.dataSource !== 'synthetic');
+  const excludedSynthetic = results.length - eligible.length;
+  if (!eligible.length) {
+    warnings.push('No eligible research samples. Synthetic results are for engineering checks only.');
+    return { rounds: request.rounds, results, warnings, summary: {
+      hasSamples: false, sampleCount: 0, excludedSynthetic, bestStrategyByMarket: {}, totalPaperTrades: 0,
+      avgReturnPct: null, avgAlphaPct: null, avgSharpe: null, avgWinRatePct: null, worstMaxDrawdownPct: null,
+    } };
+  }
   const bestStrategyByMarket: RegressionReport['summary']['bestStrategyByMarket'] = {};
-  for (const market of new Set(results.map(result => result.market))) {
+  for (const market of new Set(eligible.map(result => result.market))) {
     const ranked = request.strategies.map(strategy => ({ strategy,
-      alpha: average(results.filter(result => result.market === market && result.strategy === strategy).map(result => result.metrics.alphaPct)) }));
+      alpha: average(eligible.filter(result => result.market === market && result.strategy === strategy).map(result => result.metrics.alphaPct)) }));
     ranked.sort((a, b) => b.alpha - a.alpha);
     bestStrategyByMarket[market] = ranked[0].strategy;
   }
-  return { rounds: request.rounds, results, warnings, summary: {
-    avgReturnPct: average(results.map(result => result.metrics.returnPct)), avgAlphaPct: average(results.map(result => result.metrics.alphaPct)),
-    avgSharpe: average(results.map(result => result.metrics.sharpe)), avgWinRatePct: average(results.map(result => result.metrics.winRatePct)),
-    worstMaxDrawdownPct: Math.max(...results.map(result => result.metrics.maxDrawdownPct)),
-    totalPaperTrades: results.reduce((sum, result) => sum + result.metrics.paperTrades, 0), bestStrategyByMarket } };
+  return { rounds: request.rounds, results, warnings, summary: { hasSamples: true, sampleCount: eligible.length, excludedSynthetic,
+    avgReturnPct: average(eligible.map(result => result.metrics.returnPct)), avgAlphaPct: average(eligible.map(result => result.metrics.alphaPct)),
+    avgSharpe: average(eligible.map(result => result.metrics.sharpe)), avgWinRatePct: average(eligible.map(result => result.metrics.winRatePct)),
+    worstMaxDrawdownPct: Math.max(...eligible.map(result => result.metrics.maxDrawdownPct)),
+    totalPaperTrades: eligible.reduce((sum, result) => sum + result.metrics.paperTrades, 0), bestStrategyByMarket } };
 }
 
 export function regressionMarkdown(report: RegressionReport): string {
   const s = report.summary;
-  return [`# Quant paper walk-forward regression (${report.rounds} rounds)`, '',
+  const header = [`# Quant paper walk-forward regression (${report.rounds} rounds)`, '',
+    `Eligible slices: ${s.sampleCount}. Excluded synthetic slices: ${s.excludedSynthetic}.`, ''];
+  if (!s.hasSamples) return [...header, ...report.warnings].join('\n');
+  return [...header,
     'Historical or synthetic verification only; figures are not forecasts. GC=F uses fractional spot equivalents.',
     'Each round starts with fresh capital. Fixed presets use in-sample bars for indicator warm-up; test slices do not overlap.',
     'Best strategy is ranked retrospectively by mean out-of-sample alpha; averages weight each symbol/strategy/round equally.', '',
@@ -277,6 +295,6 @@ export function regressionMarkdown(report: RegressionReport): string {
     '| ---: | ---: | ---: | ---: | ---: | ---: |',
     `| ${s.avgReturnPct.toFixed(2)}% | ${s.avgAlphaPct.toFixed(2)}% | ${s.avgSharpe.toFixed(3)} | ${s.avgWinRatePct.toFixed(2)}% | ${s.worstMaxDrawdownPct.toFixed(2)}% | ${s.totalPaperTrades} |`, '',
     '| Market | Best strategy by average alpha | Data sources |', '| --- | --- | --- |',
-    ...Object.entries(s.bestStrategyByMarket).map(([market, strategy]) => `| ${market === 'commodity' ? 'commodity (Gold)' : market.toUpperCase()} | ${strategy} | ${[...new Set(report.results.filter(row => row.market === market).map(row => row.dataSource))].join(', ')} |`),
+    ...Object.entries(s.bestStrategyByMarket).map(([market, strategy]) => `| ${market === 'commodity' ? 'commodity (Gold)' : market.toUpperCase()} | ${strategy} | ${[...new Set(report.results.filter(row => row.market === market && row.dataSource !== 'synthetic').map(row => row.dataSource))].join(', ')} |`),
     ...report.warnings.map(warning => `\n- ${warning}`), '' ].join('\n');
 }

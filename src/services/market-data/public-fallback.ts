@@ -100,3 +100,7 @@ function parseQuote(chart: YahooChart | null, symbol: string, market: ChartMarke
     volume: finite(meta.regularMarketVolume) && meta.regularMarketVolume >= 0 ? meta.regularMarketVolume : latest?.volume ?? 0,
   };
 }
+
+export async function fiveMinuteBars(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
+  return parseBars(await fetchChart(toYahooSymbol(symbol, market), '5m', '1mo'));
+}

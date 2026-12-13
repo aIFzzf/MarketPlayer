@@ -255,6 +255,12 @@ describe('provider routing and Redis caching', () => {
   });
 
   it('keeps index/commodity identities separate from A shares and order markets', () => {
+    expect(normalizeSymbol(' dji ', 'index')).toBe('^DJI');
+    expect(normalizeSymbol('SPX', 'index')).toBe('^GSPC');
+    expect(normalizeSymbol('GSPC', 'index')).toBe('^GSPC');
+    expect(normalizeSymbol('SSE', 'index')).toBe('000001.SS');
+    expect(normalizeSymbol('DJI', 'us')).toBe('DJI.US');
+    expect(() => normalizeSymbol('AAPL', 'index')).toThrow();
     expect(normalizeSymbol('600519.SS', 'a')).toBe('600519.SH');
     expect(normalizeSymbol('000001.SS', 'index')).toBe('000001.SS');
     expect(normalizeSymbol('000001', 'a')).toBe('000001.SZ');
@@ -465,6 +471,14 @@ describe('authenticated market API', () => {
       if (market === 'macro' || market === 'fx') {
         expect(body).toMatchObject({ group: 'macro', marketLabel: '宏观/汇率', display: expect.objectContaining({ precision: expect.any(Number) }) });
       }
+    }
+  });
+
+  it('resolves DJI to the US Dow Jones index on both chart and quote requests', async () => {
+    for (const endpoint of ['quote', 'candlesticks']) {
+      const response = await fetch(`${base}/market/${endpoint}?symbol=DJI&market=index`, { headers: { Authorization: `Bearer ${token}` } });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ market: 'index', symbol: '^DJI', group: 'us' });
     }
   });
 

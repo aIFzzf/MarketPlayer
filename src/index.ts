@@ -1,3 +1,6 @@
+import { startSignalTracking, drainSignalTracking } from './services/scheduler/signal-tracking';
+import { startOrderRecovery, drainOrderRecovery } from './services/scheduler/order-recovery';
+import { startDailyEquityScheduler, drainDailyEquity } from './services/scheduler/daily-equity';
 import { initPostgres, closePostgres } from './db/postgres';
 import { initRedis, closeRedis } from './db/redis';
 import { runMigrations } from './db/migrations/runner';
@@ -56,6 +59,12 @@ export async function bootstrap() {
     // 5. 启动定时任务
     logger.info('Starting scheduled tasks...');
     scheduledTasks.push(...startAllFetchers(), startExpiryChecker(), startDailyReviewScheduler());
+    const tracking = startSignalTracking();
+    if (tracking) scheduledTasks.push(tracking);
+    const recovery = startOrderRecovery();
+    if (recovery) scheduledTasks.push(recovery);
+    const equityTask = startDailyEquityScheduler();
+    if (equityTask) scheduledTasks.push(equityTask);
     const quantTrainerTask = startQuantTrainerScheduler();
     if (quantTrainerTask) scheduledTasks.push(quantTrainerTask);
 
@@ -114,6 +123,9 @@ export function shutdown(): Promise<void> {
       catch (error) { failures.push(error); logger.error(`Failed to close ${name}`, error); }
     };
     for (const task of scheduledTasks.splice(0)) await close('scheduled task', () => task.stop());
+    await close('signal tracking', drainSignalTracking);
+    await close('order recovery', drainOrderRecovery);
+    await close('daily equity scheduler', drainDailyEquity);
     await close('daily review scheduler', () => drainDailyReviewScheduler());
     await close('quant trainer scheduler', () => drainQuantTrainerScheduler());
     const closingHttp = close('HTTP server', () => closeServer(apiServer.httpServer));

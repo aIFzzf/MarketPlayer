@@ -80,3 +80,12 @@ it('persists generated stop-loss/take-profit percentages through the news queue'
   expect(await processSignal('news', analysis)).toBe('signal');
   expect(db.createSignal).toHaveBeenCalledWith(expect.objectContaining({ stopLossPct: 5, takeProfitPct: 12 }));
 });
+
+it('separates an observed reference from the suggested entry and hashes the prompt template', async () => {
+  const quoteAt = Math.floor(Date.now() / 1000) - 5;
+  jest.mocked(getQuote).mockResolvedValue({ symbol: 'AAPL.US', market: 'us', price: 105,
+    timestamp: quoteAt, open: 100, high: 106, low: 99, volume: 1000 });
+  expect((await generateSignal(news, analysis))?.research).toMatchObject({
+    referencePrice: 105, suggestedPrice: 100, quoteAt, model: 'test', promptHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+});

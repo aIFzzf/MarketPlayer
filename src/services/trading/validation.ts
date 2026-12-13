@@ -15,7 +15,7 @@ export const orderOptionsSchema = z.object({
   stopLossPrice: positive.optional(), takeProfitPrice: positive.optional(),
   stopLossPct: pct.optional(), takeProfitPct: pct.optional(), trailingStopPct: pct.optional(),
   positionPct: positive.max(100).optional(), quantity: positive.optional(),
-  orderType: z.enum(['LO']).optional(),
+  orderType: z.enum(['LO', 'MO']).optional(),
   previewToken: z.string().min(1).max(256).optional(),
   confirmed: z.boolean().optional(),
   overrideWarning: z.boolean().optional(),
@@ -25,6 +25,8 @@ export const directOrderSchema = orderOptionsSchema.extend({
   market: z.enum(['us', 'hk', 'a', 'btc']), direction: z.enum(['buy', 'sell']),
 }).refine(value => value.quantity !== undefined || value.positionPct !== undefined, {
   message: 'quantity or positionPct is required',
+}).refine(value => value.orderType !== 'MO' || (value.entryPrice === undefined && value.price === undefined), {
+  message: 'Market orders must not specify a limit price',
 });
 export type OrderOptions = z.infer<typeof orderOptionsSchema>;
 export type DirectOrderInput = z.infer<typeof directOrderSchema>;

@@ -132,7 +132,7 @@ it('registers migration 009 for replay and declares tables, defaults, uniqueness
   await runMigrations();
   await runMigrations();
   expect(client.query.mock.calls.filter(([text]) => text === sql)).toHaveLength(2);
-  expect(client.release).toHaveBeenCalledTimes(26);
+  expect(client.release).toHaveBeenCalledTimes(client.query.mock.calls.length);
 });
 
 it('searches Yahoo by company name with bounded requests and returns only supported, canonical listings', async () => {
@@ -382,7 +382,7 @@ it('refreshes all markets, returns newly persisted counts and latest news, then 
   expect(third.body).toMatchObject({ persistedCount: 0, cooldown: false });
   expect(newsService.fetchNews).toHaveBeenCalledTimes(10);
   expect(enqueueNewsItem).toHaveBeenCalledTimes(5);
-  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1'), [30]);
+  expect(query).toHaveBeenLastCalledWith(expect.stringContaining('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1'), [150]);
 });
 
 it.each(['btc_rate_limit', 'duplicate_within_1h', 'daily_call_limit_reached'])(

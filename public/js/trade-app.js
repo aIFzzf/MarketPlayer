@@ -6,10 +6,17 @@
   const readOnly = () => !tradingMarkets.includes(state.market);
   const marketLabels = { us: '美股', hk: '港股', a: 'A股', jp: '日股', eu: '欧洲股市', kr: '韩国股市', crypto: '虚拟货币', commodity: '大宗商品', macro: '宏观/汇率' };
   const indexGroups = { '^GSPC': 'us', '^IXIC': 'us', '^DJI': 'us', '^HSI': 'hk', '^HSTECH': 'hk', '000001.SS': 'a', '399001.SZ': 'a', '^N225': 'jp', '^STOXX50E': 'eu', '^GDAXI': 'eu', '^FTSE': 'eu', '^KS11': 'kr', '^KQ11': 'kr' };
+  const indexAliases = { SPX: '^GSPC', SSE: '000001.SS', SZSE: '399001.SZ' };
+  function chartSymbol(symbol, market) {
+    const input = symbol.trim().toUpperCase();
+    if (market !== 'index') return input;
+    if (Object.hasOwn(indexAliases, input)) return indexAliases[input];
+    return Object.hasOwn(indexGroups, '^' + input) ? '^' + input : input;
+  }
   const benchmarkGroup = item => Object.hasOwn(marketLabels, item.group) ? item.group : item.market === 'index' ? indexGroups[item.symbol] : item.market === 'btc' ? 'crypto' : item.market === 'fx' ? 'macro' : item.market;
   let benchmarkFilter = 'all';
   let benchmarksCollapsed = false;
-  let filterCommentary = true;
+  let priorityOnly = true;
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const brokerLabels = { longbridge: '长桥', futu: '富途牛牛', binance: '币安' };
   const brokerNames = { longbridge: 'Longbridge', futu: 'Futu', binance: 'Binance' };
@@ -36,12 +43,14 @@
   }
   let pendingSignalId = query.get('signalId');
   if (chartMarkets.includes(query.get('market'))) state.market = query.get('market');
-  if (query.get('symbol')?.trim() && query.get('symbol').trim().length <= 32) state.symbol = query.get('symbol').trim().toUpperCase();
+  if (query.get('symbol')?.trim() && query.get('symbol').trim().length <= 32) state.symbol = chartSymbol(query.get('symbol'), state.market);
   let orderView = 'active';
   let chart;
   let chartError;
   let pendingOrder = null;
   let orderPreviewRevision = 0;
+  let drawTarget = null;
+  const lineNames = { 'entry-price': '入场', 'stop-loss': '止损', 'take-profit': '止盈' };
   let backtest = null;
   let backtestRevision = 0;
   let backtestBusy = false;
@@ -126,11 +135,8 @@
       const symBtn = node('button', item.symbol + (item.currency ? ' · ' + item.currency : ''), 'link-btn');
       symBtn.type = 'button';
       symBtn.addEventListener('click', () => {
-        if (item.market) state.market = item.market;
-        state.symbol = item.symbol;
-        $('symbol').value = item.symbol;
-        if ($('market').querySelector(`option[value="${item.market}"]`)) $('market').value = item.market;
-        void loadChart();
+        newTicket();
+        changeSymbol(item.symbol, item.market || state.market);
       });
       symTd.append(symBtn); tr.append(symTd);
       tr.append(node('td', number(item.quantity)));
@@ -239,11 +245,8 @@
       const symBtn = node('button', item.symbol + (item.currency ? ' · ' + item.currency : ''), 'link-btn');
       symBtn.type = 'button';
       symBtn.addEventListener('click', () => {
-        if (item.market) state.market = item.market;
-        state.symbol = item.symbol;
-        $('symbol').value = item.symbol;
-        if ($('market').querySelector(`option[value="${item.market}"]`)) $('market').value = item.market;
-        void loadChart();
+        newTicket();
+        changeSymbol(item.symbol, item.market || state.market);
       });
       symTd.append(symBtn); tr.append(symTd);
       tr.append(node('td', number(item.quantity)));
@@ -267,29 +270,101 @@
   function actionable(delivery, ignore = false) {
     return delivery && ['pending', 'order_failed'].includes(delivery.status) && (ignore || !expiry(state.signals.find(signal => signal.id === delivery.signalId)));
   }
+  const currentDirection = () => ($('direction').value === 'sell' ? 'sell' : 'buy');
+  const currentOrderType = () => ($('order-type').value === 'MO' ? 'MO' : 'LO');
+  const priceTick = (market = state.market) => (market === 'btc' || market === 'crypto' ? 1e-8 : 0.01);
+  const formatLimitPrice = (value, market = state.market) => Number(Number(value).toFixed(market === 'btc' || market === 'crypto' ? 6 : 2));
+  function autoFillLimitPrice() {
+    if (readOnly() || currentOrderType() !== 'LO' || $('entry-price').value !== '' || !(state.quote?.price > 0)) return;
+    $('entry-price').value = formatLimitPrice(state.quote.price, state.market);
+  }
   function syncTicket() {
     const signal = selectedSignal();
     const delivery = state.deliveries.find(item => item.id === state.selected?.id);
+    const dir = currentDirection();
+    const orderType = currentOrderType();
+    const isMarket = orderType === 'MO';
     $('direction').disabled = !!delivery;
+    $('direction-buy').disabled = !!delivery;
+    $('direction-sell').disabled = !!delivery;
+    $('direction-buy').setAttribute('aria-pressed', String(dir === 'buy'));
+    $('direction-sell').setAttribute('aria-pressed', String(dir === 'sell'));
+    $('order-type-lo').setAttribute('aria-pressed', String(!isMarket));
+    $('order-type-mo').setAttribute('aria-pressed', String(isMarket));
+    $('entry-price-label').textContent = '限价';
+    $('entry-price-wrap').hidden = isMarket;
+    $('entry-price').disabled = isMarket;
+    $('entry-price').min = '0';
+    $('entry-price').step = state.market === 'btc' || state.market === 'crypto' ? 'any' : '0.01';
+    $('market-price-hint').hidden = !isMarket;
+    $('market-price-hint').textContent = '按市价成交（预估价 = 最新价 ' + (state.quote?.price > 0 ? price(state.quote.price) : '—') + '）';
     $('ticket-context').textContent = readOnly() ? '只读基准 · ' + state.symbol + ' / ' + state.market.toUpperCase() : delivery ? '推送 ' + delivery.id.slice(0, 8) + ' · ' + (signal?.symbol || state.symbol) + ' · ' + delivery.status : '直接下单 · ' + state.symbol + ' / ' + state.market.toUpperCase();
     $('ticket-readonly').hidden = !readOnly();
-    $('place-order').textContent = delivery ? 'Adjust · 调整并下单' : '提交委托';
+    $('place-order').textContent = delivery ? '预览调整后的推送' : '预览 · ' + (isMarket ? '市价' : '限价') + (dir === 'buy' ? '买入' : '卖出');
+    $('place-order').dataset.direction = dir;
+    $('place-order').className = 'primary ' + (dir === 'buy' ? 'btn-buy' : 'btn-sell');
     $('place-order').disabled = !state.token || state.busy || readOnly() || (!!delivery && !actionable(delivery));
     $('confirm-delivery').hidden = !delivery || readOnly();
     $('confirm-delivery').disabled = state.busy || readOnly() || !actionable(delivery);
     $('ticket-fields').disabled = !state.token || state.busy || readOnly();
     updatePreview();
   }
+  function lineControls() {
+    const disabled = !state.token || state.busy || readOnly() || !!pendingOrder;
+    const isMarket = currentOrderType() === 'MO';
+    if (isMarket && drawTarget === 'entry-price') drawTarget = null;
+    for (const id of Object.keys(lineNames)) {
+      $('draw-' + id).disabled = disabled || (id === 'entry-price' && isMarket);
+      $('draw-' + id).setAttribute('aria-pressed', String(id === drawTarget));
+    }
+    $('clear-lines').disabled = disabled;
+    $('line-hint').textContent = readOnly() ? '只读标的，无法绘制委托线。' : drawTarget
+      ? '点击 K 线图设置' + lineNames[drawTarget] + '价，再点工具按钮取消。'
+      : '选择价格线后点击图表，拖动标签微调。红色为风险区，绿色为收益区。';
+  }
+  function invalidateTicket() {
+    orderPreviewRevision++;
+    if (pendingOrder) dismissOrderConfirmation();
+    drawTarget = null;
+    state.pendingLevels = null;
+  }
+  function setChartPrice(value, id = drawTarget) {
+    if (!id || !Object.hasOwn(lineNames, id) || !(value > 0) || readOnly() || !state.token || state.busy || pendingOrder) return;
+    if (id === 'entry-price' && currentOrderType() === 'MO') return;
+    invalidateTicket();
+    $(id).value = value;
+    // Freeze the visible entry when drawing a protection level against a live quote.
+    if (currentOrderType() === 'LO' && !$('entry-price').value && state.quote?.price > 0) $('entry-price').value = formatLimitPrice(state.quote.price, state.market);
+    updatePreview();
+  }
+  function protectionNote(broker) {
+    const status = state.brokerStatuses.longbridge;
+    if (broker !== 'longbridge' || status?.authType === 'oauth_mcp' || (status?.orderMode && status.orderMode !== 'A'))
+      return '此账户不跟踪止盈止损。确认只提交入场委托，不会自动平仓。';
+    return '仅长桥非 OAuth 的 A 模式支持跟踪。成交后按成交价等比例调整阈值，仅提醒，不自动平仓。';
+  }
+  function effectiveEntryPrice() {
+    if (currentOrderType() === 'LO' && $('entry-price').value !== '') {
+      const entered = Number($('entry-price').value);
+      if (Number.isFinite(entered) && entered >= priceTick()) return entered;
+    }
+    const latest = Number(state.quote?.price);
+    return Number.isFinite(latest) && latest > 0 ? latest : null;
+  }
   function levels() {
-    return { entryPrice: $('entry-price').value || state.quote?.price, stopLossPrice: $('stop-loss').value, takeProfitPrice: $('take-profit').value };
+    return { entryPrice: effectiveEntryPrice(), stopLossPrice: $('stop-loss').value, takeProfitPrice: $('take-profit').value };
   }
   function updatePreview() {
     const values = levels();
     const entry = Number(values.entryPrice), sl = Number(values.stopLossPrice), tp = Number(values.takeProfitPrice);
-    const sign = $('direction').value === 'buy' ? 1 : -1;
+    const sign = currentDirection() === 'buy' ? 1 : -1;
     const risk = (entry - sl) * sign, reward = (tp - entry) * sign;
     $('rr-preview').textContent = entry > 0 && sl > 0 && tp > 0 ? risk > 0 && reward > 0 ? 'R:R 1 : ' + number(reward / risk) + ' · 风险 ' + number(risk / entry * 100) + '% / 收益 ' + number(reward / entry * 100) + '%' : 'SL / TP 必须位于入场价的正确方向' : 'R:R — · 填写入场、止损与止盈价';
-    chart?.setLevels(values, state.protections.filter(item => current(item) && item.status === 'active'));
+    lineControls();
+    const isMarket = currentOrderType() === 'MO';
+    const hasEntry = isMarket ? values.entryPrice > 0 : ($('entry-price').value !== '' && values.entryPrice > 0);
+    if (!values.stopLossPrice && !values.takeProfitPrice && !hasEntry) values.entryPrice = null;
+    chart?.setLevels({ ...values, direction: currentDirection(), editable: !!state.token && !state.busy && !readOnly() && !pendingOrder }, state.protections.filter(item => current(item) && item.status === 'active'));
   }
   function renderSignals() {
     const host = $('signal-feed'); host.replaceChildren();
@@ -319,28 +394,64 @@
   function renderNews() {
     state.news = sortNews(state.news);
     const host = $('news-feed'); host.replaceChildren();
-    const visibleNews = filterCommentary ? state.news.filter(({ newsItem }) => window.NewsQualityFilter.isHighSignalNews(newsItem).pass) : state.news;
+    const available = state.news.filter(({ newsItem }) => !window.NewsQualityFilter.isDemoNews(newsItem));
+    const visibleNews = priorityOnly ? available.filter(({ newsItem }) => window.NewsQualityFilter.priorityNews(newsItem).pass) : available;
     if (!visibleNews.length) host.append(node('p', state.news.length ? '暂无高信号资讯' : '等待实时资讯推送', 'empty'));
-    visibleNews.forEach(({ newsItem, analysis }) => {
+    const events = new Map();
+    const byHeadline = new Map();
+    const byEvent = new Map();
+    for (const row of visibleNews) {
+      const item = row.newsItem;
+      const time = Date.parse(item.publishedAt || item.createdAt);
+      const title = window.NewsQualityFilter.headlineKey(item);
+      const copy = byHeadline.get(title);
+      const duplicate = copy && Number.isFinite(time) && Math.abs(time - copy.time) < 86400000;
+      const key = byEvent.get(item.eventKey) || (duplicate ? copy.key : item.eventKey || item.id);
+      if (title && !duplicate) byHeadline.set(title, { key, time });
+      if (item.eventKey) byEvent.set(item.eventKey, key);
+      if (!events.has(key)) events.set(key, { ...row, sources: new Map() });
+      const group = events.get(key);
+      for (const source of item.timeline || []) if (!window.NewsQualityFilter.isDemoNews(source)) group.sources.set(source.id, source);
+      group.sources.set(row.newsItem.id, row.newsItem);
+    }
+    $('news-filter-count').textContent = (priorityOnly ? '精选 ' : '全部 ') + events.size + ' 个事件';
+    events.forEach(({ newsItem, analysis, sources }) => {
       const card = node('article', null, 'feed-card');
       const symbol = analysis?.symbol || newsItem.symbols?.[0];
       if (symbol && chartMarkets.includes(analysis?.market || newsItem.market)) {
         const title = button(newsItem.title, 'load-news', newsItem.id); title.className = 'feed-title'; title.disabled = false; card.append(title);
       } else card.append(node('strong', newsItem.title));
       card.append(node('p', analysis?.summary || newsItem.aiSummary || '', 'muted'), node('p', (newsItem.source || '') + ' · ' + stamp(newsItem.publishedAt), 'muted'));
-      if (newsItem.url) {
-        try { const url = new URL(newsItem.url); if (['https:', 'http:'].includes(url.protocol)) { const link = node('a', '阅读原文 ↗'); link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); } } catch { /* Invalid source URL: omit the link. */ }
-      }
+      const addSource = (host, item) => {
+        if (!item.url) return;
+        try {
+          const url = new URL(item.url);
+          if (!['https:', 'http:'].includes(url.protocol)) return;
+          const link = node('a', '阅读原文 ↗');
+          link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; host.append(link);
+        } catch { /* Invalid source URL: omit the link. */ }
+      };
+      if (sources.size > 1) {
+        const rows = [...sources.values()].sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt));
+        const details = node('details');
+        details.append(node('summary', rows.length + ' 篇报道 · 最早 ' + stamp(rows[0].publishedAt)));
+        for (const item of rows) {
+          const entry = node('p', stamp(item.publishedAt) + ' · ' + item.source + ' · ' + item.title + ' ', 'muted');
+          addSource(entry, item);
+          details.append(entry);
+        }
+        card.append(details);
+      } else addSource(card, newsItem);
       host.append(card);
     });
   }
   function renderMonitor() {
     const orders = $('active-orders'); orders.replaceChildren();
-    const active = orderView === 'history' ? state.orders : state.orders.filter(order => ['pending', 'submitted', 'partial_filled'].includes(order.status));
+    const active = orderView === 'history' ? state.orders : state.orders.filter(order => ['pending', 'submitted', 'partial_filled', 'reconciliation'].includes(order.status));
     if (!active.length) orders.append(node('p', orderView === 'history' ? '暂无订单历史' : '暂无活动委托', 'empty'));
     active.forEach(order => {
       const card = node('article', null, 'monitor-card');
-      card.append(node('strong', order.symbol + ' · ' + (order.direction === 'buy' ? '买入' : '卖出')), node('p', order.status + ' · ' + number(order.filledQuantity || 0) + ' / ' + number(order.quantity) + ' · ' + (order.orderRole || 'entry'), 'muted'));
+      card.append(node('strong', order.symbol + ' · ' + (order.direction === 'buy' ? '买入' : '卖出')), node('p', (order.status === 'reconciliation' ? '待核对，请先向券商确认，勿重复提交' : order.status) + ' · ' + number(order.filledQuantity || 0) + ' / ' + number(order.quantity) + ' · ' + (order.orderRole || 'entry'), 'muted'));
       const deepLink = window.DashUtils.safeUrl(order.deepLink, true);
       if (deepLink) { const link = node('a', 'Mode B · 打开券商 ↗', 'secondary'); link.href = deepLink; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
       card.append(node('p', stamp(order.createdAt) + (order.failureMessage ? ' · ' + order.failureMessage : ''), 'muted'));
@@ -643,7 +754,7 @@
   function fillAnalysis() {
     if ($('analysis-fill').disabled || !analysis) return;
     const signal = analysis.technicalSignal;
-    newTicket(); $('direction').value = signal.action;
+    newTicket(); $('direction').value = signal.action; $('order-type').value = 'LO';
     $('entry-price').value = signal.suggestedEntryPrice; $('stop-loss').value = signal.suggestedStopLossPrice; $('take-profit').value = signal.suggestedTakeProfitPrice;
     syncTicket(); featureStatus('analysis-status', '买卖点已带入委托单，请核对后提交。');
   }
@@ -1138,8 +1249,13 @@
     $('quote-change').className = change == null ? 'muted' : change >= 0 ? 'positive' : 'negative';
     chart?.setQuote(quote);
     resolveSignalLevels();
+    autoFillLimitPrice();
+    if (currentOrderType() === 'MO') {
+      $('market-price-hint').textContent = '按市价成交（预估价 = 最新价 ' + (state.quote?.price > 0 ? price(state.quote.price) : '—') + '）';
+    }
     updatePreview();
   }
+  let chartNotice;
   async function loadChart(preserveRange = false) {
     if (!state.token || !chart) return;
     chartAbort?.abort(); chartAbort = new AbortController();
@@ -1157,13 +1273,21 @@
       chart?.setData(data);
       if (range) chart.priceChart.timeScale().setVisibleLogicalRange(range);
       quoteReceived(data.quote, data.display);
-      $('chart-status').textContent = data.candlesticks.length ? state.symbol + ' · ' + state.timeframe + ' · 更新 ' + new Date().toLocaleTimeString('zh-CN') + ' · 点击图表填价' : '暂无 K 线数据';
+      if (chartNotice && $('notice').textContent === chartNotice) notice('');
+      chartNotice = null;
+      $('chart-status').textContent = data.candlesticks.length ? state.symbol + ' · ' + state.timeframe + ' · 更新 ' + new Date().toLocaleTimeString('zh-CN') + ' · 可绘制委托线' : '暂无 K 线数据';
       const metrics = $('chip-metrics'); metrics.replaceChildren();
       const chips = data.chipDistribution;
       [['平均成本', price(chips?.avgCost)], ['获利比例', chips ? number(chips.profitRatio * 100) + '%' : '—'], ['70% 集中度', chips ? number(chips.concentration70 * 100) + '%' : '—'], ['90% 集中度', chips ? number(chips.concentration90 * 100) + '%' : '—'], ['支撑位', price(chips?.supportLevel)], ['压力位', price(chips?.resistanceLevel)]].forEach(([label, value]) => { const cell = node('div', label, 'muted'); cell.append(node('strong', value)); metrics.append(cell); });
       renderMonitor();
     } catch (error) {
-      if (session === state.session && revision === chartRevision && error.name !== 'AbortError') { $('chart-status').textContent = '行情加载失败 · ' + error.message; notice(error.message, true); }
+      if (session === state.session && revision === chartRevision && error.name !== 'AbortError') {
+        const message = state.market === 'index' && error.message === 'Invalid symbol for market'
+          ? '未识别该指数。可输入 DJI、SPX、HSI 等，查询个股请切换到对应市场。' : error.message;
+        $('chart-status').textContent = '行情加载失败 · ' + message;
+        chartNotice = message;
+        notice(message, true);
+      }
     } finally { sessionSignal.removeEventListener('abort', cancel); }
   }
   function subscribe(type, symbol = state.symbol, market = state.market) {
@@ -1209,15 +1333,17 @@
   }
   function changeSymbol(symbol, market) {
     if (!symbol || !chartMarkets.includes(market)) return;
+    invalidateTicket();
     clearBacktest();
     subscribe('unsubscribe');
-    state.symbol = symbol.trim().toUpperCase(); state.market = market; state.quote = null;
+    state.symbol = chartSymbol(symbol, market); state.market = market; state.quote = null;
     $('symbol').value = state.symbol; $('market').value = market;
     $('quote-price').textContent = '—'; $('quote-change').textContent = '—'; $('chip-metrics').replaceChildren();
     clearAnalysis(); renderWatchlist();
     chart?.clear(); subscribe('subscribe'); syncTicket(); renderBenchmarks(); void loadChart();
   }
   function newTicket() {
+    invalidateTicket();
     state.selected = null; state.pendingLevels = null;
     ['entry-price', 'stop-loss', 'take-profit', 'trailing-stop'].forEach(id => { $(id).value = ''; });
     $('override-warning').checked = false;
@@ -1258,11 +1384,18 @@
     if (quantity) $('order-size').removeAttribute('max'); else $('order-size').max = '100';
   }
   function orderOptions() {
-    const body = { broker: state.activeBroker, [$('size-mode').value]: Number($('order-size').value) };
-    [['entry-price', 'entryPrice'], ['stop-loss', 'stopLossPrice'], ['take-profit', 'takeProfitPrice'], ['trailing-stop', 'trailingStopPct']].forEach(([id, key]) => { if ($(id).value !== '') body[key] = Number($(id).value); });
+    const orderType = currentOrderType();
+    const body = { broker: state.activeBroker, orderType, [$('size-mode').value]: Number($('order-size').value) };
+    if (orderType === 'LO' && $('entry-price').value !== '') {
+      const limitPrice = Number($('entry-price').value);
+      const tick = priceTick();
+      if (!Number.isFinite(limitPrice) || limitPrice < tick) throw new Error('限价必须大于等于最小变动价位（' + tick + '）。');
+      body.entryPrice = limitPrice;
+    }
+    [['stop-loss', 'stopLossPrice'], ['take-profit', 'takeProfitPrice'], ['trailing-stop', 'trailingStopPct']].forEach(([id, key]) => { if ($(id).value !== '') body[key] = Number($(id).value); });
     if ($('override-warning').checked) body.overrideWarning = true;
-    const reference = Number(body.entryPrice || state.quote?.price);
-    const sign = $('direction').value === 'buy' ? 1 : -1;
+    const reference = orderType === 'MO' ? Number(state.quote?.price) : Number(body.entryPrice || state.quote?.price);
+    const sign = currentDirection() === 'buy' ? 1 : -1;
     if (reference > 0 && ((body.stopLossPrice && (reference - body.stopLossPrice) * sign <= 0) || (body.takeProfitPrice && (body.takeProfitPrice - reference) * sign <= 0))) throw new Error('请检查止损和止盈相对入场价的方向。');
     return body;
   }
@@ -1270,9 +1403,11 @@
     pendingOrder = null;
     $('order-confirm-submit').disabled = true;
     if ($('order-confirm-modal').open) $('order-confirm-modal').close();
+    updatePreview();
   }
   async function previewOrder(payload) {
     if (!state.token || state.busy || pendingOrder) return;
+    drawTarget = null;
     const session = state.session, revision = ++orderPreviewRevision;
     // Capture estimates with the ticket, before asynchronous quotes or account updates.
     const reference = payload.entryPrice || state.quote?.price;
@@ -1285,21 +1420,41 @@
     try {
       const preview = await api('/api/trade/orders/preview', payload) || {};
       if (session !== state.session || revision !== orderPreviewRevision) return;
+      if (typeof preview.previewToken !== 'string' || !preview.previewToken.trim()) throw new Error('缺少预览凭证，请重新预览。');
       const details = preview.order || preview;
-      const quantity = details.adjustedQuantity ?? details.quantity ?? estimatedQuantity;
+      const orderType = details.orderType || payload.orderType || 'LO';
+      const isMarket = orderType === 'MO';
+      const quantity = details.normalizedQuantity ?? details.adjustedQuantity ?? details.quantity ?? estimatedQuantity;
       const referencePrice = details.referencePrice ?? details.entryPrice ?? details.price ?? reference;
       const notional = details.estimatedNotional ?? details.notional ?? preview.estimatedNotional ?? (quantity != null && referencePrice > 0 ? quantity * referencePrice : null);
       const host = $('order-confirm-details'); host.replaceChildren();
       [['交易账户', brokerLabels[payload.broker] + ' · ' + payload.broker], ['标的', details.symbol || payload.symbol],
         ['方向', (details.direction || payload.direction) === 'buy' ? '买入 / 做多' : '卖出 / 做空'],
+        ['委托类型', isMarket ? '市价单 (MO)' : '限价单 (LO)'],
         ['数量', quantity == null ? '待券商确定 · 资产比例 ' + number(payload.positionPct) + '%' : number(quantity, 8)],
-        ['价格', price(referencePrice)], ['预计金额', price(notional)]].forEach(([label, value]) => host.append(node('dt', label), node('dd', value)));
+        [isMarket ? '预估价格（最新价）' : '限价', isMarket ? '市价 · 预估 ' + price(referencePrice) : price(referencePrice)], ['预计金额', price(notional)]].forEach(([label, value]) => host.append(node('dt', label), node('dd', value)));
+      const sign = payload.direction === 'buy' ? 1 : -1;
+      const protection = [['止损', payload.stopLossPrice], ['止盈', payload.takeProfitPrice]];
+      for (const [label, level] of protection) {
+        const diff = (level - referencePrice) * sign;
+        const estimate = level && referencePrice > 0
+          ? '（' + number(diff / referencePrice * 100) + '%' + (quantity > 0 ? ' · 预估盈亏 ' + price(diff * quantity) : '') + '）' : '';
+        host.append(node('dt', label), node('dd', level ? price(level) + estimate : '未设置'));
+      }
+      if (payload.trailingStopPct) host.append(node('dt', '移动止损'), node('dd', number(payload.trailingStopPct, 6) + '%'));
+      $('order-confirm-protection').textContent = payload.stopLossPrice || payload.takeProfitPrice || payload.trailingStopPct
+        ? protectionNote(payload.broker) + ' 预估盈亏未计费用与滑点。' : '';
+      $('order-confirm-submit').textContent = payload.direction === 'buy' ? '确认买入' : '确认卖出';
+      $('order-confirm-submit').className = 'primary ' + (payload.direction === 'buy' ? 'btn-buy' : 'btn-sell');
+      const warnings = details.adjustmentWarnings || preview.adjustmentWarnings || [];
       $('order-confirm-lot-note').textContent = preview.lotSizeAdjustmentNote || details.lotSizeAdjustmentNote ||
-        '数量按券商每手单位调整' + (details.lotSize ?? preview.lotSize ? '（每手 ' + number(details.lotSize ?? preview.lotSize, 8) + '）' : '') + '；缺少预览数量时显示客户端估算，以最终校验为准。';
+        (details.lotRuleNote && ['数量按券商每手单位调整', details.lotRuleNote, ...warnings].join(' · ')) ||
+        ['数量按券商每手单位调整' + (details.lotSize ?? preview.lotSize ? '（每手 ' + number(details.lotSize ?? preview.lotSize, 8) + '）' : '') + '；缺少预览数量时显示客户端估算，以最终校验为准。', ...warnings].join(' · ');
       const risk = preview.riskCheck || preview.riskCheckResult || preview.preOrderRiskCheck || {};
       const gates = preview.riskGates || risk.gates || [];
       const gateList = Array.isArray(gates) ? gates : Object.entries(gates).map(([name, value]) => typeof value === 'object' && value ? { name, ...value } : { name, status: value });
-      const labels = ['单标的仓位', '总仓位', '单笔委托', '可用资金', '持仓数 / 当日亏损'];
+      const gateLabels = { singlePosition: '单标的仓位', totalPosition: '总仓位', dailyLoss: '当日亏损', duplicateOrder: '重复委托', brokerConnection: '券商连接' };
+      const labels = Object.values(gateLabels);
       const riskHost = $('order-confirm-risk-gates'); riskHost.replaceChildren();
       const statusLabel = { pass: '通过', passed: '通过', warning: '警告', blocked: '拦截', failed: '拦截', true: '通过', false: '拦截' };
       let blocked = risk.status === 'blocked' || preview.allowed === false;
@@ -1309,8 +1464,8 @@
         if (['blocked', 'failed', false].includes(status)) blocked = true;
         const row = node('li', null, 'risk-gate');
         row.dataset.status = statusLabel[status] === '通过' ? 'pass' : statusLabel[status] === '拦截' ? 'blocked' : 'warning';
-        row.append(node('span', gate.label || gate.name || label), node('strong', statusLabel[status] || '未提供'));
-        if (gate.message) row.append(node('small', gate.message));
+        row.append(node('span', gate.label || gateLabels[gate.name] || gate.name || label), node('strong', statusLabel[status] || '未提供'));
+        if (gate.message || gate.reason) row.append(node('small', gate.message || gate.reason));
         riskHost.append(row);
       });
       pendingOrder = { payload: { ...payload }, previewToken: preview.previewToken, session, blocked };
@@ -1319,6 +1474,7 @@
         ...(risk.warningMessages || []), ...(risk.blockReasons || [])].join(' '), blocked);
       $('order-confirm-submit').disabled = blocked;
       $('order-confirm-modal').showModal();
+      $('order-confirm-cancel').focus();
     } catch (error) {
       if (session === state.session && error.name !== 'AbortError') notice('委托预览失败 · ' + error.message, true);
     } finally {
@@ -1329,6 +1485,7 @@
     const pending = pendingOrder;
     if (!pending || pending.blocked || !state.token || state.busy || pending.session !== state.session || !$('order-confirm-modal').open) return;
     const session = state.session;
+    pendingOrder = null; // A submitted preview is single-use, including ambiguous failures.
     state.busy = true; $('order-confirm-submit').disabled = true; render();
     featureStatus('order-confirm-status', '正在提交委托…');
     try {
@@ -1465,6 +1622,9 @@
     if (readOnly()) { notice($('ticket-readonly').textContent, true); return; }
     const delivery = state.deliveries.find(item => item.id === id);
     if (!actionable(delivery)) return;
+    const signal = state.signals.find(item => item.id === delivery.signalId);
+    if (!signal || !window.confirm([brokerLabels[state.activeBroker] + ' · ' + signal.symbol + ' · ' + (signal.direction === 'long' ? '买入' : '卖出'),
+      '将按原推送下单，忽略图上画线和表单调整。确认继续？'].join('\n'))) return;
     // Confirm applies original signal defaults. Adjust submits the edited ticket.
     const overrideWarning = state.selected?.id === id && $('override-warning').checked;
     await mutate('/api/trade/deliveries/' + encodeURIComponent(id) + '/confirm', { broker: state.activeBroker, ...(overrideWarning ? { overrideWarning: true } : {}) }, '已提交信号确认');
@@ -1489,6 +1649,7 @@
     ['net-assets', 'available-cash', 'position-pct', 'quote-price', 'quote-change'].forEach(id => { $(id).textContent = '—'; });
     $('account-source').textContent = '等待账户快照'; $('chip-metrics').replaceChildren();
     $('chart-status').textContent = chartError ? '图表初始化失败 · ' + chartError : '等待行情';
+    $('order-type').value = 'LO';
     chart?.clear(); newTicket(); render(); renderNews();
   }
   function startSession(token) {
@@ -1508,7 +1669,7 @@
   }
 
   try {
-    chart = new window.TradeChart(value => { const target = $('chart-price-target').value; $(target).value = value; state.pendingLevels = null; updatePreview(); });
+    chart = new window.TradeChart(setChartPrice);
   } catch (error) { chartError = error.message; $('chart-status').textContent = '图表初始化失败 · ' + chartError; }
   window.MarketAuth.mount($('auth-form'), { admin: false });
   window.MarketAuth.subscribe(token => { if (token) startSession(token); else { endSession(); notice('请使用谷歌邮箱重新登录。'); } });
@@ -1620,7 +1781,7 @@
   });
   $('refresh').addEventListener('click', () => { void refreshOverview(); void loadChart(true); void loadWatchlist(); });
   $('news-filter-commentary').addEventListener('change', () => {
-    filterCommentary = $('news-filter-commentary').checked;
+    priorityOnly = $('news-filter-commentary').checked;
     renderNews();
   });
   $('symbol-form').addEventListener('submit', event => { event.preventDefault(); newTicket(); changeSymbol($('symbol').value, $('market').value); });
@@ -1629,30 +1790,70 @@
     if (!timeframe || timeframe === state.timeframe) return;
     state.timeframe = timeframe; clearAnalysis();
     document.querySelectorAll('[data-timeframe]').forEach(el => el.setAttribute('aria-pressed', String(el.dataset.timeframe === timeframe)));
-    chart?.clear(); void loadChart();
+    chart?.clear(); updatePreview(); void loadChart();
   });
   $('new-order').addEventListener('click', newTicket);
   $('active-trading-broker').addEventListener('change', () => { if (!$('active-trading-broker').disabled) setActiveBroker($('active-trading-broker').value); });
   window.addEventListener('storage', event => {
     if (event.key !== activeBrokerKey) return;
     const broker = event.newValue || 'longbridge';
-    if (Object.hasOwn(brokerLabels, broker)) { state.activeBroker = broker; renderBrokerAccounts(); }
+    if (Object.hasOwn(brokerLabels, broker) && broker !== state.activeBroker) { invalidateTicket(); state.activeBroker = broker; renderBrokerAccounts(); updatePreview(); }
   });
   $('size-mode').addEventListener('change', updateSizeMode);
-  $('order-form').addEventListener('input', () => { state.pendingLevels = null; updatePreview(); });
+  const setDirection = dir => {
+    if ($('direction').disabled || $('ticket-fields').disabled) return;
+    $('direction').value = dir === 'sell' ? 'sell' : 'buy';
+    invalidateTicket(); syncTicket();
+  };
+  $('direction-buy').addEventListener('click', () => setDirection('buy'));
+  $('direction-sell').addEventListener('click', () => setDirection('sell'));
+  $('direction').addEventListener('change', () => { invalidateTicket(); syncTicket(); });
+  const setOrderType = type => {
+    if ($('ticket-fields').disabled) return;
+    $('order-type').value = type === 'MO' ? 'MO' : 'LO';
+    invalidateTicket();
+    if ($('order-type').value === 'LO') autoFillLimitPrice();
+    syncTicket();
+  };
+  $('order-type-lo').addEventListener('click', () => setOrderType('LO'));
+  $('order-type-mo').addEventListener('click', () => setOrderType('MO'));
+  $('order-type').addEventListener('change', () => {
+    invalidateTicket();
+    if (currentOrderType() === 'LO') autoFillLimitPrice();
+    syncTicket();
+  });
+  for (const id of Object.keys(lineNames)) $('draw-' + id).addEventListener('click', () => {
+    if ($('draw-' + id).disabled) return;
+    drawTarget = drawTarget === id ? null : id;
+    lineControls();
+  });
+  $('clear-lines').addEventListener('click', () => {
+    if ($('clear-lines').disabled) return;
+    invalidateTicket();
+    for (const id of Object.keys(lineNames)) $(id).value = '';
+    updatePreview();
+  });
+  $('order-form').addEventListener('input', () => { invalidateTicket(); updatePreview(); });
   $('order-form').addEventListener('submit', event => {
     event.preventDefault();
     if (readOnly()) { notice($('ticket-readonly').textContent, true); return; }
     try {
       const body = orderOptions();
-      if (state.selected?.id) void mutate('/api/trade/deliveries/' + encodeURIComponent(state.selected.id) + '/adjust', body, '已提交委托');
+      if (state.selected?.id) {
+        const summary = [brokerLabels[body.broker] + ' · ' + state.symbol + ' · ' + ($('direction').value === 'buy' ? '买入' : '卖出'),
+          body.quantity ? '请求数量 ' + body.quantity : '请求资产比例 ' + body.positionPct + '%',
+          '入场 ' + (body.entryPrice ?? '实时参考价') + ' · 止损 ' + (body.stopLossPrice ?? '按原推送') + ' · 止盈 ' + (body.takeProfitPrice ?? '按原推送'),
+          '移动止损 ' + (body.trailingStopPct ? body.trailingStopPct + '%' : '按原推送'), protectionNote(body.broker),
+          '实际数量以提交时风控和整手调整为准。确认提交调整后的推送？'];
+        if (window.confirm(summary.join('\n'))) void mutate('/api/trade/deliveries/' + encodeURIComponent(state.selected.id) + '/adjust', body, '已提交委托');
+      }
       else void previewOrder({ ...body, symbol: state.symbol, market: state.market, direction: $('direction').value });
     } catch (error) { notice(error.message, true); }
   });
   $('order-confirm-submit').addEventListener('click', () => { void submitConfirmedOrder(); });
   $('order-confirm-cancel').addEventListener('click', dismissOrderConfirmation);
   $('order-confirm-modal').addEventListener('cancel', dismissOrderConfirmation);
-  $('order-confirm-modal').addEventListener('close', () => { if (!$('order-confirm-modal').open) { pendingOrder = null; $('order-confirm-submit').disabled = true; } });
+  $('order-confirm-modal').addEventListener('close', () => { if (!$('order-confirm-modal').open) { pendingOrder = null; $('order-confirm-submit').disabled = true; updatePreview(); } });
   $('confirm-delivery').addEventListener('click', () => { if (state.selected) void confirmDelivery(state.selected.id); });
   document.addEventListener('click', event => {
     const target = event.target.closest('button[data-action]');

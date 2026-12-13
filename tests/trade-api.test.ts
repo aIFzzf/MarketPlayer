@@ -1,3 +1,4 @@
+jest.mock('../src/services/trading/preview-store', () => jest.requireActual('./fixtures/preview-store'));
 import { getLongbridgeOrderMode } from '../src/services/longbridge/connection';
 import { getQuantityRule } from '../src/services/trading/quantity';
 import { AddressInfo } from 'net';
@@ -32,7 +33,7 @@ jest.mock('../src/db/redis', () => ({ redisClient: { get: jest.fn(), set: jest.f
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ triggerImmediateNewsRefresh: jest.fn(async () => ({ persistedCount: 0, cooldown: false })) }));
 
 jest.mock('../src/config', () => ({ config: {
-  JWT_SECRET: 'test-secret-with-at-least-32-characters', JWT_EXPIRES_IN: '1h', ADMIN_DISCORD_USER_ID: '123456789012345678', ADMIN_EMAIL: 'neozheng2336@gmail.com', PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false,
+  PORT: 3010, JWT_SECRET: 'test-secret-with-at-least-32-characters', JWT_EXPIRES_IN: '1h', ADMIN_DISCORD_USER_ID: '123456789012345678', ADMIN_EMAIL: 'neozheng2336@gmail.com', PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false,
 } }));
 jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), getUserById: jest.fn(), getUserByDiscordId: jest.fn(), getManualPositions: jest.fn(),
   getUserByEmail: jest.fn(), upsertUserByEmail: jest.fn(), getRecentNews: jest.fn(),
@@ -216,7 +217,7 @@ it('returns the live account and owner-scoped recent activity', async () => {
   expect((await api('/trade/overview')).body).toMatchObject({ accountSnapshot: { source: 'live' }, signals: [], deliveries: [], orders: [], protections: [], recentNews: [] });
   expect(adapter.getAccountSnapshotForOrder).toHaveBeenCalledWith(owner);
   for (const [sql, params] of jest.mocked(query).mock.calls) {
-    if (sql.includes('FROM news_items')) expect(sql).toContain('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT 30');
+    if (sql.includes('FROM news_items')) expect(sql).toContain('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1');
     else expect(params).toEqual([owner]);
   }
   expect(db.getPositionProtections).toHaveBeenCalledWith(owner, 'active');
@@ -608,4 +609,53 @@ it('drains an in-flight WebSocket subscription before shutdown resolves', async 
     await hub.shutdown();
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
+});
+
+it('scopes signal outcomes to authenticated deliveries', async () => {
+  expect((await api('/trade/signal-outcomes', undefined, null)).status).toBe(401);
+  expect((await api('/trade/signal-outcomes')).status).toBe(200);
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE d.user_id = $1'), [owner]);
+});
+
+it('limits equity history to the signed-in owner and keeps samples when the benchmark is offline', async () => {
+  expect((await api('/trade/equity-history', undefined, null)).status).toBe(401);
+  const samples = [{ day: '2026-01-02', broker: 'futu', equity: 100 }];
+  jest.mocked(query).mockResolvedValueOnce(samples);
+  jest.mocked(marketData.getCandlesticks).mockRejectedValueOnce(new Error('offline'));
+  expect((await api('/trade/equity-history')).body).toEqual({ samples, benchmark: [] });
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE b.user_id = $1'), [owner]);
+});
+
+it('requires authentication on journal reads, edits and model calls', async () => {
+  expect((await api('/trade/journal', undefined, null)).status).toBe(401);
+  expect((await api('/trade/journal/review', {}, null)).status).toBe(401);
+  expect((await fetch(base + '/api/trade/journal/' + resourceId, { method: 'PUT' })).status).toBe(401);
+  expect((await api('/trade/journal?period=day&date=2026-12-12')).status).toBe(200);
+  expect((await api('/trade/journal?period=day&date=2026-12-12&userId=' + other)).status).toBe(400);
+});
+
+it.each(['http://localhost:3010', 'http://127.0.0.1:3010'])('allows the configured workbench origin %s at login', async origin => {
+  jest.mocked(db.getUserByEmail).mockResolvedValueOnce(activeUser);
+  const response = await fetch(`${base}/api/auth/token`, { method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'trader@gmail.com' }) });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('access-control-allow-origin')).toBe(origin);
+  expect(await response.json()).toMatchObject({ token: expect.any(String) });
+});
+
+it('rejects an unlisted origin before processing the login', async () => {
+  const response = await fetch(`${base}/api/auth/token`, { method: 'POST',
+    headers: { Origin: 'http://localhost:3012', 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'trader@gmail.com' }) });
+  expect(response.status).toBe(403);
+  expect(response.headers.has('access-control-allow-origin')).toBe(false);
+  expect(db.getUserByEmail).not.toHaveBeenCalled();
+});
+
+it('protects daily Treasury observations and handles missing provider data', async () => {
+  expect((await api('/market/treasury', undefined, null)).status).toBe(401);
+  jest.mocked(axios.get).mockRejectedValue(new Error('offline'));
+  expect((await api('/market/treasury')).status).toBe(503);
+  const year = new Date().getUTCFullYear();
+  jest.mocked(axios.get).mockResolvedValue({ data: 'Date,2 Yr,10 Yr\n01/02/' + year + ',4.12,4.01' });
+  expect((await api('/market/treasury')).body).toMatchObject({ rows: [{ day: year + '-01-02', rates: { '2Y': 4.12, '10Y': 4.01 } }] });
 });

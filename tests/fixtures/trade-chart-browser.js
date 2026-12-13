@@ -34,7 +34,8 @@ document.addEventListener('DOMContentLoaded', () => {
         kdj: { series: duplicated(points) },
         technicalSignal: { chartMarkers: [{ timestamp: bars[10].timestamp, action: 'buy' }, { timestamp: bars[20].timestamp, action: 'sell' }] },
         chipDistribution: { bins: [{ price: 120, weight: .6 }, { price: 130, weight: .4 }] } };
-      chart = new TradeChart(() => {});
+      let picked;
+      chart = new TradeChart((value, id) => { picked = { value, id }; });
       chart.setData(data);
       await pause();
       check(chart.candles.data().length === 60, 'duplicates were retained');
@@ -105,9 +106,25 @@ document.addEventListener('DOMContentLoaded', () => {
       check(coloredPixels('kdj-chart', [[130, 173, 255], [237, 187, 107]], 40) > 20, 'KDJ blank after reveal');
       check(coloredPixels('price-chart', [[75, 217, 172], [255, 124, 139]]) > 100, 'candles blank after resize');
       chart.setOverlays({ ma20: true, boll: true });
+      chart.setLevels({ editable: true, direction: 'buy', entryPrice: 130, stopLossPrice: 120, takeProfitPrice: 150 }, []);
+      await pause();
+      const stop = document.getElementById('handle-stop-loss');
+      check(!stop.hidden && stop.textContent.includes('120'), 'no stop handle');
+      check(Math.abs(parseFloat(stop.style.top) - chart.candles.priceToCoordinate(120)) < 1, 'stop off scale');
+      for (const id of ['loss-zone', 'profit-zone']) {
+        const zone = document.getElementById(id);
+        check(!zone.hidden && zone.clientHeight > 0, 'missing zone ' + id);
+      }
+      // Synthetic pointer events have no OS pointer to capture.
+      stop.setPointerCapture = () => {};
+      for (const [type, clientY] of [['pointerdown', 100], ['pointermove', 110], ['pointerup', 110]]) {
+        stop.dispatchEvent(new PointerEvent(type, { clientY, pointerId: 3 }));
+      }
+      check(picked?.id === 'stop-loss' && picked.value < 120, 'drag did not update stop');
       chart.clear(); chart.setData(data);
       await pause();
       check(coloredPixels('price-chart', [[75, 217, 172], [255, 124, 139]]) > 100, 'candles blank after reload');
+      check(stop.hidden && document.getElementById('profit-zone').hidden, 'old levels survived reload');
       check(errors.length === 0, errors.join('; '));
       check(!document.getElementById('chart-status').textContent.includes('失败'), 'chart reported failure');
       result.textContent = 'PASS: candles, EMA, MACD, KDJ, markers, legend, zoom, chips, resize, clear/reload';

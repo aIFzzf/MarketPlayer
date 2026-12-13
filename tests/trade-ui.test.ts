@@ -420,6 +420,8 @@ class UIElement {
   hidden = false;
   href = '';
   placeholder = '';
+  min = '';
+  step = '';
   open = false;
   private text = '';
   classList = { add: jest.fn(), remove: jest.fn() };
@@ -476,7 +478,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   });
   const fetchMock = jest.fn(async (url: string, options?: any): Promise<any> =>
     url === '/api/trade/orders/preview' ? previewMock(url, options) : { ok: true, status: 200, json: async () => ({}) });
-  const chart = { setBacktestTrades: jest.fn(), setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
+  const chart = { pick: (_price: number, _id?: string) => {}, setBacktestTrades: jest.fn(), setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
   const context = vm.createContext({
     document: { getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false },
     location: { search, href: 'http://localhost/dashboard/trade.html' + search, protocol: 'http:', reload: jest.fn(), assign: jest.fn() },
@@ -485,7 +487,7 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
     addEventListener: (type: string, handler: (event: any) => unknown) => { events[type] = handler; },
     setTimeout: jest.fn(), clearTimeout: jest.fn(), setInterval: jest.fn(), clearInterval: jest.fn(),
     fetch: (url: string, options?: any) => fetchMock(url, options), confirm: jest.fn(() => true), Headers, URL, URLSearchParams, AbortController, WebSocket: Socket,
-    TradeChart: class { constructor() { return chart; } }, console,
+    TradeChart: class { constructor(pick: typeof chart.pick) { chart.pick = pick; return chart; } }, console,
   });
   context.window = context;
   const run = (script: string) => vm.runInContext(readFileSync(path.join(root, 'public/js', script), 'utf8'), context);
@@ -542,7 +544,8 @@ function benchmarkHarness(search = '', initial: Record<string, string> = { mp_au
   const h = uiHarness(search, initial);
   h.fetchMock.mockImplementation(async (url: string) => {
     let data: unknown;
-    if (url === '/api/market/benchmarks') data = benchmarkSnapshots();
+    if (url === '/api/trade/orders/preview') data = { previewToken: 'test-preview' };
+    else if (url === '/api/market/benchmarks') data = benchmarkSnapshots();
     else if (url === '/api/trade/overview') data = { accountSnapshot: {}, signals: [], deliveries: [], orders: [], protections: [], recentNews: [] };
     else {
       const params = new URL(url, 'http://localhost').searchParams;
@@ -557,6 +560,18 @@ function benchmarkHarness(search = '', initial: Record<string, string> = { mp_au
   });
   return h;
 }
+
+it('resolves index aliases on deep links and form submission before requesting candles', async () => {
+  const h = benchmarkHarness('?market=index&symbol=SPX');
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('symbol').value).toBe('^GSPC');
+  h.get('symbol').value = ' dji ';
+  h.get('symbol-form').fire('submit'); await settleUI();
+  expect(h.get('symbol').value).toBe('^DJI');
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/market/candlesticks?symbol=%5EDJI&market=index&timeframe=1d')).toBe(true);
+  expect(h.get('quote-price').textContent).toContain('105');
+  expect(h.get('place-order').disabled).toBe(true);
+});
 
 it('loads authenticated benchmark cards on sign-in and overview refresh, rendering signed badges and missing quotes safely', async () => {
   const h = benchmarkHarness('', {});
@@ -590,7 +605,7 @@ it.each([['index', '^GSPC', 0], ['commodity', 'GC=F', 1], ['btc', 'BTC-USD', 2]]
     h.get('benchmark-strip').children[cardIndex].fire('click'); await settleUI();
     expect(h.get('market').value).toBe(market);
     expect(h.get('symbol').value).toBe(symbol);
-    expect(h.get('entry-price').value).toBe('');
+    expect(h.get('entry-price').value).toBe(market === 'btc' ? 90000 : '');
     expect(h.get('benchmark-strip').children[cardIndex].attributes['aria-pressed']).toBe('true');
     for (const timeframe of ['1d', '1w', '1m']) {
       if (timeframe !== '1d') {
@@ -1147,6 +1162,7 @@ it('filters historical and live commentary immediately and restores it without a
   expect(html.indexOf('/js/news-quality-filter.js')).toBeLessThan(html.indexOf('/js/trade-app.js'));
   const h = uiHarness('', { mp_auth_token: 'user-token' });
   const historical = [
+    { id: 'ordinary', title: 'Company appoints new chief executive' },
     { id: 'explainer', title: '为什么美联储历来独立于白宫 - WRAL' },
     { id: 'translated', title: '甲骨文股价上涨', content: '原始标题: Oracle stock... Analysts say... MarketWatch' },
     { id: 'pr', title: 'Allspring, Bessemer Trust commit to AI' },
@@ -1196,6 +1212,7 @@ it('hydrates recent news, merges live news, loads a linked signal and toggles co
   let release!: (response: any) => void;
   h.fetchMock.mockImplementation(async (url: string) => url === '/api/trade/overview' ? new Promise(done => { release = done; }) : { ok: true, status: 200, json: async () => ({ candlesticks: [], quote: { market: 'hk', symbol: '00700', price: 100 } }) });
   h.run('trade-app.js');
+  h.get('news-filter-commentary').checked = false; h.get('news-filter-commentary').fire('change');
   expect(h.get('market').value).toBe('hk'); expect(h.get('symbol').value).toBe('00700');
   expect(h.sockets[0].url.search).toBe('');
   expect(h.sockets[0].protocols).toEqual(['bearer', 'user-token']);
@@ -1267,7 +1284,7 @@ it('loads an admin dashboard signal outside personal deliveries without routing 
   const h = uiHarness('?market=us&symbol=AAPL&signalId=admin-signal', { mp_auth_token: 'admin-token' });
   const signal = { id: 'admin-signal', symbol: 'AAPL', market: 'us', direction: 'long', status: 'generated', suggestedPositionPct: 5, stopLossPct: 3, takeProfitPct: 10 };
   const overview = { accountSnapshot: {}, signals: [], deliveries: [], orders: [], protections: [], recentNews: [] };
-  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200, json: async () => url === '/api/trade/overview' ? overview : url.startsWith('/api/admin/dashboard/signals') ? [signal] : { candlesticks: [], quote: { market: 'us', symbol: 'AAPL', price: 100 } } }));
+  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200, json: async () => url === '/api/trade/overview' ? overview : url.startsWith('/api/admin/dashboard/signals') ? [signal] : url === '/api/trade/orders/preview' ? { previewToken: 'admin-preview' } : { candlesticks: [], quote: { market: 'us', symbol: 'AAPL', price: 100 } } }));
   h.run('trade-app.js'); await settleUI();
   expect(h.get('ticket-context').textContent).toContain('直接下单');
   expect(h.get('stop-loss').value).toBe(97);
@@ -1298,7 +1315,7 @@ function managementHarness(watches: any[] = [{ id: 'watch-1', symbol: '00700', m
       if (method === 'POST') watches.push({ ...body, id: 'watch-2' });
       data = method === 'POST' ? watches.at(-1) : watches;
     } else if (url.startsWith('/api/market/watchlist/')) { watches = watches.filter(row => !url.endsWith(row.id)); status = 204; }
-    else if (url === '/api/market/news/refresh') data = { persistedCount: 2, cooldown: false, retryAfterMs: 15000, recentNews: [{ id: 'fast-news', title: '刚刚抓取的新闻', market: 'us', symbols: ['AAPL'] }] };
+    else if (url === '/api/market/news/refresh') data = { persistedCount: 2, cooldown: false, retryAfterMs: 15000, recentNews: [{ id: 'fast-news', title: '刚刚抓取的新闻：美联储宣布降息', market: 'us', symbols: ['AAPL'] }] };
     else if (url === '/api/market/analyze') data = analysis;
     else if (url === '/api/account/broker/longbridge') {
       if (method === 'POST') broker = { connected: true, source: 'user', maskedAppKey: '****1234', orderMode: body.orderMode };
@@ -1328,7 +1345,7 @@ function clickAction(h: ReturnType<typeof uiHarness>, host: string, action: stri
 }
 const requestBody = (h: ReturnType<typeof uiHarness>, url: string, method: string) => JSON.parse(h.fetchMock.mock.calls.find(([path, options]) => path === url && options.method === method)![1].body);
 
-function confirmationHarness(preview: any = {}) {
+function confirmationHarness(preview: any = { previewToken: 'test-preview' }) {
   const h = benchmarkHarness();
   const original = h.fetchMock.getMockImplementation()!;
   h.fetchMock.mockImplementation(async (url: string, options: any) => {
@@ -1346,7 +1363,7 @@ it('requires preview and explicit confirmation, discards canceled previews and s
   h.run('trade-app.js'); await settleUI();
   h.get('size-mode').value = 'quantity'; h.get('order-size').value = '23'; h.get('entry-price').value = '100';
   h.get('order-form').fire('submit'); h.get('order-form').fire('submit'); await settleUI();
-  expect(requestBody(h, '/api/trade/orders/preview', 'POST')).toEqual({ broker: 'longbridge', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100 });
+  expect(requestBody(h, '/api/trade/orders/preview', 'POST')).toEqual({ broker: 'longbridge', orderType: 'LO', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100 });
   expect(h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/orders/preview')).toHaveLength(1);
   expect(h.get('order-confirm-modal').open).toBe(true);
   expect(h.get('order-confirm-details').textContent).toContain('longbridge');
@@ -1362,7 +1379,7 @@ it('requires preview and explicit confirmation, discards canceled previews and s
   h.get('order-size').value = '99'; h.get('direction').value = 'sell';
   h.get('order-confirm-submit').fire('click'); h.get('order-confirm-submit').fire('click'); await settleUI();
   expect(placedOrders(h)).toHaveLength(1);
-  expect(requestBody(h, '/api/trade/orders', 'POST')).toEqual({ broker: 'longbridge', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100, confirmed: true, previewToken: 'preview-1' });
+  expect(requestBody(h, '/api/trade/orders', 'POST')).toEqual({ broker: 'longbridge', orderType: 'LO', symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 23, entryPrice: 100, confirmed: true, previewToken: 'preview-1' });
   expect(h.get('order-confirm-modal').open).toBe(false);
 });
 
@@ -1379,7 +1396,7 @@ it('renders partial previews with client values and unknown gates, and treats Es
 });
 
 it('prevents blocked confirmations and shows preview and submission failures without automatic retries', async () => {
-  const h = confirmationHarness({ riskCheck: { status: 'blocked', blockReasons: ['资金不足'] } }); h.run('trade-app.js'); await settleUI();
+  const h = confirmationHarness({ previewToken: 'blocked', riskCheck: { status: 'blocked', blockReasons: ['资金不足'] } }); h.run('trade-app.js'); await settleUI();
   h.get('order-form').fire('submit'); await settleUI();
   expect(h.get('order-confirm-submit').disabled).toBe(true);
   expect(h.get('order-confirm-status').textContent).toContain('资金不足');
@@ -1392,7 +1409,7 @@ it('prevents blocked confirmations and shows preview and submission failures wit
   expect(h.get('notice').textContent).toContain('预览不可用'); expect(h.get('order-confirm-modal').open).toBe(false);
   expect(placedOrders(h)).toHaveLength(0);
   h.fetchMock.mockImplementation(async (url: string, options: any) => url === '/api/trade/orders/preview'
-    ? { ok: true, status: 200, json: async () => ({}) } : url === '/api/trade/orders'
+    ? { ok: true, status: 200, json: async () => ({ previewToken: 'expired' }) } : url === '/api/trade/orders'
       ? { ok: false, status: 409, json: async () => ({ error: '预览已过期' }) } : original(url, options));
   h.get('order-form').fire('submit'); await settleUI(); h.get('order-confirm-submit').fire('click'); await settleUI();
   expect(h.get('order-confirm-status').textContent).toContain('预览已过期');
@@ -1770,6 +1787,7 @@ it('sorts overview, refresh and live news by publication time, with undated arti
     return original(url, options);
   });
   h.run('trade-app.js'); await settleUI();
+  h.get('news-filter-commentary').checked = false; h.get('news-filter-commentary').fire('change');
   const titles = () => h.get('news-feed').children.map(card => card.children[0].textContent);
   expect(titles()).toEqual(['new', 'old', 'unknown']);
   h.get('news-refresh').fire('click'); await settleUI();
@@ -1837,7 +1855,7 @@ it.each([
   expect(h.get('watchlist-add').disabled).toBe(true);
   expect(h.get('watchlist-add').textContent).toContain('已加入自选');
   expect(h.get('stock-search-status').textContent).toContain('已加入自选 · ' + symbol);
-  expect(h.get('entry-price').value).toBe(''); expect(h.get('stop-loss').value).toBe('');
+  expect(h.get('entry-price').value).toBe(['us', 'hk', 'a', 'btc'].includes(market) ? 105 : ''); expect(h.get('stop-loss').value).toBe('');
   expect(h.get('quote-price').textContent).toBe('105');
   expect(h.get('chart-status').textContent).toContain(symbol + ' · 1d');
   expect(h.chart.setData).toHaveBeenLastCalledWith(chartData);
@@ -2404,4 +2422,183 @@ it.each(['cancelled', 'blocked', 'invalid'])('never submits a direct order when 
   if (scenario === 'invalid') h.previewMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) });
   h.get('order-form').fire('submit'); await settleUI();
   expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/orders')).toBe(false);
+});
+
+it('merges live revisions with historical sources in chronological order', async () => {
+  const h = uiHarness('', { mp_auth_token: 'user-token' });
+  const item = { id: 'a', eventKey: 'event', title: 'Apple raises earnings guidance', source: 'FirstWire', publishedAt: '2026-12-12T10:00:00Z' };
+  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200,
+    json: async () => url === '/api/trade/overview' ? { recentNews: [{ ...item, timeline: [item] }] } : {},
+  }));
+  h.run('trade-app.js'); await settleUI();
+  h.sockets[0].onmessage({ data: JSON.stringify({ type: 'news', data: { newsItem:
+    { ...item, id: 'b', source: 'SecondWire', publishedAt: '2026-12-12T11:00:00Z' } } }) });
+  const feed = h.get('news-feed');
+  expect(feed.children).toHaveLength(1);
+  expect(feed.textContent).toMatch(/2 篇报道.*FirstWire.*SecondWire/s);
+});
+
+it.each(['buy', 'sell'])('draws %s levels and confirms only the captured prices and normalized size', async direction => {
+  const h = confirmationHarness({ previewToken: 'drawn', normalizedQuantity: 8, price: 100, riskCheck: { status: 'pass' } });
+  h.run('trade-app.js'); await settleUI();
+  h.get('direction').value = direction;
+  h.get('size-mode').value = 'quantity'; h.get('order-size').value = '9';
+  const sign = direction === 'buy' ? 1 : -1;
+  const stop = 100 - sign * 5, profit = 100 + sign * 10;
+  h.chart.pick(88);
+  expect(h.get('entry-price').value).toBe(105);
+  h.get('draw-entry-price').fire('click'); h.chart.pick(100);
+  h.get('draw-stop-loss').fire('click'); h.chart.pick(100 - sign * 4);
+  h.get('draw-take-profit').fire('click'); h.chart.pick(profit);
+  h.chart.pick(stop, 'stop-loss');
+  expect(h.get('rr-preview').textContent).toContain('1 : 2');
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(placedOrders(h)).toHaveLength(0);
+  const details = h.get('order-confirm-details').textContent;
+  expect(details).toContain('止损 ' + stop);
+  expect(details).toContain('预估盈亏 -40');
+  expect(details).toContain('预估盈亏 80');
+  expect(h.get('order-confirm-protection').textContent).toContain('不自动平仓');
+  expect(h.get('order-confirm-submit').textContent).toBe(direction === 'buy' ? '确认买入' : '确认卖出');
+  h.chart.pick(111, 'entry-price');
+  h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/trade/orders', 'POST')).toMatchObject({ direction, entryPrice: 100,
+    stopLossPrice: stop, takeProfitPrice: profit, confirmed: true, previewToken: 'drawn' });
+});
+
+it('ignores invalid levels, clears lines, and cannot reuse a drawing on an index', async () => {
+  const h = confirmationHarness(); h.run('trade-app.js'); await settleUI();
+  h.get('draw-stop-loss').fire('click'); h.chart.pick(120);
+  expect(h.get('entry-price').value).toBe(105);
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.fetchMock.mock.calls.some(([url]) => url.endsWith('/preview'))).toBe(false);
+  h.get('clear-lines').fire('click');
+  expect(h.get('stop-loss').value).toBe('');
+  h.get('draw-stop-loss').fire('click'); h.chart.pick(90);
+  h.get('market').value = 'index'; h.get('symbol').value = 'DJI';
+  h.get('symbol-form').fire('submit'); await settleUI();
+  expect(h.get('draw-stop-loss').disabled).toBe(true);
+  h.chart.pick(100, 'stop-loss');
+  expect(h.get('stop-loss').value).toBe('');
+  expect(placedOrders(h)).toHaveLength(0);
+});
+
+it('does not send an adjusted delivery when the chart confirmation is canceled', async () => {
+  const h = multiAccountHarness(); h.run('trade-app.js'); await settleUI();
+  const click = h.context.document.addEventListener.mock.calls.find(([type]: [string]) => type === 'click')[1];
+  const target = new UIElement('button'); target.dataset = { action: 'adjust', id: 'account-delivery' };
+  click({ target });
+  h.get('draw-stop-loss').fire('click'); h.chart.pick(95);
+  h.context.confirm.mockReturnValue(false);
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.context.confirm).toHaveBeenCalledWith(expect.stringContaining('止损 95'));
+  expect(h.fetchMock.mock.calls.some(([url]) => url.endsWith('/adjust'))).toBe(false);
+});
+
+it('rejects a direct preview without a token even after the confirm action', async () => {
+  const h = confirmationHarness({}); h.run('trade-app.js'); await settleUI();
+  h.get('order-form').fire('submit'); await settleUI();
+  h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(h.get('notice').textContent).toContain('缺少预览凭证');
+  expect(placedOrders(h)).toHaveLength(0);
+});
+
+it('groups matching headlines across markets and keeps changed numbers and both sources', async () => {
+  const h = uiHarness('', { mp_auth_token: 'user-token' });
+  const row = { title: 'Apple reports revenue growth of 10%', publishedAt: '2026-12-12T11:00:00Z' };
+  const recentNews = [
+    { ...row, id: 'us', eventKey: 'first', source: 'WireOne', market: 'us' },
+    { ...row, id: 'hk', eventKey: 'second', source: 'WireTwo', market: 'hk' },
+    { ...row, id: 'new', title: 'Apple reports revenue growth of 11%', source: 'WireThree' },
+    { ...row, id: 'demo', url: 'https://example.com/news/1', source: 'DemoWire' },
+  ];
+  h.fetchMock.mockImplementation(async (url: string) => ({ ok: true, status: 200,
+    json: async () => url === '/api/trade/overview' ? { recentNews } : {} }));
+  h.run('trade-app.js'); await settleUI();
+  expect(h.get('news-filter-count').textContent).toBe('精选 2 个事件');
+  expect(h.get('news-feed').textContent).toMatch(/2 篇报道.*WireOne.*WireTwo.*11%/s);
+  h.get('news-filter-commentary').checked = false; h.get('news-filter-commentary').fire('change');
+  expect(h.get('news-feed').textContent).not.toContain('DemoWire');
+});
+
+it('toggles buy/sell and LO/MO controls, auto-fills limit price, hides price on MO, and reflects order type in confirmation', async () => {
+  const h = confirmationHarness({
+    previewToken: 'mo-preview', orderType: 'MO', normalizedQuantity: 10, price: 105, estimatedNotional: 1050,
+    lotRuleNote: 'US whole shares', adjustmentWarnings: ['市价单将按市场最优价成交，实际成交价可能存在滑点'],
+    riskCheck: { status: 'pass', gates: Array.from({ length: 5 }, (_, i) => ({ label: '检查 ' + i, status: 'pass' })) },
+  });
+  h.run('trade-app.js'); await settleUI();
+
+  // Default state: LO + buy, auto-filled limit price from latest quote (105), sensible step & min
+  expect(h.get('direction').value).toBe('buy');
+  expect(h.get('direction-buy').attributes['aria-pressed']).toBe('true');
+  expect(h.get('direction-sell').attributes['aria-pressed']).toBe('false');
+  expect(h.get('order-type-lo').attributes['aria-pressed']).toBe('true');
+  expect(h.get('order-type-mo').attributes['aria-pressed']).toBe('false');
+  expect(h.get('entry-price-label').textContent).toBe('限价');
+  expect(h.get('entry-price').value).toBe(105);
+  expect(h.get('entry-price').min).toBe('0');
+  expect(h.get('entry-price').step).toBe('0.01');
+  expect(h.get('entry-price-wrap').hidden).toBe(false);
+  expect(h.get('market-price-hint').hidden).toBe(true);
+  expect(h.get('place-order').textContent).toBe('预览 · 限价买入');
+  expect(h.get('place-order').className).toContain('btn-buy');
+  expect(h.chart.setLevels).toHaveBeenLastCalledWith(expect.objectContaining({ entryPrice: 105, direction: 'buy' }), []);
+
+  // Reject 0 or sub-tick price on LO and never draw 0 on chart
+  h.get('entry-price').value = '0.000001';
+  h.get('order-form').fire('input');
+  expect(h.chart.setLevels).toHaveBeenLastCalledWith(expect.objectContaining({ entryPrice: 105 }), []);
+  h.get('order-form').fire('submit'); await settleUI();
+  expect(h.get('notice').textContent).toContain('最小变动价位');
+  expect(h.fetchMock.mock.calls.some(([url]) => url === '/api/trade/orders/preview')).toBe(false);
+
+  // Switch to sell + MO: hides & disables price input, shows market hint, updates button label & red style
+  h.get('direction-sell').fire('click');
+  expect(h.get('direction').value).toBe('sell');
+  expect(h.get('direction-sell').attributes['aria-pressed']).toBe('true');
+  expect(h.get('place-order').textContent).toBe('预览 · 限价卖出');
+  expect(h.get('place-order').className).toContain('btn-sell');
+
+  h.get('order-type-mo').fire('click');
+  expect(h.get('order-type').value).toBe('MO');
+  expect(h.get('order-type-mo').attributes['aria-pressed']).toBe('true');
+  expect(h.get('entry-price-wrap').hidden).toBe(true);
+  expect(h.get('entry-price').disabled).toBe(true);
+  expect(h.get('market-price-hint').hidden).toBe(false);
+  expect(h.get('market-price-hint').textContent).toContain('105');
+  expect(h.get('place-order').textContent).toBe('预览 · 市价卖出');
+  expect(h.get('draw-entry-price').disabled).toBe(true);
+  expect(h.chart.setLevels).toHaveBeenLastCalledWith(expect.objectContaining({ entryPrice: 105, direction: 'sell' }), []);
+
+  // Submit MO preview & verify payload omits entryPrice and modal shows MO details
+  h.get('size-mode').value = 'quantity'; h.get('order-size').value = '10';
+  h.get('order-form').fire('submit'); await settleUI();
+  const previewBody = requestBody(h, '/api/trade/orders/preview', 'POST');
+  expect(previewBody).toEqual({ broker: 'longbridge', orderType: 'MO', symbol: 'AAPL', market: 'us', direction: 'sell', quantity: 10 });
+  expect(previewBody).not.toHaveProperty('entryPrice');
+  expect(h.get('order-confirm-modal').open).toBe(true);
+  expect(h.get('order-confirm-details').textContent).toContain('市价单 (MO)');
+  expect(h.get('order-confirm-details').textContent).toContain('卖出 / 做空');
+  expect(h.get('order-confirm-details').textContent).toContain('预估 105');
+  expect(h.get('order-confirm-lot-note').textContent).toContain('滑点');
+  expect(h.get('order-confirm-submit').textContent).toBe('确认卖出');
+  expect(h.get('order-confirm-submit').className).toContain('btn-sell');
+
+  // Confirm MO order
+  h.get('order-confirm-submit').fire('click'); await settleUI();
+  expect(requestBody(h, '/api/trade/orders', 'POST')).toEqual({
+    broker: 'longbridge', orderType: 'MO', symbol: 'AAPL', market: 'us', direction: 'sell', quantity: 10, confirmed: true, previewToken: 'mo-preview',
+  });
+
+  // Switch back to LO & buy: price input re-enabled and step='any' on btc market
+  h.get('order-type-lo').fire('click');
+  h.get('direction-buy').fire('click');
+  expect(h.get('entry-price-wrap').hidden).toBe(false);
+  expect(h.get('entry-price').disabled).toBe(false);
+  expect(h.get('place-order').textContent).toBe('预览 · 限价买入');
+  h.get('benchmark-strip').children[2].fire('click'); await settleUI();
+  expect(h.get('market').value).toBe('btc');
+  expect(h.get('entry-price').step).toBe('any');
+  expect(h.get('entry-price').value).toBe(90000);
 });

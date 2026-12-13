@@ -1,3 +1,4 @@
+import { dailyLossFromEquity } from '../broker/daily-equity';
 import { Position, AccountSnapshot } from '../../models/position';
 import { ManualPosition, User, getRiskLimits } from '../../models/user';
 import { RiskCheckResult } from '../../models/signal';
@@ -114,12 +115,17 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
       openPositions.size >= user.maxOpenPositions) {
     blockReasons.push(`当前持仓标的数${openPositions.size}，已达上限${user.maxOpenPositions}，不能新开标的仓位`);
   }
-  const dailyLossPct = input.dailyLossPct ?? accountSnapshot.dailyLossPct;
-  if (user.maxDailyLossPct != null && dailyLossPct !== undefined &&
-      dailyLossPct >= user.maxDailyLossPct) {
-    blockReasons.push(`当日亏损${dailyLossPct.toFixed(2)}%，已达上限${user.maxDailyLossPct}%`);
+  const limit = user.maxDailyLossPct;
+  const dailyLossPct = input.dailyLossPct ?? accountSnapshot.dailyLossPct ??
+    (limit == null ? undefined : await dailyLossFromEquity(user.id, accountSnapshot));
+  const dailyLossPassed = limit == null || (accountSnapshot.source === 'live' &&
+    Number.isFinite(dailyLossPct) && dailyLossPct! < Number(limit));
+  if (!dailyLossPassed) {
+    blockReasons.push(accountSnapshot.source !== 'live' || !Number.isFinite(dailyLossPct)
+      ? '无法核实当日亏损，已阻止委托'
+      : `当日亏损${dailyLossPct!.toFixed(2)}%，已达上限${limit}%`);
   }
-  
+
   // 规则1：单标的上限
   if (projectedSinglePositionPct > limits.singlePositionLimit) {
     if (currentSinglePositionPct >= limits.singlePositionLimit) {
@@ -164,7 +170,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   }
   
   return {
-    status,
+    status, dailyLossPassed, dailyLossPct,
     currentSinglePositionPct,
     projectedSinglePositionPct,
     currentTotalPositionPct,

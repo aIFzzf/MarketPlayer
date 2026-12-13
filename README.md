@@ -1,172 +1,196 @@
 # MarketPlayer
 
-<div align="center">
+面向个人投资者的多市场交易工作台。通过 Web 或 Electron 查看资讯、自选股与多券商账户，研究策略、预览订单并人工确认。后端使用 TypeScript、Express、PostgreSQL、Redis 和 BullMQ。
 
-**AI 智能交易助手 - 面向华人个人投资者**
+[开发进度](#progress) · [任务看板](#backlog) · [多人及多 AI 协作](#handoff) · [本地运行](#start) · [交易边界](#orders) · [专项文档](#docs)
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.3-blue.svg)](https://www.typescriptlang.org/)
-[![Node.js](https://img.shields.io/badge/Node.js-20+-green.svg)](https://nodejs.org/)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Status](https://img.shields.io/badge/Status-Development-orange.svg)](PROJECT_STATUS.md)
-[![Market News](https://github.com/actions/workflows/market-news.yml/badge.svg)](../../actions/workflows/market-news.yml)
+> **交接基线**　2026-12-12 · 分支 `codex/marketplayer-batch-3` · 第三批起点 `e23259a`。本页统一维护进度、任务和验收记录。[旧项目状态](PROJECT_STATUS.md)、[早期测试总结](TEST_SUMMARY.md) 和阶段报告保留作历史参考。接手前检查当前分支与基线的差异。
 
-</div>
+**当前优先级**　先让同一笔交易在不同入口得到一致的风控和执行结果，同时开始积累可信的行情、资产和信号记录。本批在 `codex/marketplayer-batch-3` 验收并逐项推送，完成表示分支内通过，合并状态以 GitHub 为准。
 
----
+<a id="progress"></a>
+## 开发进度
 
-## 📖 项目简介
+“已有”表示在代码中找到实现。各券商的真实权限、线上部署和端到端成交未在本轮验证。版本号为规划里程碑，发布记录以实际 Git 标签为准。
 
-MarketPlayer 是一个基于 AI 的智能交易助手系统，7×24 监控 **A股/港股/美股/BTC** 市场，通过 Discord Bot 推送 AI 信号参考，用户人工确认后自动在富途下单。
+| 模块 | 已有能力与代码入口 | 仍需验证或补齐 |
+| --- | --- | --- |
+| 服务与存储 | [启动与关闭](src/index.ts)、[迁移 001–021](src/db/migrations/)、[队列](src/queues/)、[HTTP 与 WebSocket](src/api/server.ts) | Worker 导入时即启动，需验证迁移期间的消费顺序与重启恢复 |
+| 资讯 | [调度](src/services/scheduler/news-fetcher.ts)、[数据源](src/services/news/)、[分析与分发](src/queues/news-queue.ts) 覆盖美股、港股、A 股和 BTC。已增加周报预告、平台公告和 PR 稿过滤 | 已支持同标题事件合并，待补语义聚类和成本统计 |
+| AI 与规则 | [模型与分析](src/services/ai/)、[规则](src/services/rules/)、[指标](src/services/indicators/) | 已记录模型、提示词哈希和五个周期的表现，支持分组成绩单 |
+| 账户 | [登录、账户绑定和偏好](src/api/routes/account.ts)、[券商适配层](src/services/broker/)、[富途](src/services/futu/)、[长桥](src/services/longbridge/)、[Binance](src/services/binance/) | 各通道的预览、提交、撤单与回报能力不同。需补充账户切换和权限变化测试 |
+| 交易 | [预览与确认](src/services/trading/)、[异步执行](src/queues/order-queue.ts)、[风控](src/services/risk/engine.ts)、[保护与手动平仓](src/services/sl-tp/engine.ts) | 待完成无回执订单的人工核对工作台 |
+| 通知与工具 | [通知分发](src/services/notification/)、[Discord](src/services/discord/)、[飞书](src/services/feishu/)、[邮件](src/services/email/)、[MCP 工具注册](src/mcp/server.ts) | 按事件及渠道核验权限、投递、重复提醒与失败记录 |
+| 量化与复盘 | [回测、扫描、模拟交易、滚动回测](src/services/quant/)、[每日复盘调度](src/services/scheduler/daily-review-scheduler.ts) | 当前滚动回测比较固定策略，合成行情保留明细并从研究统计中排除。需隔离数据并增加前向验证 |
+| 客户端 | [交易工作台](public/trade.html)、[仪表盘](public/dashboard.html)、[图表](public/js/trade-chart.js)、[桌面端](electron/main.js) | 资产历史、收益归因、待核对订单和前端模块拆分 |
+| 工程与运维 | [PR 检查](.github/workflows/ci.yml)、[定时资讯](.github/workflows/market-news.yml)、[巡检逻辑](src/services/ops/hourly-discovery.ts) | 补运行指标，区分仓库中的实现与实际启用的任务 |
 
-### 核心价值
+- **TRD-02**　迁移 016 固定队列委托条件，旧任务缺少确认记录时拒绝执行。富途和长桥 OAuth 需要走直接预览。账户绑定或长桥模式变化需重新确认。6 套件 141 用例通过。
 
-- ✅ **7×24 全市场监控**：自动抓取四大市场资讯，主动推送关键信号
-- ✅ **AI 中文解读**：Claude AI 深度分析，生成中文交易参考
-- ✅ **智能风控**：实时持仓检查，多层风控保障
-- ✅ **人工确认**：永不自动下单，所有交易必须用户确认
-- ✅ **一键执行**：Discord 内确认后自动在富途下单
+- **TRD-03**　迁移 017 增加期初资金流。配置上限后，数据缺失、缓存或达到上限均拦截普通买卖委托（包括减仓），未配置时不新增限制。未提供可靠资金流的券商无法使用快照回退。6 套件 166 用例通过。
 
-### 核心流程
+- **TRD-04**　迁移 018 将已确认记录作为持久化待投递任务，按原令牌补投。已有入场单绝不重发，结果未知显示待核对。只自动修复本地有回执的状态，无回执需向券商人工核实。8 套件 191 用例通过。
 
-```mermaid
-graph LR
-    A[资讯抓取] --> B[规则预筛选]
-    B --> C[AI分析]
-    C --> D[风控检查]
-    D --> E[Discord推送]
-    E --> F[用户确认]
-    F --> G[富途下单]
-    G --> H[执行反馈]
+- **SIG-01**　迁移 019 新增研究元数据和五周期结果。覆盖已忽略、过期、已执行信号，按交付用户隔离。
+
+- **TRD-05**　预览和防重复窗口改用共享 Redis。存储不可用时拒绝提交。使用 MP_TEST_REDIS_SOCKET 指定隔离 Redis 套接字可复跑双连接并发测试。
+
+- **SIG-02**　交易工作台 → 投资复盘 → 信号成绩单。迁移 020 后新采样的观察点支持基准差和行情极值。最近 100 条信号按市场、模型、事件或置信度分组，缺失样本不计入分母。旧观察点不补造数据。
+
+- **UI-01**　资产净值页显示已读取账户、汇率、原币浮盈亏及 90 天美元净值。按活跃绑定统计，缺账户或汇率的采样日留空。曲线包含出入金，标普 500 以首个配对点等值折算。105 个相关用例通过。
+
+- **REV-01**　迁移 021 增加交易日志，支持每日、每周汇总、费用录入、关联资讯、信号与退出单，AI 复盘按需生成。
+
+### 最近一次本地验证
+
+2026-12-12，在 Node.js 22.14.0 和已安装依赖上运行。CI 采用 Node.js 20，另有构建步骤。
+
+| 命令 | 结果 |
+| --- | --- |
+| `./node_modules/.bin/tsc --noEmit --incremental false --pretty false` | 通过 |
+| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 56 个套件、1,745 个测试全部通过 |
+| `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、55 个警告 |
+
+构建通过，独立临时 PostgreSQL 15 已连续执行 001–021 两轮迁移，并验证账户历史、日志读写和用户隔离。另用独立 Redis 双连接验证原子消费，Chrome 模拟数据检查桌面与手机布局。未执行桌面打包、外部推送或真实券商联调。测试通过仅说明现有断言成立，下面列出的场景仍需单独覆盖。
+
+<a id="backlog"></a>
+## 任务看板
+
+状态使用 **待领 → 进行中 → 待验收 → 完成**，受阻时写 **阻塞** 并记录原因。表中“—”表示当前没有负责人或前置任务。完成后保留 ID，附上 PR 或提交及测试证据。优先级表示业务顺序，依赖列决定哪些任务可以同时开展。
+
+### V2.1 · 交易可靠性
+
+| ID | 状态 / 负责人 | 问题与入口 | 验收条件 | 依赖 |
+| --- | --- | --- | --- | --- |
+| TRD-01 · P0 | 分支通过 / Codex [回归](tests/queue-risk-direction.test.ts) | [队列复核](src/queues/steps/order-risk.ts) 与分发、MCP 检查已传入买卖方向，[风控](src/services/risk/engine.ts) 对缺省方向按买入计算 | 同一快照下，直接与队列路径对买入、减仓、清仓结论一致。覆盖现金不足时卖出及超持仓卖出 | — |
+| TRD-02 · P0 | 分支通过 / Codex | [确认](src/services/trading/orders.ts) 时保存队列条件，[执行](src/queues/steps/order-execute.ts) 核对绑定和固定参数。[队列载荷](src/queues/order-queue.ts) 只有交付 ID 和令牌 | 确认时固定券商、账户、方向、数量、限价、有效期。更改配置、切换账户或关键参数变化时不得静默改投。覆盖富途、长桥和缺失预览授权 | — |
+| TRD-03 · P0 | 分支通过 / Codex | [预览](src/services/trading/order-preview.ts) 与[普通风控](src/services/risk/engine.ts) 共享日亏损判断 | 明确交易日、币种、出入金及缺失数据政策。各入口对缺失、恰达上限、跨日和减仓有一致且可解释的测试结果 | DATA-01 |
+| TRD-04 · P0 | 分支通过 / Codex | [确认落库](src/services/trading/orders.ts) 和 [任务入队](src/queues/steps/order-interact.ts) 由[定时恢复](src/services/scheduler/order-recovery.ts) 补偿中断窗口 | 建议用事务消息表记录待投递任务。模拟 Redis 离线、进程中断、重复投递、券商受理后响应丢失。恢复后可核对，结果未知时禁止盲目重发 | TRD-02 确认记录格式 |
+| TRD-05 · P1 | 分支通过 / Codex | [预览与防重复窗口](src/services/trading/order-preview.ts) 使用 Redis 原子操作 | 多实例可原子消费同一预览且仅成功一次。测试过期、重放、跨用户和篡改，不削弱 [MCP 授权校验](src/services/broker/order-confirmation.ts) | TRD-02 |
+
+### V2.2–V2.5 · 数据、产品与研究
+
+| ID | 状态 / 负责人 | 交付内容 | 验收条件 | 依赖 |
+| --- | --- | --- | --- | --- |
+| DATA-01 · P0 | 分支通过 / Codex [回归](tests/daily-equity.test.ts) | V2.2 每日资产快照，供 TRD-03 使用 | 按用户、券商、账户和交易日幂等保存期初权益、资金流、币种、汇率与采样时间。缺失值可辨识，覆盖跨日和重复采集 | — |
+| QNT-01 · P1 | 分支通过 / Codex [回归](tests/paper-and-regression.test.ts) | V2.2 [滚动回测](src/services/quant/regression.ts) 区分工程测试和真实研究 | [持续评估](src/services/quant/continuous-trainer.ts) 与报告都排除合成数据的研究排名、汇总和跨期比较。全合成时显示无有效样本 | — |
+| SIG-01 · P1 | 分支通过 / Codex | V2.2 信号生成时保存来源、模型、提示词版本、方向、置信度、时间和当时可得价格 | 对执行、忽略、过期信号均可追踪。按 15 分钟、1 小时、1/3/5 交易日幂等补算，停牌或缺价标记待补 | — |
+| NEWS-01 · P1 | 分支通过 / Codex [回归](tests/news-event.test.ts) | V2.3 多源事件聚合与时间线 | 同一事件保留多个来源和首发时间，重复稿不重复分析，实质更新可再次提醒。用固定样本验证误合并和漏合并 | — |
+| UI-01 · P2 | 分支通过 / Codex | V2.3 多券商资产页、净值与基准、持仓归因 | 原币与折算值可核对，能识别陈旧数据和缺失账户，部分券商离线时仍能查看其余账户 | DATA-01 |
+| SIG-02 · P2 | 分支通过 / Codex | V2.4 AI 信号成绩单 | 按模型、市场、事件及置信度分组，展示样本数、命中率、基准差、最大有利与不利变动。区分模拟结果与实际成交 | SIG-01 |
+| REV-01 · P2 | 分支通过 / Codex | V2.5 交易日志与每日、每周复盘 | 可从一笔成交追溯到资讯、信号、人工决定、执行偏差、费用和退出记录。缺失关联时明确标注 | SIG-01、TRD-04 |
+| QNT-02 · P2 | 待领 / — | V2.5 策略版本、组合回测与模拟盘前向验证 | 固定数据与参数可重现，记录费用、滑点、复权和交易日历。研究结果不能直接触发实盘委托 | QNT-01 |
+
+### V3.0 · 工程演进
+
+| ID | 状态 / 负责人 | 任务与验收条件 | 依赖 |
+| --- | --- | --- | --- |
+| CORE-01 · P2 | 待领 / — | 统一下单状态迁移与对账，保留各入口授权差异。用同一组场景回放 Web、消息和 MCP 路径 | TRD-01 至 TRD-05 |
+| UI-02 · P2 | 待领 / — | 按账户、行情、订单和通知拆分 [trade-app.js](public/js/trade-app.js)。维持已有 API 合约，回归 Web 与 Electron | 与 UI-01 错开共享文件 |
+| OPS-01 · P2 | 待领 / — | 记录队列积压、行情新鲜度、模型费用、待核对订单。验证数据库就绪后才消费任务，关闭后无遗留 Worker | — |
+| QA-01 · P2 | 待领 / — | 分模块清理 55 个基线警告，补充券商返回结构、64 位账户 ID、港股每手数量和授权过期的契约样例 | 与对应模块负责人协调 |
+
+<a id="handoff"></a>
+## 多人及多 AI 协作
+
+**图上委托（2026-12-12）**　在交易工作台选「入场」「止损」或「止盈」后点击 K 线图，拖动标签松手调价，也可直接修改表单。先画止损或止盈且已有报价时，会把当时的报价填入入场价。红区表示入场至止损，绿区表示入场至止盈。每侧一个阈值。清除画线只清除草稿中的三个价位，不会撤单或修改持仓保护。
+
+直接委托先请求服务端预览，核对调整后的数量、价格、预估盈亏和风控结果，再点「确认买入」或「确认卖出」。推送调整使用单独的确认提示，按原推送确认会忽略画线。仅长桥非 OAuth 的 A 模式支持成交后按实际成交价同比调整阈值并跟踪提醒，不会自动平仓。只读指数禁用委托画线。验收使用模拟委托与 Chrome 图表测试，56 套件 1752 项通过，未向券商下单。
+
+**行情修复（2026-12-12）**　交易页选择「大盘指数」后可直接输入 DJI、SPX、HSI 等简称。页面和报价、K 线接口统一识别已支持的指数，个股仍需选择对应市场。通过类型检查及 trade-ui、trade-api、market-data-fallback 共 430 项测试，公开行情源实测 DJI 返回报价和 501 根日线。
+
+**分支验收**　第一批 TRD-01、QNT-01、DATA-01、NEWS-01 与第二批 TRD-02、TRD-03、TRD-04、SIG-01 均已通过本地验收。第三批 TRD-05、SIG-02、UI-01、REV-01 也已通过，累计 12/17。剩余 QNT-02、CORE-01、UI-02、OPS-01、QA-01。涉及多个新表的任务先约定迁移编号，当前最高为 021。
+
+1. **同步并领取**。查看 `git status -sb`、`git log -5 --oneline`、看板及在途 PR。由协调者在共享分支登记任务 ID、负责人、分支及文件范围。不同本地副本的 README 不会自动同步，先核对是否已有认领。
+2. **隔离工作区**。每个任务使用独立分支和目录，例如 `codex/trd-01-sell-risk`。共享的模型、迁移、API 和队列字段先约定格式与兼容方案。不同任务不要覆盖彼此的未提交改动。
+3. **先验证再实现**。缺陷先补失败用例，功能先明确输入和验收样例。使用测试配置和模拟券商，避免真实下单、撤单、账户变更或外部通知。不要提交密钥、令牌和真实账户数据。
+4. **提交验收**。记录改动范围、定向测试、类型检查、完整测试和未验证项。涉及数据库需说明升级、兼容及恢复方式。发现阻塞给出复现步骤与下一步，保留原任务 ID。
+5. **合并交接**。各任务在 PR 中提交下方交接记录，由协调者统一更新本页，避免并行改写同一张表。合并并满足验收条件后才标完成，刷新基线与验证日期。
+
+### 给下一位 AI 的任务模板
+
+```text
+阅读仓库根目录 README.md 的开发进度、任务看板和协作规则。
+本次任务为 <ID>，负责人 <名称>，工作分支 <分支>。
+先核对基线、前置任务、在途改动与验收条件，只处理已领取范围。
+使用模拟数据和测试适配器，不连接真实账户或发送外部消息。
+复现问题，完成实现和回归测试。若依赖未就绪，记录阻塞与最小复现。
+交接时输出任务 ID、状态、涉及文件、接口变化、测试结果、风险、
+未验证项、提交或 PR、下一步。由协调者统一更新 README 看板。
 ```
 
-### 项目特点
+### 验证命令
 
-- ✅ **安全第一**：强制人工确认，永不绕过人工确认
-- ✅ **智能分析**：支持多种 AI 提供商（Anthropic、OpenAI、Azure、自定义）
-- ✅ **风控保障**：多层风控检查，实时持仓验证
-- ✅ **幂等性**：防止重复下单，分布式锁保护
-- ✅ **可插拔架构**：AI 和资讯获取都支持多种方式
-- ✅ **生产就绪**：Docker 部署，PM2 管理，完整日志
-
-## 🛠️ 技术栈
-
-### 后端技术
-- **Runtime**: Node.js 20+ (TypeScript 5.3)
-- **框架**: Express.js 4.18
-- **任务队列**: BullMQ 5.0 (基于 Redis)
-- **定时任务**: node-cron 3.0
-
-### 数据存储
-- **主数据库**: PostgreSQL 15+ (状态持久化、日志)
-- **缓存/队列**: Redis 7+ (持仓缓存、分布式锁、消息队列)
-
-### AI & 外部服务
-- **AI 模型**: 可插拔架构，支持 Anthropic Claude、OpenAI、Azure、自定义 API
-- **推送渠道**: Discord.js v14 (主渠道) + 飞书 Feishu/Lark + Telegram (备用)
-- **券商对接**: 富途 (futu-api + OpenD) · 长桥 LongBridge (OAuth MCP / longport SDK)
-- **资讯获取**: 可插拔架构，支持 API、Skill、MCP 等多种方式
-  - **Skill 服务器**: 统一协议的独立资讯服务（US/A/HK/BTC 四市场全覆盖）
-  - **内置源**: Yahoo Finance、新浪财经、东方财富、CoinGecko 等
-- **Agent 调用**: MCP 工具服务器，支持 AI Agent（如 Claude Code）按需编排任意模块
-
-### 基础设施
-- **容器化**: Docker + Docker Compose
-- **进程管理**: PM2
-- **日志系统**: Winston 3.11
-- **错误追踪**: Sentry 7.0
-- **测试框架**: Jest 29 + ts-jest
-
-## 🚀 快速开始
-
-### 方式一：一键启动（推荐）
+在已安装依赖的仓库根目录执行。首次安装可用 `npm ci`。Jest 通过 [setup-env.js](tests/setup-env.js) 加载测试默认值，现有环境变量优先，请使用隔离的测试环境。
 
 ```bash
-# 克隆项目
-git clone <repository-url>
-cd MarketPlayer
+# 按任务选择定向测试
+npm test -- --runInBand tests/order-queue.test.ts tests/order-execute.test.ts tests/risk.test.ts
+npm test -- --runInBand tests/trading-domain.test.ts tests/order-preview-confirmation.test.ts
+npm test -- --runInBand tests/paper-and-regression.test.ts tests/continuous-quant-and-pr-workflow.test.ts
 
-# 安装依赖
-npm install
+# 提交前检查，build 会写入 dist/
+npx tsc --noEmit
+npm run build
+npm run lint
+npm test -- --runInBand
+git diff --check
+```
 
-# 生成加密密钥
+<a id="start"></a>
+## 本地运行
+
+建议采用与 CI 一致的 Node.js 20。服务依赖 PostgreSQL 和 Redis，仓库的 [Compose 文件](docker-compose.yml) 分别使用 PostgreSQL 15 和 Redis 7。仅阅读代码或运行模拟测试无需启动整套服务。
+
+```bash
+npm ci
+# 仅首次创建，保留已有配置
+test -f .env || cp .env.example .env
 npm run generate-keys
-
-# 配置环境变量（将生成的密钥复制到 .env）
-cp .env.example .env
-# 编辑 .env 文件，填入必需的配置
-
-# 一键启动
-./start.sh
 ```
 
-### 方式二：手动启动
+将新环境的密钥填入本地配置，已有加密数据的环境不要随意替换密钥。以 [配置校验](src/config/index.ts) 和 [.env.example](.env.example) 为准。
 
-#### 1. 环境准备
+| 配置 | 说明 |
+| --- | --- |
+| `DATABASE_URL`、`REDIS_URL` | 指向独立开发实例，数据库名及凭据与 Compose 一致 |
+| `DISCORD_BOT_TOKEN`、`DISCORD_CLIENT_ID` | 当前启动校验要求非空，Bot 连接失败时主服务可继续 |
+| `ENCRYPTION_KEY`、`ENCRYPTION_IV`、`JWT_SECRET` | 分别为 64 位十六进制、32 位十六进制、至少 32 字符 |
+| `ENABLE_AI_SIGNAL`、`AI_PROVIDER`、`AI_API_KEY` | 信号开关默认关闭，新闻队列此时推送原始资讯。启用模型前配置对应提供商及密钥 |
+| `PREFERRED_BROKER`、`FUTU_TRD_ENV` | 首选券商为长桥或富途，默认长桥。富途交易环境默认 SIMULATE，该配置仅针对富途 |
+| `PORT`、`PUBLIC_BASE_URL`、`MCP_SERVER_PORT` | API 默认 3000，公开地址用于回调和通知链接。主服务按端口配置启动可选 MCP 工具服务 |
 
-```bash
-# 安装依赖
-npm install
+### 宏观监控与美债曲线（2026-12-13）
 
-# 生成加密密钥
-npm run generate-keys
-```
+登录后打开 [/dashboard/macro.html](public/macro.html)。默认将美债 10 年和纳斯达克综合指数按首个共同日期折算为 100，可换成比特币等指标。支持单项原值、双线对比、同单位相减和比值。利率相减用百分点，美债专页利差用基点。只配对相同观测日，区间截至最后匹配日期，分母为零时留空。月度观测日可能早于发布日期，不宜用作当时已知值回测。
 
-#### 2. 配置环境变量
+- 登录接口 `GET /api/market/macro/:id` 仅接受 [16 个指标](src/services/market-data/macro.ts)。美债来自[美国财政部](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve)，资产负债表、TGA、隔夜逆回购、M2、季调 CPI 与 PCE 同比、非农就业月增、失业率来自 [FRED](https://fred.stlouisfed.org/series/WALCL)，其余日线来自 Yahoo Finance。服务端内存缓存一小时。抓取失败可回退旧值，缓存回退或美债缺年时标记并暂停该指标的阈值判断。
+- 拖动卡片或点击箭头排序，比较设置、排序和单项原值阈值保存在本浏览器和站点，同浏览器账号共享。打开或刷新时按最新观测值判断，仅在页面提示，无后台通知或交易动作。
+- 美债曲线与 CSV 使用 `GET /api/market/treasury`，支持保存视图、期限对比和本地 CSV 导入导出。CSV 首行示例 `Date,2Y,10Y`，数据行示例 `2026-01-02,4.25,4.50`，限 5000 行、1 MB，仅支持美债期限列。
+- 验收命令为 `npm test -- --runInBand tests/macro.test.ts tests/treasury.test.ts`。
 
-复制 `.env.example` 到 `.env` 并填入以下必需配置：
+**可定制宏观看板（2026-12-13）**　登录后从交易页打开「宏观看板」或访问 `/dashboard/insights.html#treasury`。可选 3M、6M、1Y、2Y、3Y、5Y、7Y、10Y、20Y、30Y，默认展示近一年 10Y − 2Y。按同日长期收益率减短期收益率计算基点，负值表示倒挂。点击表格日期查看该日各期限的收益率曲线。原有 10Y − 3M 指标保持不变。
 
-```bash
-# 数据库
-DATABASE_URL=postgresql://trading_user:password@localhost:5432/trading_bot
-REDIS_URL=redis://localhost:6379
+- [数据服务](src/services/market-data/treasury.ts) 通过登录接口 `GET /api/market/treasury` 返回[美国财政部日表](https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve)中本年和前五年的数据。服务端按年缓存一小时，获取失败时标识受影响年份并尽量返回旧缓存。缺失期限不补零、不跨日配对。
+- [看板](public/js/treasury.js) 支持按名称保存期限、区间和五个模块的显隐。偏好仅在当前浏览器和站点保存，同一浏览器下的不同账号共享。自有 CSV 仅在当前页面内存使用，导入不覆盖官方数据。首行示例 `Date,2Y,10Y`，数据行示例 `2026-01-02,4.25,4.50`，最多 5000 行、1 MB。支持上述期限列，不支持任意宏观字段。导出包含当前区间内同日配对的日期、可用期限及所选利差。
+- 验收通过 57 套件 1791 项测试。Chrome 验证了视图切换、导入、倒挂和日期联动。3010 登录实测获取 1486 条日数据，近一年 251 条导出后可重新导入。
 
-# Discord Bot（在 https://discord.com/developers/applications 创建）
-DISCORD_BOT_TOKEN=your_discord_bot_token
-DISCORD_CLIENT_ID=your_discord_client_id
+**资讯精选（2026-12-12）**　工作台默认「只看重要事件」，取消勾选可看普通资讯，不改变外部通知范围。概览和手动刷新从最近 150 条记录对应的事件中优先保留最多 10 条重要报道，合计最多返回 30 条。每日复盘、原始资讯通知和 AI 纯资讯通知使用[同一套标题规则](public/js/news-quality-filter.js)，重点识别业绩变化、利率和宏观数据、并购融资、监管决定及明确达到 5% 的部分价格异动。规则可能漏掉新措辞，未做语义聚类。列表合并 24 小时内同标题的不同来源并保留原文。Redis 按用户和规范化标题去重 24 小时，保留数字变化；Redis 不可用时仍尝试推送。普通资讯筛选不覆盖交易信号、订单和持仓保护通知。
 
-# AI 配置（可插拔）
-AI_PROVIDER=anthropic
-AI_API_KEY=your_api_key
-AI_MODEL=claude-sonnet-4-20250514
-# 可选：OpenAI 兼容 API 地址
-AI_API_BASE_URL=
+`NEWS_FILTER_COMMENTARY=false` 可放宽采集层过滤，不会关闭外部通知精选。仓库的 `scripts/mcp-news-server.js` 使用固定演示新闻，请勿接入实际资讯源。当前版本在聚合、采集和队列处理时剔除其 `example.com/news/数字` 记录；历史数据不删除。验收通过 56 套件 1781 项测试，通知渠道使用模拟回执。
 
-# 加密密钥（使用 npm run generate-keys 生成）
-ENCRYPTION_KEY=your_generated_key
-ENCRYPTION_IV=your_generated_iv
-JWT_SECRET=your_generated_secret
-```
+**本地登录（2026-12-12）**　默认允许当前 `PORT` 下的 HTTP localhost 和 127.0.0.1，保留原 localhost 3000、3001。配置 `CORS_ORIGINS` 时只接受显式列出的来源，多个地址用逗号分隔。验收改端口时需带浏览器 Origin 测试登录，单独访问健康检查无法覆盖此问题。3010 实测登录、交易概览和行情成功，交易 API 49 项测试通过。
 
-#### 3. 启动数据库
-
-**使用 Docker（推荐）：**
-```bash
-# 使用 Docker Compose 启动
-docker-compose up -d postgres redis
-```
-
-**本地安装（如果没有 Docker）：**
-```bash
-# 查看详细安装指南
-cat DATABASE_SETUP.md
-
-# 或运行自动安装脚本
-./install-db.sh
-```
-
-> 💡 **提示**：如果你还没有安装 Homebrew 或数据库，请查看 [DATABASE_SETUP.md](DATABASE_SETUP.md) 获取详细的安装指南。
-
-#### 4. 运行数据库迁移
+**启动前检查**　主服务会运行迁移、启动队列和定时任务，可能访问外部服务。请先核对开发库、通知目标与券商配置。`COLD_START_MODE` 只影响部分路径，无法隔离全部外部调用。
 
 ```bash
-npm run migrate
-```
-
-#### 5. 启动开发服务器
-
-```bash
+docker compose up -d postgres redis
 npm run dev
+# 另开终端检查服务
+curl http://localhost:3000/api/health
 ```
+
+打开 [交易工作台](http://localhost:3000/trade.html) 或 [仪表盘](http://localhost:3000/dashboard.html)。可单独运行 `npm run migrate` 迁移数据库，构建后使用 `npm start` 启动编译版本。
 
 ### macOS 桌面应用（Electron）
 
@@ -181,166 +205,37 @@ PostgreSQL、Redis 及有效配置。首次运行前，将配置好的 `.env` �
 `~/Library/Application Support/MarketPlayer/.env`；后端日志保存在同一目录的 `logs/`。
 `.env` 和密钥不会打包进应用。默认端口为 3000，可用 `.env` 的 `PORT` 修改。
 
-### 生产部署
+### 投资复盘
 
-```bash
-# 构建项目
-npm run build
+登录交易工作台后，点击顶部 **投资复盘**，或访问 [复盘页](http://localhost:3000/dashboard/insights.html)。升级需执行 020、021 两份增量迁移，回退应用可保留新增列和日志表。普通单测会跳过依赖 MP_TEST_REDIS_SOCKET 的双连接测试，集成验证请使用专用临时实例。
 
-# 使用 Docker Compose 启动所有服务
-docker-compose up -d
+- **信号成绩单** 支持五个观察期。入场单有成交回报时记为已有成交，收益列始终展示信号模拟结果。有效点中方向收益大于零算命中，持平计入样本但不算命中。行情极值受五分钟线和日线的采样范围限制。
+- **资产净值** 读取账户汇总及最近 90 天的每日快照。历史曲线需启用 DAILY_EQUITY_CRON 并至少积累两个完整采样日。基准按常规美股交易时长估算可用收盘点，节假日或提前收市时可能滞后。
+- **交易日志** 按委托创建时间切换上海自然日和周一至周日。成交偏差以参考价为基准，按单等权，正数为不利。费用由用户按单录入并分币种合计，空值与零区分。笔记保存在本地服务使用的 PostgreSQL 中。点击生成 AI 复盘才会调用已配置的模型并计入用量，仅提交执行汇总，不发送笔记、账户标识或具体标的。
 
-# 或使用 PM2 启动
-pm2 start ecosystem.config.js --env production
+### AI 信号追踪
 
-# 查看日志
-pm2 logs market-player
-```
+启用 AI 信号后，新生成的新闻信号记录模型、来源、提示词模板 SHA-256、建议价及可用报价，不回填旧信号。登录后通过 `GET /api/trade/signal-outcomes` 查看当前用户最近 100 条已交付信号。返回的 signedReturnPct 为按方向计算的价格变化百分比，未扣交易成本，不代表账户收益。
 
-### GitHub Actions 定时运行（每 2 小时）
+[采样任务](src/services/scheduler/signal-tracking.ts) 每 5 分钟检查到期记录，冷启动时停用。基准报价最长允许滞后 15 分钟，缺失时仅用生成前已结束的近期 5 分钟 K 线补齐。15 分钟和 1 小时采用目标时间起 5 分钟内首根 K 线开盘价。日线采用信号日期之后第 1、3、5 个交易日的收盘价，待当地日期结束再计算。美、港、A 股以对应指数行情日期近似交易日，BTC 按 UTC 自然日。barTimestamp 是行情条目的时间戳。缺价时对应周期暂缺，最多补算 30 天。行情供应商的数据缺口或复权可能影响结果。
 
-项目内置 `.github/workflows/market-news.yml`，在 GitHub Actions 上每 2 小时自动完成完整管道：
+### 资讯事件时间线
 
-```
-资讯抓取（4 市场）→ AI 分析 → Discord 推送
-```
+迁移 [015](src/db/migrations/015_news_events.sql) 增加可空的事件键和版本去重表。新入库的报道按 UTC 发布日、市场、标的集合和规范化标题匹配。重复版本保留来源，只让首份进入推送或分析流程。部分金额或百分比变化会生成同一事件的新版本，仍受原有冷却与预算限制。交易工作台可展开来源和最早报道时间。
 
-**首次配置**：在仓库 **Settings → Secrets and variables → Actions** 中添加以下 Secrets：
+该规则不做语义推断，不回填旧稿。相同来源和外部 ID 仍沿用原有去重逻辑。入库与队列之间没有事务补偿，入队异常需核对日志。回退程序时可保留新增列和表。
 
-| Secret | 说明 |
-|--------|------|
-| `DATABASE_URL` | PostgreSQL 连接串（需外网可访问，如 Supabase / Railway） |
-| `REDIS_URL` | Redis 连接串（如 Upstash） |
-| `DISCORD_BOT_TOKEN` | Discord Bot Token |
-| `DISCORD_CLIENT_ID` | Discord 应用 Client ID |
-| `AI_API_KEY` | Anthropic API Key |
-| `JWT_SECRET` | 任意随机字符串 |
-| `COINGECKO_API_KEY` | 可选，免费层不填也可运行 |
+### 每日资产采样
 
-配置完成后可在 **Actions → Market News → Run workflow** 手动触发验证。
+迁移 [014](src/db/migrations/014_daily_equity.sql) 增加 daily_equity 表。按需设置 `DAILY_EQUITY_CRON="0 * * * *"` 启用每小时采集，默认关闭，冷启动模式下不运行。清空该变量并重启即可停止采集，旧版本可保留新增表。仅处理活跃用户的已绑定券商账户，按绑定 ID 汇总，券商内部子账户沿用适配器的合计口径。
 
-> Workflow 会在同一 job 内自动启动所有 Skill 服务器（US/A/HK/BTC），使用统一的 Skill 协议获取各市场资讯，无需额外配置外部服务。
+按上海自然日保留首个和最新有效样本，期初为首个观测值，不能当作交易所开盘权益。汇率沿用账户汇总的每美元折算单位及其回退值。接口可记录当日累计净资金流，现有适配器未提供时记 null，不能当成零。日亏损优先使用实时券商数据，缺失时仅在期初和当前净资金流均已核实时使用快照计算。
 
-## 📁 项目结构
+### 定时任务与外部服务
 
-```
-MarketPlayer/
-├── src/
-│   ├── index.ts                    # 主入口文件
-│   ├── config/                     # 配置管理
-│   │   └── index.ts               # 环境变量读取与验证
-│   ├── db/                         # 数据库层
-│   │   ├── postgres.ts            # PostgreSQL 连接
-│   │   ├── redis.ts               # Redis 连接
-│   │   ├── queries.ts             # 查询辅助函数
-│   │   └── migrations/            # 数据库迁移脚本
-│   ├── models/                     # 数据模型
-│   │   ├── user.ts                # 用户模型
-│   │   ├── signal.ts              # 信号模型
-│   │   ├── order.ts               # 订单模型
-│   │   └── position.ts            # 持仓模型
-│   ├── mcp/                        # MCP 工具服务器（Agent 调用层）
-│   │   ├── server.ts              # HTTP 工具服务器（11 个工具）
-│   │   └── tools/                 # 各工具实现
-│   │       ├── news.ts            # fetch_news / process_pipeline
-│   │       ├── analysis.ts        # analyze_news / generate_signal
-│   │       ├── risk.ts            # check_risk
-│   │       ├── position.ts        # get_positions / get_account / get_broker_balance
-│   │       └── order.ts           # get_deliveries / get_delivery / confirm_order
-│   ├── services/                   # 业务服务
-│   │   ├── news/                  # 资讯抓取
-│   │   │   ├── sources/          # 各市场数据源
-│   │   │   ├── adapters/         # 外部适配器（MCP/Skill/API）
-│   │   │   └── filter.ts         # 预筛选规则
-│   │   ├── ai/                    # AI 分析
-│   │   │   ├── analyzer.ts       # AI 分析引擎（可插拔）
-│   │   │   ├── base.ts           # AI Provider 基类
-│   │   │   └── prompts.ts        # Prompt 模板加载器
-│   │   ├── risk/                  # 风控引擎
-│   │   │   └── engine.ts         # 风控规则
-│   │   ├── discord/               # Discord Bot
-│   │   │   ├── bot.ts            # Bot 主逻辑
-│   │   │   └── formatter.ts      # 消息格式化
-│   │   ├── futu/                  # 富途对接
-│   │   │   ├── connection.ts     # 连接管理（OpenD WebSocket）
-│   │   │   ├── position.ts       # 持仓/余额查询
-│   │   │   └── order.ts          # 下单执行（A/B/C 三模式）
-│   │   ├── longbridge/            # 长桥 LongBridge 对接
-│   │   │   ├── connection.ts     # TradeContext 连接管理
-│   │   │   ├── position.ts       # 持仓/余额查询
-│   │   │   └── order.ts          # 下单执行（A/B/C 三模式）
-│   │   └── scheduler/             # 定时任务
-│   │       ├── news-fetcher.ts   # 资讯抓取定时器
-│   │       └── expiry-checker.ts # 过期检查定时器
-│   ├── queues/                     # BullMQ 队列
-│   │   ├── news-queue.ts          # 资讯处理队列
-│   │   └── order-queue.ts         # 订单执行队列
-│   ├── api/                        # REST API
-│   │   ├── server.ts              # Express 服务器
-│   │   └── routes/                # API 路由
-│   └── utils/                      # 工具函数
-│       ├── logger.ts              # 日志系统
-│       ├── encryption.ts          # 加密工具
-│       ├── idempotency.ts         # 幂等性工具
-│       └── market-hours.ts        # 市场时间工具
-├── prompts/                        # AI Prompt 模板（可自定义，无需改代码）
-│   ├── analyze_news.md            # 资讯分析 prompt
-│   └── generate_signal.md         # 信号生成 prompt
-├── tests/                          # 测试文件
-├── dev-docs/                       # 开发文档
-├── scripts/                        # 工具脚本
-│   ├── query-futu-balance.ts      # 富途余额查询
-│   ├── query-longbridge-balance.ts # 长桥余额查询
-│   └── ...                        # 其他调试脚本
-├── docker-compose.yml              # Docker 配置
-├── ecosystem.config.js             # PM2 配置
-└── package.json                    # 项目配置
-```
+应用内资讯轮询由 `NEWS_POLL_CRON` 控制，默认每分钟。每日复盘与量化评估分别由 `DAILY_REVIEW_CRON`、`QUANT_TRAIN_CRON` 控制。独立的 [Market News 工作流](.github/workflows/market-news.yml) 配置为每天四次，北京时间 02:00、08:00、14:00、22:00，也支持手动触发。工作流所需 Secrets 见文件内的环境映射。启用前核对是否与常驻服务重复推送。
 
-## ⚡ 核心功能
-
-### 1. 📰 资讯抓取与AI处理
-
-- **多市场监控**：美股、港股、A股、BTC 全覆盖
-- **可插拔数据源**：支持 API、Skill、MCP 等多种方式获取资讯
-  - 统一的 Skill 服务器架构（US/A/HK/BTC 四市场）
-  - 优先级配置：外部 Skill > 内置源
-  - 自动降级和容错机制
-- **定时抓取**：每5分钟自动抓取最新资讯
-- **智能预筛选**：规则过滤减少 30-40% 无效 AI 调用
-- **AI 深度分析**：支持多种 AI 提供商（Anthropic、OpenAI、Azure、自定义）
-- **成本控制**：每日调用限制，实时成本监控
-
-### 2. 🛡️ 风控引擎
-
-- **多层检查**：
-  - 单标的持仓上限（保守10%/均衡20%/激进30%）
-  - 总仓位上限（保守60%/均衡80%/激进95%）
-  - 可用资金验证
-- **实时持仓**：60秒缓存，下单前强制实时拉取
-- **多平台合并**：支持富途 + 手动填写的其他平台持仓
-- **二次验证**：下单前再次风控检查
-
-### 3. 💬 Discord Bot 交互
-
-- **实时推送**：信号生成后立即推送到用户 DM
-- **按钮交互**：一键确认/调整/忽略
-- **有效期管理**：15分钟自动失效
-- **风控提示**：清晰显示持仓状态和风险警告
-- **3秒响应**：按钮交互立即 ACK，异步处理
-
-### 4. 📦 订单执行
-
-- **幂等性保障**：每个订单唯一 Token，防止重复下单
-- **分布式锁**：用户维度锁，防止并发冲突
-- **二次风控**：下单前实时拉取持仓再次验证
-- **自动重试**：`retryable` 错误自动指数退避重试（2s/4s/8s，最多3次）
-- **状态回写**：订单重试中/成功/失败会回写到原 Discord 消息
-- **多券商支持**：
-  - 🔶 **富途 (Futu)**：方案A全自动 / 方案B深链接 / 方案C纯通知
-  - 🔷 **长桥 (LongBridge)**：方案A全自动 / 方案B深链接 / 方案C纯通知
-
-### 5. 🎯 Skill 服务器（资讯获取层）
+### Skill 服务器（资讯获取层）
 
 MarketPlayer 使用统一的 Skill 协议获取各市场资讯，支持独立部署和扩展。
 
@@ -362,38 +257,21 @@ npx ts-node scripts/test-skills.ts
 - [SKILL_SERVERS_GUIDE.md](SKILL_SERVERS_GUIDE.md) - Skill 服务器部署指南
 - [SKILL_CONFIG_EXAMPLES.md](SKILL_CONFIG_EXAMPLES.md) - 配置示例（Docker/K8s/PM2）
 
-### 6. 🤖 MCP 工具服务器（Agent 调用层）
+### MCP 工具服务
 
-供 AI Agent（Claude Code / 自定义 Agent）按需调用任意模块：
+独立启动可用 `MCP_SERVER_PORT=3001 npm run mcp`，通过 `GET /tools` 查看实际工具清单。具体实现见 [工具目录](src/mcp/tools/)。其中包含查询、确认、撤单和平仓等操作，开发联调使用模拟依赖，仅在受控环境开放服务。协作开发无需启动 MCP 或连接券商。
 
-| 工具 | 说明 |
-|------|------|
-| `fetch_news` | 按市场抓取资讯 |
-| `process_pipeline` | 完整管道（抓取→AI→Discord） |
-| `analyze_news` | 对单条资讯做 AI 分析 |
-| `generate_signal` | 基于分析生成交易信号 |
-| `check_risk` | 风控检查 |
-| `get_positions` | 查用户持仓（支持 broker 参数） |
-| `get_account` | 查账户资金概况（支持 broker 参数） |
-| `get_broker_balance` | 直接查询券商余额（futu / longbridge） |
-| `get_deliveries` | 查信号推送记录 |
-| `get_delivery` | 查单条推送详情 |
-| `confirm_order` | 将推送加入下单队列 |
+<a id="orders"></a>
+## 交易边界
 
-```bash
-# 启动 MCP 服务器
-MCP_SERVER_PORT=3001 npx ts-node src/mcp/server.ts
-
-# 查询所有工具
-curl http://localhost:3001/tools
-
-# Agent 调用示例：查长桥账户余额
-curl -X POST http://localhost:3001/tools/get_broker_balance \
-  -H 'Content-Type: application/json' \
-  -d '{"broker":"longbridge"}'
-```
+- **直接委托**：先调用 `POST /api/trade/orders/preview`。用户核对券商、标的、方向、数量、价格和风控结果后，携原始参数、`previewToken` 和 `confirmed: true` 调用 `POST /api/trade/orders`。当前为限价单，数量按市场和券商规则调整。
+- **预览时效**：一次性令牌有效 5 分钟，使用共享 Redis 加密存储，同一环境的进程须共享 ENCRYPTION_KEY，升级前签发的令牌需重新预览。提交时复核账户连接、仓位、日亏损及 10 秒重复委托窗口。已知差异见 TRD-01 至 TRD-05。
+- **信号交付**：交付记录可经人工确认后立即执行或入队。队列有重试机制，任务完成或券商受理都不代表已经成交。OAuth MCP 路径另有一次性预览授权要求。
+- **止盈止损**：当前长桥非 OAuth 的 A 模式可创建保护跟踪。行情触发阈值时发送通知，手动平仓是单独的交易操作，可能向券商提交退出单。详见 [保护创建条件](src/services/trading/lifecycle.ts) 和 [保护引擎](src/services/sl-tp/engine.ts)。
 
 ## 量化回测与自选股策略扫描
+
+滚动回测的 `summary` 只统计 fetched 和 provided 切片，调用方负责核实自带行情来源。查看 `sampleCount` 与 `excludedSynthetic` 了解覆盖范围。若 `hasSamples=false`，收益、回撤等指标为 null，无策略排名或跨期比较。旧记录未标明样本来源时也不参与比较。合成行情明细仍供工程测试使用。
 
 交易工作台的“风控与规则”弹窗提供历史回测和“🔍 扫描自选股策略”。两者均需交易 JWT；回测使用当前图表标的及周期，扫描使用全部自选股及当前周期。支持 EMA、KDJ、MACD 交叉、RSI 区间/阈值、BOLL 突破和 AND/OR 组合。
 
@@ -442,310 +320,17 @@ cloudflared tunnel --url http://localhost:3000
 
 勾选“打开页面时若未授权自动跳转长桥登录”后，登录 MarketPlayer 或重新打开页面会检查授权。有效令牌自动加载账户；未连接或需要重新授权时自动跳转。失败回调及本次浏览会话中的重复尝试会被阻止，可点击登录按钮手动重试。Redis 保存待授权状态 10 分钟；Redis 不可用时使用当前进程内存，服务重启后需要重新发起授权。
 
-OAuth MCP 提供账户读取和官方订单预览，默认提交方式仍为 B（券商跳转）；A 模式的 SDK 下单与推送订阅继续使用完整的手动 API Key 绑定。区域、账户及授权范围会影响官方工具可用性。断开绑定会清除已保存令牌并尝试撤销授权。
+账户区域和授权范围会影响可用工具。OAuth MCP 的交易预览与提交逻辑见 [长桥客户端](src/services/longbridge/mcp-client.ts)，SDK 连接与订阅见 [长桥连接](src/services/longbridge/connection.ts)。
 
-直接委托必须经过两步：使用交易 JWT 调用 `POST /api/trade/orders/preview`，检查返回的数量调整、价格和五道风控；用户明确确认后，将**原始请求参数**连同 `previewToken` 和 `confirmed: true` 发至 `POST /api/trade/orders`。当前支持限价单 `LO`（默认），价格使用 `entryPrice` 或 `price`。数量按 A 股 100 股、港股实际每手股数、美股整数股、Binance `LOT_SIZE` 规则向下调整；无法取得规则时拒绝提交。
+<a id="docs"></a>
+## 专项文档
 
-预览令牌为 5 分钟有效的一次性随机凭证，保存在当前进程内存中，绑定用户和全部订单参数。重启或切换进程后需重新预览，多实例部署需保持同一进程路由。提交时重新检查实时账户、持仓上限、当日亏损、10 秒重复委托窗口和连接状态；配置当日亏损上限但缺少数据时拒绝提交。OAuth MCP 仅以省略 `execute` 的 `submit_order` 获取官方 `confirmation_code`，此调用不执行交易，遵循[官方工具预览协议](https://open.longbridge.cn/docs/mcp/tools)。
+以下资料补充具体操作，历史示例中的配置、测试数字和阶段进度可能已过期。实现以当前源码、迁移和测试为准。
 
-所有交易规则（包括已有的 `auto_order` 规则）仅生成信号。止损、止盈和移动止损只跟踪并通知；新的保护单和自动退出单不会提交。队列只处理已由用户确认的委托，失败后需要重新确认，不自动重试下单。
+- [模块索引](docs/modules.md) · [模拟交易](docs/paper-trading.md) · [PR 审查流程](docs/pr-review-workflow.md)
+- [安装指南](INSTALLATION.md) · [数据库](DATABASE_SETUP.md) · [开发指南](DEVELOPMENT.md) · [历史设计索引](dev-docs/00-INDEX.md)
+- [AI 提供商](AI_PROVIDER_GUIDE.md) · [资讯适配器](NEWS_ADAPTER_GUIDE.md) · [飞书集成](docs/FEISHU_INTEGRATION.md) · [OpenClaw](OPENCLAW_GUIDE.md)
 
-## ⚙️ 环境变量说明
+## 许可与风险提示
 
-详见 `.env.example` 文件，关键配置：
-
-| 变量名 | 说明 | 默认值 | 必需 |
-|--------|------|--------|------|
-| `DATABASE_URL` | PostgreSQL 连接字符串 | - | ✅ |
-| `REDIS_URL` | Redis 连接字符串 | - | ✅ |
-| `DISCORD_BOT_TOKEN` | Discord Bot Token | - | ✅ |
-| `AI_PROVIDER` | AI 提供商（anthropic/openai/azure/custom） | `anthropic` | ✅ |
-| `AI_API_KEY` | AI API Key | - | ✅ |
-| `AI_MODEL` | AI 模型名 | `claude-sonnet-4-20250514` | - |
-| `AI_API_BASE_URL` | 自定义 AI API 地址 | - | - |
-| `ENCRYPTION_KEY` | 加密密钥（32字节hex） | - | ✅ |
-| `ENCRYPTION_IV` | 加密IV（16字节hex） | - | ✅ |
-| `JWT_SECRET` | JWT 密钥 | - | ✅ |
-| `COLD_START_MODE` | 测试模式（禁用实际下单） | `true` | ⚠️ |
-| `AI_DAILY_CALL_LIMIT` | AI 每日调用上限 | `500` | - |
-| `FUTU_ORDER_MODE` | 富途下单模式（A/B/C） | `B` | - |
-| `FUTU_TRD_ENV` | 富途交易环境（SIMULATE/REAL） | `SIMULATE` | - |
-| `FUTU_WEBSOCKET_PORT` | 富途 OpenD WebSocket 端口 | `33333` | - |
-| `FUTU_WEBSOCKET_KEY` | 富途 OpenD WebSocket Key | - | - |
-| `FUTU_TRADE_PASSWORD` | 富途交易密码 | - | - |
-| `FUTU_AUTO_UNLOCK` | 是否自动解锁交易 | `true` | - |
-| `LONGPORT_APP_KEY` | 长桥 App Key | - | SDK 模式 |
-| `LONGPORT_APP_SECRET` | 长桥 App Secret | - | SDK 模式 |
-| `LONGPORT_ACCESS_TOKEN` | 长桥 Access Token | - | SDK 模式 |
-| `LONGBRIDGE_ORDER_MODE` | 长桥下单模式（A/B/C） | `B` | - |
-| `MCP_SERVER_PORT` | MCP 工具服务器端口 | 不启动 | - |
-| `PROMPT_DIR` | 自定义 Prompt 目录 | `./prompts` | - |
-| `PORT` | API 服务端口 | `3000` | - |
-| `LOG_LEVEL` | 日志级别 | `info` | - |
-
-**下单模式说明（富途 / 长桥通用）**：
-- `A` = 全自动下单（需交易级 API 权限）
-- `B` = 深链接跳转（默认，无需特殊权限）
-- `C` = 纯推送通知（仅提示，不执行）
-
-## 📝 常用命令
-
-```bash
-# 开发
-npm run dev              # 启动开发服务器
-npm run build            # 构建生产版本
-npm run migrate          # 运行数据库迁移
-npm test                 # 运行测试
-npm run lint             # 代码检查
-
-# 工具
-npm run generate-keys    # 生成加密密钥
-npm run cost-report      # 查看 AI 成本报告
-npm run test:openclaw    # 测试 OpenClaw 集成
-
-# 部署
-docker-compose up -d     # 启动所有服务（Docker）
-pm2 start ecosystem.config.js  # 使用 PM2 启动
-pm2 logs market-player   # 查看日志
-pm2 restart market-player  # 重启服务
-pm2 stop market-player   # 停止服务
-```
-
-## 📚 开发文档
-
-详细开发文档请查看以下文件：
-
-| 文档 | 说明 |
-|------|------|
-| [DATABASE_SETUP.md](DATABASE_SETUP.md) | 数据库安装指南 |
-| [INSTALLATION.md](INSTALLATION.md) | 完整安装指南 |
-| [AI_PROVIDER_GUIDE.md](AI_PROVIDER_GUIDE.md) | AI 提供商配置指南 |
-| [NEWS_ADAPTER_GUIDE.md](NEWS_ADAPTER_GUIDE.md) | 资讯获取架构指南 |
-| [OPENCLAW_GUIDE.md](OPENCLAW_GUIDE.md) | OpenClaw/AI Agent 集成指南 |
-| [OPENCLAW_QUICK_REFERENCE.md](OPENCLAW_QUICK_REFERENCE.md) | OpenClaw 快速参考卡 |
-| [OPENCLAW_CHECKLIST.md](OPENCLAW_CHECKLIST.md) | OpenClaw 兼容性检查清单 |
-| [PROJECT_STATUS.md](PROJECT_STATUS.md) | 项目状态报告 |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | 开发指南 |
-| [dev-docs/00-INDEX.md](dev-docs/00-INDEX.md) | 文档索引 |
-| [dev-docs/01-OVERVIEW.md](dev-docs/01-OVERVIEW.md) | 项目概览 |
-| [dev-docs/02-DATA-MODELS.md](dev-docs/02-DATA-MODELS.md) | 数据模型 |
-| [dev-docs/03-NEWS-PIPELINE.md](dev-docs/03-NEWS-PIPELINE.md) | 资讯流水线 |
-| [dev-docs/04-RISK-ENGINE.md](dev-docs/04-RISK-ENGINE.md) | 风控引擎 |
-| [dev-docs/05-DISCORD-BOT.md](dev-docs/05-DISCORD-BOT.md) | Discord Bot |
-| [dev-docs/06-ORDER-EXECUTION.md](dev-docs/06-ORDER-EXECUTION.md) | 订单执行 |
-| [dev-docs/10-ENV-CONFIG.md](dev-docs/10-ENV-CONFIG.md) | 环境配置 |
-| [dev-docs/11-OPENCLAW-SETUP.md](dev-docs/11-OPENCLAW-SETUP.md) | OpenClaw 开发者设置 |
-
-## 🔒 安全注意事项
-
-### 核心安全原则
-
-1. ✅ **永不绕过人工确认**：所有交易必须用户在 Discord 手动确认后才会进入执行流程
-2. ✅ **加密存储**：API 密钥使用 AES-256 加密存储
-3. ✅ **幂等性保障**：每个订单唯一 Token，防止重复下单
-4. ✅ **二次验证**：下单前实时拉取持仓再次风控检查
-5. ✅ **分布式锁**：防止并发下单冲突
-
-### 风控声明
-
-- 每条推送必须显示"风控仅覆盖富途账户"声明
-- 用户需手动确认其他平台持仓
-- 超出风控限制时明确提示并拦截
-
-### 免责声明
-
-- 每条推送底部显示免责声明
-- 明确标注"不构成投资建议，盈亏自负"
-- 测试模式下禁用实际下单功能
-
-### 开发安全
-
-- ⚠️ 不要提交 `.env` 文件到代码仓库
-- ⚠️ 定期更换 API 密钥
-- ⚠️ 加密密钥一旦设置不要更改（会导致已加密数据无法解密）
-- ⚠️ 生产环境使用 HTTPS
-- ⚠️ 定期备份数据库
-
-## 🤝 贡献指南
-
-欢迎贡献代码！请遵循以下步骤：
-
-1. Fork 本仓库
-2. 创建特性分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 开启 Pull Request
-
-### 代码规范
-
-- 使用 TypeScript 严格模式
-- 遵循 ESLint 规则
-- 编写单元测试
-- 更新相关文档
-
-## ❓ 常见问题 (FAQ)
-
-### Q: 如何获取 Discord Bot Token？
-A: 访问 [Discord Developer Portal](https://discord.com/developers/applications)，创建应用 → Bot → 复制 Token。需要启用以下权限：
-- Send Messages
-- Read Messages
-- Use Slash Commands
-- Manage Messages
-
-### Q: 如何获取 Anthropic API Key？
-A: 访问 [Anthropic Console](https://console.anthropic.com/)，注册账号后在 API Keys 页面创建。
-
-### Q: 富途 API 需要什么权限？
-A:
-- **方案A（全自动）**：需要申请富途 OpenAPI 交易级权限
-- **方案B（深链接）**：无需特殊权限，使用富途 App 深链接
-- **方案C（纯推送）**：无需富途 API
-
-### Q: 如何控制 AI 成本？
-A:
-1. 设置 `AI_DAILY_CALL_LIMIT` 限制每日调用次数
-2. 运行 `npm run cost-report` 查看实时成本
-3. 调整资讯抓取频率
-4. 优化预筛选规则
-
-### Q: 测试模式和生产模式有什么区别？
-A:
-- **测试模式** (`COLD_START_MODE=true`)：禁用实际下单，仅推送信号
-- **生产模式** (`COLD_START_MODE=false`)：启用真实下单功能
-
-### Q: 如何测试完整流程？
-A:
-```bash
-# 1. 启动 MCP 测试服务器（第一个终端）
-npm run mcp-server
-
-# 2. 运行端到端测试（第二个终端）
-npm run test-e2e
-
-# 3. 检查 Discord 私信是否收到信号推送
-```
-
-详细测试指南请查看 [E2E_TEST_GUIDE.md](E2E_TEST_GUIDE.md)
-
-### Q: 如何添加新的资讯源？
-A:
-1. 配置 MCP 服务器或 Skill 适配器
-2. 在 `.env` 中添加 `NEWS_ADAPTERS` 配置
-3. 重启服务即可
-
-详细配置请查看 [NEWS_ADAPTER_GUIDE.md](NEWS_ADAPTER_GUIDE.md)
-
-### Q: 数据库迁移失败怎么办？
-A:
-```bash
-# 检查数据库连接
-docker ps | grep postgres
-
-# 查看数据库日志
-docker logs marketplayer-postgres-1
-
-# 手动连接数据库检查
-docker exec -it marketplayer-postgres-1 psql -U trading_user -d trading_bot
-```
-
-### Q: Redis 连接失败怎么办？
-A:
-```bash
-# 检查 Redis 状态
-docker ps | grep redis
-
-# 测试 Redis 连接
-docker exec -it marketplayer-redis-1 redis-cli ping
-```
-
-## 📊 项目状态
-
-- **当前版本**: V1.0
-- **开发状态**: 🟢 核心流程全部完成并验证
-- **代码质量**: ✅ 无 TypeScript 错误
-- **文档完整度**: ✅ 齐全
-- **测试覆盖**: 🟡 基础测试 + 端到端测试
-
-### 已完成功能
-
-✅ **Phase 1: 核心流程**
-- [x] 资讯获取可插拔架构（API / Skill / MCP 外部源）
-- [x] 统一 Skill 服务器架构（US/A/HK/BTC 四市场全覆盖）
-- [x] Skill 服务器统一启动脚本和测试工具
-- [x] AI 分析可插拔架构（Anthropic / OpenAI / Azure / 自定义）
-- [x] Prompt 可配置（`prompts/*.md` 无需改代码即可调整 AI 行为）
-- [x] 规则预筛选
-- [x] AI 深度分析 + 信号生成
-- [x] 风控引擎（持仓上限 / 总仓位 / 可用资金）
-- [x] Discord Bot 推送 + 按钮交互（确认 / 调整仓位 / 忽略 / 提醒）
-- [x] 订单执行（富途方案A全自动 / 方案B深链接 / 方案C纯通知）
-- [x] 富途持仓 / 资金查询
-
-✅ **Phase 2: 数据源（四市场全通）**
-- [x] 美股（Yahoo Finance RSS，无需 API key）
-- [x] 港股（Yahoo Finance RSS，无需 API key）
-- [x] A 股（新浪财经滚动新闻，无需 API key）
-- [x] BTC（CoinGecko + CoinDesk RSS 备用）
-- [x] 端到端 Skill 管道验证（四市场 fetch → AI 分析 → Discord ✅）
-
-✅ **Phase 3: Agent 兼容 + 自动化**
-- [x] MCP 工具服务器（`src/mcp/server.ts`，11 个工具，POST /tools/:name）
-- [x] `get_broker_balance` 工具：Agent 可直接查询 futu / longbridge 余额
-- [x] `get_positions` / `get_account` 支持 `broker` 参数（futu / longbridge）
-- [x] Skill 服务器（`scripts/skill-*-server.ts`，统一协议，四市场独立部署）
-- [x] GitHub Actions 定时 workflow（每 2 小时，四市场全量管道）
-
-✅ **Phase 4: 多券商支持**
-- [x] 长桥 LongBridge SDK 集成（`longport` npm 包）
-- [x] 长桥持仓/余额查询（`src/services/longbridge/position.ts`）
-- [x] 长桥下单/撤单（`src/services/longbridge/order.ts`，A/B/C 三模式）
-- [x] `scripts/query-longbridge-balance.ts` — 余额查询脚本
-- [x] `scripts/query-futu-balance.ts` — 富途余额查询脚本（含 UnlockTrade）
-
-### 下一步方向 📋
-- [ ] 长桥 API 凭证接入（申请 App Key/Secret/Token）
-- [ ] 富途真实账户 API 权限申请（accStatus 0 才能查余额）
-- [ ] 增加单元测试覆盖率
-- [ ] Telegram 备用推送
-- [ ] Web 管理后台
-
-详细状态请查看 [PROJECT_STATUS.md](PROJECT_STATUS.md)
-
-## 📞 支持与反馈
-
-- 📖 查看 [开发文档](DEVELOPMENT.md)
-- 📊 查看 [项目状态](PROJECT_STATUS.md)
-- 🐛 提交 [Issue](../../issues)
-- 💬 加入讨论
-
-## 📄 许可证
-
-本项目采用 [MIT License](LICENSE) 开源协议。
-
-## ⚠️ 免责声明
-
-**重要提示**：
-
-1. 本系统仅供技术研究和学习使用
-2. 不构成任何投资建议或推荐
-3. 使用本系统进行交易的所有风险由用户自行承担
-4. 开发者不对任何投资损失负责
-5. 请在使用前充分了解金融市场风险
-6. 建议咨询专业金融顾问
-
-**合规提醒**：
-
-- 上线前请咨询当地金融合规律师
-- 确保符合所在地区的金融监管要求
-- 完善用户风险协议和免责声明
-- 定期审查和更新合规文档
-
----
-
-<div align="center">
-
-**⭐ 如果这个项目对你有帮助，请给个 Star！**
-
-Made with ❤️ by MarketPlayer Team
-
-</div>
+[package.json](package.json) 声明 MIT。项目用于技术研究和学习，AI 分析与模拟结果不构成投资建议。历史回测不保证未来表现，真实交易可能造成损失。请妥善保管账户凭据，不要在文档、日志或问题报告中粘贴密钥。

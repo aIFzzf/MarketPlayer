@@ -32,8 +32,10 @@ export function normalizeSymbol(symbol: string, market: ChartMarket): string {
     return input.endsWith('-USD') ? input : `${input}-USD`;
   }
   if (market === 'index') {
-    if (!BENCHMARKS.some(item => item.market === 'index' && item.symbol === input)) throw new Error(`Invalid index symbol: ${symbol}`);
-    return input;
+    const index = BENCHMARKS.find(item => item.market === 'index' &&
+      (item.symbol === input || item.id === input || item.symbol === '^' + input));
+    if (!index) throw new Error(`Invalid index symbol: ${symbol}`);
+    return index.symbol;
   }
   if (market === 'commodity') {
     if (!/^[A-Z]{1,5}=F$/.test(input)) throw new Error(`Invalid commodity symbol: ${symbol}`);

@@ -142,10 +142,9 @@ it('runs ten deterministic walk-forward rounds across US, HK and Gold with six p
   expect(report.rounds).toBe(10);
   expect(report.results).toHaveLength(10 * 5 * 6);
   expect(new Set(report.results.map(row => row.market))).toEqual(new Set(['us', 'hk', 'commodity']));
-  expect(report.summary.totalPaperTrades).toBeGreaterThan(0);
-  expect(Object.keys(report.summary.bestStrategyByMarket)).toEqual(['us', 'hk', 'commodity']);
-  expect(report.summary.avgReturnPct).toBeCloseTo(report.results.reduce((sum, row) => sum + row.metrics.returnPct, 0) / 300);
-  expect(report.summary.totalPaperTrades).toBe(report.results.reduce((sum, row) => sum + row.ledger.length, 0));
+  expect(report.summary).toMatchObject({ hasSamples: false, sampleCount: 0, excludedSynthetic: 300,
+    totalPaperTrades: 0, bestStrategyByMarket: {}, avgReturnPct: null, worstMaxDrawdownPct: null });
+  expect(report.results.some(row => row.ledger.length > 0)).toBe(true);
   for (const row of report.results) {
     expect(Object.values(row.metrics).every(Number.isFinite)).toBe(true);
     expect(row.dataSource).toBe('synthetic');
@@ -160,14 +159,26 @@ it('runs ten deterministic walk-forward rounds across US, HK and Gold with six p
   expect(aapl.at(-1)!.outOfSample.end).toBe(520);
   const repeated = await runQuantAutoRegression();
   expect(repeated).toEqual(report);
-  expect(report.summary.worstMaxDrawdownPct).toBeLessThan(15);
+  expect(Math.max(...report.results.map(row => row.metrics.maxDrawdownPct))).toBeLessThan(15);
   const emaKdj = report.results.filter(row => row.strategy === 'ema_kdj_and');
   expect(emaKdj.filter(row => row.market === 'us').reduce((sum, row) => sum + row.metrics.closedTrades, 0)).toBeGreaterThan(0);
   expect(emaKdj.filter(row => row.market === 'hk').reduce((sum, row) => sum + row.metrics.closedTrades, 0)).toBeGreaterThan(0);
   expect(emaKdj.filter(row => row.market === 'commodity').reduce((sum, row) => sum + row.metrics.closedTrades, 0)).toBeGreaterThan(0);
-  expect(regressionMarkdown(report)).toContain('commodity (Gold)');
+  expect(regressionMarkdown(report)).toContain('No eligible research samples');
   expect(transaction).not.toHaveBeenCalled();
 }, 30000);
+
+it('keeps fallback ledgers but excludes them from mixed research metrics and rankings', async () => {
+  const bars = syntheticCandlesticks('AAPL.US', 160);
+  const options = { rounds: 2, strategies: ['ema_cross' as const], symbols: [{ ...instrument, candlesticks: bars }] };
+  const reference = await runQuantAutoRegression(options);
+  const mixed = await runQuantAutoRegression({ ...options, symbols: [...options.symbols, { symbol: '700.HK', market: 'hk' }] });
+  expect(mixed.results).toHaveLength(4);
+  expect(mixed.summary).toEqual({ ...reference.summary, excludedSynthetic: 2 });
+  expect(mixed.summary).toMatchObject({ hasSamples: true, sampleCount: 2 });
+  expect(mixed.summary.bestStrategyByMarket.hk).toBeUndefined();
+  expect(regressionMarkdown(mixed)).toContain('Excluded synthetic slices: 2');
+});
 
 it('uses supplied/fetched candles, reports offline fallback, and rejects malformed or insufficient explicit history', async () => {
   const bars = syntheticCandlesticks('AAPL.US', 140);
@@ -178,7 +189,7 @@ it('uses supplied/fetched candles, reports offline fallback, and rejects malform
   expect(fetched.results.map(row => row.metrics)).toEqual(supplied.results.map(row => row.metrics));
   expect(fetched.results.every(row => row.dataSource === 'fetched')).toBe(true);
   const fallback = await runQuantAutoRegression({ ...options, symbols: [instrument], fetchCandlesticks: async () => { throw new Error('offline'); } });
-  expect(fallback.warnings).toHaveLength(1);
+  expect(fallback.warnings).toEqual([expect.stringContaining('historical data unavailable'), expect.stringContaining('No eligible research samples')]);
   expect(fallback.results[0].dataSource).toBe('synthetic');
   await expect(runQuantAutoRegression({ ...options, symbols: [{ ...instrument, candlesticks: bars.slice(0, 121) }] })).rejects.toThrow('Insufficient history');
   await expect(runQuantAutoRegression({ ...options, symbols: [{ ...instrument, candlesticks: [...bars].reverse() }] })).rejects.toThrow('strictly increasing');
@@ -263,6 +274,6 @@ it('fetches public historical candles without app/provider initialization and fa
     fetchMock.mockRejectedValueOnce(new Error('offline'));
     const fallback = await runQuantAutoRegression(options);
     expect(fallback.results.every(row => row.dataSource === 'synthetic')).toBe(true);
-    expect(fallback.warnings).toHaveLength(1);
+    expect(fallback.warnings).toEqual([expect.stringContaining('historical data unavailable'), expect.stringContaining('No eligible research samples')]);
   } finally { fetchMock.mockRestore(); }
 });

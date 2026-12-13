@@ -1,10 +1,15 @@
+import macroRouter from './macro';
+import { readJournal, saveJournalEntry } from '../../services/trading/journal';
+import { recentEventsSql } from '../../services/news/event';
+import type { NewsItem } from '../../models/signal';
+import { workbenchNews } from '../../services/news/quality-filter';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { requireTradingAuth, AuthPayload } from '../auth';
 import * as db from '../../db/queries';
 import { query } from '../../db/postgres';
 import { getMarketAnalysis } from '../../services/market-data/analysis';
-import { getBenchmarks, getQuote } from '../../services/market-data';
+import { getBenchmarks, getQuote, getCandlesticks } from '../../services/market-data';
 import { buildDailyMarketReview, pushDailyMarketReview } from '../../services/market-data/daily-review';
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { getBenchmarkDisplay, getMarketClassification } from '../../services/market-data/benchmarks';
@@ -23,9 +28,13 @@ import { previewOrder } from '../../services/trading/order-preview';
 
 const router = Router();
 router.use(['/market', '/trade'], requireTradingAuth);
+router.use('/market', macroRouter);
 const marketQuery = z.object({ symbol: z.string().trim().min(1).max(32), market: z.enum(CHART_MARKETS) });
-function validateMarketSymbol(symbol: string, market: ChartMarket): void {
-  try { normalizeSymbol(symbol, market); } catch {
+function chartSymbol(symbol: string, market: ChartMarket): string {
+  try {
+    const normalized = normalizeSymbol(symbol, market);
+    return market === 'index' ? normalized : symbol;
+  } catch {
     throw new TradeError(400, 'Invalid symbol for market');
   }
 }
@@ -34,6 +43,46 @@ const userId = (res: Response): string => (res.locals.auth as AuthPayload).userI
 const endpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
   (req: Request, res: Response, next: NextFunction): void => { void handler(req, res).catch(next); };
 
+router.get('/trade/journal', endpoint(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await readJournal(userId(res), req.query));
+}));
+router.post('/trade/journal/review', endpoint(async (req, res) => {
+  const { summary } = await readJournal(userId(res), req.body);
+  const { reviewExecution } = await import('../../services/ai/analyzer');
+  res.set('Cache-Control', 'no-store').json(await reviewExecution(summary));
+}));
+router.put('/trade/journal/:id', endpoint(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await saveJournalEntry(userId(res), idSchema.parse(req.params.id), req.body));
+}));
+
+router.get('/trade/equity-history', endpoint(async (_req, res) => {
+  const samples = await query(`SELECT b.broker, to_char(d.trading_day, 'YYYY-MM-DD') AS day,
+    d.latest_equity::float8 AS equity, d.units_per_usd::float8 AS rate, d.currency, d.sampled_at
+    FROM broker_accounts b LEFT JOIN daily_equity d
+      ON d.account_id = b.id AND d.user_id = b.user_id AND d.broker = b.broker
+      AND d.trading_day >= (NOW() AT TIME ZONE 'Asia/Shanghai')::date - 89
+    WHERE b.user_id = $1 AND b.is_active AND b.broker IN ('longbridge','futu','binance')
+    ORDER BY d.trading_day, b.broker, d.sampled_at DESC`, [userId(res)]);
+  const benchmark = samples.some(row => row.day)
+    ? await getCandlesticks('^GSPC', 'index', '1d').catch(() => []) : [];
+  res.set('Cache-Control', 'no-store').json({ samples, benchmark: benchmark.slice(-100)
+    .map(({ timestamp, close }) => ({ timestamp, close })) });
+}));
+
+router.get('/trade/signal-outcomes', endpoint(async (_req, res) => {
+  const rows = await query(`SELECT s.id, s.symbol, s.market, s.direction, s.confidence, s.created_at, s.research,
+    d.status AS delivery_status, s.evaluate_after, n.trigger_type AS event_type,
+    EXISTS (SELECT 1 FROM orders f WHERE f.delivery_id = d.id AND f.user_id = d.user_id
+      AND f.order_role = 'entry' AND (f.status = 'filled' OR f.filled_quantity > 0)) AS has_fill,
+    COALESCE((SELECT jsonb_object_agg(o.horizon, jsonb_build_object('price', o.observed_price,
+      'barTimestamp', o.observed_at, 'signedReturnPct', o.signed_return_pct,
+      'benchmarkReturnPct', o.benchmark_return_pct, 'favorablePct', o.favorable_pct, 'adversePct', o.adverse_pct))
+      FROM signal_outcomes o WHERE o.signal_id = s.id), '{}'::jsonb) AS outcomes
+    FROM signals s JOIN signal_deliveries d ON d.signal_id = s.id
+    LEFT JOIN news_items n ON n.id = s.news_item_id
+    WHERE d.user_id = $1 AND s.research IS NOT NULL ORDER BY s.created_at DESC LIMIT 100`, [userId(res)]);
+  res.set('Cache-Control', 'no-store').json(rows);
+}));
 router.get('/trade/market-review', endpoint(async (_req, res) => {
   res.set('Cache-Control', 'no-store').json(await buildDailyMarketReview());
 }));
@@ -70,8 +119,7 @@ router.post('/trade/notifications/test', endpoint(async (req, res) => {
 
 router.get('/market/candlesticks', endpoint(async (req, res) => {
   const { symbol, market, timeframe } = marketQuery.extend({ timeframe: z.enum(['1d', '1w', '1m']).default('1d') }).parse(req.query);
-  validateMarketSymbol(symbol, market);
-  res.json(await getMarketAnalysis(symbol, market, timeframe));
+  res.json(await getMarketAnalysis(chartSymbol(symbol, market), market, timeframe));
 }));
 router.post('/market/analyze', endpoint(async (req, res) => {
   const { symbol, market, timeframe, includeAi } = marketQuery.extend({
@@ -98,10 +146,10 @@ router.post('/market/analyze', endpoint(async (req, res) => {
 }));
 router.get('/market/quote', endpoint(async (req, res) => {
   const { symbol, market } = marketQuery.parse(req.query);
-  validateMarketSymbol(symbol, market);
-  const quote = await getQuote(symbol, market);
+  const ticker = chartSymbol(symbol, market);
+  const quote = await getQuote(ticker, market);
   if (!quote) throw new TradeError(503, 'Quote unavailable');
-  res.json({ ...quote, ...getMarketClassification(symbol, market), display: getBenchmarkDisplay(quote.symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
+  res.json({ ...quote, ...getMarketClassification(ticker, market), display: getBenchmarkDisplay(quote.symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());
@@ -139,7 +187,7 @@ router.post('/market/news/refresh', endpoint(async (_req, res) => {
   // Load the ingestion queue only when a refresh is requested.
   const { triggerImmediateNewsRefresh } = await import('../../services/scheduler/news-fetcher');
   const result = await triggerImmediateNewsRefresh();
-  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await translateNewsItemsToChinese(await db.getRecentNews()) });
+  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await translateNewsItemsToChinese(workbenchNews(await db.getRecentNews(150))) });
 }));
 router.get('/trade/overview', endpoint(async (_req, res) => {
   const id = userId(res);
@@ -149,10 +197,10 @@ router.get('/trade/overview', endpoint(async (_req, res) => {
     query('SELECT * FROM signal_deliveries WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 50', [id]),
     query('SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),
     db.getPositionProtections(id, 'active'),
-    query('SELECT * FROM news_items ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT 30'),
+    query<NewsItem>(recentEventsSql, [150]),
   ]);
   res.set('Cache-Control', 'no-store').json({ accountSnapshot, signals, deliveries, orders, protections,
-    recentNews: await translateNewsItemsToChinese(recentNews) });
+    recentNews: await translateNewsItemsToChinese(workbenchNews(recentNews)) });
 }));
 router.post('/trade/orders/preview', endpoint(async (req, res) => {
   res.set('Cache-Control', 'no-store').json(await previewOrder(userId(res), directOrderSchema.parse(req.body)));

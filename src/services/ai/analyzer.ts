@@ -1,10 +1,11 @@
+import { createHash } from 'crypto';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import { redisClient } from '../../db/redis';
 import { query } from '../../db/postgres';
 import { AIProviderFactory, AIProvider } from './base';
-import { renderPrompt } from './prompts';
-import { NewsItem } from '../../models/signal';
+import { loadPrompt, renderPrompt } from './prompts';
+import { NewsItem, SignalResearch } from '../../models/signal';
 import { getMarketAnalysis } from '../market-data/analysis';
 import { getQuote } from '../market-data';
 
@@ -71,6 +72,7 @@ export interface AnalysisResult {
 }
 
 export interface SignalResult {
+  research?: SignalResearch;
   shouldGenerate: boolean;
   direction: 'long' | 'short';
   confidence: number;
@@ -170,9 +172,9 @@ export async function analyzeNewsItem(newsItem: Pick<NewsItem, 'id' | 'title' | 
 }
 
 /** Keep each source optional: a failed weekly read must not discard a live quote. */
-async function signalMarketContext(newsItem: Pick<NewsItem, 'symbols' | 'market'>): Promise<string> {
+async function signalMarketContext(newsItem: Pick<NewsItem, 'symbols' | 'market'>) {
   const symbol = newsItem.symbols?.[0];
-  if (!symbol || newsItem.market === 'macro') return 'Market data unavailable';
+  if (!symbol || newsItem.market === 'macro') return { text: 'Market data unavailable', quote: undefined };
   const market = newsItem.market;
   const [quote, daily, weekly] = await Promise.allSettled([
     getQuote(symbol, market), getMarketAnalysis(symbol, market, '1d'), getMarketAnalysis(symbol, market, '1w'),
@@ -181,9 +183,9 @@ async function signalMarketContext(newsItem: Pick<NewsItem, 'symbols' | 'market'
   const day = daily.status === 'fulfilled' ? daily.value : null;
   const week = weekly.status === 'fulfilled' ? weekly.value : null;
   const live = liveQuote ?? day?.quote ?? week?.quote;
-  if (!live && !day && !week) return 'Market data unavailable';
+  if (!live && !day && !week) return { text: 'Market data unavailable', quote: undefined };
   const chips = day?.chipDistribution.bins.length ? day.chipDistribution : week?.chipDistribution;
-  return JSON.stringify({
+  return { quote: live, text: JSON.stringify({
     symbol, market, quote: live,
     changePct: live?.prevClose && live.prevClose > 0 ? (live.price / live.prevClose - 1) * 100 : null,
     dailyMACD: day?.macd.latest ?? null, weeklyMACD: week?.macd.latest ?? null,
@@ -191,7 +193,7 @@ async function signalMarketContext(newsItem: Pick<NewsItem, 'symbols' | 'market'
       avgCost: chips.avgCost, profitRatio: chips.profitRatio,
       supportLevel: chips.supportLevel, resistanceLevel: chips.resistanceLevel,
     } : null,
-  });
+  }) };
 }
 
 function optionalPositive(value: unknown, maximum = Infinity): number | undefined {
@@ -214,7 +216,7 @@ export async function generateSignal(
       summary: analysis.summary ?? '',
       impact: analysis.impact ?? '',
       sentiment: analysis.sentiment ?? '',
-      market_context: marketContext,
+      market_context: marketContext.text,
       symbols: newsItem.symbols?.join(', ') ?? '',
     }),
   }], {
@@ -239,7 +241,15 @@ export async function generateSignal(
     return null;
   }
 
+  const quote = marketContext.quote;
+  const quoteAt = quote && (quote.timestamp > 1e12 ? Math.floor(quote.timestamp / 1000) : quote.timestamp);
+  const now = Date.now() / 1000;
+  const valid = quote && Number.isFinite(quote.price) && quote.price > 0 &&
+    quoteAt && quoteAt <= now && now - quoteAt <= 900;
   return {
+    research: { model: response.model, promptHash: createHash('sha256').update(loadPrompt('generate_signal')).digest('hex'),
+      suggestedPrice: optionalPositive(result.entry_price ?? result.entryPrice),
+      ...(valid ? { referencePrice: quote.price, quoteAt } : {}) },
     shouldGenerate: result.should_generate,
     direction: result.direction,
     confidence: result.confidence,
@@ -252,3 +262,22 @@ export async function generateSignal(
   };
 }
 
+
+/** Only aggregate execution statistics may leave the app. Never send notes or order identifiers. */
+export async function reviewExecution(summary: ReturnType<typeof import('../trading/journal').executionSummary>) {
+  if (!summary.orders) return { status: 'empty' };
+  if (!config.AI_API_KEY?.trim() && !(config.AI_PROVIDER === 'anthropic' && config.ANTHROPIC_API_KEY?.trim())) {
+    return { status: 'unconfigured' };
+  }
+  try {
+    await checkAndIncrementCostCounter('journal');
+    const { orders, filled, pendingReview, priced, meanCostBps, missingFees } = summary;
+    const result = await getAIProvider().sendMessage([{ role: 'user', content:
+      '请用简短中文复盘委托执行质量，只描述下列汇总事实和应核实的数据。filled 含部分成交单，priced 是可计算偏差的成交单数，meanCostBps 是相对参考价的平均执行偏差（正数为不利），missingFees 为缺费用的成交单数。不要推断盈亏或推荐交易。' +
+      JSON.stringify({ orders, filled, pendingReview, priced, meanCostBps, missingFees }) }],
+    { maxTokens: 450, temperature: 0.2, timeoutMs: 10000 });
+    if (!result.content.trim()) return { status: 'unavailable' };
+    await logAICost({ callType: 'journal', model: result.model, ...result.usage });
+    return { status: 'completed', model: result.model, text: result.content.trim() };
+  } catch { return { status: 'unavailable' }; }
+}

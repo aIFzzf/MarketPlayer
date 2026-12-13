@@ -184,7 +184,9 @@ it('refreshes account, position, balance and risk snapshots through the broker f
   expect((await tool('check_risk', { userId, symbol: 'AAPL', market: 'us', direction: 'long', positionPct: 5 })).body.status).toBe('pass');
   expect(broker.getAccountSnapshotForOrder).toHaveBeenCalledTimes(4);
   expect(broker.getAccountSnapshot).not.toHaveBeenCalled();
-  expect(checkRisk).toHaveBeenCalledWith(expect.objectContaining({ user, accountSnapshot: snapshot, manualPositions: [] }));
+  expect(checkRisk).toHaveBeenCalledWith(expect.objectContaining({ user, direction: 'buy', accountSnapshot: snapshot, manualPositions: [] }));
+  await tool('check_risk', { userId, symbol: 'AAPL', market: 'us', direction: 'short', positionPct: 5 });
+  expect(checkRisk).toHaveBeenLastCalledWith(expect.objectContaining({ direction: 'sell' }));
 });
 
 it('exposes quotes and full market analysis with API-compatible validation/defaults', async () => {

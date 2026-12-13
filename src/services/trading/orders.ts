@@ -1,5 +1,8 @@
+import { submitOnce } from './submission';
+import { config } from '../../config';
+import { queueBinding } from './queued-intent';
 import { randomUUID } from 'crypto';
-import { consumeOrderPreview, runPreTradeRisk, reserveOrderSubmission } from './order-preview';
+import { consumeOrderPreview, verifyPreviewBinding, runPreTradeRisk, reserveOrderSubmission } from './order-preview';
 import * as db from '../../db/queries';
 import { queryOne } from '../../db/postgres';
 import { Order } from '../../models/order';
@@ -42,7 +45,7 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
   return withUserTradingLock(userId, async () => {
     const user = await db.getUserById(userId);
     validateActiveUser(user);
-    const preview = !deliveryId ? consumeOrderPreview(userId, input as DirectOrderInput) : undefined;
+    const preview = !deliveryId ? await consumeOrderPreview(userId, input as DirectOrderInput) : undefined;
     if (deliveryId && input.previewToken) throw new TradeError(400, 'Preview tokens must be confirmed through the direct orders endpoint');
     let delivery: SignalDelivery | null = null;
     let signal: Signal | null = null;
@@ -60,17 +63,20 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     const symbol = signal?.symbol ?? preview!.symbol;
     const market = signal?.market ?? input.market!;
     const direction = signal ? (signal.direction === 'long' ? 'buy' : 'sell') : input.direction!;
-    const broker = input.broker ?? 'longbridge';
-    // The legacy queue payload cannot retain a per-order broker selection.
+    const broker = queued ? config.PREFERRED_BROKER : input.broker ?? 'longbridge';
     if (queued && input.broker !== undefined) throw new TradeError(400, 'Broker selection requires immediate order execution');
     if (broker === 'binance' && market !== 'btc') throw new TradeError(400, 'Binance orders require the btc market');
     if (broker === 'futu' && market === 'btc') throw new TradeError(400, 'Futu does not support the btc market');
+    const binding = queued ? await queueBinding(userId, config.PREFERRED_BROKER) : undefined;
     const baseAdapter = getBrokerAdapter(broker);
     const adapter = await baseAdapter.prepareOrder?.(userId) ?? baseAdapter;
     const snapshot = await adapter.getAccountSnapshotForOrder(userId).catch(error => {
       if (broker !== 'longbridge') throw new TradeError(409, `${broker} account unavailable; reconnect the broker before trading`);
       throw error;
     });
+    if (queued && (snapshot.source !== 'live' || snapshot.broker !== broker || adapter.broker !== broker)) {
+      throw new TradeError(409, 'Broker snapshot does not match confirmation');
+    }
     const rawPct = input.positionPct ?? delivery?.adjustedPositionPct ?? signal?.suggestedPositionPct;
     const requestedPct = rawPct == null ? undefined : Number(rawPct);
     if (requestedPct !== undefined) validatePositionPct(requestedPct);
@@ -84,7 +90,10 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       : await checkRisk({ user, symbol, market, direction, suggestedPositionPct: positionPct,
       accountSnapshot: snapshot, manualPositions: await db.getManualPositions(userId) });
     requireAcceptedRisk(risk, input.overrideWarning);
-    if (preview) reserveOrderSubmission(userId, preview);
+    if (preview) {
+      await verifyPreviewBinding(userId, preview);
+      await reserveOrderSubmission(userId, preview);
+    }
     if (!signal) signal = await db.createSignal({ symbol, market, direction: direction === 'buy' ? 'long' : 'short',
       confidence: 100, suggestedPositionPct: positionPct, reasoning: 'Direct order',
       expiresAt: new Date(), ...protection });
@@ -92,26 +101,31 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       riskCheckResult: risk, sentAt: new Date(), status: 'pending' });
     // Expiry/ignore/confirm all use conditional updates: only one can win this claim.
     // Recheck expiry in the UPDATE because quotes and risk checks may take time.
+    const orderType = preview?.orderType ?? input.orderType ?? 'LO';
     const orderToken = delivery.status === 'order_failed' ? randomUUID() : delivery.orderToken;
     const claimed = await queryOne<SignalDelivery>(`UPDATE signal_deliveries SET status = 'confirmed', confirmed_at = NOW(),
-      adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5,
+      adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5, queued_intent = $7::jsonb, next_dispatch_at = NULL,
       override_risk_warning_at = CASE WHEN $4 THEN NOW() ELSE NULL END
       WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'order_failed')
       AND ($6::boolean OR EXISTS (SELECT 1 FROM signals s WHERE s.id = signal_deliveries.signal_id
         AND s.status IN ('generated', 'sent') AND s.expires_at > NOW())) RETURNING *`,
-    [delivery.id, userId, queued ? requestedPct : positionPct, input.overrideWarning ?? false, orderToken, !deliveryId]);
+    [delivery.id, userId, queued ? requestedPct : positionPct, input.overrideWarning ?? false, orderToken, !deliveryId,
+      queued ? JSON.stringify({ broker, binding, symbol, market, direction, orderType, quantity, price: referencePrice,
+        expires: new Date(signal.expiresAt).getTime() }) : null]);
     if (!claimed) throw new TradeError(409, 'Delivery already handled or signal expired');
     publishTradingEvent('delivery', claimed, userId);
     if (queued) {
-      await queued.enqueue(claimed);
+      try { await queued.enqueue(claimed); }
+      catch { logger.warn(`Confirmed delivery ${claimed.id} awaiting queue recovery`); }
       return claimed;
     }
     let order = await db.createOrder({ deliveryId: delivery.id, userId, broker: adapter.broker,
-      symbol, market, direction, quantity, referencePrice, limitPrice: preview?.price ?? input.entryPrice ?? input.price,
-      orderType: 'LO', orderRole: 'entry', preOrderRiskCheck: risk });
+      symbol, market, direction, quantity, referencePrice,
+      limitPrice: orderType === 'MO' ? undefined : (preview?.price ?? input.entryPrice ?? input.price),
+      orderType, orderRole: 'entry', preOrderRiskCheck: risk });
     const automatic = await createEntryProtection(order, { ...signal, ...protection });
-    const result = preview ? await adapter.executeOrder(user, order, { confirmed: true, preview })
-      : await adapter.executeOrder(user, order);
+    const result = await submitOnce(order, claimed, () => preview
+      ? adapter.executeOrder(user, order, { confirmed: true, preview }) : adapter.executeOrder(user, order));
     if (!result.success) {
       await db.updateOrderStatus(order.id, 'failed', { failureType: result.failureType, failureMessage: result.failureMessage });
       publishTradingEvent('order', { ...order, status: 'failed', failureMessage: result.failureMessage }, userId);

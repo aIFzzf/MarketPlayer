@@ -1,3 +1,5 @@
+import { createHash } from 'crypto';
+import { headlineKey, isDemoNews, priorityNews } from '../news/quality-filter';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { getUserById, getOrder, getSignal, getAllUsers } from '../../db/queries';
 import { redisClient } from '../../db/redis';
@@ -100,8 +102,19 @@ export async function pushSignalToUser(
   });
 }
 
+// Collapse identical headlines across sources and markets, retaining numeric revisions.
+async function claimHeadline(userId: string, item: NewsItem): Promise<boolean> {
+  const title = headlineKey(item);
+  const digest = createHash('sha256').update(title).digest('hex');
+  try {
+    return !!await redisClient.set(`news:headline:${userId}:${digest}`, '1', { NX: true, EX: 86400 });
+  } catch { return true; } // Best effort when Redis is unavailable.
+}
+
 export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysis: AnalysisResult): Promise<PushResult> {
+  if (isDemoNews(newsItem)) return {};
   publishTradingEvent('news', { newsItem, analysis }, user.id);
+  if (!priorityNews(newsItem).pass || !await claimHeadline(user.id, newsItem)) return {};
   const payload = createNotificationPayload('news', newsItem.title, `${analysis.summary}\n${analysis.impact}`, {
     market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id,
   });
@@ -113,10 +126,7 @@ export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysi
 }
 
 export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void> {
-  try {
-    const acquired = await redisClient.set(`news:pushed:${newsItem.id}`, '1', { NX: true, EX: 86400 });
-    if (!acquired) return;
-  } catch { /* Best-effort deduplication when Redis is unavailable. */ }
+  if (!priorityNews(newsItem).pass) return;
   const users = await getAllUsers().catch(() => [] as User[]);
   const targets = users.filter(user =>
     user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
@@ -127,7 +137,9 @@ export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void
   const payload = createNotificationPayload('news', newsItem.title, body || newsItem.title, {
     market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
   });
-  await Promise.allSettled(targets.map(user => pushNotification(user, payload)));
+  await Promise.allSettled(targets.map(async user => {
+    if (await claimHeadline(user.id, newsItem)) await pushNotification(user, payload);
+  }));
 }
 
 export async function sendTextToUser(user: User, text: string, payload = createNotificationPayload('order', 'MarketPlayer 通知', text)): Promise<PushResult> {

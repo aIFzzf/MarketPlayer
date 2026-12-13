@@ -1,6 +1,16 @@
 import { TradingMarket, Market } from '../types/market';
 
+export interface SignalResearch {
+  model: string;
+  promptHash: string;
+  source?: string;
+  referencePrice?: number;
+  quoteAt?: number;
+  suggestedPrice?: number;
+}
+
 export interface Signal {
+  research?: SignalResearch;
   id: string;
   newsItemId?: string;
   symbol: string;
@@ -18,6 +28,7 @@ export interface Signal {
 }
 
 export interface SignalDelivery {
+  queuedIntent?: import('../services/trading/queued-intent').QueuedIntent | null;
   id: string;
   signalId: string;
   userId: string;
@@ -38,6 +49,7 @@ export interface SignalDelivery {
 
 export type DeliveryStatus =
   | 'pending'
+  | 'reconciliation'
   | 'sent'
   | 'confirmed'
   | 'ignored'
@@ -47,6 +59,8 @@ export type DeliveryStatus =
   | 'completed';
 
 export interface RiskCheckResult {
+  dailyLossPassed?: boolean;
+  dailyLossPct?: number;
   status: 'pass' | 'warning' | 'blocked';
   currentSinglePositionPct: number;
   projectedSinglePositionPct: number;
@@ -63,6 +77,8 @@ export interface RiskCheckResult {
 }
 
 export interface NewsItem {
+  eventKey?: string | null;
+  firstRevision?: boolean;
   id: string;
   source: string;
   externalId?: string;

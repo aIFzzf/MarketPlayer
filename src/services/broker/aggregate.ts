@@ -14,6 +14,7 @@ type SummaryBroker = typeof brokers[number];
 
 export interface AggregatedAccount {
   baseCurrency: BaseCurrency;
+  unitsPerUsd: Record<string, number>;
   totalNetAssets: number;
   totalAvailableCash: number;
   totalPositionPct: number;
@@ -75,7 +76,7 @@ export async function getAggregatedAccount(userId: string, baseCurrency: BaseCur
       logger.warn(`${broker} account summary valuation unavailable`);
     }
   }
-  return { baseCurrency, totalNetAssets, totalAvailableCash,
+  return { baseCurrency, unitsPerUsd: rates, totalNetAssets, totalAvailableCash,
     totalPositionPct: totalNetAssets > 0 ? exposure / totalNetAssets * 100 : 0,
     totalUnrealizedPnl, connectedCount, accounts };
 }

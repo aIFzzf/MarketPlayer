@@ -1,3 +1,4 @@
+import { savePreview, takePreview, isReserved, reserve } from './preview-store';
 import { createHash, randomBytes } from 'crypto';
 import * as db from '../../db/queries';
 import { queryOne } from '../../db/postgres';
@@ -24,19 +25,23 @@ export interface PreviewRiskCheck extends RiskCheckResult {
 }
 export interface OrderPreview {
   previewToken: string; broker: 'longbridge' | 'futu' | 'binance'; symbol: string;
-  market: DirectOrderInput['market']; direction: DirectOrderInput['direction']; orderType: 'LO';
+  market: DirectOrderInput['market']; direction: DirectOrderInput['direction']; orderType: 'LO' | 'MO';
   requestedQuantity: number; normalizedQuantity: number; price: number; estimatedNotional: number;
   lotRuleNote: string; adjustmentWarnings: string[]; riskCheck: PreviewRiskCheck;
   confirmationCode?: string; expiresAt: string;
 }
-interface StoredPreview { userId: string; fingerprint: string; preview: OrderPreview; expiresAt: number }
-// Opaque 256-bit capabilities are ephemeral, process-local and single-use. A restart
-// or a request routed to another worker fails closed and requires a fresh preview.
-const previews = new Map<string, StoredPreview>();
-const submissions = new Map<string, number>();
-function prune(): void {
-  for (const [key, item] of previews) if (item.expiresAt <= Date.now()) previews.delete(key);
-  for (const [key, until] of submissions) if (until <= Date.now()) submissions.delete(key);
+function identity(userId: string, token: string, input: DirectOrderInput) {
+  return JSON.stringify([userId, token, fingerprint(input)]);
+}
+const bindings = new WeakMap<OrderPreview, string>();
+async function bindingDigest(userId: string, broker: OrderPreview['broker']) {
+  const account = await db.getBrokerAccount(userId, broker);
+  return createHash('sha256').update(JSON.stringify([account?.id, account?.encryptedCredentials])).digest('hex');
+}
+export async function verifyPreviewBinding(userId: string, preview: OrderPreview) {
+  if (bindings.get(preview) !== await bindingDigest(userId, preview.broker)) {
+    throw new TradeError(409, 'Broker binding changed; request a fresh preview');
+  }
 }
 function fingerprint(input: DirectOrderInput): string {
   const { previewToken: _token, confirmed: _confirmed, ...terms } = input;
@@ -49,18 +54,17 @@ function duplicateKey(userId: string, input: Pick<OrderPreview, 'broker' | 'mark
 
 export async function runPreTradeRisk(user: User, input: Pick<OrderPreview, 'broker' | 'market' | 'symbol' | 'direction' | 'normalizedQuantity' | 'price'>,
   snapshot: AccountSnapshot, positionPct: number): Promise<PreviewRiskCheck> {
-  prune();
   const risk = await checkRisk({ user, symbol: input.symbol, market: input.market, direction: input.direction,
     suggestedPositionPct: positionPct, accountSnapshot: snapshot, manualPositions: await db.getManualPositions(user.id) });
   const account = await db.getBrokerAccount(user.id, input.broker);
   const recent = await queryOne<{ id: string }>(`SELECT id FROM orders WHERE user_id = $1 AND broker = $2
-    AND symbol = $3 AND market = $4 AND direction = $5 AND created_at > $6
+    AND symbol = $3 AND market = $4 AND direction = $5 AND (created_at > $6 OR status IN ('pending', 'reconciliation'))
     ORDER BY created_at DESC LIMIT 1`, [user.id, input.broker, input.symbol, input.market, input.direction, new Date(Date.now() - ORDER_DEBOUNCE_MS)]);
   const limits = getRiskLimits(user);
   const single = risk.projectedSinglePositionPct <= limits.singlePositionLimit;
   const total = risk.projectedTotalPositionPct <= limits.totalPositionLimit;
-  const loss = user.maxDailyLossPct == null || (Number.isFinite(snapshot.dailyLossPct) && snapshot.dailyLossPct! < Number(user.maxDailyLossPct));
-  const duplicate = !recent && !submissions.has(duplicateKey(user.id, input));
+  const loss = user.maxDailyLossPct == null || risk.dailyLossPassed === true;
+  const duplicate = !recent && !await isReserved(duplicateKey(user.id, input));
   const connected = !!account?.isActive && !config.COLD_START_MODE && snapshot.source === 'live' && snapshot.broker === input.broker
     && Number.isFinite(snapshot.totalAssets) && snapshot.totalAssets > 0 && Number.isFinite(snapshot.availableCash);
   const gate = (passed: boolean, reason: string): RiskGate => passed ? { passed } : { passed, reason };
@@ -84,11 +88,13 @@ export async function previewOrder(userId: string, orderInput: DirectOrderInput)
   let symbol: string;
   try { symbol = normalizeSymbol(input.symbol, input.market); }
   catch { throw new TradeError(400, 'Invalid symbol for market'); }
+  const binding = await bindingDigest(userId, broker);
   const adapter = getBrokerAdapter(broker);
   const snapshot = await adapter.getAccountSnapshotForOrder(userId).catch(() => {
     throw new TradeError(409, `${broker} account unavailable; reconnect the broker before trading`);
   });
-  const sized = await sizeOrder(symbol, input.market, snapshot, { ...input, broker }, userId);
+  const orderType = input.orderType ?? 'LO';
+  const sized = await sizeOrder(symbol, input.market, snapshot, { ...input, broker, orderType }, userId);
   resolveProtection({ direction: input.direction === 'buy' ? 'long' : 'short' }, input, sized.referencePrice);
   const terms = { broker, symbol, market: input.market, direction: input.direction,
     normalizedQuantity: sized.quantity, price: sized.referencePrice };
@@ -101,44 +107,47 @@ export async function previewOrder(userId: string, orderInput: DirectOrderInput)
         const ready = await ensureLongbridgeOAuth(userId, credentials);
         const client = new LongbridgeMcpClient(ready.mcpUrl, ready.accessToken);
         // Deliberately omit execute: this call may ONLY request the official preview.
-        const result = orderPayload(await client.callTool('submit_order', {
-          symbol, side: input.direction === 'buy' ? 'Buy' : 'Sell', order_type: 'LO',
-          submitted_quantity: String(sized.quantity), submitted_price: String(sized.referencePrice), time_in_force: 'Day',
-        }));
+        const mcpArgs: Record<string, unknown> = {
+          symbol, side: input.direction === 'buy' ? 'Buy' : 'Sell', order_type: orderType,
+          submitted_quantity: String(sized.quantity), time_in_force: 'Day',
+        };
+        if (orderType === 'LO') mcpArgs.submitted_price = String(sized.referencePrice);
+        const result = orderPayload(await client.callTool('submit_order', mcpArgs));
         const code = result.confirmation_code ?? result.confirmationCode;
         if (typeof code !== 'string' || !code.trim()) throw new Error('Missing confirmation code');
         confirmationCode = code;
       } catch { throw new TradeError(502, 'Longbridge official order preview unavailable'); }
     }
   }
-  prune();
-  if (previews.size >= 10_000) throw new TradeError(503, 'Preview capacity reached; retry shortly');
   const expiresAt = Date.now() + PREVIEW_TTL_MS;
-  const preview: OrderPreview = { ...terms, previewToken: randomBytes(32).toString('base64url'), orderType: 'LO',
+  const adjustmentWarnings = [
+    ...sized.adjustmentWarnings,
+    ...(orderType === 'MO' ? ['市价单将按市场最优价成交，实际成交价可能存在滑点'] : []),
+  ];
+  const preview: OrderPreview = { ...terms, previewToken: randomBytes(32).toString('base64url'), orderType,
     requestedQuantity: sized.requestedQuantity, estimatedNotional: sized.quantity * sized.referencePrice,
-    lotRuleNote: sized.lotRuleNote, adjustmentWarnings: sized.adjustmentWarnings, riskCheck,
+    lotRuleNote: sized.lotRuleNote, adjustmentWarnings, riskCheck,
     ...(confirmationCode ? { confirmationCode } : {}), expiresAt: new Date(expiresAt).toISOString() };
-  previews.set(preview.previewToken, { userId, fingerprint: fingerprint(input), preview: structuredClone(preview), expiresAt });
+  await savePreview(identity(userId, preview.previewToken, input), JSON.stringify({ binding, preview }), PREVIEW_TTL_MS);
   return preview;
 }
 
 /** Call inside the user trading lock, before any order persistence or broker execution. */
-export function consumeOrderPreview(userId: string, input: DirectOrderInput): OrderPreview {
-  prune();
+export async function consumeOrderPreview(userId: string, input: DirectOrderInput): Promise<OrderPreview> {
   if (input.confirmed !== true) throw new TradeError(409, 'Explicit user confirmation is required');
-  const item = input.previewToken ? previews.get(input.previewToken) : undefined;
-  if (!item || item.userId !== userId || item.expiresAt <= Date.now() || item.fingerprint !== fingerprint(input)) {
+  const raw = input.previewToken && await takePreview(identity(userId, input.previewToken, input));
+  const item: { preview: OrderPreview; binding: string } | null = raw ? JSON.parse(raw) : null;
+  if (!item || item.preview.previewToken !== input.previewToken || !(Date.parse(item.preview.expiresAt) > Date.now())) {
     throw new TradeError(409, 'Order preview is missing, expired, already used, or does not match this user and order');
   }
   if (item.preview.riskCheck.status === 'blocked') throw new TradeError(409, 'Preview risk check blocked this order', item.preview.riskCheck);
-  previews.delete(input.previewToken!);
+  bindings.set(item.preview, item.binding);
   authorizeMcpOrderPreview(userId, item.preview);
   return item.preview;
 }
 
-export function reserveOrderSubmission(userId: string, preview: OrderPreview): void {
+export async function reserveOrderSubmission(userId: string, preview: OrderPreview): Promise<void> {
   if (new Date(preview.expiresAt).getTime() <= Date.now()) throw new TradeError(409, 'Order preview expired; request a fresh preview');
   const key = duplicateKey(userId, preview);
-  if (submissions.has(key) && submissions.get(key)! > Date.now()) throw new TradeError(409, 'Duplicate order debounce is active');
-  submissions.set(key, Date.now() + ORDER_DEBOUNCE_MS);
+  if (!await reserve(key, ORDER_DEBOUNCE_MS)) throw new TradeError(409, 'Duplicate order debounce is active');
 }

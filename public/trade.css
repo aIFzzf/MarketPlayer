@@ -259,8 +259,20 @@ button.feed-title:hover:not(:disabled) { background:transparent; color:var(--blu
 #ticket-context { margin:8px 0 12px; padding:6px 8px; border-radius:4px; background:#82adff08; color:var(--blue); font-size:11px; }
 .ticket-readonly { padding:10px; border:1px solid #82adff40; border-radius:5px; color:var(--blue); background:#82adff08; }
 #ticket-fields:disabled button { cursor:not-allowed; }
-#direction:has(option[value="buy"]:checked) { color:var(--green); border-color:#4bd9ac30; background:#4bd9ac06; }
-#direction:has(option[value="sell"]:checked) { color:var(--red); border-color:#ff7c8b30; background:#ff7c8b06; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+.ticket-field { margin-bottom:10px; }
+.ticket-field-label { display:block; margin-bottom:5px; color:var(--muted); font-size:11px; }
+.segmented-toggle { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; padding:3px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
+.segmented-toggle .segment-btn { min-height:30px; padding:4px 10px; border:1px solid transparent; border-radius:4px; background:transparent; color:var(--muted); font-size:12px; font-weight:600; }
+.segmented-toggle .segment-btn:hover:not(:disabled) { background:#ffffff08; color:var(--text); }
+.direction-toggle .segment-btn.buy[aria-pressed="true"] { background:#4bd9ac22; border-color:#4bd9ac80; color:var(--green); }
+.direction-toggle .segment-btn.sell[aria-pressed="true"] { background:#ff7c8b22; border-color:#ff7c8b80; color:var(--red); }
+.order-type-toggle .segment-btn[aria-pressed="true"] { background:#82adff1c; border-color:#82adff60; color:var(--blue); }
+.market-price-hint { margin:0 0 10px; padding:8px 10px; border:1px dashed #82adff45; border-radius:5px; background:#82adff08; color:var(--blue); font-size:12px; }
+button.primary.btn-buy { background:#1f9d78; border-color:#4bd9ac; color:#fff; }
+button.primary.btn-buy:hover:not(:disabled) { background:#24b288; border-color:#6de5be; }
+button.primary.btn-sell { background:#c94557; border-color:#ff7c8b; color:#fff; }
+button.primary.btn-sell:hover:not(:disabled) { background:#dc4f62; border-color:#ff9aa6; }
 #stop-loss { border-bottom-color:#ff7c8b55; }
 #take-profit { border-bottom-color:#4bd9ac55; }
 .rr { margin:8px 0; padding:8px 10px; border:1px solid #82adff26; border-radius:5px; color:var(--blue); background:#82adff06; font-size:12px; }
@@ -513,3 +525,25 @@ button.feed-title:hover:not(:disabled) { background:transparent; color:var(--blu
 .benchmark-symbol { justify-self: end; max-width: 88px; font-size: 10px; }
 .benchmark-card > strong:not(.benchmark-label) { font-size: 16px; line-height: 22px; white-space: nowrap; }
 .benchmark-change { justify-self: end; padding: 1px 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 11px; line-height: 18px; white-space: nowrap; }
+
+/* Order levels share the candle scale. Only the handles capture pointer events. */
+.line-tools { display:flex; gap:5px; flex-wrap:wrap; }
+.line-tools button, #level-overlay button { margin:0; min-height:28px; padding:3px 9px; font-size:12px; }
+#draw-entry-price, #handle-entry-price { color:var(--blue); }
+#draw-stop-loss, #handle-stop-loss { color:#ff8896; }
+#draw-take-profit, #handle-take-profit { color:#55dfb3; }
+.line-tools [aria-pressed="true"] { border-color:currentColor; background:#26374e; }
+#level-overlay { position:absolute; inset:0; z-index:3; overflow:hidden; pointer-events:none; }
+#level-overlay div { position:absolute; left:0; right:0; }
+#loss-zone { background:#ff60791a; }
+#profit-zone { background:#31d9a51a; }
+#level-overlay button { position:absolute; pointer-events:auto; touch-action:none; cursor:ns-resize; user-select:none; transform:translateY(-50%); border:1px solid currentColor; background:#101d2e; font-variant-numeric:tabular-nums; white-space:nowrap; }
+#level-overlay button:active { z-index:2; background:#223650; }
+#handle-entry-price { left:1%; }
+#handle-stop-loss { left:33%; }
+#handle-take-profit { left:65%; }
+#order-confirm-protection { color:#f2c77e; }
+@media(max-width:650px) {
+  #level-overlay button { padding:2px 4px; font-size:10px; }
+}
+#level-overlay button.dragging::after { content:""; position:absolute; top:50%; left:-100vw; right:-100vw; border-top:1px dashed currentColor; pointer-events:none; }

@@ -18,6 +18,14 @@ export async function runMigrations(): Promise<void> {
     '011_user_watchlist.sql',
     '012_paper_trading.sql',
     '013_quant_training.sql',
+    '014_daily_equity.sql',
+    '015_news_events.sql',
+    '016_order_intent.sql',
+    '017_equity_flow.sql',
+    '018_order_recovery.sql',
+    '019_signal_tracking.sql',
+    '020_signal_metrics.sql',
+    '021_trade_journal.sql',
   ];
 
   logger.info('Starting database migrations...');
