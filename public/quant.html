@@ -128,25 +128,21 @@
             <span class="muted" id="selected-symbols-count">已选 5 个</span>
           </div>
           <div id="symbol-checkboxes" class="chip-grid" role="group" aria-label="选择回测标的">
-            <label class="chip-check"><input type="checkbox" value="AAPL.US" data-market="us" checked><span>AAPL.US</span><small>美股</small></label>
-            <label class="chip-check"><input type="checkbox" value="SPY.US" data-market="us" checked><span>SPY.US</span><small>美股</small></label>
-            <label class="chip-check"><input type="checkbox" value="700.HK" data-market="hk" checked><span>700.HK</span><small>港股</small></label>
-            <label class="chip-check"><input type="checkbox" value="3033.HK" data-market="hk" checked><span>3033.HK</span><small>港股</small></label>
-            <label class="chip-check"><input type="checkbox" value="3968.HK" data-market="hk"><span>3968.HK</span><small>港股</small></label>
-            <label class="chip-check"><input type="checkbox" value="GC=F" data-market="commodity" checked><span>GC=F</span><small>黄金</small></label>
+            <label class="chip-check"><input type="checkbox" value="AAPL.US" data-market="us" checked><span>AAPL.US</span><small>美股</small><button type="button" class="chip-remove" title="删除标的 AAPL.US" aria-label="删除 AAPL.US">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="SPY.US" data-market="us" checked><span>SPY.US</span><small>美股</small><button type="button" class="chip-remove" title="删除标的 SPY.US" aria-label="删除 SPY.US">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="700.HK" data-market="hk" checked><span>700.HK</span><small>港股</small><button type="button" class="chip-remove" title="删除标的 700.HK" aria-label="删除 700.HK">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="3033.HK" data-market="hk" checked><span>3033.HK</span><small>港股</small><button type="button" class="chip-remove" title="删除标的 3033.HK" aria-label="删除 3033.HK">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="3968.HK" data-market="hk"><span>3968.HK</span><small>港股</small><button type="button" class="chip-remove" title="删除标的 3968.HK" aria-label="删除 3968.HK">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="GC=F" data-market="commodity" checked><span>GC=F</span><small>黄金</small><button type="button" class="chip-remove" title="删除标的 GC=F" aria-label="删除 GC=F">×</button></label>
           </div>
           <div class="custom-symbol-row">
-            <input id="custom-symbol" type="text" maxlength="32" placeholder="自定义代码，如 NVDA.US / 9988.HK / BTC-USD" spellcheck="false">
-            <select id="custom-market" aria-label="自定义标的市场">
-              <option value="us">美股 (us)</option>
-              <option value="hk">港股 (hk)</option>
-              <option value="a">A股 (a)</option>
-              <option value="commodity">大宗商品 (commodity)</option>
-              <option value="crypto">加密 (crypto)</option>
-              <option value="btc">BTC (btc)</option>
-            </select>
-            <button id="btn-add-symbol" type="button" class="secondary">+ 添加标的</button>
+            <div class="symbol-search-box">
+              <input id="custom-symbol" type="text" maxlength="40" placeholder="搜索股票代码或名称，如 NVDA / 英伟达 / 9988 / 腾讯 / BTC" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="symbol-search-dropdown">
+              <ul id="symbol-search-dropdown" class="symbol-search-dropdown" role="listbox" hidden></ul>
+            </div>
+            <button id="btn-add-symbol" type="button" class="secondary">🔍 搜索标的</button>
           </div>
+          <p id="symbol-search-hint" class="muted hint" role="status" aria-live="polite" hidden></p>
         </div>
 
         <!-- Strategies selector -->

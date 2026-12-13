@@ -262,29 +262,175 @@
     };
   }
 
-  function addCustomSymbol() {
+  const MARKET_LABELS = {
+    us: '美股',
+    hk: '港股',
+    a: 'A股',
+    jp: '日股',
+    kr: '韩股',
+    eu: '欧股',
+    commodity: '大宗',
+    crypto: '加密',
+    btc: '加密',
+    index: '指数',
+  };
+
+  const symbolSearchState = {
+    timer: null,
+    seq: 0,
+    results: [],
+    activeIndex: -1,
+  };
+
+  function setSymbolSearchHint(message, tone = '') {
+    const el = $('symbol-search-hint');
+    if (!el) return;
+    if (!message) {
+      el.hidden = true;
+      el.textContent = '';
+      el.className = 'muted hint';
+      return;
+    }
+    el.hidden = false;
+    el.textContent = message;
+    el.className = 'muted hint' + (tone ? ` ${tone}` : '');
+  }
+
+  function closeSymbolDropdown() {
+    const dropdown = $('symbol-search-dropdown');
     const input = $('custom-symbol');
-    const marketSelect = $('custom-market');
-    const raw = (input?.value || '').trim().toUpperCase();
-    const market = marketSelect?.value || 'us';
-    if (!raw) return;
+    if (dropdown) {
+      dropdown.hidden = true;
+      dropdown.innerHTML = '';
+    }
+    if (input) input.setAttribute('aria-expanded', 'false');
+    symbolSearchState.results = [];
+    symbolSearchState.activeIndex = -1;
+  }
+
+  function addValidatedSymbol(item) {
+    if (!item || !item.symbol) return;
+    const symbol = String(item.symbol).trim().toUpperCase();
+    const market = String(item.market || 'us').trim().toLowerCase();
+    const marketLabel = MARKET_LABELS[market] || market;
+    const input = $('custom-symbol');
 
     const existing = [...document.querySelectorAll('#symbol-checkboxes input[type="checkbox"]')].find(
-      el => el.value.toUpperCase() === raw && (el.dataset.market || 'us') === market,
+      el => el.value.toUpperCase() === symbol && (el.dataset.market || 'us') === market,
     );
     if (existing) {
       existing.checked = true;
-      input.value = '';
+      if (input) input.value = '';
+      closeSymbolDropdown();
       updateSelectionCounts();
+      setSymbolSearchHint(`已勾选标的 ${symbol}（${item.name || marketLabel}）`, 'ok');
       return;
     }
 
     const label = document.createElement('label');
     label.className = 'chip-check';
-    label.innerHTML = `<input type="checkbox" value="${escapeHtml(raw)}" data-market="${escapeHtml(market)}" checked><span>${escapeHtml(raw)}</span><small>${escapeHtml(market)}</small>`;
-    $('symbol-checkboxes').appendChild(label);
-    input.value = '';
+    label.title = item.name ? `${symbol} · ${item.name}` : symbol;
+    label.innerHTML =
+      `<input type="checkbox" value="${escapeHtml(symbol)}" data-market="${escapeHtml(market)}" checked>`
+      + `<span>${escapeHtml(symbol)}</span>`
+      + `<small>${escapeHtml(marketLabel)}</small>`
+      + `<button type="button" class="chip-remove" title="删除标的 ${escapeHtml(symbol)}" aria-label="删除 ${escapeHtml(symbol)}">×</button>`;
+    $('symbol-checkboxes')?.appendChild(label);
+    if (input) input.value = '';
+    closeSymbolDropdown();
     updateSelectionCounts();
+    setSymbolSearchHint(`已添加标的 ${symbol}${item.name ? `（${item.name}）` : ''}`, 'ok');
+  }
+
+  function renderSymbolDropdown(results, query) {
+    const dropdown = $('symbol-search-dropdown');
+    const input = $('custom-symbol');
+    if (!dropdown) return;
+
+    symbolSearchState.results = Array.isArray(results) ? results : [];
+    symbolSearchState.activeIndex = symbolSearchState.results.length > 0 ? 0 : -1;
+
+    if (symbolSearchState.results.length === 0) {
+      dropdown.innerHTML = `<li class="symbol-search-empty">未找到匹配「${escapeHtml(query)}」的股票，请尝试代码（如 NVDA、9988、600519）或中文名。</li>`;
+      dropdown.hidden = false;
+      if (input) input.setAttribute('aria-expanded', 'true');
+      return;
+    }
+
+    dropdown.innerHTML = symbolSearchState.results.map((item, idx) => {
+      const mLabel = MARKET_LABELS[item.market] || item.market;
+      const activeCls = idx === symbolSearchState.activeIndex ? ' active' : '';
+      return `
+        <li class="symbol-search-item${activeCls}" role="option" data-index="${idx}" aria-selected="${idx === symbolSearchState.activeIndex}">
+          <div class="symbol-search-item-main">
+            <span class="symbol-search-item-code">${escapeHtml(item.symbol)}</span>
+            <span class="symbol-search-item-name">${escapeHtml(item.name || '')}</span>
+          </div>
+          <div class="symbol-search-item-meta">
+            <span>${escapeHtml(item.exchange || '')}</span>
+            <span class="symbol-search-market-tag">${escapeHtml(mLabel)}</span>
+          </div>
+        </li>
+      `;
+    }).join('');
+    dropdown.hidden = false;
+    if (input) input.setAttribute('aria-expanded', 'true');
+  }
+
+  function updateDropdownActiveItem() {
+    const dropdown = $('symbol-search-dropdown');
+    if (!dropdown) return;
+    dropdown.querySelectorAll('.symbol-search-item').forEach((el, idx) => {
+      const active = idx === symbolSearchState.activeIndex;
+      el.classList.toggle('active', active);
+      el.setAttribute('aria-selected', String(active));
+      if (active) el.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  async function searchSymbols(query, autoSelectIfExact = false) {
+    const q = (query || '').trim();
+    if (!q) {
+      closeSymbolDropdown();
+      setSymbolSearchHint('');
+      return;
+    }
+    const seq = ++symbolSearchState.seq;
+    setSymbolSearchHint(`正在搜索「${q}」…`);
+    try {
+      const data = await apiFetch(`/api/trade/market/search?q=${encodeURIComponent(q)}`, { method: 'GET' });
+      if (seq !== symbolSearchState.seq) return;
+      const results = Array.isArray(data?.results) ? data.results : [];
+      if (autoSelectIfExact && results.length === 1) {
+        addValidatedSymbol(results[0]);
+        return;
+      }
+      renderSymbolDropdown(results, q);
+      if (results.length > 0) {
+        setSymbolSearchHint(`找到 ${results.length} 个匹配标的，请从下拉列表中点击或按回车选择`);
+      } else {
+        setSymbolSearchHint(`未找到匹配「${q}」的有效标的，不会添加无效代码`, 'error');
+      }
+    } catch (error) {
+      if (seq !== symbolSearchState.seq) return;
+      closeSymbolDropdown();
+      setSymbolSearchHint(`搜索失败：${error.message}`, 'error');
+    }
+  }
+
+  function handleSymbolSearchAction() {
+    const input = $('custom-symbol');
+    const q = (input?.value || '').trim();
+    if (!q) {
+      setSymbolSearchHint('请输入股票代码或中文名称进行搜索（如 NVDA、腾讯、9988）', 'error');
+      input?.focus();
+      return;
+    }
+    if (symbolSearchState.results.length > 0 && symbolSearchState.activeIndex >= 0) {
+      addValidatedSymbol(symbolSearchState.results[symbolSearchState.activeIndex]);
+      return;
+    }
+    searchSymbols(q, false);
   }
 
   function computeCompositeScore(cell) {
@@ -874,12 +1020,65 @@
     }
 
     $('symbol-checkboxes')?.addEventListener('change', updateSelectionCounts);
+    $('symbol-checkboxes')?.addEventListener('click', event => {
+      const removeBtn = event.target.closest('.chip-remove');
+      if (!removeBtn) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const chip = removeBtn.closest('.chip-check');
+      if (chip) {
+        const sym = chip.querySelector('input[type="checkbox"]')?.value || '';
+        chip.remove();
+        updateSelectionCounts();
+        if (sym) setSymbolSearchHint(`已移除标的 ${sym}`);
+      }
+    });
     $('strategy-checkboxes')?.addEventListener('change', updateSelectionCounts);
-    $('btn-add-symbol')?.addEventListener('click', addCustomSymbol);
-    $('custom-symbol')?.addEventListener('keydown', event => {
-      if (event.key === 'Enter') {
+    $('btn-add-symbol')?.addEventListener('click', handleSymbolSearchAction);
+
+    const customSymbolInput = $('custom-symbol');
+    customSymbolInput?.addEventListener('input', () => {
+      clearTimeout(symbolSearchState.timer);
+      const q = customSymbolInput.value.trim();
+      if (!q) {
+        closeSymbolDropdown();
+        setSymbolSearchHint('');
+        return;
+      }
+      symbolSearchState.timer = setTimeout(() => {
+        searchSymbols(q, false);
+      }, 250);
+    });
+    customSymbolInput?.addEventListener('keydown', event => {
+      const hasResults = symbolSearchState.results.length > 0;
+      if (event.key === 'ArrowDown' && hasResults) {
         event.preventDefault();
-        addCustomSymbol();
+        symbolSearchState.activeIndex = (symbolSearchState.activeIndex + 1) % symbolSearchState.results.length;
+        updateDropdownActiveItem();
+      } else if (event.key === 'ArrowUp' && hasResults) {
+        event.preventDefault();
+        symbolSearchState.activeIndex = (symbolSearchState.activeIndex - 1 + symbolSearchState.results.length) % symbolSearchState.results.length;
+        updateDropdownActiveItem();
+      } else if (event.key === 'Escape') {
+        closeSymbolDropdown();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        handleSymbolSearchAction();
+      }
+    });
+
+    $('symbol-search-dropdown')?.addEventListener('mousedown', event => {
+      const itemEl = event.target.closest('.symbol-search-item');
+      if (!itemEl) return;
+      event.preventDefault();
+      const idx = Number(itemEl.dataset.index);
+      const chosen = symbolSearchState.results[idx];
+      if (chosen) addValidatedSymbol(chosen);
+    });
+
+    document.addEventListener('click', event => {
+      if (!event.target.closest('.symbol-search-box') && !event.target.closest('#btn-add-symbol')) {
+        closeSymbolDropdown();
       }
     });
 
