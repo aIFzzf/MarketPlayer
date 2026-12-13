@@ -4,9 +4,21 @@
 
 [开发进度](#progress) · [任务看板](#backlog) · [多人及多 AI 协作](#handoff) · [本地运行](#start) · [交易边界](#orders) · [专项文档](#docs)
 
-> **交接基线**　2026-12-13 · `main`。GitHub 上 8 个开发分支已整合。新任务从最新的 `origin/main` 建分支。[合并前的主分支说明](https://github.com/aIFzzf/MarketPlayer/blob/67a3fdd/README.md) 保留了早期数据、脚本和运维背景。
+> **交接基线**　2026-12-13 · `main`。首轮合并时 GitHub 上 8 个开发分支已整合，后续提交按各自任务验收。新任务从最新的 `origin/main` 建分支。[合并前的主分支说明](https://github.com/aIFzzf/MarketPlayer/blob/67a3fdd/README.md) 保留了早期数据、脚本和运维背景。
 
-### 本次合并
+### V3.0–V3.1 首期 · 宏观研究
+
+[研究框架](docs/research-architecture.md) · [数据仓库](src/services/research/warehouse.ts) · [公式与个人 CSV](public/js/research.js)
+
+1. 安装依赖并登录，在「宏观看板」打开 [宏观研究](http://localhost:3000/dashboard/macro.html#research)。首次点击「同步公开数据」，之后手动同步。也可在主服务停止时运行 `npm run research:sync` 单独更新，不会启动交易任务。只运行一个写入进程。
+2. 用 `(US10Y - US2Y) * 100` 查看美债利差（基点）。其他预设包括流动性代理、通胀差和金油比。自定义算式支持数字、代码、括号与四则运算，最多 160 字符。仅匹配共同观测日，除零留空，单位由研究者核对。可导出结果及输入列。
+3. 个人表格使用 UTF-8 纯数字 CSV，首行例如 `Date,MY_RATE,MY_INDEX`，数据行例如 `2026-01-02,4.25,100`。支持 1–12 列，最多 5000 行、1 MB。不能覆盖内置代码。可试算 `MY_RATE - US2Y`。文件不上传，离开页面后清空。最多保存 20 个公式，保存在本浏览器，同站点账号共享。
+4. 登录接口 `POST /api/market/research/sync` 使用既有 16 项行情及宏观来源，沿用一小时缓存。仅新内容归档，失败或回退数据保留上个有效版本。通过 `GET /api/market/research?from=2026-01-01&to=2026-12-31` 查询，附加 `asOf` 毫秒时间戳可回查历史快照。时间为本系统归档时间，不代表上游首次发布时间。
+5. DuckDB 使用进程内连接，Parquet 默认保存在工作目录的 `data/research/`，可用 `RESEARCH_DATA_DIR` 改到可写的持久化目录。多账户共享公开数据文件。目录不入 Git，需自行备份，旧版本不会自动删除。此次未改变 PostgreSQL 表结构。
+
+此次验收覆盖真实数据入库、两次版本查询、离线源回退、公式、浏览器导入导出和手机宽度。研究层目前只覆盖 16 个公共指标，尚未接入全市场 K 线、财报、回测引擎或自动交易。
+
+### 首轮分支合并
 
 | 来源 | 合并内容 |
 | --- | --- |
@@ -62,10 +74,10 @@
 | 命令 | 结果 |
 | --- | --- |
 | `./node_modules/.bin/tsc --noEmit --incremental false --pretty false` | 通过 |
-| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 60 个套件、1,824 个测试全部通过 |
+| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 62 个套件、1,845 个测试全部通过 |
 | `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、474 个警告 |
 
-`npm run build` 通过。临时 PostgreSQL 15 按顺序执行 001–021 两轮，独立 Redis 套接字用于并发测试。回归覆盖旧接口鉴权、旧面板脚本、通知跳转、行情回退与合成样本隔离。未在生产库执行迁移，未测试真实券商下单、外部推送、历史 Python 工具链和桌面打包。
+`npm run build` 通过。首轮合并时临时 PostgreSQL 15 按顺序执行 001–021 两轮，独立 Redis 套接字用于并发测试。回归覆盖旧接口鉴权、旧面板脚本、通知跳转、行情回退与合成样本隔离。未在生产库执行迁移，未测试真实券商下单、外部推送、历史 Python 工具链和桌面打包。
 
 <a id="backlog"></a>
 ## 任务看板
@@ -95,7 +107,7 @@
 | REV-01 · P2 | 已合入 main / Codex | V2.5 交易日志与每日、每周复盘 | 可从一笔成交追溯到资讯、信号、人工决定、执行偏差、费用和退出记录。缺失关联时明确标注 | SIG-01、TRD-04 |
 | QNT-02 · P2 | 待领 / — | V2.5 策略版本、组合回测与模拟盘前向验证 | 固定数据与参数可重现，记录费用、滑点、复权和交易日历。研究结果不能直接触发实盘委托 | QNT-01 |
 
-### V3.0 · 工程演进
+### 工程演进
 
 | ID | 状态 / 负责人 | 任务与验收条件 | 依赖 |
 | --- | --- | --- | --- |

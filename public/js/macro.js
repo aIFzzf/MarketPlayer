@@ -219,13 +219,17 @@
   async function load() {
     active?.abort();
     const { signal } = active = new AbortController();
-    const treasury = location.hash === '#treasury';
+    const treasury = location.hash === '#treasury', research = location.hash === '#research';
     document.querySelectorAll('nav a').forEach(link => {
-      if (link.hash === (treasury ? '#treasury' : '#monitor')) link.setAttribute('aria-current', 'page');
+      if (link.hash === (treasury ? '#treasury' : research ? '#research' : '#monitor')) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
     view.replaceChildren();
     if (!window.MarketAuth.getToken()) { status.textContent = '请先返回工作台登录。'; return; }
+    if (research) {
+      window.MacroResearch.render({ signal, view, status, indicators, graph, fmt, el, table, button });
+      return;
+    }
     status.textContent = '正在获取数据…';
     async function get(path) {
       const response = await window.MarketAuth.fetch('/api/market/' + path, { signal });

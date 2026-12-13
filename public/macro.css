@@ -19,3 +19,31 @@
 @media(max-width:860px){#board{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){#board{grid-template-columns:1fr}#chart{padding:10px}}
 #chart .scroll{max-height:360px}#chart .controls+ .controls{margin-top:12px}
+
+.research{display:grid;grid-template-columns:minmax(0,1fr) 310px;align-items:start;gap:16px;margin-top:16px}
+.research>div{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.research h2{margin:0 0 8px}
+.research .controls{gap:7px}
+.research .controls:empty,.research p:empty{display:none}
+.research .controls:not(:last-child){margin-bottom:8px}
+.research .controls button{font-size:13px;padding:4px 10px}
+.research .controls span{overflow-wrap:anywhere}
+.research .formula{display:flex;gap:8px;margin:12px 0}
+.formula input{min-width:0;flex:1;font:16px/1.6 ui-monospace,monospace;color:#c5e2ff;background:#0b1421}
+.formula .primary{background:#8dbfff;color:#0b1b30;font-weight:650;padding:8px 22px}
+.research .result b{font-size:30px;font-weight:600;letter-spacing:-.03em}
+.result output,.series-list strong,.research summary{color:var(--accent)}
+.result output{display:block;margin:6px 0}
+.result svg{cursor:crosshair;touch-action:pan-y}
+.result .scroll{max-height:320px}
+.result details{border-top:1px solid var(--line);padding:8px 0 0;margin-top:8px}
+.result summary{cursor:pointer}
+.result p{margin:8px 0}
+.result button[aria-pressed=true]{color:var(--accent);border-color:#5482b8;background:#1b3453}
+.series-list{max-height:675px;overflow-y:auto;margin-top:10px}
+.series-list button{width:100%;display:grid;grid-template-columns:1fr auto;text-align:left;background:none;padding:10px 4px;border:0;border-top:1px solid var(--line);border-radius:0}
+.series-list button:hover{background:#18293d}
+.series-list strong{font-family:ui-monospace,monospace;overflow-wrap:anywhere}
+.series-list :is(small,span:first-of-type){font-size:12px;color:var(--muted);text-align:right}
+.import-box input{display:block;margin:10px 0;max-width:100%;font-size:13px}
+@media(max-width:860px){.research{grid-template-columns:minmax(0,1fr)}.series-list{max-height:360px}.research .heading{gap:5px}.research .panel{padding:12px}.formula .primary{padding:7px 12px}}
