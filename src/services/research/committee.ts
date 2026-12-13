@@ -2,6 +2,7 @@ import { freeze, localDay, paperNet, samples } from './performance';
 import { z } from 'zod';
 import { query, queryOne } from '../../db/postgres';
 import { normalizeSymbol } from '../market-data/symbol';
+import { analyzeNewsImpact } from '../news/impact-analyzer';
 import { headlineKey, priorityNews } from '../news/quality-filter';
 import { EquityArchive, ticker } from './equities';
 import { labParams, runLab } from './lab';
@@ -14,7 +15,7 @@ export const committeeInput = z.object({
   try { ticker(p.symbol, p.market); return true; } catch { return false; }
 });
 type Input = z.infer<typeof committeeInput>;
-type News = { title: string; source: string; publishedAt: Date; url?: string; content?: string };
+type News = { id?: string; symbols?: string[]; title: string; source: string; publishedAt: Date; url?: string; content?: string };
 type Completion = (prompt: string) => Promise<{ text: string; model: string }>;
 const point = z.object({
   day: z.string(), signalDay: z.string(), fast: z.number(), slow: z.number(), momentum: z.number(),
@@ -32,7 +33,7 @@ async function headlines(p: Input) {
   const bare = symbol.split('.').slice(0, -1).join('.');
   const aliases = [symbol, bare, ticker(p.symbol, p.market)];
   if (p.market === 'hk') aliases.push(bare.padStart(4, '0'), bare.padStart(5, '0'));
-  return query<News>(`SELECT title, source, published_at, url, left(content, 1000) AS content FROM news_items
+  return query<News>(`SELECT id, symbols, title, source, published_at, url, left(content, 1000) AS content FROM news_items
     WHERE market = $1 AND published_at BETWEEN now() - interval '7 days' AND now()
       AND EXISTS (SELECT 1 FROM unnest(symbols) AS s WHERE upper(s) = ANY($2::text[]))
     ORDER BY published_at DESC LIMIT 80`, [p.market, aliases]);
@@ -48,8 +49,16 @@ export function assess(result: unknown, news: News[] | null, now = Date.now()) {
     if (!priorityNews(n).pass || seen.has(key)) return false;
     seen.add(key); return true;
   });
-  const events = candidates.slice(0, 4).map(n => ({ title: n.title.slice(0, 240), source: n.source, day: n.publishedAt.toISOString(),
-    url: /^https?:\/\//i.test(n.url ?? '') ? n.url : undefined }));
+  const events = candidates.slice(0, 4).map(n => {
+    // Run only on direct matches after quality filtering. Never use inferred symbols for inclusion.
+    const event = { title: n.title.slice(0, 240), source: n.source, day: n.publishedAt.toISOString(),
+      url: /^https?:\/\//i.test(n.url ?? '') ? n.url : undefined };
+    const symbols = (n.symbols ?? []).filter(s => typeof s === 'string' && s.trim()).map(s => {
+      try { return normalizeSymbol(s, params.market); } catch { return s; }
+    });
+    const impact = n.id && symbols.length ? analyzeNewsImpact({ ...n, symbols, market: params.market }) : undefined;
+    return { ...event, id: n.id, impact };
+  });
   const trend = Math.sign(last.fast - last.slow);
   const momentum = Math.sign(last.momentum);
   // Save the same comparisons that produce the verdict. Never re-evaluate old reports against today's date.

@@ -368,6 +368,20 @@
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
         } else add(line, 'span', event.title);
+        if (event.impact) {
+          const detail = add(card, 'details', '', 'event-impact');
+          add(detail, 'summary', '事件解读 · ' + event.impact.directionLabel);
+          add(detail, 'p', event.impact.analysis);
+          add(detail, 'small', '可能涉及 · ' + event.impact.symbols.join('、'));
+          add(detail, 'p', '事件层面的规则分析，不计入五日方向投票。');
+        }
+        if (!offline && event.id) {
+          const comment = add(card, 'a', '评论此事件 ↗', 'online-only');
+          comment.href = '/dashboard/decisions.html?kind=committee&id=' + encodeURIComponent(row.id) +
+            '#step-event-' + encodeURIComponent(event.id);
+          comment.target = '_blank';
+          comment.rel = 'noopener';
+        }
       }
     }
     rules(root, r);

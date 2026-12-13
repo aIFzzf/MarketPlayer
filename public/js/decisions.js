@@ -52,7 +52,11 @@
     add(head, 'span', version ? 'v' + version + ' · ' + labels[log[0].verdict] : previous ? '有历史反馈' : '＋ 评论');
     add(head, 'small', step.summary);
     if (step.vote) add(section, 'p', '权重 ' + step.vote.weight + ' · 指标值 ' + step.vote.value.toFixed(4));
-    if (step.key === 'news' && /^https?:\/\//i.test(step.facts?.url)) {
+    if (step.key.startsWith('event-')) {
+      add(section, 'p', date(step.facts.day) + ' · 报告生成时的新闻快照');
+      if (step.facts.impact) add(section, 'p', '可能涉及 · ' + step.facts.impact.symbols.join('、'));
+    }
+    if ((step.key === 'news' || step.key.startsWith('event-')) && /^https?:\/\//i.test(step.facts?.url)) {
       const link = add(section, 'a', '打开关联新闻 ↗');
       link.href = step.facts.url;
       link.target = '_blank';

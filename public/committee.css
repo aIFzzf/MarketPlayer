@@ -107,3 +107,6 @@ article :target { outline:2px solid #79acff; outline-offset:4px }
   #queue .check { grid-template-columns:1fr }
   #metrics .check button { grid-area:1/2 }
 }
+
+.event-impact { padding:8px 10px; border-left:2px solid #5279a9; background:#0e1725 }
+.event-impact + a { display:inline-block; font-size:13px; margin:6px 0 10px }
