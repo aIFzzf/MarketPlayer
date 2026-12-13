@@ -90,3 +90,20 @@ article :target { outline:2px solid #79acff; outline-offset:4px }
   .track { grid-row:2; grid-column:1/-1 }
   .score small { grid-column:1/-1 }
 }
+
+#queue { background:linear-gradient(115deg,#142941,#111d2b); border-color:#334c69 }
+#queue button { margin:0 }
+#queue-count { margin-top:10px; color:#a9d0ff }
+#queue details,#batch-result:not(:empty) { margin-top:12px }
+#batch-result progress { width:100%; accent-color:#69d7be }
+#pending,#batch-log,.ledger { max-height:370px; overflow:auto; overflow-wrap:anywhere }
+#queue .check { grid-template-columns:1fr 1fr auto }
+#metrics .check a,#queue a { font-weight:600 }
+#metrics .check button { justify-self:end }
+#metrics .trend { margin-top:20px }
+#metrics .trend .track div { background:#69d7be }
+#metrics .ledger .row { margin:10px 0 }
+@media(max-width:680px) {
+  #queue .check { grid-template-columns:1fr }
+  #metrics .check button { grid-area:1/2 }
+}

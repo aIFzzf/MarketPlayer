@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/dashboard/committee.css">
   <link rel="stylesheet" href="/dashboard/topbar.css">
   <script defer src="/js/auth.js"></script>
+  <script defer src="/js/review-queue.js"></script>
   <script defer src="/js/committee.js"></script>
 </head>
 <body>
@@ -40,6 +41,22 @@
     </form>
     <p id="status" role="status"></p>
     <div class="row"><label for="history">近期报告</label><select id="history" disabled></select><button id="html" disabled>导出 HTML</button><button id="save" disabled>导出 JSON</button></div>
+    <section id="queue" hidden>
+      <div class="row heading">
+        <h2>五日复盘中心</h2>
+        <div class="row">
+          <button id="batch" class="primary" disabled>批量复盘</button>
+          <button id="stop-batch" hidden>完成当前后停止</button>
+          <button id="retry-batch" hidden>重试失败项</button>
+        </div>
+      </div>
+      <p id="queue-count"></p>
+      <small>按交易所时间预筛已过 5 个工作日的报告，节假日或停牌可能延后。按日期从早到晚逐份更新，以实际日线为准。</small>
+      <p><label><input id="auto-review" type="checkbox" autocomplete="off"> 本页可见时自动复盘</label></p>
+      <small>启用后立即检查，此后每小时检查一次，每次最多 10 份。切换账户或刷新后关闭。只更新日线和复盘结果。</small>
+      <div id="batch-result" role="status"></div>
+      <details id="queue-details"><summary>查看待复盘清单</summary><div id="pending"></div></details>
+    </section>
     <details id="performance" hidden>
       <summary>研究绩效与五日模拟　·　查看命中率、市场分组和逐笔记录</summary>
       <div id="metrics"></div>
@@ -52,7 +69,7 @@
         <li>依次检查风控、证据完整性和分歧，共八条规则。</li>
         <li>按首个触发组给出研究否决、证据不足或需要复核。全部未触发时可继续研究。</li>
         <li>可选的 AI 正反方和主席补充意见，保留原结论。</li>
-        <li>五个有效交易日后，手动检验均线与动量方向。</li>
+        <li>五个有效交易日后，通过复盘中心批量检验方向。</li>
       </ol>
     </section>
     <article id="report"></article>
