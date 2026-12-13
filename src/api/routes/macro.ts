@@ -1,9 +1,18 @@
 import { Router } from 'express';
 import { macroHistory, macroIds } from '../../services/market-data/macro';
+import { getMacroLeiOverview } from '../../services/market-data/macro-lei';
 import { treasuryHistory } from '../../services/market-data/treasury';
 
 // Mount after the host application's authentication middleware.
 const router = Router();
+router.get('/macro/lei', async (req, res) => {
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  try {
+    res.json(await getMacroLeiOverview(forceRefresh));
+  } catch {
+    res.status(503).json({ error: '宏观领先指标暂不可用' });
+  }
+});
 router.get('/macro/:id', async (req, res) => {
   const id = String(req.params.id);
   if (!macroIds.includes(id)) {

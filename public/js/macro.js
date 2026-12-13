@@ -216,12 +216,12 @@
     update();
   }
   let active;
-  async function load() {
+  async function load(forceRefresh = false) {
     active?.abort();
     const { signal } = active = new AbortController();
-    const treasury = location.hash === '#treasury';
-    document.querySelectorAll('nav a').forEach(link => {
-      if (link.hash === (treasury ? '#treasury' : '#monitor')) link.setAttribute('aria-current', 'page');
+    const tab = location.hash === '#treasury' ? '#treasury' : location.hash === '#lei' ? '#lei' : '#monitor';
+    document.querySelectorAll('main nav a').forEach(link => {
+      if (link.hash === tab) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
     view.replaceChildren();
@@ -232,11 +232,29 @@
       if (!response.ok) throw new Error('unavailable');
       return response.json();
     }
-    if (treasury) {
+    if (tab === '#treasury') {
       const data = await get('treasury').catch(() => null);
       if (signal.aborted) return;
       status.textContent = data ? '美国财政部 · 每日收益率' : '数据暂不可用，可以导入 CSV。';
       signal.addEventListener('abort', window.Treasury.render(data, { view, el, metrics, table, select }), { once: true });
+      return;
+    }
+    if (tab === '#lei') {
+      const data = await get(forceRefresh ? 'macro/lei?refresh=1' : 'macro/lei').catch(() => null);
+      if (signal.aborted) return;
+      if (data) {
+        const srcText = data.source === 'live'
+          ? 'FRED 实时全量'
+          : data.source === 'partial'
+            ? `FRED 实时 ${data.liveCount}/${data.totalFredSeries} 项（其余使用基线参考）`
+            : '离线基线参考数据';
+        status.textContent = `美国领先经济指标（LEI）& FOMC 点阵图 · ${srcText} · 缓存 1 小时`;
+      } else {
+        status.textContent = '领先指标数据暂不可用，请稍后刷新重试。';
+      }
+      if (window.MacroLei?.render) {
+        signal.addEventListener('abort', window.MacroLei.render(data, { view }), { once: true });
+      }
       return;
     }
     const data = {};
@@ -251,7 +269,7 @@
     status.textContent = '可用 ' + Object.keys(data).length + ' / ' + ids.length + '　·　数据源缓存 1 小时，详见各卡片日期';
     monitor(data);
   }
-  document.querySelector('#reload').onclick = load;
-  window.addEventListener('hashchange', load);
-  window.MarketAuth.subscribe(load); load();
+  document.querySelector('#reload').onclick = () => load(true);
+  window.addEventListener('hashchange', () => load(false));
+  window.MarketAuth.subscribe(() => load(false)); load(false);
 })();
