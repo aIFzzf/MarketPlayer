@@ -228,7 +228,11 @@ describe('quant historical bar provider', () => {
     });
 
     expect(report.results.every(row => row.dataSource === 'synthetic')).toBe(true);
-    expect(report.warnings).toHaveLength(1);
+    expect(report.warnings).toEqual([
+      expect.stringContaining('historical data unavailable'),
+      expect.stringContaining('No eligible research samples'),
+    ]);
+    expect(report.summary.sampleCount).toBe(0);
     expect(logger.warn).toHaveBeenCalledWith(
       'Quant historical bars fallback to synthetic',
       expect.objectContaining({
