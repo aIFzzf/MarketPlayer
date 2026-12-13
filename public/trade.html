@@ -15,7 +15,15 @@
 </head>
 <body>
   <header class="topbar">
-    <div><a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a><span class="muted"> / 交易工作台</span></div>
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a class="active" href="/dashboard/trade.html" aria-current="page">交易工作台</a>
+        <a href="/dashboard/macro.html">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+        <a href="/dashboard/dashboard.html">🖥️ 后台监控</a>
+      </nav>
+    </div>
     <div class="header-actions">
       <button id="account-drawer-open" type="button" class="account-pill" aria-expanded="false" aria-controls="account-drawer" title="点击展开账户总览、多平台资金与持仓明细 (快捷键 A)">
         <span id="pill-ws-dot" class="dot" data-status="disconnected" title="行情未连接"></span>
@@ -31,9 +39,6 @@
       <button id="broker-open" type="button" class="secondary" aria-haspopup="dialog" disabled>💼 多账户管理</button>
       <button id="risk-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🛡️ 风控与规则</button>
       <button id="notification-settings-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🔔 通知设置</button>
-      <a href="/dashboard/macro.html">宏观看板 ↗</a>
-      <a href="/dashboard/insights.html">投资复盘 ↗</a>
-      <a href="/dashboard/dashboard.html">后台监控 ↗</a>
       <span id="topbar-user" class="user-chip" hidden><span id="topbar-user-email"></span><button id="topbar-logout" type="button" class="link-btn">退出</button></span>
     </div>
   </header>
