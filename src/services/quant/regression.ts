@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import type { Candlestick } from '../market-data/types';
 import { normalizeSymbol } from '../market-data/symbol';
+import { candlesticks as fetchYahooCandlesticks } from '../market-data/public-fallback';
 import { calculateBacktestIndicators, evaluateCondition, evaluateStrategy, quantStrategySchema, validateBars } from './backtest';
 import { PaperTrader, PaperTrade, paperResetSchema } from './paper-trader';
 
@@ -91,11 +92,19 @@ export function syntheticCandlesticks(symbol: string, count = 520): Candlestick[
 }
 /** Public history only, independent of app configuration, Redis and broker SDKs. */
 async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
+  if (process.env.NODE_ENV !== 'test') {
+    try {
+      const viaAxios = await fetchYahooCandlesticks(symbol, market, '1d');
+      if (viaAxios.length >= 2) return viaAxios;
+    } catch {
+      // Fall through to native fetch fallback below.
+    }
+  }
   const yahooSymbol = market === 'us' ? symbol.replace(/\.US$/, '').replace(/\./g, '-')
     : market === 'hk' ? `${symbol.slice(0, -3).padStart(4, '0')}.HK`
     : market === 'a' ? symbol.replace(/\.SH$/, '.SS') : symbol;
   const response = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=2y`, {
-    signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json', 'User-Agent': 'MarketPlayer-PaperRegression/1.0' },
+    signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MarketPlayer/1.0)' },
   });
   if (!response.ok) throw new Error('Historical quotes unavailable');
   const payload = await response.json() as { chart?: { error?: unknown; result?: Array<{
