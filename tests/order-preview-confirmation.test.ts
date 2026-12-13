@@ -112,6 +112,7 @@ it('rejects quantities above exchange limits', () => {
   expect(() => normalizeQuantity(11, { step: 1, maximum: 10, note: 'lot' })).toThrow();
 });
 it('previews adjusted A-share quantities and never writes orders or executes a broker tool', async () => {
+  snapshot.currency = 'CNY';
   const result = await previewOrder(owner, { ...input, symbol: '600519', market: 'a', quantity: 255 });
   expect(result).toMatchObject({ requestedQuantity: 255, normalizedQuantity: 200, estimatedNotional: 20000, orderType: 'LO' });
   expect(result.adjustmentWarnings).toHaveLength(1);

@@ -1,4 +1,6 @@
 import { dailyLossFromEquity } from '../broker/daily-equity';
+import { accountCurrency, convertWithRates, isSameCurrency, marketCurrency } from '../broker/currency';
+import { getUsdExchangeRates } from '../broker/fx';
 import { Position, AccountSnapshot } from '../../models/position';
 import { ManualPosition, User, getRiskLimits } from '../../models/user';
 import { RiskCheckResult } from '../../models/signal';
@@ -22,12 +24,21 @@ function positionKey(symbol: string, market: string): string {
   catch { return `${market}:${symbol}`; }
 }
 
-// 合并持仓：富途 + 用户手动填写
+// 合并持仓：富途 + 用户手动填写（统一换算到账户结算币种）
 function mergePositions(
   futuPositions: Position[],
-  manualPositions: ManualPosition[]
+  manualPositions: ManualPosition[],
+  targetCurrency: string,
+  rates: Record<string, number>,
 ): Position[] {
-  const merged = futuPositions.map(position => ({ ...position }));
+  const merged = futuPositions.map(position => {
+    const posCurrency = position.currency?.trim() || marketCurrency(position.market);
+    return {
+      ...position,
+      marketValue: convertWithRates(position.marketValue, posCurrency, targetCurrency, rates),
+      currency: targetCurrency,
+    };
+  });
   
   for (const manual of manualPositions) {
     // 检查手动填写的持仓是否更新超过24小时
@@ -37,20 +48,27 @@ function mergePositions(
       continue;
     }
     
+    const manualValue = convertWithRates(
+      manual.quantity * (manual.avgCost ?? 0),
+      marketCurrency(manual.market),
+      targetCurrency,
+      rates,
+    );
     const existing = merged.find(
       p => positionKey(p.symbol, p.market) === positionKey(manual.symbol, manual.market)
     );
     
     if (existing) {
       // 相同标的合并市值
-      existing.marketValue += manual.quantity * (manual.avgCost ?? 0);
+      existing.marketValue += manualValue;
     } else {
       merged.push({
         symbol: manual.symbol,
         market: manual.market,
         quantity: manual.quantity,
-        marketValue: manual.quantity * (manual.avgCost ?? 0),
+        marketValue: manualValue,
         positionPct: 0,
+        currency: targetCurrency,
       });
     }
   }
@@ -65,8 +83,28 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   const warningMessages: string[] = [];
   const blockReasons: string[] = [];
   
-  // 合并持仓
-  const allPositions = mergePositions(accountSnapshot.positions, manualPositions);
+  // 合并持仓并按需换算到账户结算币种
+  const targetCurrency = accountCurrency(accountSnapshot);
+  const foreignCurrencies = new Set<string>();
+  for (const position of accountSnapshot.positions) {
+    const posCurrency = position.currency?.trim() || marketCurrency(position.market);
+    if (position.marketValue !== 0 && !isSameCurrency(posCurrency, targetCurrency)) {
+      foreignCurrencies.add(posCurrency.toUpperCase());
+    }
+  }
+  for (const manual of manualPositions) {
+    const hoursOld = (Date.now() - manual.updatedAt.getTime()) / 3600000;
+    if (hoursOld > 24) continue;
+    const rawValue = manual.quantity * (manual.avgCost ?? 0);
+    const manualCurrency = marketCurrency(manual.market);
+    if (rawValue !== 0 && !isSameCurrency(manualCurrency, targetCurrency)) {
+      foreignCurrencies.add(manualCurrency);
+    }
+  }
+  const rates = foreignCurrencies.size > 0
+    ? await getUsdExchangeRates([targetCurrency, ...foreignCurrencies])
+    : {};
+  const allPositions = mergePositions(accountSnapshot.positions, manualPositions, targetCurrency, rates);
   const totalAssets = accountSnapshot.totalAssets;
   
   const brokerName = { longbridge: '长桥', futu: '富途' }[accountSnapshot.broker] ?? accountSnapshot.broker;

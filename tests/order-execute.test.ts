@@ -24,7 +24,7 @@ jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.
 const user = { id: 'user', isActive: true } as User;
 const signal = { id: 'signal', symbol: '700.HK', market: 'hk', direction: 'long', suggestedPositionPct: 20, status: 'sent', expiresAt: new Date(Date.now() + 3600_000) } as Signal;
 const delivery = { id: 'delivery', userId: 'user', status: 'confirmed' } as SignalDelivery;
-const snapshot = { broker: 'longbridge', source: 'live', totalAssets: 100000 } as AccountSnapshot;
+const snapshot = { broker: 'longbridge', source: 'live', totalAssets: 100000, currency: 'HKD' } as AccountSnapshot;
 const risk = { status: 'pass' } as RiskCheckResult;
 const adapter = { broker: 'longbridge' as const, executeOrder: jest.fn(), cancelOrder: jest.fn(),
   invalidatePositionCache: jest.fn(async () => {}), getAccountSnapshot: jest.fn(), getAccountSnapshotForOrder: jest.fn() };
@@ -47,10 +47,11 @@ beforeEach(async () => {
 it.each([
   ['hk', 100, 600], ['a', 100, 600], ['us', 1, 625],
 ] as const)('sizes %s orders from price and rounds down to lots of %i', async (market, lot, quantity) => {
-  const sized = await sizeOrder(signal.symbol, market, snapshot, { positionPct: 20 }, user.id);
+  const marketSnapshot = { ...snapshot, currency: market === 'hk' ? 'HKD' : market === 'a' ? 'CNY' : 'USD' };
+  const sized = await sizeOrder(signal.symbol, market, marketSnapshot, { positionPct: 20 }, user.id);
   expect(sized.quantity).toBe(quantity);
   await stepExecuteOrder(user, { ...signal, market }, { ...delivery,
-    queuedIntent: { ...delivery.queuedIntent!, market, quantity } }, snapshot, risk);
+    queuedIntent: { ...delivery.queuedIntent!, market, quantity } }, marketSnapshot, risk);
   expect(marketData.getLatestPrice).toHaveBeenCalledWith(signal.symbol, market);
   expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity, referencePrice: 32 }));
   expect(quantity % lot).toBe(0);

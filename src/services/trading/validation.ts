@@ -3,6 +3,8 @@ import { User } from '../../models/user';
 import { Signal } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import * as marketData from '../market-data';
+import { accountCurrency, convertWithRates, isSameCurrency, marketCurrency } from '../broker/currency';
+import { getUsdExchangeRates } from '../broker/fx';
 import { getQuantityRule, normalizeQuantity } from './quantity';
 import { TradeError } from './errors';
 export { TradeError } from './errors';
@@ -87,10 +89,18 @@ export async function sizeOrder(symbol: string, market: Signal['market'], snapsh
     throw new TradeError(503, 'Reference price must be positive; quote unavailable');
   }
   const rule = await getQuantityRule(userId, input.broker ?? 'longbridge', symbol, market);
-  const requestedQuantity = input.quantity ?? snapshot.totalAssets * Number(input.positionPct) / 100 / referencePrice;
+  const acctCurrency = accountCurrency(snapshot);
+  const orderCurrency = marketCurrency(market);
+  const rates = isSameCurrency(acctCurrency, orderCurrency)
+    ? {}
+    : await getUsdExchangeRates([acctCurrency, orderCurrency]);
+  const requestedQuantity = input.quantity !== undefined
+    ? input.quantity
+    : convertWithRates(snapshot.totalAssets * Number(input.positionPct) / 100, acctCurrency, orderCurrency, rates) / referencePrice;
   const normalized = normalizeQuantity(requestedQuantity, rule);
   const quantity = normalized.normalizedQuantity;
-  const positionPct = quantity * referencePrice / snapshot.totalAssets * 100;
+  const notionalInAccountCurrency = convertWithRates(quantity * referencePrice, orderCurrency, acctCurrency, rates);
+  const positionPct = notionalInAccountCurrency / snapshot.totalAssets * 100;
   validatePositionPct(positionPct);
   return { referencePrice, quantity, positionPct, requestedQuantity, ...normalized };
 }

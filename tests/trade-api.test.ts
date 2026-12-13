@@ -264,6 +264,7 @@ it('rejects unknown brokers instead of silently routing to the default', async (
 it('rounds percentage orders to board lots and blocks invalid protection values or risk', async () => {
   jest.mocked(marketData.getSecurityInfo).mockResolvedValue({ lotSize: 100 } as marketData.SecurityInfo);
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(10);
+  adapter.getAccountSnapshotForOrder.mockResolvedValueOnce({ ...snapshot, currency: 'HKD' });
   expect((await api('/trade/orders', { symbol: '700', market: 'hk', direction: 'buy', positionPct: 5 })).status).toBe(201);
   expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 500 }));
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(100);
