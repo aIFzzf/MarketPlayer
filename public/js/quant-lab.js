@@ -24,6 +24,9 @@
     bestStrategyBySymbol: {},
     selectedCellKey: null,
     loopReport: null,
+    bgLoopJob: null,
+    bgPollTimer: null,
+    bgPollInFlight: false,
     busy: false,
   };
 
@@ -73,6 +76,17 @@
     return Number.isNaN(d.getTime()) ? '—' : d.toISOString().slice(0, 10);
   }
 
+  function formatClockTime(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleTimeString('zh-CN', { hour12: false });
+  }
+
+  function isJobActive(job) {
+    return Boolean(job && (job.status === 'running' || job.status === 'scheduled'));
+  }
+
   function setStatus(message, tone = '') {
     const el = $('run-status');
     if (!el) return;
@@ -80,13 +94,25 @@
     el.className = 'run-status' + (tone ? ` ${tone}` : '');
   }
 
+  function syncLoopActionButtons() {
+    const active = isJobActive(state.bgLoopJob);
+    const runLoopBtn = $('btn-run-loop');
+    const stopLoopBtn = $('stop-loop-btn');
+    if (runLoopBtn) runLoopBtn.disabled = state.busy || active;
+    if (stopLoopBtn) {
+      stopLoopBtn.hidden = !active;
+      stopLoopBtn.disabled = !active;
+    }
+  }
+
   function setBusy(busy) {
     state.busy = busy;
-    const ids = ['btn-run-regression', 'btn-run-loop', 'btn-paper-refresh', 'btn-paper-reset', 'btn-refresh-paper-inline'];
+    const ids = ['btn-run-regression', 'btn-paper-refresh', 'btn-paper-reset', 'btn-refresh-paper-inline'];
     ids.forEach(id => {
       const btn = $(id);
       if (btn) btn.disabled = busy;
     });
+    syncLoopActionButtons();
   }
 
   function renderWarnings(warnings) {
@@ -231,6 +257,8 @@
       commissionBps: Math.max(0, Number($('param-commission').value) || 0),
       slippageBps: Math.max(0, Number($('param-slippage').value) || 0),
       fetchMarketData: Boolean($('opt-fetch-market')?.checked),
+      continuous: Boolean($('loop-continuous')?.checked),
+      intervalSeconds: Math.min(3600, Math.max(10, parseInt($('loop-interval')?.value, 10) || 300)),
     };
   }
 
@@ -593,6 +621,165 @@
     }
   }
 
+  function stopLoopPolling() {
+    if (state.bgPollTimer !== null) {
+      clearInterval(state.bgPollTimer);
+      state.bgPollTimer = null;
+    }
+  }
+
+  function renderBackgroundLoopJob(job) {
+    state.bgLoopJob = job || null;
+    syncLoopActionButtons();
+
+    const banner = $('bg-loop-banner');
+    const textEl = $('bg-loop-text');
+    const nextRunEl = $('bg-loop-next-run');
+    const metaEl = $('bg-loop-meta');
+    const progressEl = $('bg-loop-progress-bar');
+    const trackEl = progressEl?.parentElement;
+
+    if (!job) {
+      if (banner) banner.hidden = true;
+      return;
+    }
+
+    if (banner) {
+      banner.hidden = false;
+      banner.dataset.state = job.status;
+    }
+
+    const total = Math.max(1, Number(job.totalIterations) || 1);
+    const current = Math.min(total, Math.max(0, Number(job.currentIteration) || 0));
+    const pct = job.status === 'scheduled' || job.status === 'completed'
+      ? 100
+      : Math.round((current / total) * 100);
+
+    if (progressEl) progressEl.style.width = `${pct}%`;
+    if (trackEl) trackEl.setAttribute('aria-valuenow', String(pct));
+
+    const cycleCount = Number(job.cycleCount) || 1;
+    if (textEl) {
+      if (job.status === 'running') {
+        textEl.textContent = `● 后台运行中（第 ${current}/${total} 轮 · 第 ${cycleCount} 次自循环 · 切换页面不会中断）`;
+      } else if (job.status === 'scheduled') {
+        textEl.textContent = `● 后台持续自循环等待中（已完成第 ${cycleCount} 次自循环 · 切换页面不会中断）`;
+      } else if (job.status === 'completed') {
+        textEl.textContent = `✓ 后台已完成（${formatClockTime(job.completedAt || job.updatedAt)}）`;
+      } else if (job.status === 'stopped') {
+        textEl.textContent = `⏹ 后台循环已停止（${formatClockTime(job.completedAt || job.updatedAt)}）`;
+      } else {
+        textEl.textContent = `✕ 后台寻优失败：${job.error || '未知错误'}`;
+      }
+    }
+
+    if (nextRunEl) {
+      if (job.status === 'scheduled' && job.nextRunAt) {
+        nextRunEl.hidden = false;
+        nextRunEl.textContent = `下次自动循环时间：${formatClockTime(job.nextRunAt)}`;
+      } else if (job.status === 'running' && job.continuous) {
+        nextRunEl.hidden = false;
+        nextRunEl.textContent = `自循环间隔：每 ${Math.round((job.intervalSeconds || 300) / 60)} 分钟`;
+      } else {
+        nextRunEl.hidden = true;
+        nextRunEl.textContent = '';
+      }
+    }
+
+    if (metaEl) {
+      if (job.bestIteration) {
+        metaEl.hidden = false;
+        metaEl.textContent = `当前最优：#${job.bestIteration.iteration} ${job.bestIteration.label} (Score ${formatNum(job.bestIteration.compositeScore, 3)})`;
+      } else {
+        metaEl.hidden = true;
+        metaEl.textContent = '';
+      }
+    }
+
+    if (Array.isArray(job.iterations) && job.iterations.length > 0) {
+      state.loopReport = job;
+      renderLoopTable(job);
+    }
+
+    if (Array.isArray(job.bestMatrix) && job.bestMatrix.length > 0) {
+      state.matrix = job.bestMatrix;
+      state.bestStrategyBySymbol = job.bestStrategyBySymbol || {};
+      renderMatrix();
+    }
+
+    if (Array.isArray(job.warnings) && job.warnings.length > 0) {
+      renderWarnings(job.warnings);
+    }
+
+    const best = job.bestIteration;
+    const badge = $('last-run-badge');
+    if (badge && best) {
+      badge.textContent = `Loop 最优：#${best.iteration} ${best.label} (Score ${formatNum(best.compositeScore, 3)})`;
+    }
+
+    if (job.status === 'running') {
+      setStatus(`后台 Loop 寻优运行中：已完成 ${current}/${total} 轮（第 ${cycleCount} 次自循环，切换页面不会中断）`, 'running');
+    } else if (job.status === 'scheduled') {
+      setStatus(
+        `第 ${cycleCount} 次后台 Loop 已完成，下次自动循环时间 ${formatClockTime(job.nextRunAt)}`,
+        'success',
+      );
+    } else if (job.status === 'completed') {
+      setStatus(
+        best
+          ? `后台 Loop 寻优完成：最优组合为 #${best.iteration} ${best.label}（SL ${best.params.stopLossPct}% / TP ${best.params.takeProfitPct}% / CD ${best.params.cooldownBars}，综合分 ${formatNum(best.compositeScore, 3)}）`
+          : '后台 Loop 寻优已完成。',
+        'success',
+      );
+    } else if (job.status === 'stopped') {
+      setStatus('后台 Loop 寻优已停止，当前已保留最新一轮最优结果。');
+    } else if (job.status === 'failed') {
+      setStatus(`后台 Loop 寻优失败：${job.error || '未知错误'}`, 'error');
+    }
+  }
+
+  async function pollLoopJobStatus() {
+    if (state.bgPollInFlight) return;
+    if (!window.MarketAuth || !window.MarketAuth.getToken()) {
+      stopLoopPolling();
+      return;
+    }
+    state.bgPollInFlight = true;
+    try {
+      const data = await apiFetch('/api/trade/quant/loop/status', { method: 'GET' });
+      const job = data.activeJob || data.latestJob || null;
+      if (!job) {
+        stopLoopPolling();
+        return;
+      }
+      renderBackgroundLoopJob(job);
+      if (isJobActive(job)) {
+        startLoopPolling();
+      } else {
+        stopLoopPolling();
+      }
+    } catch {
+      // Keep polling silently on transient network hiccup while authenticated.
+    } finally {
+      state.bgPollInFlight = false;
+    }
+  }
+
+  function startLoopPolling() {
+    if (state.bgPollTimer !== null) return;
+    state.bgPollTimer = setInterval(() => {
+      void pollLoopJobStatus();
+    }, 2000);
+  }
+
+  async function restoreBackgroundLoopStatus() {
+    if (!window.MarketAuth || !window.MarketAuth.getToken()) {
+      stopLoopPolling();
+      return;
+    }
+    await pollLoopJobStatus();
+  }
+
   async function runLoopOptimization() {
     let inputs;
     try {
@@ -602,15 +789,17 @@
       return;
     }
 
-    setBusy(true);
-    setStatus(`正在执行 ${inputs.iterations} 轮自动参数 Loop 寻优（${inputs.instruments.length} 标的 × ${inputs.strategies.length} 策略 × ${inputs.rounds} 滚动轮次）…`, 'running');
+    setStatus('正在提交后台 Loop 寻优任务…', 'running');
     renderWarnings([]);
     const drawer = $('cell-detail-drawer');
     if (drawer) drawer.hidden = true;
     state.selectedCellKey = null;
 
+    const runLoopBtn = $('btn-run-loop');
+    if (runLoopBtn) runLoopBtn.disabled = true;
+
     try {
-      const report = await apiFetch('/api/trade/quant/loop', {
+      const data = await apiFetch('/api/trade/quant/loop/start', {
         method: 'POST',
         body: JSON.stringify({
           rounds: inputs.rounds,
@@ -620,31 +809,42 @@
           commissionBps: inputs.commissionBps,
           slippageBps: inputs.slippageBps,
           fetchMarketData: inputs.fetchMarketData,
+          continuous: inputs.continuous,
+          intervalSeconds: inputs.intervalSeconds,
         }),
       });
 
-      state.loopReport = report;
-      state.matrix = report.bestMatrix || [];
-      state.bestStrategyBySymbol = report.bestStrategyBySymbol || {};
-      renderMatrix();
-      renderLoopTable(report);
-      renderWarnings(report.warnings);
-
-      const best = report.bestIteration;
-      const badge = $('last-run-badge');
-      if (badge && best) {
-        badge.textContent = `Loop 最优：#${best.iteration} ${best.label} (Score ${formatNum(best.compositeScore, 3)})`;
+      if (data?.job) {
+        renderBackgroundLoopJob(data.job);
+        if (isJobActive(data.job)) {
+          startLoopPolling();
+        }
       }
-      setStatus(
-        best
-          ? `Loop 寻优完成：最优组合为 #${best.iteration} ${best.label}（SL ${best.params.stopLossPct}% / TP ${best.params.takeProfitPct}% / CD ${best.params.cooldownBars}，综合分 ${formatNum(best.compositeScore, 3)}）`
-          : 'Loop 寻优完成。',
-        'success',
-      );
     } catch (error) {
-      setStatus(`Loop 寻优失败：${error.message}`, 'error');
-    } finally {
-      setBusy(false);
+      syncLoopActionButtons();
+      setStatus(`启动后台 Loop 寻优失败：${error.message}`, 'error');
+    }
+  }
+
+  async function stopLoopOptimization() {
+    const stopBtn = $('stop-loop-btn');
+    if (stopBtn) stopBtn.disabled = true;
+    setStatus('正在停止后台 Loop 循环…', 'running');
+    try {
+      const data = await apiFetch('/api/trade/quant/loop/stop', {
+        method: 'POST',
+      });
+      stopLoopPolling();
+      if (data?.job) {
+        renderBackgroundLoopJob(data.job);
+      } else {
+        state.bgLoopJob = null;
+        syncLoopActionButtons();
+        setStatus('后台 Loop 循环已停止。');
+      }
+    } catch (error) {
+      syncLoopActionButtons();
+      setStatus(`停止后台 Loop 失败：${error.message}`, 'error');
     }
   }
 
@@ -655,11 +855,23 @@
       window.MarketAuth.subscribe(() => {
         updateAuthUI();
         refreshPaperAccount();
+        void restoreBackgroundLoopStatus();
       });
     }
     updateAuthUI();
     updateSelectionCounts();
     refreshPaperAccount();
+    void restoreBackgroundLoopStatus();
+
+    const continuousToggle = $('loop-continuous');
+    const intervalSelect = $('loop-interval');
+    if (continuousToggle && intervalSelect) {
+      const syncIntervalState = () => {
+        intervalSelect.disabled = !continuousToggle.checked;
+      };
+      continuousToggle.addEventListener('change', syncIntervalState);
+      syncIntervalState();
+    }
 
     $('symbol-checkboxes')?.addEventListener('change', updateSelectionCounts);
     $('strategy-checkboxes')?.addEventListener('change', updateSelectionCounts);
@@ -673,9 +885,15 @@
 
     $('btn-run-regression')?.addEventListener('click', runRegression);
     $('btn-run-loop')?.addEventListener('click', runLoopOptimization);
+    $('stop-loop-btn')?.addEventListener('click', stopLoopOptimization);
     $('btn-paper-refresh')?.addEventListener('click', refreshPaperAccount);
     $('btn-refresh-paper-inline')?.addEventListener('click', refreshPaperAccount);
     $('btn-paper-reset')?.addEventListener('click', resetPaperAccount);
+
+    window.addEventListener('beforeunload', () => {
+      // Only stop client-side polling; never stop the server-side background loop job.
+      stopLoopPolling();
+    });
 
     $('drawer-close')?.addEventListener('click', () => {
       const drawer = $('cell-detail-drawer');

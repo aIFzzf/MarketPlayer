@@ -51,6 +51,22 @@
       </div>
     </section>
 
+    <!-- Background Loop Status Banner -->
+    <section id="bg-loop-banner" class="bg-loop-banner" data-state="idle" hidden aria-live="polite">
+      <div class="bg-loop-top">
+        <div class="bg-loop-info">
+          <span id="bg-loop-text" class="bg-loop-text">后台寻优未启动</span>
+          <span id="bg-loop-next-run" class="bg-loop-next-run muted" hidden></span>
+        </div>
+        <div class="bg-loop-actions">
+          <span id="bg-loop-meta" class="meta-chip" hidden></span>
+        </div>
+      </div>
+      <div class="bg-progress-track" role="progressbar" aria-label="后台 Loop 寻优进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="bg-loop-progress-bar" class="bg-progress-fill" style="width: 0%;"></div>
+      </div>
+    </section>
+
     <!-- Isolated Paper Account Summary Strip -->
     <section id="paper-account-strip" class="paper-strip panel" aria-label="独立模拟盘账户概览">
       <div class="strip-head">
@@ -186,6 +202,17 @@
       <div class="actions-bar">
         <button id="btn-run-regression" type="button" class="primary">▶ 运行多品种 × 多策略回测</button>
         <button id="btn-run-loop" type="button" class="accent">🔁 启动自动 Loop 寻优</button>
+        <label class="toggle-label loop-continuous-toggle" title="开启后，每轮寻优结束后将按间隔自动开启下一轮后台循环">
+          <input id="loop-continuous" type="checkbox" checked>
+          后台持续自循环
+        </label>
+        <select id="loop-interval" class="loop-interval-select" aria-label="后台自循环间隔">
+          <option value="60">1分钟</option>
+          <option value="300" selected>5分钟</option>
+          <option value="900">15分钟</option>
+          <option value="3600">60分钟</option>
+        </select>
+        <button id="stop-loop-btn" type="button" class="danger-outline" hidden disabled>⏹ 停止后台循环</button>
         <button id="btn-refresh-paper-inline" type="button" class="secondary">🔄 刷新模拟盘账户</button>
         <span id="run-status" class="run-status" role="status" aria-live="polite">就绪：点击按钮运行回测或自动 Loop 寻优</span>
       </div>

@@ -57,7 +57,7 @@ const loopCandidateSchema = z.object({
   cooldownBars: z.number().int().min(0).max(50),
 }).strict();
 
-export const loopRequestSchema = paperResetSchema.extend({
+export const loopRequestBaseSchema = paperResetSchema.extend({
   rounds: z.number().int().min(2).max(10).default(10),
   iterations: z.number().int().min(1).max(6).default(4),
   inSampleBars: z.number().int().min(120).max(2000).default(120),
@@ -67,7 +67,15 @@ export const loopRequestSchema = paperResetSchema.extend({
     .default(() => [...STRATEGY_PRESETS]),
   fetchMarketData: z.boolean().default(false),
   candidates: z.array(loopCandidateSchema).min(1).max(6).optional(),
-}).strict().superRefine((input, context) => {
+}).strict();
+
+export function refineLoopRequest(
+  input: {
+    instruments: Array<{ symbol: string; market: ChartMarket }>;
+    strategies: StrategyPreset[];
+  },
+  context: z.RefinementCtx,
+): void {
   const keys = new Set<string>();
   input.instruments.forEach((item, index) => {
     try {
@@ -83,7 +91,9 @@ export const loopRequestSchema = paperResetSchema.extend({
   if (new Set(input.strategies).size !== input.strategies.length) {
     context.addIssue({ code: 'custom', path: ['strategies'], message: 'Duplicate strategy' });
   }
-});
+}
+
+export const loopRequestSchema = loopRequestBaseSchema.superRefine(refineLoopRequest);
 
 export type LoopRequestInput = z.input<typeof loopRequestSchema> & {
   fetchCandlesticks?: (symbol: string, market: ChartMarket) => Promise<Candlestick[]>;
@@ -229,7 +239,7 @@ export function aggregateSymbolStrategyMatrix(results: RegressionRound[]): {
   return { matrix, detailedMatrix };
 }
 
-function resolveCandidates(
+export function resolveLoopCandidates(
   iterations: number,
   customCandidates?: Array<{ label?: string; stopLossPct: number; takeProfitPct: number; cooldownBars: number }>,
 ): LoopCandidate[] {
@@ -244,6 +254,31 @@ function resolveCandidates(
   return DEFAULT_LOOP_CANDIDATES.slice(0, iterations);
 }
 
+export function selectBestStrategyBySymbol(
+  bestMatrix: DetailedMatrixCell[],
+): Record<string, BestSymbolStrategy> {
+  const bestStrategyBySymbol: Record<string, BestSymbolStrategy> = {};
+  for (const cell of bestMatrix) {
+    const current = bestStrategyBySymbol[cell.symbol];
+    if (!current || cell.compositeScore > current.compositeScore) {
+      bestStrategyBySymbol[cell.symbol] = {
+        symbol: cell.symbol,
+        market: cell.market,
+        strategy: cell.strategy,
+        avgReturnPct: cell.avgReturnPct,
+        avgAlphaPct: cell.avgAlphaPct,
+        avgSharpe: cell.avgSharpe,
+        avgWinRatePct: cell.avgWinRatePct,
+        worstMaxDrawdownPct: cell.worstMaxDrawdownPct,
+        totalTrades: cell.totalTrades,
+        compositeScore: cell.compositeScore,
+        dataSource: cell.dataSource,
+      };
+    }
+  }
+  return bestStrategyBySymbol;
+}
+
 /**
  * Isolated paper-trading walk-forward loop optimizer.
  * Evaluates multiple risk-parameter candidates across all requested instruments and strategies.
@@ -252,7 +287,7 @@ function resolveCandidates(
 export async function runQuantBacktestLoop(input: LoopRequestInput = {}): Promise<QuantBacktestLoopReport> {
   const { fetchCandlesticks, ...rawInput } = input;
   const request = loopRequestSchema.parse(rawInput);
-  const candidates = resolveCandidates(request.iterations, request.candidates);
+  const candidates = resolveLoopCandidates(request.iterations, request.candidates);
 
   // Memoize custom fetchCandlesticks per instrument so all iterations compare on identical bars.
   const barCache = new Map<string, Promise<Candlestick[]>>();
@@ -351,25 +386,7 @@ export async function runQuantBacktestLoop(input: LoopRequestInput = {}): Promis
   const baselineIteration = iterationResults[0];
   const bestMatrix = detailedMatrices[bestIndex];
 
-  const bestStrategyBySymbol: Record<string, BestSymbolStrategy> = {};
-  for (const cell of bestMatrix) {
-    const current = bestStrategyBySymbol[cell.symbol];
-    if (!current || cell.compositeScore > current.compositeScore) {
-      bestStrategyBySymbol[cell.symbol] = {
-        symbol: cell.symbol,
-        market: cell.market,
-        strategy: cell.strategy,
-        avgReturnPct: cell.avgReturnPct,
-        avgAlphaPct: cell.avgAlphaPct,
-        avgSharpe: cell.avgSharpe,
-        avgWinRatePct: cell.avgWinRatePct,
-        worstMaxDrawdownPct: cell.worstMaxDrawdownPct,
-        totalTrades: cell.totalTrades,
-        compositeScore: cell.compositeScore,
-        dataSource: cell.dataSource,
-      };
-    }
-  }
+  const bestStrategyBySymbol = selectBestStrategyBySymbol(bestMatrix);
 
   return {
     loopId: randomUUID(),

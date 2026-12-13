@@ -15,6 +15,14 @@ import {
   loopRequestSchema,
   runQuantBacktestLoop,
 } from '../src/services/quant/loop-optimizer';
+import {
+  drainLoopJobs,
+  getLoopJobStatus,
+  LoopJobConflictError,
+  loopJobStartSchema,
+  startLoopJob,
+  stopLoopJob,
+} from '../src/services/quant/loop-job-manager';
 import { syntheticCandlesticks } from '../src/services/quant/regression';
 
 jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'quant-loop-test-secret-at-least-32-chars' } }));
@@ -44,6 +52,7 @@ describe('Quant Simulation Backtest & Loop Optimization Lab', () => {
   });
 
   afterEach(() => {
+    drainLoopJobs();
     expect(getBrokerAdapter).not.toHaveBeenCalled();
     expect(placeDirectOrder).not.toHaveBeenCalled();
   });
@@ -231,11 +240,208 @@ describe('Quant Simulation Backtest & Loop Optimization Lab', () => {
     expect(quantHtml).toContain('/js/quant-lab.js');
     expect(quantHtml).toContain('▶ 运行多品种 × 多策略回测');
     expect(quantHtml).toContain('🔁 启动自动 Loop 寻优');
+    expect(quantHtml).toContain('id="loop-continuous"');
+    expect(quantHtml).toContain('id="loop-interval"');
+    expect(quantHtml).toContain('id="stop-loop-btn"');
+    expect(quantHtml).toContain('id="bg-loop-banner"');
+    expect(quantHtml).toContain('后台持续自循环');
+    expect(quantHtml).toContain('⏹ 停止后台循环');
     expect(quantHtml).toContain('重置模拟盘 ($100,000)');
     expect(quantJs).toContain('window.MarketAuth');
     expect(quantJs).toContain('/api/trade/quant/regression');
     expect(quantJs).toContain('/api/trade/quant/loop');
+    expect(quantJs).toContain('/api/trade/quant/loop/start');
+    expect(quantJs).toContain('/api/trade/quant/loop/status');
+    expect(quantJs).toContain('/api/trade/quant/loop/stop');
+    expect(quantJs).toContain('beforeunload');
     expect(quantJs).toContain('/api/trade/paper/summary');
     expect(quantJs).toContain('/api/trade/paper/reset');
+  });
+
+  it('runs background loop jobs asynchronously with incremental progress, state persistence, and continuous timer cleanup', async () => {
+    const parsed = loopJobStartSchema.parse({
+      rounds: 2,
+      iterations: 2,
+      continuous: true,
+      intervalSeconds: 60,
+      instruments: [{ symbol: 'AAPL.US', market: 'us' }],
+      strategies: ['ema_cross'],
+    });
+    expect(parsed.continuous).toBe(true);
+    expect(parsed.intervalSeconds).toBe(60);
+
+    const userId = 'bg-manager-user-1';
+    const { job } = startLoopJob(userId, {
+      rounds: 2,
+      iterations: 2,
+      continuous: false,
+      instruments: [
+        { symbol: 'AAPL.US', market: 'us', candlesticks: syntheticCandlesticks('AAPL.US', 260) },
+      ],
+      strategies: ['ema_cross', 'kdj_cross'],
+      fetchMarketData: false,
+    });
+
+    // Returns immediately before iterations execute.
+    expect(job.status).toBe('running');
+    expect(job.currentIteration).toBe(0);
+    expect(job.totalIterations).toBe(2);
+    expect(job.cycleCount).toBe(1);
+    expect(job.iterations).toEqual([]);
+    expect(job.bestIteration).toBeNull();
+
+    // Starting a second job while one is active throws conflict error.
+    expect(() => startLoopJob(userId, {
+      rounds: 2,
+      iterations: 1,
+      instruments: [{ symbol: 'AAPL.US', market: 'us' }],
+      strategies: ['ema_cross'],
+    })).toThrow(LoopJobConflictError);
+
+    // Wait for background completion.
+    const deadline = Date.now() + 15000;
+    let status = getLoopJobStatus(userId);
+    while (status.activeJob && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      status = getLoopJobStatus(userId);
+    }
+
+    expect(status.activeJob).toBeNull();
+    expect(status.latestJob).not.toBeNull();
+    expect(status.latestJob?.status).toBe('completed');
+    expect(status.latestJob?.currentIteration).toBe(2);
+    expect(status.latestJob?.iterations).toHaveLength(2);
+    expect(status.latestJob?.bestIteration).not.toBeNull();
+    expect(status.latestJob?.bestMatrix).toHaveLength(2);
+    expect(status.latestJob?.bestStrategyBySymbol['AAPL.US']).toBeDefined();
+    expect(status.history.length).toBeGreaterThanOrEqual(1);
+
+    // Continuous mode schedules next cycle and stopLoopJob cleans up timer immediately.
+    const contUser = 'bg-manager-user-continuous';
+    startLoopJob(contUser, {
+      rounds: 2,
+      iterations: 1,
+      continuous: true,
+      intervalSeconds: 300,
+      instruments: [
+        { symbol: 'AAPL.US', market: 'us', candlesticks: syntheticCandlesticks('AAPL.US', 260) },
+      ],
+      strategies: ['ema_cross'],
+      fetchMarketData: false,
+    });
+
+    let contStatus = getLoopJobStatus(contUser);
+    while (contStatus.activeJob?.status === 'running' && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      contStatus = getLoopJobStatus(contUser);
+    }
+    expect(contStatus.activeJob?.status).toBe('scheduled');
+    expect(contStatus.activeJob?.nextRunAt).toBeTruthy();
+
+    const stopRes = stopLoopJob(contUser);
+    expect(stopRes.stopped).toBe(true);
+    expect(stopRes.job?.status).toBe('stopped');
+    expect(stopRes.job?.nextRunAt).toBeNull();
+    expect(getLoopJobStatus(contUser).activeJob).toBeNull();
+  });
+
+  it('exposes authenticated /loop/start (202), /loop/status (200), and /loop/stop (200) routes', async () => {
+    const app = express();
+    app.use(express.json());
+    app.use('/api/trade/quant', quantRoutes);
+
+    const server: Server = await new Promise(resolve => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const base = `http://127.0.0.1:${port}/api/trade/quant`;
+      const token = jwt.sign({ userId: 'bg-route-user-1' }, config.JWT_SECRET, { expiresIn: '1h' });
+      const authHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+
+      // Unauthenticated -> 401
+      const unauthStart = await fetch(`${base}/loop/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      expect(unauthStart.status).toBe(401);
+
+      // Invalid payload -> 400
+      const invalidStart = await fetch(`${base}/loop/start`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ intervalSeconds: 5 }),
+      });
+      expect(invalidStart.status).toBe(400);
+
+      // Valid start -> 202
+      const startRes = await fetch(`${base}/loop/start`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          rounds: 2,
+          iterations: 2,
+          continuous: true,
+          intervalSeconds: 300,
+          instruments: [{ symbol: 'AAPL.US', market: 'us' }],
+          strategies: ['ema_cross'],
+          fetchMarketData: false,
+        }),
+      });
+      expect(startRes.status).toBe(202);
+      const startBody = await startRes.json() as any;
+      expect(startBody.job.status).toBe('running');
+      expect(startBody.job.continuous).toBe(true);
+      expect(startBody.job.totalIterations).toBe(2);
+
+      // Duplicate start while active -> 409
+      const dupRes = await fetch(`${base}/loop/start`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          rounds: 2,
+          iterations: 1,
+          instruments: [{ symbol: 'AAPL.US', market: 'us' }],
+          strategies: ['ema_cross'],
+        }),
+      });
+      expect(dupRes.status).toBe(409);
+
+      // Status -> 200
+      const statusRes = await fetch(`${base}/loop/status`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(statusRes.status).toBe(200);
+      const statusBody = await statusRes.json() as any;
+      expect(statusBody.activeJob).not.toBeNull();
+      expect(statusBody.latestJob.jobId).toBe(startBody.job.jobId);
+      expect(Array.isArray(statusBody.history)).toBe(true);
+
+      // Stop -> 200
+      const stopRes = await fetch(`${base}/loop/stop`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(stopRes.status).toBe(200);
+      const stopBody = await stopRes.json() as any;
+      expect(stopBody.stopped).toBe(true);
+      expect(stopBody.job.status).toBe('stopped');
+
+      // Status after stop -> activeJob is null, latestJob preserved
+      const afterStopRes = await fetch(`${base}/loop/status`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(afterStopRes.status).toBe(200);
+      const afterStopBody = await afterStopRes.json() as any;
+      expect(afterStopBody.activeJob).toBeNull();
+      expect(afterStopBody.latestJob.status).toBe('stopped');
+    } finally {
+      drainLoopJobs();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
 });

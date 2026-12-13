@@ -7,6 +7,13 @@ import { paperTrader, paperOrderSchema, paperResetSchema } from '../../services/
 import { regressionRequestSchema, runQuantAutoRegression } from '../../services/quant/regression';
 import { loopRequestSchema, runQuantBacktestLoop } from '../../services/quant/loop-optimizer';
 import {
+  getLoopJobStatus,
+  LoopJobConflictError,
+  loopJobStartSchema,
+  startLoopJob,
+  stopLoopJob,
+} from '../../services/quant/loop-job-manager';
+import {
   continuousTrainingRequestSchema,
   getTrainingHistory,
   getTrainingStatus,
@@ -46,6 +53,29 @@ router.post('/loop', (req, res, next) => {
     const request = loopRequestSchema.parse(req.body ?? {});
     res.json(await runQuantBacktestLoop(request));
   })().catch(next);
+});
+router.post('/loop/start', (req, res, next) => {
+  try {
+    const request = loopJobStartSchema.parse(req.body ?? {});
+    const result = startLoopJob(res.locals.auth.userId, request);
+    res.status(202).json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+router.get('/loop/status', (_req, res, next) => {
+  try {
+    res.json(getLoopJobStatus(res.locals.auth.userId));
+  } catch (error) {
+    next(error);
+  }
+});
+router.post('/loop/stop', (_req, res, next) => {
+  try {
+    res.json(stopLoopJob(res.locals.auth.userId));
+  } catch (error) {
+    next(error);
+  }
 });
 const historyQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -107,6 +137,10 @@ function quantError(error: unknown, req: Request, res: Response, _next: NextFunc
   const action = req.path.slice(1) || 'quant';
   if (error instanceof z.ZodError) {
     res.status(400).json({ error: `Invalid ${action} request`, details: error.issues });
+    return;
+  }
+  if (error instanceof LoopJobConflictError) {
+    res.status(409).json({ error: error.message });
     return;
   }
   if (error instanceof RangeError) {
