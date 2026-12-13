@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 /**
  * 富途K线数据获取服务
  * 获取真实历史K线用于技术分析
@@ -72,7 +73,6 @@ qot_ctx.close()
 `;
 
   return new Promise((resolve) => {
-    const { spawn } = require('child_process');
     
     const child = spawn('python3', ['-c', pythonCode], {
       env: { 

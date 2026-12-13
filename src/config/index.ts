@@ -15,15 +15,18 @@ const configSchema = z.object({
 
   // Telegram
   TELEGRAM_BOT_TOKEN: z.string().optional(),
+  BARK_SERVER_URL: z.string().url().default('https://api.day.app'),
+  NTFY_SERVER_URL: z.string().url().default('https://ntfy.sh'),
+  PUBLIC_BASE_URL: z.string().url().default('http://localhost:3000'),
 
   // 飞书 Feishu/Lark
   FEISHU_APP_ID: z.string().optional(),
   FEISHU_APP_SECRET: z.string().optional(),
-  FEISHU_CHAT_ID: z.string().optional(),
   FEISHU_ENCRYPT_KEY: z.string().optional(),
   FEISHU_VERIFICATION_TOKEN: z.string().optional(),
 
-  // Email / SMTP
+  // Email / Resend or SMTP
+  RESEND_API_KEY: z.string().trim().optional(),
   EMAIL_SMTP_HOST: z.string().optional(),
   EMAIL_SMTP_PORT: z.coerce.number().default(465),
   EMAIL_SMTP_SECURE: z.preprocess(v => v === 'true', z.boolean()).default(true),
@@ -33,12 +36,13 @@ const configSchema = z.object({
 
   // AI 配置（可插拔）
   AI_PROVIDER: z.enum(['anthropic', 'openai', 'azure', 'custom', 'zhipu']).default('anthropic'),
-  AI_API_KEY: z.string().min(1),
+  AI_API_KEY: z.string().default(''), // Technical analysis can run without an AI provider.
   AI_API_BASE_URL: z.preprocess(
     (v) => (v === '' || v === null ? undefined : v),
     z.string().url().optional()
   ), // 自定义 API 地址
   AI_MODEL: z.string().default('claude-sonnet-4-5'),
+  ENABLE_AI_SIGNAL: z.preprocess(v => v === 'true' ? true : v === 'false' ? false : v, z.boolean()).default(false),
   AI_DAILY_CALL_LIMIT: z.coerce.number().default(500),
   AI_HOURLY_COST_ALERT_USD: z.coerce.number().default(5.0),
   AI_HOURLY_COST_BRAKE_USD: z.coerce.number().default(10.0),
@@ -50,23 +54,29 @@ const configSchema = z.object({
   LONGPORT_APP_KEY: z.string().optional(),
   LONGPORT_APP_SECRET: z.string().optional(),
   LONGPORT_ACCESS_TOKEN: z.string().optional(),
+  LONGBRIDGE_MCP_GLOBAL_URL: z.string().url().optional(),
+  LONGBRIDGE_MCP_CN_URL: z.string().url().optional(),
+  LONGBRIDGE_OAUTH_CALLBACK_URL: z.string().url().optional(),
   LONGBRIDGE_ORDER_MODE: z.enum(['A', 'B', 'C']).default('B'),
   LONGBRIDGE_PRICE_SLIPPAGE_PCT: z.coerce.number().default(0.01),
 
+  // Binance Agent-Native MCP (OAuth public client)
+  BINANCE_MCP_URL: z.string().url().optional().default('https://agent.binance.com/mcp/agentic'),
+  BINANCE_MCP_CLIENT_ID: z.string().min(1).optional(),
+  BINANCE_OAUTH_CALLBACK_URL: z.string().url().optional(),
+
   // 富途
+  FUTU_MCP_URL: z.string().url().default('https://mcp.futunn.com/mcp'),
+  FUTU_OAUTH_CALLBACK_URL: z.string().url().optional(),
   FUTU_API_HOST: z.string().default('127.0.0.1'),
   FUTU_API_PORT: z.coerce.number().default(11111),
-  FUTU_ORDER_MODE: z.enum(['A', 'B', 'C', 'PYTHON']).default('B'),
+  FUTU_ORDER_MODE: z.enum(['A', 'B', 'C']).default('B'),
   FUTU_TRD_ENV: z.enum(['SIMULATE', 'REAL']).default('SIMULATE'),
   FUTU_TRADE_ACC_ID: z.preprocess(
     (v) => (v === '' || v === null ? undefined : v),
     z.coerce.number().optional()
   ),
   FUTU_TRADE_ACC_INDEX: z.coerce.number().default(0),
-  // 美元模拟账户索引 (通常是 accIndex=1)
-  FUTU_US_ACC_INDEX: z.coerce.number().default(0),
-  // 是否使用美元账户
-  FUTU_USE_US_ACCOUNT: z.coerce.boolean().default(false),
   FUTU_TRADE_PASSWORD: z.preprocess(
     (v) => (v === '' || v === null ? undefined : v),
     z.string().optional()
@@ -88,6 +98,17 @@ const configSchema = z.object({
   JWT_EXPIRES_IN: z.string().default('7d'),
 
   // 资讯数据源
+  NEWS_POLL_CRON: z.string().default('*/1 * * * *'),
+  DAILY_EQUITY_CRON: z.string().trim().optional(),
+  DAILY_REVIEW_CRON: z.string().default('0 8 * * *'),
+  QUANT_TRAIN_CRON: z.string().default('0 * * * *'),
+  DISABLE_QUANT_TRAINER: z.preprocess(
+    v => v === 'true' ? true : v === 'false' ? false : v,
+    z.boolean()
+  ).default(false),
+  NEWS_MAX_AGE_HOURS: z.coerce.number().finite().positive().default(48),
+  NEWS_FILTER_COMMENTARY: z.preprocess(v => v === 'true' ? true : v === 'false' ? false : v, z.boolean()).default(true),
+  MACRO_POLL_CRON: z.string().default('*/5 * * * *'),
   YAHOO_FINANCE_API_KEY: z.string().optional(),
   ALPHA_VANTAGE_API_KEY: z.string().optional(),
   EASTMONEY_API_KEY: z.string().optional(),
@@ -104,10 +125,10 @@ const configSchema = z.object({
 
   // 监控标的（逗号分隔，支持通过环境变量覆盖）
   NEWS_SYMBOLS_US: z.string()
-    .default('AAPL,GOOGL,MSFT,TSLA,NVDA,AMZN,META,NFLX,SPY,QQQ,IWM,AMD,INTC,COIN,SQ,PYPL,UBER,ABNB,COST,AVGO,ORCL,CRM,ADBE,CSCO,PEP,MCD,NKE,UNH,JPM,BAC,GS,V,WFC,C,JPM,JNJU,BA,GE,MMM,CAT,XOM,CVX,PFE,MRK,ABT,TMO,DHR,UNP,LMT,NOC')
+    .default('AAPL,GOOGL,MSFT,TSLA,NVDA,AMZN,META,NFLX,SPY,QQQ')
     .transform(s => s.split(',').map(t => t.trim()).filter(Boolean)),
   NEWS_SYMBOLS_HK: z.string()
-    .default('0700.HK,9988.HK,3690.HK,1299.HK,2318.HK,0941.HK,0388.HK,1810.HK,9618.HK,1024.HK,00267.HK,00175.HK,02219.HK,00101.HK,01093.HK,06878.HK,00001.HK,02318.HK,02333.HK,00981.HK,00939.HK,03988.HK,01336.HK,01810.HK,02647.HK,00119.HK,01169.HK,00388.HK,01928.HK,06098.HK,00883.HK,00151.HK,01833.HK,03968.HK,02570.HK,02588.HK')
+    .default('0700.HK,9988.HK,3690.HK,1299.HK,2318.HK,0941.HK,0388.HK,1810.HK')
     .transform(s => s.split(',').map(t => t.trim()).filter(Boolean)),
 
   // 默认券商
@@ -118,7 +139,11 @@ const configSchema = z.object({
   PORT: z.coerce.number().default(3000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   ADMIN_DISCORD_USER_ID: z.string().optional(),
-  COLD_START_MODE: z.coerce.boolean().default(false),
+  ADMIN_EMAIL: z.string().trim().email().transform(email => email.toLowerCase()).default('neozheng2336@gmail.com'),
+  COLD_START_MODE: z.preprocess(
+    v => v === 'true' ? true : v === 'false' ? false : v,
+    z.boolean()
+  ).default(false),
   SENTRY_DSN: z.string().optional(),
 });
 

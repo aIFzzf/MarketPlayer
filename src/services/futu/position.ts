@@ -1,6 +1,10 @@
 import { redisClient } from '../../db/redis';
 import { AccountSnapshot } from '../../models/position';
 import { logger } from '../../utils/logger';
+import { config } from '../../config';
+import { getBrokerAccount } from '../../db/queries';
+import { decryptFutuOAuthCredentials, ensureFutuOAuth } from './oauth';
+import { FutuMcpContext, FutuUnauthorizedError } from './mcp-client';
 
 const POSITION_CACHE_TTL = 60; // 60秒
 
@@ -11,23 +15,39 @@ export async function getAccountSnapshot(
   forceRefresh = false
 ): Promise<AccountSnapshot> {
   const cacheKey = `position:cache:${userId}:${broker}`;
+  // Removed or expired OAuth bindings must not serve a previous live cache.
+  const account = broker === 'futu' ? await getBrokerAccount(userId, 'futu') : null;
+  const credentials = account ? decryptFutuOAuthCredentials(account.encryptedCredentials) : null;
+  if (config.COLD_START_MODE || !credentials) return emptySnapshot(broker);
+  const current = await ensureFutuOAuth(userId, credentials);
   
   if (!forceRefresh) {
-    const cached = await redisClient.get(cacheKey);
-    if (cached) {
-      const snapshot = JSON.parse(cached) as AccountSnapshot;
-      snapshot.source = 'cache';
-      logger.info(`Using cached position for user ${userId}`);
-      return snapshot;
-    }
+    try {
+      const cached = await redisClient.get(cacheKey);
+      if (cached) {
+        const snapshot = JSON.parse(cached) as AccountSnapshot;
+        snapshot.fetchedAt = new Date(snapshot.fetchedAt);
+        if (!Number.isFinite(snapshot.fetchedAt.getTime())) throw new Error('Invalid snapshot timestamp');
+        snapshot.source = 'cache';
+        logger.info(`Using cached position for user ${userId}`);
+        return snapshot;
+      }
+    } catch { /* Live reads continue when Redis is unavailable. */ }
   }
   
-  // 实时拉取
-  const snapshot = await fetchLivePositions(userId, broker);
+  // 实时拉取（若遇到 401 则强制刷新一次 OAuth Token，刷新失败则标记需要重新授权）
+  let snapshot: AccountSnapshot;
+  try {
+    snapshot = await new FutuMcpContext(current.mcpUrl, current.accessToken).snapshot();
+  } catch (error) {
+    if (!(error instanceof FutuUnauthorizedError)) throw error;
+    const refreshed = await ensureFutuOAuth(userId, current, true);
+    snapshot = await new FutuMcpContext(refreshed.mcpUrl, refreshed.accessToken).snapshot();
+  }
   snapshot.source = 'live';
   
   // 写入缓存
-  await redisClient.setEx(cacheKey, POSITION_CACHE_TTL, JSON.stringify(snapshot));
+  try { await redisClient.setEx(cacheKey, POSITION_CACHE_TTL, JSON.stringify(snapshot)); } catch { /* Best effort. */ }
   
   logger.info(`Fetched live position for user ${userId}`);
   return snapshot;
@@ -44,14 +64,15 @@ export async function getAccountSnapshotForOrder(
 // 下单成功后立即更新缓存
 export async function invalidatePositionCache(userId: string, broker: string): Promise<void> {
   const cacheKey = `position:cache:${userId}:${broker}`;
-  await redisClient.del(cacheKey);
+  try { await redisClient.del(cacheKey); } catch { /* Best effort. */ }
   logger.info(`Invalidated position cache for user ${userId}`);
 }
 
-// 实时拉取持仓（富途 or 长桥）
-// TODO: 已临时屏蔽 broker API 调用，直接返回空快照
-async function fetchLivePositions(userId: string, broker: string): Promise<AccountSnapshot> {
-  logger.info(`fetchLivePositions: broker API disabled, returning empty snapshot for user ${userId} broker=${broker}`);
-  return { broker, totalAssets: 0, availableCash: 0, positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' };
+function emptySnapshot(broker = 'futu'): AccountSnapshot {
+  return { broker, totalAssets: 0, availableCash: 0, cashByCurrency: [], positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' };
+}
+
+export async function fetchLiveFutuSnapshot(userId: string): Promise<AccountSnapshot> {
+  return getAccountSnapshot(userId, 'futu', true);
 }
 

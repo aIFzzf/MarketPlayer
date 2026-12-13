@@ -1,4 +1,5 @@
-import { stepConfirmOrder } from '../../queues/steps/order-interact';
+import { confirmDeliveryOrder, TradeError } from '../../services/trading';
+import { z } from 'zod';
 import { getDelivery } from '../../db/queries';
 import { query } from '../../db/postgres';
 import { SignalDelivery } from '../../models/signal';
@@ -49,14 +50,22 @@ export async function get_delivery(params: { deliveryId: string }) {
 /**
  * confirm_order — 确认下单（将 delivery 加入下单队列）
  */
-export async function confirm_order(params: {
-  deliveryId: string;
-  orderToken: string;
-  overrideWarning?: boolean;
-}) {
-  const { deliveryId, orderToken, overrideWarning = false } = params;
-  logger.info(`[MCP] confirm_order deliveryId=${deliveryId}`);
+const confirmationSchema = z.object({
+  deliveryId: z.string().uuid(), orderToken: z.string().min(1),
+  userId: z.string().uuid().optional(), overrideWarning: z.boolean().default(false),
+}).strict();
 
-  const result = await stepConfirmOrder(deliveryId, orderToken, overrideWarning);
-  return result;
+export async function confirm_order(params: z.input<typeof confirmationSchema>) {
+  const { deliveryId, orderToken, userId, overrideWarning } = confirmationSchema.parse(params);
+  const delivery = await getDelivery(deliveryId);
+  if (!delivery || (userId !== undefined && delivery.userId !== userId)) throw new TradeError(404, 'Delivery not found');
+  // Keep the existing queued confirmation contract and order-token check.
+  const claimed = await confirmDeliveryOrder(delivery.userId, deliveryId, { overrideWarning }, {
+    orderToken,
+    enqueue: async current => {
+      const { orderQueue } = await import('../../queues/order-queue');
+      await orderQueue.add('place-order', { deliveryId, orderToken: current.orderToken }, { jobId: current.orderToken });
+    },
+  });
+  return { kind: 'queued' as const, orderToken: claimed.orderToken };
 }

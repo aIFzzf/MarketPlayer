@@ -1,17 +1,40 @@
-import { TradingMarket } from '../types/market';
+import { ChartMarket, TradingMarket } from '../types/market';
+
+export const NOTIFICATION_CHANNELS = ['discord', 'feishu', 'email', 'telegram', 'bark', 'ntfy', 'webhook'] as const;
+export type NotificationChannelName = typeof NOTIFICATION_CHANNELS[number];
+export type NotificationEventType = 'news' | 'signal' | 'order' | 'protection' | 'daily_review';
+export type NotificationUrgency = 'low' | 'normal' | 'high' | 'critical';
+export interface NotificationPreferences {
+  events?: Partial<Record<NotificationEventType, boolean>>;
+  minUrgency?: NotificationUrgency;
+  bark?: { group?: string; sound?: string };
+  ntfy?: { tags?: string[] };
+  webhook?: { format?: 'json' | 'wecom' | 'dingtalk' | 'slack' };
+}
+export type NotificationSettings = Pick<User, 'notificationChannels' | 'email' | 'feishuOpenId' |
+  'telegramChatId' | 'barkUrl' | 'ntfyTopic' | 'webhookUrl' | 'notificationPreferences'>;
 export interface User {
   id: string;
-  discordUserId: string;
-  discordUsername: string;
-  feishuOpenId?: string;
+  discordUserId?: string | null;
+  discordUsername?: string | null;
+  feishuOpenId?: string | null;
   feishuUserId?: string;
   feishuUsername?: string;
-  email?: string;
-  notificationChannels: ('discord' | 'feishu' | 'email')[];
+  email?: string | null;
+  telegramChatId?: string | null;
+  barkUrl?: string | null;
+  ntfyTopic?: string | null;
+  webhookUrl?: string | null;
+  notificationPreferences?: NotificationPreferences;
+  notificationChannels: NotificationChannelName[];
   riskPreference: 'conservative' | 'balanced' | 'aggressive';
-  customSinglePositionLimit?: number;
-  customTotalPositionLimit?: number;
-  customSingleOrderLimit?: number;
+  customSinglePositionLimit?: number | null;
+  customTotalPositionLimit?: number | null;
+  customSingleOrderLimit?: number | null;
+  maxDailyLossPct?: number | null;
+  defaultStopLossPct?: number | null;
+  defaultTakeProfitPct?: number | null;
+  maxOpenPositions?: number | null;
   dailySignalLimit: number;
   riskAgreementSigned: boolean;
   riskAgreementSignedAt?: Date;
@@ -19,6 +42,10 @@ export interface User {
   createdAt: Date;
   updatedAt: Date;
 }
+
+export type RiskSettings = Pick<User, 'riskPreference' | 'customSinglePositionLimit' | 'customTotalPositionLimit' |
+  'customSingleOrderLimit' | 'dailySignalLimit' | 'maxDailyLossPct' | 'defaultStopLossPct' |
+  'defaultTakeProfitPct' | 'maxOpenPositions'>;
 
 export interface RiskLimits {
   singlePositionLimit: number;  // 单标的上限 %
@@ -33,20 +60,18 @@ export const RISK_LIMITS_BY_PREFERENCE: Record<string, RiskLimits> = {
 };
 
 export function getRiskLimits(user: User): RiskLimits {
-  if (user.customSinglePositionLimit) {
-    return {
-      singlePositionLimit: user.customSinglePositionLimit,
-      totalPositionLimit: user.customTotalPositionLimit!,
-      singleOrderLimit: user.customSingleOrderLimit!,
-    };
-  }
-  return RISK_LIMITS_BY_PREFERENCE[user.riskPreference];
+  const defaults = RISK_LIMITS_BY_PREFERENCE[user.riskPreference];
+  return {
+    singlePositionLimit: user.customSinglePositionLimit ?? defaults.singlePositionLimit,
+    totalPositionLimit: user.customTotalPositionLimit ?? defaults.totalPositionLimit,
+    singleOrderLimit: user.customSingleOrderLimit ?? defaults.singleOrderLimit,
+  };
 }
 
 export interface BrokerAccount {
   id: string;
   userId: string;
-  broker: 'futu' | 'longbridge' | 'a_stock';
+  broker: 'futu' | 'longbridge' | 'a_stock' | 'binance';
   encryptedCredentials: string;
   isActive: boolean;
   lastConnectedAt?: Date;
@@ -60,6 +85,36 @@ export interface ManualPosition {
   market: TradingMarket;
   quantity: number;
   avgCost?: number;
+  updatedAt: Date;
+}
+
+export interface WatchlistItem {
+  id: string;
+  userId: string;
+  symbol: string;
+  market: ChartMarket;
+  alias: string | null;
+  createdAt: Date;
+}
+
+export interface TradingRule {
+  id: string;
+  userId: string;
+  name: string;
+  symbol: string;
+  market: TradingMarket;
+  conditionType: string;
+  conditionParams: Record<string, unknown>;
+  actionType: string;
+  direction: 'buy' | 'sell';
+  positionPct: number;
+  stopLossPct: number | null;
+  takeProfitPct: number | null;
+  trailingStopPct: number | null;
+  dryRun: boolean;
+  enabled: boolean;
+  lastTriggeredAt: Date | null;
+  createdAt: Date;
   updatedAt: Date;
 }
 

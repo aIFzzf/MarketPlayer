@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 /**
  * 港股美股实时行情服务
  */
@@ -455,7 +456,6 @@ function getMockKLines(symbol: string, days: number): KLine[] {
  */
 async function getHKKLine(symbol: string, interval: string, range: string): Promise<KLine[]> {
   return new Promise((resolve) => {
-    const { spawn } = require('child_process');
     
     const futuCode = symbol.startsWith('HK.') ? symbol : `HK.${symbol.padStart(5, '0')}`;
     

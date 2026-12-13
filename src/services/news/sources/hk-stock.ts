@@ -1,29 +1,14 @@
+import { proxyAwareFetch } from '../../../utils/http';
+import { parseRSSItems } from '../utils/rss';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { config } from '../../../config';
 
 const HK_SYMBOLS = config.NEWS_SYMBOLS_HK;
 
-function extractText(xml: string, tag: string): string {
-  const re = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
-  const m = xml.match(re);
-  return m ? m[1].trim() : '';
-}
-
-function parseRSSItems(xml: string, symbol: string): Partial<NewsItem>[] {
-  const itemRe = /<item>([\s\S]*?)<\/item>/g;
+function parseSymbolRSS(xml: string, symbol: string): Partial<NewsItem>[] {
   const results: Partial<NewsItem>[] = [];
-  let match: RegExpExecArray | null;
-
-  while ((match = itemRe.exec(xml)) !== null) {
-    const block = match[1];
-    const title = extractText(block, 'title');
-    const link = extractText(block, 'link') || extractText(block, 'guid');
-    const pubDate = extractText(block, 'pubDate');
-    const description = extractText(block, 'description');
-
-    if (!title || !link) continue;
-
+  for (const { title, link, description, publishedAt } of parseRSSItems(xml)) {
     results.push({
       source: 'yahoo_finance_hk',
       externalId: link,
@@ -34,7 +19,7 @@ function parseRSSItems(xml: string, symbol: string): Partial<NewsItem>[] {
       symbols: [symbol.replace('.HK', '')],
       triggerType: 'news',
       aiProcessed: false,
-      publishedAt: pubDate ? new Date(pubDate) : new Date(),
+      publishedAt,
     });
   }
   return results;
@@ -43,13 +28,13 @@ function parseRSSItems(xml: string, symbol: string): Partial<NewsItem>[] {
 async function fetchSymbolRSS(symbol: string): Promise<Partial<NewsItem>[]> {
   const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(symbol)}&region=HK&lang=zh-Hant-HK`;
   try {
-    const res = await fetch(url, {
+    const res = await proxyAwareFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const xml = await res.text();
-    return parseRSSItems(xml, symbol);
+    return parseSymbolRSS(xml, symbol);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
     logger.warn(`fetchSymbolRSS(${symbol}) failed: ${msg}`);
@@ -86,7 +71,7 @@ export async function getHKStockPrice(symbol: string): Promise<number | null> {
   const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1m&range=1d`;
 
   try {
-    const res = await fetch(url, {
+    const res = await proxyAwareFetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(10000),
     });

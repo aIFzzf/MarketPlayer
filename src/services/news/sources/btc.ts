@@ -1,3 +1,5 @@
+import { proxyAwareFetch } from '../../../utils/http';
+import { parseRSSItems } from '../utils/rss';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
@@ -28,7 +30,7 @@ export async function fetchBTCNews(): Promise<Partial<NewsItem>[]> {
   if (apiKey) headers['x-cg-demo-api-key'] = apiKey;
 
   try {
-    const res = await fetch('https://api.coingecko.com/api/v3/news?page=1', {
+    const res = await proxyAwareFetch('https://api.coingecko.com/api/v3/news?page=1', {
       headers,
       signal: AbortSignal.timeout(15000),
     });
@@ -61,32 +63,15 @@ export async function fetchBTCNews(): Promise<Partial<NewsItem>[]> {
 
 async function fetchBTCNewsFallback(): Promise<Partial<NewsItem>[]> {
   try {
-    const res = await fetch('https://www.coindesk.com/arc/outboundfeeds/rss/', {
+    const res = await proxyAwareFetch('https://www.coindesk.com/arc/outboundfeeds/rss/', {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const xml = await res.text();
-    const itemRe = /<item>([\s\S]*?)<\/item>/g;
     const results: Partial<NewsItem>[] = [];
-    let match: RegExpExecArray | null;
-
-    const extractText = (block: string, tag: string): string => {
-      const re = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
-      const m = block.match(re);
-      return m ? m[1].trim() : '';
-    };
-
-    while ((match = itemRe.exec(xml)) !== null && results.length < 10) {
-      const block = match[1];
-      const title = extractText(block, 'title');
-      const link = extractText(block, 'link') || extractText(block, 'guid');
-      const pubDate = extractText(block, 'pubDate');
-      const description = extractText(block, 'description');
-
-      if (!title) continue;
-
+    for (const { title, link, description, publishedAt } of parseRSSItems(xml, 10, false)) {
       results.push({
         source: 'coindesk_rss',
         externalId: link || title,
@@ -97,7 +82,7 @@ async function fetchBTCNewsFallback(): Promise<Partial<NewsItem>[]> {
         symbols: ['BTC'],
         triggerType: 'news',
         aiProcessed: false,
-        publishedAt: pubDate ? new Date(pubDate) : new Date(),
+        publishedAt,
       });
     }
 
@@ -116,7 +101,7 @@ export async function getBTCPrice(): Promise<number | null> {
   if (apiKey) headers['x-cg-demo-api-key'] = apiKey;
 
   try {
-    const res = await fetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd', {
+    const res = await proxyAwareFetch('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd', {
       headers,
       signal: AbortSignal.timeout(10000),
     });

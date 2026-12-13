@@ -1,6 +1,12 @@
 import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import { AnalysisResult } from '../ai/analyzer';
+import { escapeHtml, protectionSummary, referencePriceLine } from '../notification/formatting';
+
+function protectionHtml(signal: Signal, referencePrice?: number | null): string {
+  return [protectionSummary(signal), ...referencePriceLine(referencePrice)]
+    .map(line => `<div class="field">${escapeHtml(line)}</div>`).join('');
+}
 
 const BASE_STYLES = `
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 0; padding: 0; background: #f5f5f5; }
@@ -32,7 +38,8 @@ export function buildSignalEmailHtml(
   signal: Signal,
   delivery: SignalDelivery,
   riskCheck: RiskCheckResult,
-  account: AccountSnapshot
+  account: AccountSnapshot,
+  referencePrice?: number | null,
 ): { subject: string; html: string } {
   const directionText = signal.direction === 'long' ? '做多' : '做空';
   const directionEmoji = signal.direction === 'long' ? '📈' : '📉';
@@ -43,6 +50,7 @@ export function buildSignalEmailHtml(
     <div class="field"><div class="label">标的</div><div class="value">${signal.symbol}</div></div>
     <div class="field"><div class="label">方向</div><div class="value">${directionEmoji} ${directionText}</div></div>
     <div class="field"><div class="label">建议仓位</div><div class="value">${signal.suggestedPositionPct}%</div></div>
+    ${protectionHtml(signal, referencePrice)}
     <div class="field"><div class="label">置信度</div><div class="value">${signal.confidence}%</div></div>
     <div class="field"><div class="label">风控状态</div><div class="value" style="color:#16a34a">✅ 通过</div></div>
     <hr class="divider">
@@ -60,7 +68,8 @@ export function buildSignalEmailHtml(
 export function buildWarningSignalEmailHtml(
   signal: Signal,
   delivery: SignalDelivery,
-  riskCheck: RiskCheckResult
+  riskCheck: RiskCheckResult,
+  referencePrice?: number | null,
 ): { subject: string; html: string } {
   const directionText = signal.direction === 'long' ? '做多' : '做空';
   const directionEmoji = signal.direction === 'long' ? '📈' : '📉';
@@ -70,6 +79,7 @@ export function buildWarningSignalEmailHtml(
     <div class="field"><div class="label">标的</div><div class="value">${signal.symbol}</div></div>
     <div class="field"><div class="label">方向</div><div class="value">${directionEmoji} ${directionText}</div></div>
     <div class="field"><div class="label">建议仓位</div><div class="value">${signal.suggestedPositionPct}%</div></div>
+    ${protectionHtml(signal, referencePrice)}
     <div class="field"><div class="label">置信度</div><div class="value">${signal.confidence}%</div></div>
     <div class="field"><div class="label">风控状态</div><div class="value" style="color:#d97706">⚠️ 存在风险提示</div></div>
     <div class="reasoning" style="border-left-color:#d97706;background:#fffbeb">${warningMessages}</div>

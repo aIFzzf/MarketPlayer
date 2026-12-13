@@ -1,6 +1,11 @@
-import { Queue, Worker, Job } from 'bullmq';
+import { Queue, Worker, Job, UnrecoverableError } from 'bullmq';
 import { logger } from '../utils/logger';
 import { config } from '../config';
+import { getDelivery } from '../db/queries';
+import { setDeliveryStatus, withUserTradingLock } from '../services/trading/lifecycle';
+import { TradeError } from '../services/trading/validation';
+import { queryOne } from '../db/postgres';
+import { Order } from '../models/order';
 
 function parseRedisConnection(url: string) {
   const u = new URL(url);
@@ -10,8 +15,6 @@ import {
   markOrderTokenProcessing,
   markOrderTokenProcessed,
   resetOrderTokenProcessing,
-  acquireDistributedLock,
-  releaseDistributedLock
 } from '../utils/idempotency';
 import { stepValidateDelivery } from './steps/order-validate';
 import { stepPreOrderRisk } from './steps/order-risk';
@@ -50,34 +53,50 @@ export const orderWorker = new Worker<OrderJobData>(
     let finalizeOrderToken = true;
     try {
       // Step 2: 验证 delivery / signal / user
-      const { delivery, signal, user } = await stepValidateDelivery(deliveryId);
+      const { delivery } = await stepValidateDelivery(deliveryId);
 
-      // Step 3: 分布式锁（用户维度）
-      const lockKey = `lock:order:${delivery.userId}`;
-      const lockAcquired = await acquireDistributedLock(lockKey, 10);
-
-      if (!lockAcquired) {
-        logger.info(`Lock not acquired for user ${delivery.userId}, retrying...`);
-        finalizeOrderToken = false;
-        await resetOrderTokenProcessing(orderToken);
-        await orderQueue.add('place-order', job.data, { delay: 3000 });
-        return;
-      }
-
-      try {
+      await withUserTradingLock(delivery.userId, async () => {
+        // Reload after acquiring the lock; expiry/ignore may have won before us.
+        const current = await stepValidateDelivery(deliveryId);
+        if (current.delivery.orderToken !== orderToken) throw new UnrecoverableError('Order token mismatch');
         // Step 4-5: 风控验证（已含持仓拉取）
-        const { liveSnapshot, riskCheck } = await stepPreOrderRisk(user, signal, delivery);
+        const { liveSnapshot, riskCheck } = await stepPreOrderRisk(current.user, current.signal, current.delivery);
 
         // Step 6-11: 下单执行（含重试、通知、状态更新）
-        await stepExecuteOrder(user, signal, delivery, liveSnapshot, riskCheck);
+        await stepExecuteOrder(current.user, current.signal, current.delivery, liveSnapshot, riskCheck, {
+          attempt: job.attemptsMade + 1, maxAttempts: job.opts.attempts ?? 1,
+        });
 
-      } finally {
-        await releaseDistributedLock(lockKey);
+      });
+
+    } catch (error) {
+      const exhausted = error instanceof UnrecoverableError || (error instanceof TradeError && error.status !== 503 && error.message !== 'Another order is being processed') || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+      finalizeOrderToken = exhausted;
+      let accepted: Order | null = null;
+      try {
+        accepted = await queryOne<Order>(`SELECT * FROM orders WHERE delivery_id = $1 AND order_role = 'entry'
+        AND broker_order_id IS NOT NULL AND status IN ('submitted', 'partial_filled', 'filled')
+        ORDER BY created_at DESC LIMIT 1`, [deliveryId]);
+      } catch (recoveryError) {
+        logger.warn(`Could not reconcile order for ${deliveryId}`, recoveryError);
       }
-
+      if (accepted) {
+        const current = await getDelivery(deliveryId);
+        if (current) await setDeliveryStatus(current, accepted.status === 'filled' ? 'completed' : 'order_placed');
+        finalizeOrderToken = true;
+        logger.warn(`Order already accepted for ${deliveryId}; skipping retry after worker error`, error);
+        return;
+      }
+      if (exhausted) {
+        const current = await getDelivery(deliveryId);
+        if (current?.status === 'confirmed' && current.orderToken === orderToken) await setDeliveryStatus(current, 'order_failed');
+      }
+      throw error;
     } finally {
       if (finalizeOrderToken) {
         await markOrderTokenProcessed(orderToken);
+      } else {
+        await resetOrderTokenProcessing(orderToken);
       }
     }
   },

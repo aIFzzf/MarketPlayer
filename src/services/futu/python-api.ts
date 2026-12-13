@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 /**
  * 富途Python API调用
  * 通过子进程调用Python脚本执行富途交易
@@ -19,7 +20,6 @@ interface PythonResult {
  */
 async function runPython(code: string): Promise<PythonResult> {
   return new Promise((resolve) => {
-    const { spawn } = require('child_process');
     
     const child = spawn(PYTHON_CMD, ['-c', code], {
       env: { ...process.env, PYTHONPATH: '/Users/zhengzefeng/Library/Python/3.9/lib/python3.9/site-packages' }

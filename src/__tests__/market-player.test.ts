@@ -104,7 +104,7 @@ describe('RiskManagement', () => {
     const entryPrice = 100;
     const takeProfitPercent = 10;
     const targetPrice = entryPrice * (1 + takeProfitPercent / 100);
-    expect(targetPrice).toBe(110);
+    expect(targetPrice).toBeCloseTo(110, 10);
   });
 });
 

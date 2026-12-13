@@ -3,6 +3,11 @@
  */
 
 import { logger } from '../../../utils/logger';
+import { proxyAwareFetch } from '../../../utils/http';
+import { SidecarCircuitBreaker, SidecarUnavailableError } from './sidecar';
+
+// callMCP creates a client per call; retain circuit state across polling cycles.
+const circuits = new Map<string, SidecarCircuitBreaker>();
 
 /**
  * MCP 调用参数（定义在此处，由 base.ts 再导出，以避免循环依赖）
@@ -28,10 +33,17 @@ interface MCPClientConfig {
 export class MCPClient {
   private server: string;
   private timeout: number;
+  private circuit: SidecarCircuitBreaker;
   
   constructor(config: MCPClientConfig) {
-    this.server = config.server;
+    this.server = config.server.replace(/\/$/, '');
     this.timeout = config.timeout || 30000;
+    let circuit = circuits.get(this.server);
+    if (!circuit) {
+      circuit = new SidecarCircuitBreaker(this.server);
+      circuits.set(this.server, circuit);
+    }
+    this.circuit = circuit;
   }
   
   /**
@@ -42,7 +54,7 @@ export class MCPClient {
     
     try {
       // MCP 协议调用
-      const response = await fetch(`${this.server}/tools/${tool}`, {
+      const response = await this.circuit.run(() => proxyAwareFetch(`${this.server}/tools/${tool}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -51,7 +63,7 @@ export class MCPClient {
           arguments: args,
         }),
         signal: AbortSignal.timeout(this.timeout),
-      });
+      }));
       
       if (!response.ok) {
         throw new Error(`MCP call failed: ${response.status} ${response.statusText}`);
@@ -62,7 +74,7 @@ export class MCPClient {
       
       return result;
     } catch (error: any) {
-      logger.error(`MCP call failed: ${error.message}`);
+      if (!(error instanceof SidecarUnavailableError)) logger.error(`MCP call failed: ${error.message}`);
       throw error;
     }
   }
@@ -72,10 +84,10 @@ export class MCPClient {
    */
   async ping(): Promise<boolean> {
     try {
-      const response = await fetch(`${this.server}/health`, {
+      const response = await this.circuit.run(() => proxyAwareFetch(`${this.server}/health`, {
         method: 'GET',
         signal: AbortSignal.timeout(5000),
-      });
+      }));
       return response.ok;
     } catch {
       return false;

@@ -5,6 +5,10 @@ export interface Position {
   quantity: number;
   marketValue: number;      // 当前市值
   positionPct: number;      // 占总资产百分比
+  costPrice?: number;
+  currentPrice?: number;
+  unrealizedPnl?: number;
+  currency?: string;        // Prices and marketValue use this currency
 }
 
 export interface AccountSnapshot {
@@ -15,5 +19,13 @@ export interface AccountSnapshot {
   totalPositionPct: number;
   fetchedAt: Date;
   source: 'live' | 'cache';
+  currency?: string;        // Account totals use this currency
+  /** Native currency/coin units; these rows are already included in account totals. */
+  cashByCurrency?: { currency: string; availableCash: number; totalCash?: number }[];
+  unrealizedPnl?: number;
+  /** Positive percentage points lost today, when the provider supplies daily P&L. */
+  dailyLossPct?: number;
+  /** Signed cumulative external cash flow since Shanghai midnight, in account currency. */
+  dailyNetCashFlow?: number;
 }
 

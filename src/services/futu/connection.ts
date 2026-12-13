@@ -2,6 +2,7 @@ import { config } from '../../config';
 import { getActiveUsersWithFutu, getBrokerAccount } from '../../db/queries';
 import { decrypt } from '../../utils/encryption';
 import { logger } from '../../utils/logger';
+import { decryptFutuOAuthCredentials } from './oauth';
 
 type SdkTradeContext = Record<string, unknown>;
 
@@ -223,6 +224,11 @@ class UnavailableFutuConnection implements FutuTradeConnection {
 const connectionPool = new Map<string, FutuTradeConnection>();
 
 export async function getFutuConnection(userId: string): Promise<FutuTradeConnection> {
+  // OAuth portfolio accounts must never trade through an unrelated OpenD/env account.
+  const account = await getBrokerAccount(userId, 'futu');
+  if (account && decryptFutuOAuthCredentials(account.encryptedCredentials)) {
+    throw new Error('OAuth MCP supports portfolio access; use broker redirect mode for orders');
+  }
   const cached = connectionPool.get(userId);
   if (cached && cached.isConnected()) {
     return cached;
@@ -288,39 +294,27 @@ async function createFutuConnection(userId: string): Promise<FutuTradeConnection
 }
 
 async function loadUserCredential(userId: string): Promise<FutuCredentialPayload> {
-  // 如果PostgreSQL不可用，直接使用环境变量
-  try {
-    const account = await getBrokerAccount(userId, 'futu');
-    if (!account?.encryptedCredentials) {
-      return {
-        tradePassword: config.FUTU_TRADE_PASSWORD,
-        tradePasswordMd5: config.FUTU_TRADE_PASSWORD_MD5,
-        accId: config.FUTU_TRADE_ACC_ID,
-        trdEnv: config.FUTU_TRD_ENV,
-      };
-    }
+  const account = await getBrokerAccount(userId, 'futu');
+  if (!account?.encryptedCredentials) {
+    return {
+      tradePassword: config.FUTU_TRADE_PASSWORD,
+      tradePasswordMd5: config.FUTU_TRADE_PASSWORD_MD5,
+      accId: config.FUTU_TRADE_ACC_ID,
+      trdEnv: config.FUTU_TRD_ENV,
+    };
+  }
 
-    try {
-      const decrypted = decrypt(account.encryptedCredentials);
-      const parsed = JSON.parse(decrypted) as FutuCredentialPayload;
-      return {
-        tradePassword: parsed.tradePassword ?? config.FUTU_TRADE_PASSWORD,
-        tradePasswordMd5: parsed.tradePasswordMd5 ?? config.FUTU_TRADE_PASSWORD_MD5,
-        accId: parsed.accId ?? config.FUTU_TRADE_ACC_ID,
-        trdEnv: parsed.trdEnv ?? config.FUTU_TRD_ENV,
-      };
-    } catch (error) {
-      logger.warn(`Invalid futu credential payload for user=${userId}, fallback to env config`, error);
-      return {
-        tradePassword: config.FUTU_TRADE_PASSWORD,
-        tradePasswordMd5: config.FUTU_TRADE_PASSWORD_MD5,
-        accId: config.FUTU_TRADE_ACC_ID,
-        trdEnv: config.FUTU_TRD_ENV,
-      };
-    }
-  } catch (dbError) {
-    // PostgreSQL不可用时直接使用环境变量
-    logger.warn('PostgreSQL not available, using env config for futu');
+  try {
+    const decrypted = decrypt(account.encryptedCredentials);
+    const parsed = JSON.parse(decrypted) as FutuCredentialPayload;
+    return {
+      tradePassword: parsed.tradePassword ?? config.FUTU_TRADE_PASSWORD,
+      tradePasswordMd5: parsed.tradePasswordMd5 ?? config.FUTU_TRADE_PASSWORD_MD5,
+      accId: parsed.accId ?? config.FUTU_TRADE_ACC_ID,
+      trdEnv: parsed.trdEnv ?? config.FUTU_TRD_ENV,
+    };
+  } catch (error) {
+    logger.warn(`Invalid futu credential payload for user=${userId}, fallback to env config`, error);
     return {
       tradePassword: config.FUTU_TRADE_PASSWORD,
       tradePasswordMd5: config.FUTU_TRADE_PASSWORD_MD5,
@@ -421,37 +415,4 @@ function toNumber(value: unknown): number | undefined {
     return Number.isFinite(parsed) ? parsed : undefined;
   }
   return undefined;
-}
-
-// ==================== 账户查询工具 ====================
-
-/**
- * 获取所有Futu账户列表
- */
-export async function getAllFutuAccounts(): Promise<Array<{
-  accId: number;
-  accIndex: number;
-  accType: number;
-  trdEnv: string;
-  nickname: string;
-  currency: string;
-}>> {
-  const { getFutuConnection } = await import('./connection');
-  const conn = await getFutuConnection('default');
-  
-  if (!conn || !(conn as any).getAccList) {
-    return [];
-  }
-  
-  try {
-    const accList = await (conn as any).getAccList();
-    return accList.map((acc: any) => ({
-      ...acc,
-      // 判断货币类型
-      currency: acc.accType === 1 ? 'HKD' : acc.accType === 2 ? 'USD' : 'CNY',
-    }));
-  } catch (error) {
-    logger.error('[Futu] getAllFutuAccounts error:', error);
-    return [];
-  }
 }

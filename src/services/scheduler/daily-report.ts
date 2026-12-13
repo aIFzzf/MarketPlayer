@@ -1,3 +1,4 @@
+import https from 'https';
 /**
  * 每日综合报告生成与发送
  * 包含: 金融团队 + 开发团队
@@ -54,7 +55,6 @@ function runPython(script: string, args: string[]): Promise<any> {
 // HTTP GET 请求
 function httpGet(url: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const https = require('https');
     https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res: any) => {
       let data = '';
       res.on('data', (c: any) => { data += c; });

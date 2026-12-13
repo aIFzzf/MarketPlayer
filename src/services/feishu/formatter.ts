@@ -2,6 +2,7 @@ import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/
 import { AccountSnapshot } from '../../models/position';
 import { AnalysisResult } from '../ai/analyzer';
 import type { FeishuCard, FeishuCardElement, FeishuCardAction } from './types';
+import { protectionSummary, referencePriceLine } from '../notification/formatting';
 
 /**
  * 构建正常交易信号卡片
@@ -10,7 +11,8 @@ export function buildNormalSignalCard(
   signal: Signal,
   delivery: SignalDelivery,
   riskCheck: RiskCheckResult,
-  account: AccountSnapshot
+  account: AccountSnapshot,
+  referencePrice?: number | null,
 ): FeishuCard {
   const directionEmoji = signal.direction === 'long' ? '📈' : '📉';
   const directionText = signal.direction === 'long' ? '看多' : '看空';
@@ -20,7 +22,9 @@ export function buildNormalSignalCard(
       tag: 'div',
       text: {
         tag: 'lark_md',
-        content: `**标的：** ${signal.symbol}\n**信号方向：** ${directionEmoji} ${directionText}\n**参考仓位：** 账户 ${signal.suggestedPositionPct}%\n**参考依据：** ${signal.reasoning}`,
+        content: [`**标的：** ${signal.symbol}`, `**信号方向：** ${directionEmoji} ${directionText}`,
+          `**参考仓位：** 账户 ${signal.suggestedPositionPct}%`, `**参考依据：** ${signal.reasoning}`,
+          protectionSummary(signal), ...referencePriceLine(referencePrice)].join('\n'),
       },
     },
     {
@@ -160,7 +164,8 @@ function buildNormalActions(delivery: SignalDelivery, market: string): FeishuCar
 export function buildWarningSignalCard(
   signal: Signal,
   delivery: SignalDelivery,
-  riskCheck: RiskCheckResult
+  riskCheck: RiskCheckResult,
+  referencePrice?: number | null,
 ): FeishuCard {
   const directionText = signal.direction === 'long' ? '看多' : '看空';
 
@@ -225,7 +230,11 @@ export function buildWarningSignalCard(
         tag: 'div',
         text: {
           tag: 'lark_md',
-          content: `**标的：** ${signal.symbol}  **方向：** ${directionText}\n\n🛡️ **风控检查：** ⚠️ 存在风险提示，请谨慎评估后操作`,
+          content: [`**标的：** ${signal.symbol}  **方向：** ${directionText}`,
+            `**参考仓位：** 账户 ${signal.suggestedPositionPct}%`, `**参考依据：** ${signal.reasoning}`,
+            protectionSummary(signal), ...referencePriceLine(referencePrice),
+            ...(riskCheck.warningMessages ?? []).map(message => `⚠️ ${message}`),
+            '\n🛡️ **风控检查：** ⚠️ 存在风险提示，请谨慎评估后操作'].join('\n'),
         },
       },
       {

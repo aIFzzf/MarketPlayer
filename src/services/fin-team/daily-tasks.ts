@@ -55,7 +55,7 @@ const STRATEGIES = [
   { name: 'RSI', buy: (k: KLine[], i: number) => { 
     if (i < 14) return 0;
     const prices = k.slice(i-13,i+1).map(x=>x.close);
-    let g=0,l=0; for(let j=1;j<prices.length;j++){const c=prices[j]-prices[j-1];c>0?g+=c:l-=c;}
+    let g=0,l=0; for(let j=1;j<prices.length;j++){const c=prices[j]-prices[j-1];if(c>0)g+=c;else l-=c;}
     return 100-(100/(1+g/(l||1)))<30?1:0;
   }},
   { name: 'AO', buy: (k: KLine[], i: number) => {

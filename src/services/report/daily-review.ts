@@ -63,7 +63,7 @@ export async function getDailyReview(): Promise<DailyReview> {
   // 分析每个持仓
   for (const pos of positions) {
     const symbol = pos.code.replace('US.', '');
-    const market: 'us' = 'us';
+    const market = 'us' as const;
     
     // 获取K线
     const klines = await getHistoryKLine(symbol, market, '1d', '3mo');

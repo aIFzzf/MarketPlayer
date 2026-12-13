@@ -1,45 +1,32 @@
-import macroRouter from './macro';
+import legacyRoutes from './legacy';
 import express, { Request, Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
+import { z } from 'zod';
 import { query, queryOne } from '../../db/postgres';
-import { getUserByDiscordId, createUser, getManualPositions } from '../../db/queries';
+import { getUserByDiscordId, getUserByEmail, upsertUserByEmail, createUser, getManualPositions } from '../../db/queries';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import { handleFeishuEvent } from '../../services/feishu/handler';
-import portfolioRoutes from './portfolio';
-import technicalRoutes from './technical';
+
+import { requireAuth, requireTradingAuth, resolveTokenUser, issueTradingToken, AuthPayload } from '../auth';
+import tradeRoutes from './trade';
+import accountRoutes from './account';
+import rulesRoutes from './rules';
+import quantRoutes, { paperRoutes } from './quant';
 
 const router = express.Router();
-
-// 挂载技术指标路由
-router.use('/market', requireAuth, requireAdmin, macroRouter);
-router.use('/technical', technicalRoutes);
-router.use('/portfolio', portfolioRoutes);
+router.use('/trade/quant', quantRoutes);
+router.use('/trade/paper', paperRoutes);
+router.use(tradeRoutes);
+router.use('/account', accountRoutes);
+router.use('/rules', rulesRoutes);
+// Keep the original paths, but require an administrator for shared legacy data.
+router.use(['/technical', '/portfolio', '/sentiment', '/dashboard', '/watchlist', '/futu'], requireAuth, requireAdmin);
+router.use(legacyRoutes);
 
 // ─── JWT 认证中间件 ────────────────────────────────────────────────────────────
 
-function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  const header = req.headers.authorization;
-  logger.debug(`[requireAuth] Authorization header: ${header ? header.substring(0, 30) + '...' : 'MISSING'}`);
-  if (!header?.startsWith('Bearer ')) {
-    logger.warn('[requireAuth] Missing or invalid Authorization header');
-    res.status(401).json({ error: 'Missing or invalid Authorization header' });
-    return;
-  }
-  try {
-    const token = header.slice(7);
-    const payload = jwt.verify(token, config.JWT_SECRET) as { userId: string; role?: string };
-    (req as any).auth = payload;
-    logger.debug(`[requireAuth] Token verified for user: ${payload.userId}`);
-    next();
-  } catch (err) {
-    logger.warn(`[requireAuth] Token verification failed: ${err}`);
-    res.status(401).json({ error: 'Invalid or expired token' });
-  }
-}
-
-function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const auth = (req as any).auth as { userId: string; role?: string } | undefined;
+function requireAdmin(_req: Request, res: Response, next: NextFunction): void {
+  const auth = res.locals.auth as { userId: string; role?: string } | undefined;
   if (!auth || auth.role !== 'admin') {
     res.status(403).json({ error: 'Admin access required' });
     return;
@@ -102,23 +89,28 @@ router.post('/users', requireAuth, requireAdmin, async (req: Request, res: Respo
   }
 });
 
-// 获取用户信息
-router.get('/users/:discordUserId', async (req: Request, res: Response): Promise<void> => {
+// Legacy user resources remain available to their owner and administrators.
+router.get('/users/:discordUserId', requireTradingAuth, async (req: Request, res: Response): Promise<void> => {
   try {
-    const user = await queryOne(`
-      SELECT * FROM users WHERE discord_user_id = $1
-    `, [req.params.discordUserId]);
-
-    if (!user) {
+    const user = await getUserByDiscordId(req.params.discordUserId);
+    const auth = res.locals.auth as AuthPayload;
+    if (!user || (auth.role !== 'admin' && user.id !== auth.userId)) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
-
     res.json(user);
   } catch (error) {
     logger.error('Error fetching user:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
+});
+router.use('/users/:userId/*', requireTradingAuth, (req: Request, res: Response, next: NextFunction) => {
+  const auth = res.locals.auth as AuthPayload;
+  if (auth.role !== 'admin' && req.params.userId !== auth.userId) {
+    res.status(404).json({ error: 'User resource not found' });
+    return;
+  }
+  next();
 });
 
 // 获取用户信号历史
@@ -239,7 +231,7 @@ router.get('/admin/orders', requireAuth, requireAdmin, async (req: Request, res:
 // 聚合统计数据
 router.get('/admin/dashboard/stats', requireAuth, requireAdmin, async (_req: Request, res: Response) => {
   try {
-    const [news, signals, orders, deliveries] = await Promise.all([
+    const [news, signals, orders, deliveries, protections] = await Promise.all([
       queryOne(`
         SELECT
           COUNT(*)::int AS total,
@@ -267,9 +259,23 @@ router.get('/admin/dashboard/stats', requireAuth, requireAdmin, async (_req: Req
         SELECT
           COUNT(*)::int AS total,
           COUNT(*) FILTER (WHERE status = 'pending')::int AS pending,
+          COUNT(*) FILTER (WHERE status = 'sent')::int AS sent,
           COUNT(*) FILTER (WHERE status = 'confirmed')::int AS confirmed,
+          COUNT(*) FILTER (WHERE status = 'ignored')::int AS ignored,
+          COUNT(*) FILTER (WHERE status = 'expired')::int AS expired,
+          COUNT(*) FILTER (WHERE status = 'order_placed')::int AS order_placed,
+          COUNT(*) FILTER (WHERE status = 'order_failed')::int AS order_failed,
           COUNT(*) FILTER (WHERE status = 'completed')::int AS completed
         FROM signal_deliveries
+      `),
+      queryOne(`
+        SELECT COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE status = 'pending_entry')::int AS pending_entry,
+          COUNT(*) FILTER (WHERE status = 'active')::int AS active,
+          COUNT(*) FILTER (WHERE status = 'triggered')::int AS triggered,
+          COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
+          COUNT(*) FILTER (WHERE status = 'completed')::int AS completed
+        FROM position_protections
       `),
     ]);
 
@@ -277,7 +283,7 @@ router.get('/admin/dashboard/stats', requireAuth, requireAdmin, async (_req: Req
       news: {
         total: news?.total ?? 0,
         today: news?.today ?? 0,
-        aiProcessed: news?.ai_processed ?? 0,
+        aiProcessed: news?.aiProcessed ?? 0,
         pending: news?.pending ?? 0,
       },
       signals: {
@@ -294,8 +300,21 @@ router.get('/admin/dashboard/stats', requireAuth, requireAdmin, async (_req: Req
       deliveries: {
         total: deliveries?.total ?? 0,
         pending: deliveries?.pending ?? 0,
+        sent: deliveries?.sent ?? 0,
         confirmed: deliveries?.confirmed ?? 0,
+        ignored: deliveries?.ignored ?? 0,
+        expired: deliveries?.expired ?? 0,
+        orderPlaced: deliveries?.orderPlaced ?? 0,
+        orderFailed: deliveries?.orderFailed ?? 0,
         completed: deliveries?.completed ?? 0,
+      },
+      protections: {
+        total: protections?.total ?? 0,
+        pendingEntry: protections?.pendingEntry ?? 0,
+        active: protections?.active ?? 0,
+        triggered: protections?.triggered ?? 0,
+        cancelled: protections?.cancelled ?? 0,
+        completed: protections?.completed ?? 0,
       },
     });
   } catch (error) {
@@ -334,6 +353,7 @@ router.get('/admin/dashboard/signals', requireAuth, requireAdmin, async (req: Re
         SELECT DISTINCT ON (s.symbol, s.market)
           s.id, s.symbol, s.market, s.direction,
           s.confidence, s.suggested_position_pct, s.reasoning,
+          s.stop_loss_pct, s.take_profit_pct, s.trailing_stop_pct, s.status,
           s.expires_at, s.created_at,
           COUNT(sd.id)::int AS delivery_count,
           COUNT(sd.id) FILTER (WHERE sd.status = 'pending')::int AS pending_count,
@@ -412,588 +432,58 @@ router.get('/admin/users', requireAuth, requireAdmin, async (req: Request, res: 
   }
 });
 
-// 生成管理员 token（仅内部使用，需要在环境变量中配置 ADMIN_DISCORD_USER_ID）
-router.post('/admin/token', async (req: Request, res: Response): Promise<void> => {
+// Admin protection inventory, including pending/triggered and completed records.
+router.get('/admin/protections', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+  const parsed = z.object({
+    limit: z.coerce.number().int().min(1).max(500).default(100),
+    status: z.enum(['pending_entry', 'active', 'triggered', 'cancelled', 'completed']).optional(),
+  }).safeParse(req.query);
+  if (!parsed.success) { res.status(400).json({ error: 'Invalid request', details: parsed.error.issues }); return; }
   try {
-    const { discordUserId } = req.body as { discordUserId?: string };
-    if (!discordUserId || discordUserId !== config.ADMIN_DISCORD_USER_ID) {
-      res.status(403).json({ error: 'Not authorized' });
-      return;
-    }
-
-    const token = jwt.sign(
-      { userId: discordUserId, role: 'admin' },
-      config.JWT_SECRET,
-      { expiresIn: config.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
-    );
-
-    res.json({ token, expiresIn: config.JWT_EXPIRES_IN });
+    const { limit, status } = parsed.data;
+    const rows = await query(`SELECT p.*, u.discord_username FROM position_protections p
+      JOIN users u ON p.user_id = u.id ${status ? 'WHERE p.status = $2' : ''}
+      ORDER BY p.created_at DESC LIMIT $1`, status ? [limit, status] : [limit]);
+    res.json(rows);
   } catch (error) {
-    logger.error('Error generating admin token:', error);
+    logger.error('Error fetching admin protections:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// ─── 富途模拟盘 API ──────────────────────────────────────────────────────────────
-
-import { spawn } from 'child_process';
-
-// 获取富途模拟盘实时持仓
-router.get('/futu/positions', async (_req: Request, res: Response) => {
-  return new Promise((resolve) => {
-    const pythonCode = `
-from futu import OpenSecTradeContext, TrdEnv, TrdMarket
-import json
-with OpenSecTradeContext(host='127.0.0.1', port=11111, filter_trdmarket=TrdMarket.US) as ctx:
-    ret, data = ctx.position_list_query(trd_env=TrdEnv.SIMULATE, acc_id=9132532)
-    if ret == 0 and len(data) > 0:
-        cols = ['code', 'stock_name', 'qty', 'cost_price', 'market_val', 'pl_ratio', 'pl_val']
-        existing = [c for c in cols if c in data.columns]
-        print(data[existing].to_json(orient='records'))
-    else:
-        print('[]')
-`;
-
-    const child = spawn('python3', ['-c', pythonCode], {
-      env: { ...process.env, PYTHONPATH: '/Users/zhengzefeng/Library/Python/3.9/lib/python3.9/site-packages' }
-    });
-
-    let stdout = '';
-    let stderr = '';
-
-    child.stdout.on('data', (data) => { stdout += data.toString(); });
-    child.stderr.on('data', (data) => { stderr += data.toString(); });
-
-    child.on('close', (code) => {
-      logger.info(`[futu/positions] stdout_len=${stdout.length}, stderr_len=${stderr.length}`);
-      if (code === 0) {
-        try {
-          // 提取 JSON 数组：找到第一个 [ 开头的那行，提取该行及之后的内容
-          const lines = stdout.split('\n');
-          let jsonLine = '';
-          
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-              jsonLine = trimmed;
-              break;
-            }
-          }
-          
-          if (jsonLine) {
-            const data = JSON.parse(jsonLine);
-            res.json({ success: true, data });
-          } else {
-            res.json({ success: true, data: [] });
-          }
-        } catch (e: unknown) {
-          logger.error(`[futu/positions] parse error: ${(e as Error).message}, stdout=${stdout.substring(0, 300)}`);
-          res.json({ success: true, data: [] });
-        }
-      } else {
-        res.status(500).json({ success: false, error: stderr || stdout });
-      }
-    });
-
-    child.on('error', (err) => {
-      logger.error(`[futu/positions] error=${err.message}`);
-      res.status(500).json({ success: false, error: err.message });
-    });
-  });
-});
-
-// 获取富途模拟盘最近订单
-router.get('/futu/orders', async (_req: Request, res: Response) => {
-  return new Promise((resolve) => {
-    const pythonCode = `
-from futu import OpenSecTradeContext, TrdEnv, TrdMarket
-import json
-with OpenSecTradeContext(host='127.0.0.1', port=11111, filter_trdmarket=TrdMarket.US) as ctx:
-    ret, data = ctx.order_list_query(trd_env=TrdEnv.SIMULATE, acc_id=9132532)
-    if ret == 0 and len(data) > 0:
-        cols = ['order_id', 'code', 'stock_name', 'trd_side', 'qty', 'dealt_qty', 'price', 'order_status', 'create_time']
-        existing = [c for c in cols if c in data.columns]
-        print(data[existing].tail(20).to_json(orient='records'))
-    else:
-        print('[]')
-`;
-
-    const child = spawn('python3', ['-c', pythonCode], {
-      env: { ...process.env, PYTHONPATH: '/Users/zhengzefeng/Library/Python/3.9/lib/python3.9/site-packages' }
-    });
-
-    let stdout = '';
-    let stderr = '';
-
-    child.stdout.on('data', (data) => { stdout += data.toString(); });
-    child.stderr.on('data', (data) => { stderr += data.toString(); });
-
-    child.on('close', (code) => {
-      logger.info(`[futu/orders] stdout_len=${stdout.length}, stderr_len=${stderr.length}`);
-      if (code === 0) {
-        try {
-          // 提取 JSON 数组：找到第一个 [ 开头的那行
-          const lines = stdout.split('\n');
-          let jsonLine = '';
-          
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-              jsonLine = trimmed;
-              break;
-            }
-          }
-          
-          if (jsonLine) {
-            const data = JSON.parse(jsonLine);
-            res.json({ success: true, data });
-          } else {
-            res.json({ success: true, data: [] });
-          }
-        } catch (e: unknown) {
-          logger.error(`[futu/orders] parse error: ${(e as Error).message}, stdout=${stdout.substring(0, 300)}`);
-          res.json({ success: true, data: [] });
-        }
-      } else {
-        res.status(500).json({ success: false, error: stderr || stdout });
-      }
-    });
-
-    child.on('error', (err) => {
-      logger.error(`[futu/orders] error=${err.message}`);
-      res.status(500).json({ success: false, error: err.message });
-    });
-  });
-});
-
-// ─── Dashboard 只读路由（无需认证）───────────────────────────────────────────
-
-// 获取信号列表
-router.get('/dashboard/signals', async (_req: Request, res: Response) => {
-  try {
-    const signals = await query(`
-      SELECT s.id, s.symbol, s.market, s.direction, s.confidence, 
-             s.status, s.created_at
-      FROM signals s
-      ORDER BY s.created_at DESC
-      LIMIT 20
-    `);
-    res.json({ success: true, data: signals });
-  } catch (error) {
-    logger.error('Error fetching signals:', error);
-    res.json({ success: false, error: 'Database error' });
-  }
-});
-
-// 获取新闻列表
-router.get('/dashboard/news', async (_req: Request, res: Response) => {
-  try {
-    // 直接从 news_items 表读取（新闻监控系统写入此表）
-    const news = await query(`
-      SELECT
-        id,
-        title,
-        source,
-        symbols as related_symbols,
-        published_at,
-        ai_processed,
-        ai_summary,
-        sentiment,
-        market
-      FROM news_items
-      ORDER BY published_at DESC
-      LIMIT 100
-    `);
-
-    res.json({ success: true, data: news });
-  } catch (error) {
-    logger.error('Error fetching news:', error);
-    res.json({ success: false, error: 'Database error' });
-  }
-});
-
-// 获取情绪信号
-router.get('/sentiment/signals', async (req: Request, res: Response) => {
-  try {
-    const limit = parseInt(req.query.limit as string) || 50;
-    const symbol = req.query.symbol as string;
-
-    let queryStr = `
-      SELECT
-        id,
-        symbol,
-        action,
-        type,
-        reason,
-        sentiment_score,
-        momentum,
-        confidence,
-        priority,
-        created_at
-      FROM sentiment_signals
-    `;
-
-    const params: any[] = [];
-
-    if (symbol) {
-      queryStr += ` WHERE symbol = $1`;
-      params.push(symbol);
-      queryStr += ` ORDER BY created_at DESC LIMIT $2`;
-      params.push(limit);
-    } else {
-      queryStr += ` ORDER BY created_at DESC LIMIT $1`;
-      params.push(limit);
-    }
-
-    const signals = await query(queryStr, params);
-
-    res.json({ success: true, data: signals });
-  } catch (error) {
-    logger.error('Error fetching sentiment signals:', error);
-    res.json({ success: false, error: 'Database error' });
-  }
-});
-
-// ─── 情绪建议审批API ────────────────────────────────────────────────────────
-
-// 获取待审批建议
-router.get('/sentiment/suggestions', async (req: Request, res: Response) => {
-  try {
-    const status = (req.query.status as string) || 'pending';
-    const limit = parseInt(req.query.limit as string) || 50;
-
-    const suggestions = await query(`
-      SELECT
-        id,
-        symbol,
-        event_type,
-        sentiment_score,
-        sentiment_change,
-        momentum,
-        agent_analysis,
-        suggested_action,
-        confidence,
-        reason,
-        risk_level,
-        entry_price,
-        stop_loss,
-        take_profit,
-        status,
-        created_at,
-        reviewed_at,
-        reviewed_by,
-        review_note
-      FROM sentiment_suggestions
-      WHERE status = $1
-      ORDER BY created_at DESC
-      LIMIT $2
-    `, [status, limit]);
-
-    res.json({ success: true, data: suggestions });
-  } catch (error) {
-    logger.error('Error fetching suggestions:', error);
-    res.json({ success: false, error: 'Database error' });
-  }
-});
-
-// 批准建议
-router.post('/sentiment/suggestions/:id/approve', async (req: Request, res: Response) => {
-  try {
-    const suggestionId = parseInt(req.params.id);
-    const { review_note } = req.body;
-    const reviewed_by = (req as any).auth?.userId || 'system';
-
-    // 获取建议详情
-    const suggestion = await queryOne(`
-      SELECT * FROM sentiment_suggestions WHERE id = $1
-    `, [suggestionId]);
-
-    if (!suggestion) {
-      res.status(404).json({ success: false, error: 'Suggestion not found' });
+const tokenRequest = z.object({
+  email: z.string().trim().email().max(254).transform(email => email.toLowerCase()).optional(),
+  discordUserId: z.string().trim().regex(/^\d+$/).max(32).optional(),
+  discordUsername: z.string().trim().min(1).max(100).optional(),
+}).refine(value => Boolean(value.email) !== Boolean(value.discordUserId), 'Provide email or discordUserId');
+// Internal identity exchange, using the existing configured-admin trust model.
+function tokenEndpoint(adminOnly: boolean) {
+  return async (req: Request, res: Response): Promise<void> => {
+    const parsed = tokenRequest.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'Invalid request', details: parsed.error.issues }); return; }
+    const { email, discordUserId, discordUsername } = parsed.data;
+    const isAdminEmail = Boolean(email && email === config.ADMIN_EMAIL?.trim().toLowerCase());
+    if (adminOnly && (email ? !isAdminEmail : discordUserId !== config.ADMIN_DISCORD_USER_ID)) {
+      res.status(403).json({ error: 'Not authorized' });
       return;
     }
-
-    if (suggestion.status !== 'pending') {
-      res.status(400).json({ success: false, error: 'Suggestion already reviewed' });
-      return;
-    }
-
-    // 更新建议状态
-    await query(`
-      UPDATE sentiment_suggestions
-      SET status = 'approved',
-          reviewed_at = NOW(),
-          reviewed_by = $1,
-          review_note = $2
-      WHERE id = $3
-    `, [reviewed_by, review_note || null, suggestionId]);
-
-    // 生成交易信号
-    const signalResult = await query(`
-      INSERT INTO sentiment_signals (
-        symbol, action, type, reason,
-        sentiment_score, momentum, confidence, priority,
-        created_at
-      ) VALUES ($1, $2, 'sentiment', $3, $4, $5, $6, $7, NOW())
-      RETURNING id
-    `, [
-      suggestion.symbol,
-      suggestion.suggested_action,
-      suggestion.reason,
-      suggestion.sentiment_score,
-      suggestion.momentum,
-      suggestion.confidence,
-      suggestion.risk_level === 'HIGH' ? 'HIGH' : 'MEDIUM'
-    ]);
-
-    const signalId = signalResult[0].id;
-
-    // === P0-2: 联动 strategy_positions ===
-    // 检查是否已有持仓
-    const existingPosition = await queryOne(`
-      SELECT id, quantity FROM strategy_positions 
-      WHERE symbol = $1 AND status = 'open'
-    `, [suggestion.symbol]);
-
-    let positionAction = '';
-    if (existingPosition) {
-      // 已有持仓，根据信号调整
-      if (suggestion.suggested_action === 'BUY') {
-        // 增持
-        positionAction = `增持 ${suggestion.symbol}，当前持仓 ${existingPosition.quantity}股`;
-        await query(`
-          UPDATE strategy_positions SET 
-            quantity = quantity * 1.2,
-            updated_at = NOW()
-          WHERE id = $1
-        `, [existingPosition.id]);
-      } else if (suggestion.suggested_action === 'SELL') {
-        // 减持
-        positionAction = `减持 ${suggestion.symbol}，当前持仓 ${existingPosition.quantity}股`;
-        await query(`
-          UPDATE strategy_positions SET 
-            quantity = quantity * 0.5,
-            updated_at = NOW()
-          WHERE id = $1
-        `, [existingPosition.id]);
-      }
-    } else {
-      // 新建模拟持仓记录（供策略消费）
-      positionAction = `新建信号 ${suggestion.symbol} ${suggestion.suggested_action}`;
-      await query(`
-        INSERT INTO strategy_positions (symbol, market, quantity, open_price, status, created_at)
-        VALUES ($1, 'us', 100, 0, 'signal_pending', NOW())
-      `, [suggestion.symbol]);
-    }
-
-    // === 更新状态 ===
-    await query(`UPDATE sentiment_suggestions SET status = 'executed', executed_at = NOW() WHERE id = $1`, [suggestionId]);
-    await query(`UPDATE sentiment_signals SET status = 'executed' WHERE id = $1`, [signalId]);
-
-    // 发送飞书通知
     try {
-      const { sendFeishuText } = await import('../../services/market/watcher/feishu-notify');
-      const priorityEmoji = suggestion.risk_level === 'HIGH' ? '🚨' : '✅';
-      await sendFeishuText(`
-${priorityEmoji} 交易信号已执行
-
-📊 股票：${suggestion.symbol}
-🎯 操作：${suggestion.suggested_action}
-💯 置信度：${(suggestion.confidence * 100).toFixed(0)}%
-📝 理由：${suggestion.reason}
-📋 持仓联动：${positionAction}
-👤 审批人：${reviewed_by}
-      `);
+      const user = email
+        ? await (isAdminEmail ? upsertUserByEmail(email) : getUserByEmail(email))
+        : await resolveTokenUser(discordUserId!, discordUsername);
+      if (!user?.isActive) { res.status(403).json({ error: 'Active user required' }); return; }
+      res.json(email ? issueTradingToken(user, isAdminEmail ? 'admin' : 'user') : issueTradingToken(user));
     } catch (error) {
-      logger.error('Failed to send Feishu notification:', error);
+      logger.error('Error generating trading token:', error);
+      res.status(500).json({ error: 'Internal server error' });
     }
-
-    res.json({ success: true, signal_id: signalId, position_action: positionAction });
-  } catch (error) {
-    logger.error('Error approving suggestion:', error);
-    res.status(500).json({ success: false, error: 'Server error' });
-  }
-});
-
-// 拒绝建议
-router.post('/sentiment/suggestions/:id/reject', async (req: Request, res: Response) => {
-  try {
-    const suggestionId = parseInt(req.params.id);
-    const { review_note } = req.body;
-    const reviewed_by = (req as any).auth?.userId || 'system';
-
-    if (!review_note) {
-      res.status(400).json({ success: false, error: 'Review note is required for rejection' });
-      return;
-    }
-
-    // 获取建议详情
-    const suggestion = await queryOne(`
-      SELECT * FROM sentiment_suggestions WHERE id = $1
-    `, [suggestionId]);
-
-    if (!suggestion) {
-      res.status(404).json({ success: false, error: 'Suggestion not found' });
-      return;
-    }
-
-    if (suggestion.status !== 'pending') {
-      res.status(400).json({ success: false, error: 'Suggestion already reviewed' });
-      return;
-    }
-
-    // 更新建议状态
-    await query(`
-      UPDATE sentiment_suggestions
-      SET status = 'rejected',
-          reviewed_at = NOW(),
-          reviewed_by = $1,
-          review_note = $2
-      WHERE id = $3
-    `, [reviewed_by, review_note, suggestionId]);
-
-    res.json({ success: true });
-  } catch (error) {
-    logger.error('Error rejecting suggestion:', error);
-    res.status(500).json({ success: false, error: 'Server error' });
-  }
-});
-
-// 获取聚合统计
-router.get('/dashboard/stats', async (_req: Request, res: Response) => {
-  try {
-    const [signalsTotal, signalsToday, signalsGenerated, signalsSent, newsToday] = await Promise.all([
-      queryOne(`SELECT COUNT(*)::int as count FROM signals`),
-      queryOne(`SELECT COUNT(*)::int as count FROM signals WHERE created_at >= CURRENT_DATE`),
-      queryOne(`SELECT COUNT(*)::int as count FROM signals WHERE status = 'generated'`),
-      queryOne(`SELECT COUNT(*)::int as count FROM signals WHERE status = 'sent'`),
-      queryOne(`SELECT COUNT(*)::int as count FROM news_items WHERE created_at >= CURRENT_DATE`),
-    ]);
-
-    res.json({
-      success: true,
-      data: {
-        totalSignals: signalsTotal?.count || 0,
-        todaySignals: signalsToday?.count || 0,
-        generatedSignals: signalsGenerated?.count || 0,
-        sentSignals: signalsSent?.count || 0,
-        todayNews: newsToday?.count || 0,
-      }
-    });
-  } catch (error) {
-    logger.error('Error fetching stats:', error);
-    res.json({ success: false, error: 'Database error' });
-  }
-});
-
-// 获取系统日志（从日志文件读取）
-router.get('/dashboard/system', async (_req: Request, res: Response) => {
-  try {
-    // 从日志目录读取最近的日志
-    const fs = await import('fs');
-    const path = await import('path');
-    const logPath = path.join(process.cwd(), 'logs/combined.log');
-    
-    if (fs.existsSync(logPath)) {
-      const content = fs.readFileSync(logPath, 'utf-8');
-      const lines = content.split('\n').filter(l => l.includes('info')).slice(-10);
-      const logs = lines.map((line, i) => {
-        try {
-          const obj = JSON.parse(line);
-          return {
-            id: `log_${i}`,
-            agent_id: 'system',
-            input_summary: obj.message || '-',
-            output_summary: obj.level || '-',
-            status: 'success',
-            timestamp: obj.timestamp || new Date().toISOString()
-          };
-        } catch {
-          return null;
-        }
-      }).filter(Boolean);
-      res.json({ success: true, data: logs });
-    } else {
-      res.json({ success: true, data: [] });
-    }
-  } catch (error) {
-    logger.error('Error fetching system logs:', error);
-    res.json({ success: false, error: 'System error' });
-  }
-});
-
-// ==================== Watchlist API ====================
-router.get('/watchlist', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const market = req.query.market as string;
-    const sql = market 
-      ? 'SELECT symbol, name, market, sector, sector_rank, is_active, is_tradeable, created_at FROM watchlist WHERE market = $1 AND is_active = true ORDER BY sector_rank'
-      : 'SELECT symbol, name, market, sector, sector_rank, is_active, is_tradeable, created_at FROM watchlist ORDER BY market, sector, sector_rank';
-    const params = market ? [market] : [];
-    const result = await query(sql, params);
-    res.json({ success: true, data: result });
-  } catch (error) {
-    logger.error('watchlist error:', error);
-    res.json({ success: false, error: String(error) });
-  }
-});
-
-router.post('/watchlist', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { symbol, name, market, sector, sector_rank, is_tradeable } = req.body;
-    await query(
-      `INSERT INTO watchlist (symbol, name, market, sector, sector_rank, is_tradeable, added_by, added_reason)
-       VALUES ($1, $2, $3, $4, $5, $6, 'manual', 'API添加')
-       ON CONFLICT DO NOTHING`,
-      [symbol, name || symbol, market, sector || '未分类', sector_rank || 99, is_tradeable ?? true]
-    );
-    await query(
-      `INSERT INTO watchlist_history (symbol, market, action, reason, operator) VALUES ($1, $2, 'added', $3, 'manual')`,
-      [symbol, market, 'API添加']
-    );
-    res.json({ success: true, message: `${symbol} 已添加` });
-  } catch (error) {
-    logger.error('watchlist add error:', error);
-    res.json({ success: false, error: String(error) });
-  }
-});
-
-router.put('/watchlist/:symbol', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { symbol } = req.params;
-    const { is_active, market } = req.body;
-    await query(
-      `UPDATE watchlist SET is_active = $1, updated_at = NOW() WHERE symbol = $2 AND market = $3`,
-      [is_active ?? true, symbol, market]
-    );
-    await query(
-      `INSERT INTO watchlist_history (symbol, market, action, reason, operator) VALUES ($1, $2, $3, $4, 'manual')`,
-      [symbol, market, is_active ? 'resumed' : 'paused', 'API操作']
-    );
-    res.json({ success: true });
-  } catch (error) {
-    logger.error('watchlist update error:', error);
-    res.json({ success: false, error: String(error) });
-  }
-});
-
-router.delete('/watchlist/:symbol', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { symbol } = req.params;
-    const { market } = req.body;
-    await query(
-      `UPDATE watchlist SET is_active = false, removed_at = NOW(), removed_reason = 'API删除' WHERE symbol = $1 AND market = $2`,
-      [symbol, market]
-    );
-    await query(
-      `INSERT INTO watchlist_history (symbol, market, action, reason, operator) VALUES ($1, $2, 'removed', $3, 'manual')`,
-      [symbol, market, 'API删除']
-    );
-    res.json({ success: true });
-  } catch (error) {
-    logger.error('watchlist delete error:', error);
-    res.json({ success: false, error: String(error) });
-  }
+  };
+}
+router.post('/auth/token', tokenEndpoint(false));
+router.post('/admin/token', tokenEndpoint(true));
+router.get('/auth/me', requireTradingAuth, (req: Request, res: Response) => {
+  const { userId, role } = res.locals.auth as AuthPayload;
+  res.json({ userId, role: role ?? 'user' });
 });
 
 export default router;

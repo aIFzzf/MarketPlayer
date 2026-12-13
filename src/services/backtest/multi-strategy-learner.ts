@@ -193,7 +193,7 @@ export async function runMultiStrategyLearning(): Promise<{
     { id: 'bollinger', name: '布林带突破', fn: bollingerStrategy },
   ];
   
-  const allResults: StrategyPerformance[] = [];
+  const allResults: (StrategyPerformance & StrategyScore)[] = [];
   
   console.log('🔄 多策略学习闭环 v1\n');
   
@@ -224,7 +224,6 @@ export async function runMultiStrategyLearning(): Promise<{
       
       const score = calculateStrategyScore(perf);
       score.strategyId = strategy.id;
-      score.strategyName = strategy.name;
       
       allResults.push({
         ...perf,

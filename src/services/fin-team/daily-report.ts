@@ -30,7 +30,7 @@ interface TradeRecord {
 export function recordTrade(record: TradeRecord) {
   const content = `| ${record.date} | ${record.signal} | ${record.stocks.join(', ')} | ${record.reason} |`;
   
-  let md = fs.readFileSync(TRADING_LOG, 'utf8');
+  const md = fs.readFileSync(TRADING_LOG, 'utf8');
   
   // 找到表格位置插入
   const lines = md.split('\n');

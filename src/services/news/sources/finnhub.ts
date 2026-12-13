@@ -1,3 +1,4 @@
+import { proxyAwareFetch } from '../../../utils/http';
 /**
  * Finnhub 数据源
  *
@@ -47,7 +48,7 @@ function mapFinnhubItem(item: FinnhubNewsItem, market: Market = 'us'): Partial<N
 async function fetchFinnhubMarketNews(apiKey: string): Promise<Partial<NewsItem>[]> {
   const url = `https://finnhub.io/api/v1/news?category=general&token=${apiKey}`;
   try {
-    const res = await fetch(url, {
+    const res = await proxyAwareFetch(url, {
       headers: { 'Accept': 'application/json' },
       signal: AbortSignal.timeout(12000),
     });
@@ -69,7 +70,7 @@ async function fetchFinnhubCompanyNews(apiKey: string): Promise<Partial<NewsItem
   const batches = await Promise.allSettled(
     symbols.map(async (symbol) => {
       const url = `https://finnhub.io/api/v1/company-news?symbol=${encodeURIComponent(symbol)}&from=${from}&to=${to}&token=${apiKey}`;
-      const res = await fetch(url, {
+      const res = await proxyAwareFetch(url, {
         headers: { 'Accept': 'application/json' },
         signal: AbortSignal.timeout(10000),
       });

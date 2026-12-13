@@ -3,11 +3,13 @@ import { preFilter, markAsProcessed } from '../news/filter';
 import { createNewsItem } from '../../db/queries';
 import { enqueueNewsItem } from '../../queues/news-queue';
 import { newsService } from '../news/adapters/service';
+import { translateNewsItemsToChinese } from '../news/translator';
+import { filterHighSignalNews, isDemoNews } from '../news/quality-filter';
 import { logger } from '../../utils/logger';
-import { isMarketOpen } from '../../utils/market-hours';
+import { getMarketSession } from '../../utils/market-hours';
 import { config } from '../../config';
 import { NewsItem } from '../../models/signal';
-import { TradingMarket, Market } from '../../types/market';
+import { Market } from '../../types/market';
 
 // ─── 共用预过滤辅助 ──────────────────────────────────────────────────────────
 
@@ -17,19 +19,20 @@ async function applyPreFilter(
 ): Promise<Partial<NewsItem>[]> {
   const filtered: Partial<NewsItem>[] = [];
   for (const item of items) {
-    // Only apply preFilter for trading markets
-    if (market === 'macro') {
-      filtered.push(item);
-      continue;
-    }
-    const { pass, reason } = await preFilter({
-      symbol: item.symbols?.[0] || '',
-      market: market as TradingMarket,
+    const rawItem = {
+      // Macro tags (USD, EUR, etc.) are topics, not tradable-symbol cooldowns.
+      symbol: market === 'macro' ? undefined : item.symbols?.find(symbol => symbol.trim()),
+      market,
+      source: item.source,
+      externalId: item.externalId,
+      url: item.url,
+      title: item.title,
       triggerType: item.triggerType,
       changePercent: 0,
-    });
+    };
+    const { pass, reason } = await preFilter(rawItem);
     if (pass) {
-      await markAsProcessed(item.symbols?.[0] || '', market as TradingMarket);
+      await markAsProcessed(rawItem);
       filtered.push(item);
     } else {
       logger.debug(`Filtered out: ${item.title} (${reason})`);
@@ -39,50 +42,41 @@ async function applyPreFilter(
 }
 
 // ─── 纯抓取函数（不写库、不入队）────────────────────────────────────────────
-// 通过 newsService 调用适配器（内置 source 或外部 Skill/MCP），经预过滤后返回。
+// 通过 newsService 调用适配器；采集路径先过滤低质资讯，再入库并过滤分析队列。
 // 外部 adapter 可通过 NEWS_ADAPTERS 环境变量注册，priority < 100 即可优先于内置。
 
-export async function fetchUSStockNewsRaw(): Promise<Partial<NewsItem>[]> {
-  if (!isMarketOpen('us')) {
-    logger.debug('US market closed, skipping fetch');
-    return [];
-  }
+export async function fetchUSStockNewsRaw(filterForAnalysis = true): Promise<Partial<NewsItem>[]> {
+  logger.debug(`Fetching US news during ${getMarketSession('us')} session`);
   const result = await newsService.fetchNews({
     market: 'us',
     symbols: config.NEWS_SYMBOLS_US,
   });
-  return applyPreFilter(result.items, 'us');
+  return filterForAnalysis ? applyPreFilter(result.items, 'us') : result.items;
 }
 
-export async function fetchHKStockNewsRaw(): Promise<Partial<NewsItem>[]> {
-  if (!isMarketOpen('hk')) {
-    logger.debug('HK market closed, skipping fetch');
-    return [];
-  }
+export async function fetchHKStockNewsRaw(filterForAnalysis = true): Promise<Partial<NewsItem>[]> {
+  logger.debug(`Fetching HK news during ${getMarketSession('hk')} session`);
   const result = await newsService.fetchNews({
     market: 'hk',
     symbols: config.NEWS_SYMBOLS_HK,
   });
-  return applyPreFilter(result.items, 'hk');
+  return filterForAnalysis ? applyPreFilter(result.items, 'hk') : result.items;
 }
 
-export async function fetchAStockNewsRaw(): Promise<Partial<NewsItem>[]> {
-  if (!isMarketOpen('a')) {
-    logger.debug('A stock market closed, skipping fetch');
-    return [];
-  }
+export async function fetchAStockNewsRaw(filterForAnalysis = true): Promise<Partial<NewsItem>[]> {
+  logger.debug(`Fetching A-stock news during ${getMarketSession('a')} session`);
   const result = await newsService.fetchNews({ market: 'a' });
-  return applyPreFilter(result.items, 'a');
+  return filterForAnalysis ? applyPreFilter(result.items, 'a') : result.items;
 }
 
-export async function fetchBTCNewsRaw(): Promise<Partial<NewsItem>[]> {
+export async function fetchBTCNewsRaw(filterForAnalysis = true): Promise<Partial<NewsItem>[]> {
   const result = await newsService.fetchNews({ market: 'btc' });
-  return applyPreFilter(result.items, 'btc');
+  return filterForAnalysis ? applyPreFilter(result.items, 'btc') : result.items;
 }
 
-export async function fetchMacroNewsRaw(): Promise<Partial<NewsItem>[]> {
+export async function fetchMacroNewsRaw(filterForAnalysis = true): Promise<Partial<NewsItem>[]> {
   const result = await newsService.fetchNews({ market: 'macro' });
-  return applyPreFilter(result.items, 'macro');
+  return filterForAnalysis ? applyPreFilter(result.items, 'macro') : result.items;
 }
 
 // ─── 有界并发辅助（替代 Promise.all 防止 API 超频）──────────────────────────
@@ -105,66 +99,95 @@ async function pLimit<T>(tasks: Array<() => Promise<T>>, concurrency: number): P
 
 async function persistAndQueue(
   items: Partial<NewsItem>[],
-  defaultSymbol: string,
-  market: string,
-): Promise<void> {
-  for (const item of items) {
+  market: Market,
+): Promise<number> {
+  let persistedCount = 0;
+  const fresh = freshNewsItems(items).filter(item => !isDemoNews(item));
+  const eligible = config.NEWS_FILTER_COMMENTARY !== false ? filterHighSignalNews(fresh) : fresh;
+  for (const item of await translateNewsItemsToChinese(eligible)) {
     const created = await createNewsItem(item);
     if (created) {
-      await enqueueNewsItem(created.id); // 幂等：1小时内重复 ID 自动跳过
+      persistedCount++;
+      // Keep every source in the timeline, but notify/analyze a headline revision only once.
+      if (created.firstRevision === false) continue;
+      // Capture must not be blocked by signal cooldowns, AI budgets or queue outages.
+      try {
+        if (!config.ENABLE_AI_SIGNAL) {
+          await enqueueNewsItem(created.id);
+          continue;
+        }
+        const eligible = await applyPreFilter([item], market);
+        if (eligible.length) await enqueueNewsItem(created.id);
+      } catch (error) {
+        logger.error(`News ${created.id} persisted but analysis enqueue failed:`, error);
+      }
     }
   }
+  return persistedCount;
 }
 
-export async function runUSStockFetch(): Promise<void> {
+/** Unknown publication dates remain eligible, after all dated articles. */
+export function freshNewsItems(items: Partial<NewsItem>[], now = Date.now()): Partial<NewsItem>[] {
+  const timestamp = (item: Partial<NewsItem>): number | null => {
+    if (item.publishedAt == null) return null;
+    const value = new Date(item.publishedAt).getTime();
+    return Number.isFinite(value) ? value : null;
+  };
+  const cutoff = now - config.NEWS_MAX_AGE_HOURS * 3600_000;
+  return items.filter(item => { const time = timestamp(item); return time === null || time >= cutoff; })
+    .map(item => item.publishedAt != null && timestamp(item) === null ? { ...item, publishedAt: undefined } : item)
+    .sort((a, b) => (timestamp(b) ?? -Infinity) - (timestamp(a) ?? -Infinity));
+}
+
+export async function runUSStockFetch(): Promise<number> {
   try {
     logger.info('Fetching US stock news...');
-    const items = await fetchUSStockNewsRaw();
-    await persistAndQueue(items, '', 'us');
+    const items = await fetchUSStockNewsRaw(false);
+    return await persistAndQueue(items, 'us');
   } catch (error) {
     logger.error('runUSStockFetch failed:', error);
     throw error;
   }
 }
 
-export async function runHKStockFetch(): Promise<void> {
+export async function runHKStockFetch(): Promise<number> {
   try {
     logger.info('Fetching HK stock news...');
-    const items = await fetchHKStockNewsRaw();
-    await persistAndQueue(items, '', 'hk');
+    const items = await fetchHKStockNewsRaw(false);
+    return await persistAndQueue(items, 'hk');
   } catch (error) {
     logger.error('runHKStockFetch failed:', error);
     throw error;
   }
 }
 
-export async function runAStockFetch(): Promise<void> {
+export async function runAStockFetch(): Promise<number> {
   try {
     logger.info('Fetching A stock news...');
-    const items = await fetchAStockNewsRaw();
-    await persistAndQueue(items, '', 'a');
+    const items = await fetchAStockNewsRaw(false);
+    return await persistAndQueue(items, 'a');
   } catch (error) {
     logger.error('runAStockFetch failed:', error);
     throw error;
   }
 }
 
-export async function runBTCFetch(): Promise<void> {
+export async function runBTCFetch(): Promise<number> {
   try {
     logger.info('Fetching BTC news...');
-    const items = await fetchBTCNewsRaw();
-    await persistAndQueue(items, 'BTC', 'btc');
+    const items = await fetchBTCNewsRaw(false);
+    return await persistAndQueue(items, 'btc');
   } catch (error) {
     logger.error('runBTCFetch failed:', error);
     throw error;
   }
 }
 
-export async function runMacroFetch(): Promise<void> {
+export async function runMacroFetch(): Promise<number> {
   try {
     logger.info('Fetching macro news...');
-    const items = await fetchMacroNewsRaw();
-    await persistAndQueue(items, '', 'macro');
+    const items = await fetchMacroNewsRaw(false);
+    return await persistAndQueue(items, 'macro');
   } catch (error) {
     logger.error('runMacroFetch failed:', error);
     throw error;
@@ -174,47 +197,49 @@ export async function runMacroFetch(): Promise<void> {
 // ─── Cron 注册 ────────────────────────────────────────────────────────────────
 
 export function startUSStockFetcher() {
-  cron.schedule('*/5 * * * *', async () => {
+  const task = cron.schedule(config.NEWS_POLL_CRON, async () => {
     try { await runUSStockFetch(); } catch (error) { logger.error('Error in US stock fetcher:', error); }
   });
   logger.info('US stock fetcher started');
+  return task;
 }
 
 export function startHKStockFetcher() {
-  cron.schedule('*/5 * * * *', async () => {
+  const task = cron.schedule(config.NEWS_POLL_CRON, async () => {
     try { await runHKStockFetch(); } catch (error) { logger.error('Error in HK stock fetcher:', error); }
   });
   logger.info('HK stock fetcher started');
+  return task;
 }
 
 export function startAStockFetcher() {
-  cron.schedule('*/5 * * * *', async () => {
+  const task = cron.schedule(config.NEWS_POLL_CRON, async () => {
     try { await runAStockFetch(); } catch (error) { logger.error('Error in A stock fetcher:', error); }
   });
   logger.info('A stock fetcher started');
+  return task;
 }
 
 export function startBTCFetcher() {
-  cron.schedule('0 */4 * * *', async () => {
+  const task = cron.schedule(config.NEWS_POLL_CRON, async () => {
     try { await runBTCFetch(); } catch (error) { logger.error('Error in BTC fetcher:', error); }
   });
   logger.info('BTC fetcher started');
+  return task;
 }
 
 export function startMacroFetcher() {
-  cron.schedule('*/30 * * * *', async () => {
+  const task = cron.schedule(config.MACRO_POLL_CRON, async () => {
     try { await runMacroFetch(); } catch (error) { logger.error('Error in macro fetcher:', error); }
   });
   logger.info('Macro news fetcher started');
+  return task;
 }
 
 export function startAllFetchers() {
-  startUSStockFetcher();
-  startHKStockFetcher();
-  startAStockFetcher();
-  startBTCFetcher();
-  startMacroFetcher();
+  const tasks = [startUSStockFetcher(), startHKStockFetcher(), startAStockFetcher(), startBTCFetcher(), startMacroFetcher()];
   logger.info('All news fetchers started');
+  return tasks;
 }
 
 // ─── 多市场并发拉取（供 MCP pipeline 等场景调用，最多3并发防止 API 超频）──────
@@ -228,4 +253,43 @@ export async function runAllFetchesConcurrent(): Promise<void> {
     () => runMacroFetch().catch((e: Error) => logger.error('runMacroFetch failed:', e)),
   ];
   await pLimit(tasks, 3);
+}
+
+export interface ImmediateNewsRefreshResult {
+  persistedCount: number;
+  cooldown: boolean;
+  retryAfterMs: number;
+}
+
+const IMMEDIATE_REFRESH_COOLDOWN_MS = 15_000;
+let lastImmediateRefreshAt: number | undefined;
+let immediateRefreshInFlight = false;
+
+/** One process-wide refresh at a time, shared by all authenticated users. */
+export async function triggerImmediateNewsRefresh(): Promise<ImmediateNewsRefreshResult> {
+  const now = Date.now();
+  const remaining = lastImmediateRefreshAt === undefined ? 0
+    : Math.max(0, IMMEDIATE_REFRESH_COOLDOWN_MS - (now - lastImmediateRefreshAt));
+  if (immediateRefreshInFlight || remaining > 0) {
+    return { persistedCount: 0, cooldown: true, retryAfterMs: remaining || IMMEDIATE_REFRESH_COOLDOWN_MS };
+  }
+  lastImmediateRefreshAt = now;
+  immediateRefreshInFlight = true;
+  try {
+    const fetches = [runUSStockFetch, runHKStockFetch, runAStockFetch, runBTCFetch, runMacroFetch];
+    const results = await pLimit(fetches.map(fetch => async () => {
+      try { return await fetch(); } catch (error) {
+        logger.error('Immediate news refresh market failed:', error);
+        return null;
+      }
+    }), 3);
+    if (results.every(count => count === null)) throw new Error('All news sources failed to refresh');
+    return {
+      persistedCount: results.reduce<number>((total, count) => total + (count ?? 0), 0),
+      cooldown: false,
+      retryAfterMs: Math.max(0, IMMEDIATE_REFRESH_COOLDOWN_MS - (Date.now() - now)),
+    };
+  } finally {
+    immediateRefreshInFlight = false;
+  }
 }

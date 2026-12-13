@@ -1,3 +1,4 @@
+import { execSync } from 'child_process';
 /**
  * 开发日报调度器
  * 
@@ -43,7 +44,6 @@ export function approveAndCommit(): { success: boolean; message: string } {
   }
   
   try {
-    const { execSync } = require('child_process');
     
     execSync('git add -A', { cwd: process.cwd() });
     execSync('git commit -m "feat: 日常更新"', { cwd: process.cwd() });

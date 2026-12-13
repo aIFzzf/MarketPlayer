@@ -1,5 +1,21 @@
 # 富途 API 模块
 
+## 官方 OAuth MCP
+
+在交易页账户弹窗的「富途牛牛 (Futu MCP)」区域点击「一键富途 OAuth 授权登录」即可连接。
+使用 OAuth 2.1 PKCE S256 和动态客户端注册，无需配置 client ID、client secret 或 API Key。
+访问令牌和刷新令牌加密保存在当前用户的 `broker_accounts` 富途绑定中。
+
+默认 MCP 地址为 `https://mcp.futunn.com/mcp`，可通过 `FUTU_MCP_URL` 覆盖。
+回调默认使用 `PUBLIC_BASE_URL` 下的 `/api/account/broker/futu/oauth/callback`，
+也可通过 `FUTU_OAUTH_CALLBACK_URL` 配置。生产环境应使用浏览器可访问的 HTTPS 地址。
+
+OAuth 持仓读取使用官方 `account_authorized_trd_accs`、`account_funds` 和 `account_positions` 工具，
+将已授权业务账户的资产和可用资金统一折算为 USD；持仓价格和市值保留原币种。
+目前支持 MarketPlayer 的美股、港股和 A 股持仓；无法估值或不支持的持仓会使读取失败。
+令牌到期前自动刷新，刷新失败时提示重新授权。断开绑定会删除本地凭据，并在服务声明撤销端点时尝试撤销令牌。
+OAuth 仅用于账户读取；OpenD 自动下单仍使用下方独立配置。
+
 ## 架构概览
 
 ```

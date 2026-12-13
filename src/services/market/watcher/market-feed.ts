@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 /**
  * 富途 WebSocket 实时行情订阅
  * 
@@ -189,7 +190,6 @@ trd_ctx.close()
    */
   private runPython(code: string): Promise<{ success: boolean; data?: string; error?: string }> {
     return new Promise((resolve) => {
-      const { spawn } = require('child_process');
       
       const child = spawn('python3', ['-c', code], {
         env: { 

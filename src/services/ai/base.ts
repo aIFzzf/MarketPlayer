@@ -37,6 +37,7 @@ export interface AIProvider {
 }
 
 export interface AIOptions {
+  timeoutMs?: number;
   temperature?: number;
   maxTokens?: number;
   systemPrompt?: string;
@@ -102,7 +103,7 @@ class AnthropicProvider implements AIProvider {
       temperature: options?.temperature || 0.7,
       system: systemPrompt,
       messages: chatMessages,
-    });
+    }, options?.timeoutMs ? { timeout: options.timeoutMs, maxRetries: 0 } : undefined);
 
     const firstBlock = response.content[0];
     const content = firstBlock?.type === 'text' ? firstBlock.text : '';
@@ -149,6 +150,7 @@ class OpenAIProvider implements AIProvider {
       temperature: options?.temperature || 0.7,
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
     }, {
+      timeout: options?.timeoutMs,
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json',
@@ -196,6 +198,7 @@ class AzureProvider implements AIProvider {
       temperature: options?.temperature || 0.7,
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
     }, {
+      timeout: options?.timeoutMs,
       headers: {
         'api-key': this.apiKey,
         'Content-Type': 'application/json',
@@ -242,6 +245,7 @@ class ZhipuProvider implements AIProvider {
       temperature: options?.temperature || 0.7,
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
     }, {
+      timeout: options?.timeoutMs,
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json',
@@ -289,6 +293,7 @@ class CustomProvider implements AIProvider {
       temperature: options?.temperature || 0.7,
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
     }, {
+      timeout: options?.timeoutMs,
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json',

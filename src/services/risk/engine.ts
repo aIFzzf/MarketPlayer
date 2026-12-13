@@ -1,15 +1,25 @@
+import { dailyLossFromEquity } from '../broker/daily-equity';
 import { Position, AccountSnapshot } from '../../models/position';
 import { ManualPosition, User, getRiskLimits } from '../../models/user';
 import { RiskCheckResult } from '../../models/signal';
 import { logger } from '../../utils/logger';
+import { normalizeSymbol } from '../market-data/symbol';
 
 export interface RiskCheckInput {
   user: User;
   symbol: string;
   market: string;
   suggestedPositionPct: number;
+  direction?: 'buy' | 'sell';
   accountSnapshot: AccountSnapshot;
   manualPositions: ManualPosition[];
+  /** Positive percentage points lost today; omitted when daily P&L is unavailable. */
+  dailyLossPct?: number;
+}
+
+function positionKey(symbol: string, market: string): string {
+  try { return `${market}:${normalizeSymbol(symbol, market as Position['market'])}`; }
+  catch { return `${market}:${symbol}`; }
 }
 
 // 合并持仓：富途 + 用户手动填写
@@ -17,7 +27,7 @@ function mergePositions(
   futuPositions: Position[],
   manualPositions: ManualPosition[]
 ): Position[] {
-  const merged = [...futuPositions];
+  const merged = futuPositions.map(position => ({ ...position }));
   
   for (const manual of manualPositions) {
     // 检查手动填写的持仓是否更新超过24小时
@@ -28,7 +38,7 @@ function mergePositions(
     }
     
     const existing = merged.find(
-      p => p.symbol === manual.symbol && p.market === manual.market
+      p => positionKey(p.symbol, p.market) === positionKey(manual.symbol, manual.market)
     );
     
     if (existing) {
@@ -37,7 +47,7 @@ function mergePositions(
     } else {
       merged.push({
         symbol: manual.symbol,
-        market: manual.market as any,
+        market: manual.market,
         quantity: manual.quantity,
         marketValue: manual.quantity * (manual.avgCost ?? 0),
         positionPct: 0,
@@ -59,31 +69,63 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   const allPositions = mergePositions(accountSnapshot.positions, manualPositions);
   const totalAssets = accountSnapshot.totalAssets;
   
+  const brokerName = { longbridge: '长桥', futu: '富途' }[accountSnapshot.broker] ?? accountSnapshot.broker;
+  const coverageNote = `风控仅覆盖${brokerName}账户，如您在其他平台持有相同标的，请在确认前手动核查总仓位`;
+  if (!Number.isFinite(totalAssets) || totalAssets <= 0) {
+    return {
+      status: 'blocked', currentSinglePositionPct: 0, projectedSinglePositionPct: 0,
+      currentTotalPositionPct: 0, projectedTotalPositionPct: 0,
+      availableCash: accountSnapshot.availableCash,
+      singlePositionLimit: limits.singlePositionLimit, totalPositionLimit: limits.totalPositionLimit,
+      warningMessages: [], blockReasons: ['账户总资产无效或小于等于0，无法计算下单仓位'],
+      dataSource: accountSnapshot.source, checkedAt: new Date(), coverageNote,
+    };
+  }
+
   // 计算当前该标的持仓占比
   const currentSymbolPosition = allPositions.find(
-    p => p.symbol === symbol && p.market === market
+    p => positionKey(p.symbol, p.market) === positionKey(symbol, market)
   );
   const currentSinglePositionPct = currentSymbolPosition
     ? (currentSymbolPosition.marketValue / totalAssets) * 100
     : 0;
   
   // 计算下单后预计占比
-  const orderValue = totalAssets * (suggestedPositionPct / 100);
-  const projectedSinglePositionPct = currentSinglePositionPct +
-    (orderValue / totalAssets * 100);
+  const delta = (input.direction === 'sell' ? -1 : 1) * suggestedPositionPct;
+  const projectedSinglePositionPct = Math.abs(currentSinglePositionPct + delta);
   
   // 当前总仓位
   const currentTotalPositionPct = allPositions.reduce(
-    (sum, p) => sum + (p.marketValue / totalAssets * 100), 0
+    (sum, p) => sum + (Math.abs(p.marketValue) / totalAssets * 100), 0
   );
-  const projectedTotalPositionPct = currentTotalPositionPct + suggestedPositionPct;
+  const projectedTotalPositionPct = currentTotalPositionPct - Math.abs(currentSinglePositionPct) + projectedSinglePositionPct;
   
   // 可用资金
   const availableCash = accountSnapshot.availableCash;
-  const requiredCash = totalAssets * (suggestedPositionPct / 100);
+  const requiredCash = input.direction === 'sell' ? 0 : totalAssets * (suggestedPositionPct / 100);
   
   // ---- 风控规则检查 ----
-  
+  // Count held symbols before netting: opposite holdings at different brokers
+  // still represent an open symbol, even when their net quantity is zero.
+  const openPositions = new Set([...accountSnapshot.positions,
+    ...manualPositions.filter(p => Date.now() - p.updatedAt.getTime() <= 24 * 3600000),
+  ].filter(p => Number(p.quantity) !== 0)
+    .map(p => positionKey(p.symbol, p.market)));
+  if (user.maxOpenPositions != null && !openPositions.has(positionKey(symbol, market)) &&
+      openPositions.size >= user.maxOpenPositions) {
+    blockReasons.push(`当前持仓标的数${openPositions.size}，已达上限${user.maxOpenPositions}，不能新开标的仓位`);
+  }
+  const limit = user.maxDailyLossPct;
+  const dailyLossPct = input.dailyLossPct ?? accountSnapshot.dailyLossPct ??
+    (limit == null ? undefined : await dailyLossFromEquity(user.id, accountSnapshot));
+  const dailyLossPassed = limit == null || (accountSnapshot.source === 'live' &&
+    Number.isFinite(dailyLossPct) && dailyLossPct! < Number(limit));
+  if (!dailyLossPassed) {
+    blockReasons.push(accountSnapshot.source !== 'live' || !Number.isFinite(dailyLossPct)
+      ? '无法核实当日亏损，已阻止委托'
+      : `当日亏损${dailyLossPct!.toFixed(2)}%，已达上限${limit}%`);
+  }
+
   // 规则1：单标的上限
   if (projectedSinglePositionPct > limits.singlePositionLimit) {
     if (currentSinglePositionPct >= limits.singlePositionLimit) {
@@ -128,7 +170,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   }
   
   return {
-    status,
+    status, dailyLossPassed, dailyLossPct,
     currentSinglePositionPct,
     projectedSinglePositionPct,
     currentTotalPositionPct,
@@ -140,7 +182,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
     blockReasons,
     dataSource: accountSnapshot.source,
     checkedAt: new Date(),
-    coverageNote: '风控仅覆盖富途账户，如您在其他平台持有相同标的，请在确认前手动核查总仓位',
+    coverageNote,
   };
 }
 

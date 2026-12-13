@@ -5,11 +5,10 @@
  * 供其他 agent 查询
  */
 
-import pg from 'pg';
-import { config } from '../config';
-import { logger } from '../utils/logger';
+import { Pool } from 'pg';
+import { config } from '../../config';
+import { logger } from '../../utils/logger';
 
-const { Pool } = pg;
 let pool: Pool | null = null;
 
 function getPool(): Pool {

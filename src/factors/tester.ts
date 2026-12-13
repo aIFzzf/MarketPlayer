@@ -1,3 +1,4 @@
+import { calculateAllFactors } from './calculator';
 /**
  * 因子测试框架
  * IC/IR计算、分层回测、相关性矩阵
@@ -224,7 +225,6 @@ export function testFactorForSymbol(
 ): FactorTestResult | null {
   // 获取历史因子数据
   // 简化：使用当前因子值 + 模拟历史
-  const { calculateAllFactors } = require('./calculator');
   const current = calculateAllFactors(symbol);
   
   if (!current) return null;

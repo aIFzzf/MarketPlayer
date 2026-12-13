@@ -1,3 +1,5 @@
+import path from 'path';
+import fs from 'fs';
 /**
  * 金融团队每日自我学习定时任务
  * 每日运行回测 + 生成投资推荐
@@ -53,8 +55,6 @@ export async function runDailyLearning(): Promise<void> {
     const report = formatRecommendationReport(recommendations);
     
     // 4. 保存报告
-    const fs = require('fs');
-    const path = require('path');
     const reportPath = path.join(process.cwd(), 'logs', `recommendation-${new Date().toISOString().slice(0,10)}.md`);
     const dir = path.dirname(reportPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });

@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 /**
  * 指标计算引擎
  * 使用 pandas-ta 计算技术指标
@@ -80,7 +81,6 @@ print('RESULT:', json.dumps(result))
 `;
   
   return new Promise((resolve) => {
-    const { spawn } = require('child_process');
     
     const child = spawn('python3', ['-c', pythonCode], {
       env: { 

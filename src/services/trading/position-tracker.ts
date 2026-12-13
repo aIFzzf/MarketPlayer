@@ -1,3 +1,4 @@
+import { spawn } from 'child_process';
 /**
  * 实盘操作跟踪服务
  * 
@@ -75,7 +76,6 @@ async function virtualBuy(code: string, name: string, price: number, qty: number
     const symbol = code.replace('US.', '');
     const futuCode = `US.${symbol}`;
     
-    const { spawn } = require('child_process');
     
     const pythonCode = `
 from futu import *
@@ -123,7 +123,6 @@ async function virtualSell(code: string, name: string, price: number, qty: numbe
     const symbol = code.replace('US.', '');
     const futuCode = `US.${symbol}`;
     
-    const { spawn } = require('child_process');
     
     const pythonCode = `
 from futu import *

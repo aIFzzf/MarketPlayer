@@ -1,6 +1,6 @@
 import { logger } from '../../utils/logger';
-import { config } from '../../config';
-import type { FeishuEvent, FeishuCardActionEvent, FeishuMessageEvent } from './types';
+import { getDelivery } from '../../db/queries';
+import type { FeishuEvent, FeishuCardActionEvent } from './types';
 import {
   stepConfirmOrder,
   stepIgnoreDelivery,
@@ -11,7 +11,6 @@ import {
 } from '../../queues/steps/order-interact';
 import { updateMessage } from './bot';
 import { remindQueue } from '../../queues/remind-queue';
-import { handleTechnicalQuery } from './technical-query';
 
 /**
  * 处理飞书事件回调
@@ -25,60 +24,13 @@ export async function handleFeishuEvent(event: FeishuEvent): Promise<any> {
   }
 
   // 卡片按钮点击事件
-  if (header.event_type === 'card.action.trigger') {
-    await handleCardAction(eventData as FeishuCardActionEvent);
-    return { code: 0 };
-  }
-
-  // 用户消息事件
-  if (header.event_type === 'im.message.receive_v1') {
-    await handleUserMessage(eventData as FeishuMessageEvent);
+  if (header.event_type === 'card.action.trigger' && eventData && 'action' in eventData) {
+    await handleCardAction(eventData);
     return { code: 0 };
   }
 
   logger.warn(`Unknown Feishu event type: ${header.event_type}`);
   return { code: 0 };
-}
-
-/**
- * 处理用户文本消息
- */
-async function handleUserMessage(eventData: FeishuMessageEvent): Promise<void> {
-  try {
-    const { message, chat_id, sender } = eventData;
-    const openId = sender?.open_id;
-    const text = message?.message_id ? '' : (eventData as any).message?.message?.text;
-    
-    if (!openId || !text) {
-      logger.debug('[Feishu] 忽略无法处理的消息');
-      return;
-    }
-
-    logger.info(`[Feishu] 收到用户消息 from ${openId}: ${text}`);
-
-    // 处理技术指标查询
-    if (text.match(/^(指标|技术|分析|查询|看)\s*[A-Za-z0-9]/i) || 
-        text.match(/^[A-Z]{1,5}$/i) ||
-        text.match(/^\d{5,6}$/) ||
-        text.match(/^(苹果|特斯拉|微软|谷歌|英伟达|腾讯|阿里|茅台|平安)/)) {
-      await handleTechnicalQuery(openId, text);
-      return;
-    }
-
-    // 默认回复帮助信息
-    const helpText = `📌 **MarketPlayer 命令**:
-- 指标 AAPL / MSFT / TSLA
-- 技术分析 600519 / 00700
-- 查询 茅台 / 腾讯
-
-支持: A股(6位代码), 美股(字母), 港股(5位代码)`;
-    
-    const { sendMessageToUser } = await import('./bot');
-    await sendMessageToUser(openId, { text: helpText });
-
-  } catch (error) {
-    logger.error('[Feishu] 处理用户消息失败:', error);
-  }
 }
 
 /**
@@ -123,12 +75,38 @@ async function handleCardAction(eventData: FeishuCardActionEvent): Promise<void>
         break;
       }
       case 'adjust': {
-        // 飞书不支持 Modal，需要通过其他方式实现
-        // 这里简化处理，提示用户使用其他方式调整
-        await updateCardMessage(
-          open_message_id,
-          '⚠️ 飞书暂不支持直接调整仓位，请使用 Discord 或 API 调整'
-        );
+        const delivery = await getDelivery(deliveryId);
+        if (!delivery || delivery.orderToken !== orderToken || !['pending', 'order_failed'].includes(delivery.status)) {
+          await updateCardMessage(open_message_id, '❌ 推送记录不存在或已失效，请使用最新消息操作');
+          break;
+        }
+        if (action.option !== undefined) {
+          const pct = Number(action.option);
+          if (!Number.isFinite(pct) || pct <= 0 || pct > 100) {
+            await showPositionSelector(open_message_id, deliveryId, orderToken, '请输入大于 0 且不超过 100 的数字');
+            break;
+          }
+          await updateMessage(open_message_id, { elements: [
+            { tag: 'div', text: { tag: 'plain_text', content: `调整仓位至 ${pct}%，请确认下单。` } },
+            { tag: 'action', actions: [
+              { tag: 'button', text: { tag: 'plain_text', content: '✅ 按调整仓位确认' }, type: 'primary',
+                value: { action: 'adjust_confirm', deliveryId, orderToken, positionPct: pct } },
+              { tag: 'button', text: { tag: 'plain_text', content: '重新调整' },
+                value: { action: 'adjust', deliveryId, orderToken } },
+            ] },
+          ] });
+        } else {
+          await showPositionSelector(open_message_id, deliveryId, orderToken);
+        }
+        break;
+      }
+      case 'adjust_confirm': {
+        const result = await stepAdjustAndConfirm(deliveryId, orderToken, action.value.positionPct);
+        if (result.kind === 'validation_error') {
+          await showPositionSelector(open_message_id, deliveryId, orderToken, result.message);
+        } else {
+          await replyConfirmResult(result, open_message_id);
+        }
         break;
       }
       case 'remind': {
@@ -159,6 +137,17 @@ async function handleCardAction(eventData: FeishuCardActionEvent): Promise<void>
   } catch (error) {
     logger.error('Error handling Feishu card action:', error);
   }
+}
+
+async function showPositionSelector(messageId: string, deliveryId: string, orderToken: string, error?: string): Promise<void> {
+  await updateMessage(messageId, { elements: [
+    { tag: 'div', text: { tag: 'plain_text', content: error ?? '选择账户仓位百分比，下一步确认下单。' } },
+    { tag: 'action', actions: [{
+      tag: 'select_static', placeholder: { tag: 'plain_text', content: '选择仓位 (1–100%)' },
+      value: { action: 'adjust', deliveryId, orderToken },
+      options: Array.from({ length: 100 }, (_, i) => ({ text: { tag: 'plain_text', content: `${i + 1}%` }, value: String(i + 1) })),
+    }] },
+  ] });
 }
 
 /**
@@ -227,7 +216,7 @@ async function handleRemind(
   openId: string,
   messageId: string
 ): Promise<void> {
-  const jobId = `remind:${deliveryId}`;
+  const jobId = `remind-feishu-${deliveryId}`;
   const existing = await remindQueue.getJob(jobId);
   if (existing) {
     await updateCardMessage(messageId, '⏰ 提醒已设置，请等待');
