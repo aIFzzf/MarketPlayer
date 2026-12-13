@@ -411,16 +411,26 @@
         <div class="lei-panel-head">
           <div>
             <h2>🗓️ 未来重大事件时间轴（宏观数据 · 核心财报 · 中美政治/选举）</h2>
-            <p class="lei-timeline-sub">按未来发生时间升序排列，结合东方财富实时宏观日历 + 中美政策与核心财报窗口，点击标的直达 K 线工作台</p>
+            <p class="lei-timeline-sub">横向可视化时间轴 · 每周日 20:00 自动推送下周大事到手机/邮箱 · 支持滚轮左右滑动，点击标的直达 K 线</p>
           </div>
-          <div class="lei-seg-tabs" id="lei-timeline-tabs">
-            <button class="active" type="button" data-tcat="all">全部</button>
-            <button type="button" data-tcat="macro_data">📊 重要数据</button>
-            <button type="button" data-tcat="earnings">💼 核心财报</button>
-            <button type="button" data-tcat="politics">🏛️ 中美政治/选举</button>
+          <div class="lei-tl-toolbar">
+            <div class="lei-seg-tabs" id="lei-timeline-tabs">
+              <button class="active" type="button" data-tcat="all">全部</button>
+              <button type="button" data-tcat="macro_data">📊 数据</button>
+              <button type="button" data-tcat="earnings">💼 财报</button>
+              <button type="button" data-tcat="politics">🏛️ 政治/选举</button>
+            </div>
+            <button id="lei-tl-push-btn" class="lei-tl-push-btn" type="button" title="立即将未来 10 天重大事件推送到已配置的 Bark / 邮箱 / 飞书">📨 推送下周大事</button>
+            <div class="lei-tl-nav-btns">
+              <button id="lei-tl-prev" type="button" aria-label="向左滚动时间轴">←</button>
+              <button id="lei-tl-next" type="button" aria-label="向右滚动时间轴">→</button>
+            </div>
           </div>
         </div>
-        <div id="lei-timeline-list" class="lei-timeline-grid"></div>
+        <div id="lei-tl-push-status" class="lei-tl-push-status" hidden></div>
+        <div id="lei-timeline-scroll" class="lei-axis-scroll">
+          <div id="lei-timeline-list" class="lei-axis-track"></div>
+        </div>
       </section>
 
       <section class="lei-filter-bar" aria-label="指标分类筛选">
@@ -494,36 +504,101 @@
         timelineRoot.innerHTML = '<div class="lei-timeline-empty">该分类下暂无未来 180 天内的排期事件</div>';
         return;
       }
-      timelineRoot.innerHTML = list.map(ev => {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const originHtml = `
+        <div class="lei-axis-origin" aria-label="当前时间起点">
+          <div class="lei-axis-origin-badge">📍 今天</div>
+          <div class="lei-axis-origin-dot"></div>
+          <div class="lei-axis-origin-date">${esc(todayIso)}</div>
+        </div>
+      `;
+      const nodesHtml = list.map((ev, idx) => {
+        const posCls = idx % 2 === 0 ? 'pos-top' : 'pos-bottom';
         const soonCls = ev.daysUntil <= 7 ? 'soon' : '';
         const impCls = ev.importance === 'high' ? 'high' : 'medium';
-        const srcTag = ev.source === 'Eastmoney' ? '东财实时日历' : '官方日程窗口';
-        const symChips = (ev.symbols || []).slice(0, 4).map(sym => `
+        const symChips = (ev.symbols || []).slice(0, 3).map(sym => `
           <a class="lei-sym-chip" href="/dashboard/trade.html?symbol=${encodeURIComponent(sym)}&market=${encodeURIComponent(inferTradeMarket(sym))}" title="查看 ${esc(sym)} K 线">${esc(sym)} ↗</a>
         `).join('');
-        return `
-          <article class="lei-tl-card ${impCls}">
-            <div class="lei-tl-head">
-              <div class="lei-tl-date-wrap">
-                <strong class="lei-tl-date">${esc(ev.date)}</strong>
-                <span class="lei-tl-countdown ${soonCls}">${esc(countdownLabel(ev.daysUntil))}</span>
-              </div>
-              <div class="lei-tl-tags">
-                <span class="lei-tl-region">${esc(regionLabel(ev.region))}</span>
-                <span class="lei-tl-cat cat-${esc(ev.category)}">${esc(ev.categoryLabel)}</span>
-                ${ev.importance === 'high' ? '<span class="lei-tl-imp">高影响</span>' : ''}
-              </div>
+        const cardHtml = `
+          <article class="lei-axis-card ${impCls} cat-${esc(ev.category)}">
+            <div class="lei-tl-tags">
+              <span class="lei-tl-region">${esc(regionLabel(ev.region))}</span>
+              <span class="lei-tl-cat cat-${esc(ev.category)}">${esc(ev.categoryLabel)}</span>
+              ${ev.importance === 'high' ? '<span class="lei-tl-imp">高影响</span>' : ''}
             </div>
-            <div class="lei-tl-title">${esc(ev.title)}</div>
+            <div class="lei-tl-title" title="${esc(ev.title)}">${esc(ev.title)}</div>
             <p class="lei-tl-detail">${esc(ev.detail)}</p>
-            <div class="lei-tl-foot">
-              <div class="lei-symbol-chips">${symChips}</div>
-              <span class="lei-tl-src">${esc(srcTag)}</span>
-            </div>
+            <div class="lei-symbol-chips">${symChips}</div>
           </article>
         `;
+        const dateBadge = `
+          <div class="lei-axis-date-pin">
+            <strong>${esc(ev.date.slice(5))}</strong>
+            <span class="lei-tl-countdown ${soonCls}">${esc(countdownLabel(ev.daysUntil))}</span>
+          </div>
+        `;
+        return `
+          <div class="lei-axis-item ${posCls} ${impCls} cat-${esc(ev.category)}">
+            <div class="lei-axis-slot lei-axis-slot-top">${posCls === 'pos-top' ? cardHtml : dateBadge}</div>
+            <div class="lei-axis-spine-cell">
+              <span class="lei-axis-stem"></span>
+              <span class="lei-axis-dot"></span>
+            </div>
+            <div class="lei-axis-slot lei-axis-slot-bottom">${posCls === 'pos-bottom' ? cardHtml : dateBadge}</div>
+          </div>
+        `;
       }).join('');
+      timelineRoot.innerHTML = `<div class="lei-axis-line" aria-hidden="true"></div>${originHtml}${nodesHtml}`;
     }
+
+    const timelineScroll = root.querySelector('#lei-timeline-scroll');
+    root.querySelector('#lei-tl-prev')?.addEventListener('click', () => {
+      timelineScroll?.scrollBy({ left: -460, behavior: 'smooth' });
+    });
+    root.querySelector('#lei-tl-next')?.addEventListener('click', () => {
+      timelineScroll?.scrollBy({ left: 460, behavior: 'smooth' });
+    });
+    timelineScroll?.addEventListener('wheel', event => {
+      if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+        event.preventDefault();
+        timelineScroll.scrollLeft += event.deltaY;
+      }
+    }, { passive: false });
+
+    const pushBtn = root.querySelector('#lei-tl-push-btn');
+    const pushStatus = root.querySelector('#lei-tl-push-status');
+    pushBtn?.addEventListener('click', async () => {
+      pushBtn.disabled = true;
+      pushBtn.textContent = '推送中…';
+      if (pushStatus) {
+        pushStatus.hidden = false;
+        pushStatus.className = 'lei-tl-push-status';
+        pushStatus.textContent = '正在汇总未来 10 天重大事件并发送到你的通知渠道…';
+      }
+      try {
+        const res = await window.MarketAuth.fetch('/api/market/macro/timeline/push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lookaheadDays: 10 }),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(payload.error || '推送失败');
+        if (pushStatus) {
+          pushStatus.className = 'lei-tl-push-status ok';
+          pushStatus.textContent = payload.sentUsers > 0
+            ? `✅ 已推送「${payload.title}」（共 ${payload.eventCount} 项事件）到你的通知渠道`
+            : `⚠️ 已生成「${payload.title}」，但未检测到已启用的外部推送渠道（请先在通知设置配置 Bark/邮箱）`;
+        }
+      } catch (err) {
+        if (pushStatus) {
+          pushStatus.className = 'lei-tl-push-status err';
+          pushStatus.textContent = `❌ 推送失败：${err.message}`;
+        }
+      } finally {
+        pushBtn.disabled = false;
+        pushBtn.textContent = '📨 推送下周大事';
+      }
+    });
 
     root.querySelectorAll('#lei-timeline-tabs button').forEach(btn => {
       btn.addEventListener('click', () => {

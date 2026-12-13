@@ -19,6 +19,17 @@ router.get('/macro/lei', async (req, res) => {
     res.status(503).json({ error: '宏观领先指标暂不可用' });
   }
 });
+router.post('/macro/timeline/push', async (req, res) => {
+  try {
+    const authUser = (res.locals as { user?: { id?: string } }).user;
+    const lookaheadDays = Math.min(30, Math.max(3, Number(req.body?.lookaheadDays) || 10));
+    const { runWeeklyEventsPush } = await import('../../services/scheduler/weekly-events');
+    const result = await runWeeklyEventsPush({ userId: authUser?.id, lookaheadDays });
+    res.json({ ok: true, ...result });
+  } catch {
+    res.status(503).json({ error: '下周大事推送失败，请稍后重试' });
+  }
+});
 router.get('/macro/:id', async (req, res) => {
   const id = String(req.params.id);
   if (!macroIds.includes(id)) {

@@ -16,6 +16,7 @@ import { initAllFutuConnections } from './services/futu/connection';
 import { startAllFetchers } from './services/scheduler/news-fetcher';
 import { startExpiryChecker } from './services/scheduler/expiry-checker';
 import { startDailyReviewScheduler, drainDailyReviewScheduler } from './services/scheduler/daily-review-scheduler';
+import { startWeeklyEventsScheduler, drainWeeklyEventsScheduler } from './services/scheduler/weekly-events';
 import { startQuantTrainerScheduler, drainQuantTrainerScheduler } from './services/scheduler/quant-trainer-scheduler';
 import { drainLoopJobs } from './services/quant/loop-job-manager';
 import { logger } from './utils/logger';
@@ -59,7 +60,7 @@ export async function bootstrap() {
 
     // 5. 启动定时任务
     logger.info('Starting scheduled tasks...');
-    scheduledTasks.push(...startAllFetchers(), startExpiryChecker(), startDailyReviewScheduler());
+    scheduledTasks.push(...startAllFetchers(), startExpiryChecker(), startDailyReviewScheduler(), startWeeklyEventsScheduler());
     const tracking = startSignalTracking();
     if (tracking) scheduledTasks.push(tracking);
     const recovery = startOrderRecovery();
@@ -128,6 +129,7 @@ export function shutdown(): Promise<void> {
     await close('order recovery', drainOrderRecovery);
     await close('daily equity scheduler', drainDailyEquity);
     await close('daily review scheduler', () => drainDailyReviewScheduler());
+    await close('weekly events scheduler', () => drainWeeklyEventsScheduler());
     await close('quant trainer scheduler', () => drainQuantTrainerScheduler());
     await close('quant background loop jobs', () => drainLoopJobs());
     const closingHttp = close('HTTP server', () => closeServer(apiServer.httpServer));
