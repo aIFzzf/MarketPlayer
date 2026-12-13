@@ -12,7 +12,7 @@
   };
   const ids = Object.keys(indicators);
   const names = Object.fromEntries(ids.map(id => [id, indicators[id][0]]));
-  const modes = { single: 'A 原值', index: '双线 · 起点 100', diff: 'A − B', ratio: 'A ÷ B' };
+  const modes = { single: 'A 原值', index: '双线对比（起始日基准=100）', diff: 'A − B', ratio: 'A ÷ B' };
   const periods = { 90: '近 90 天', 365: '近 1 年', 1095: '近 3 年' };
   function compare(a, b, mode, days) {
     const other = new Map(b.map(r => [r.day, r.value]));
@@ -187,7 +187,7 @@
       controls.append(select('区间', periods, days, v => { days = v; update(); }));
       panel.replaceChildren(controls);
       const unit = indicators[a][1], rows = compare(data[a]?.rows || [], data[b]?.rows || [], mode, days);
-      const label = mode === 'single' ? unit : mode === 'index' ? '起点 100' : mode === 'ratio' ? '比值' : unit === '%' ? '百分点' : unit;
+      const label = mode === 'single' ? unit : mode === 'index' ? '起始日折算为 100（150 = 较起点涨 50%，50 = 跌 50%）' : mode === 'ratio' ? '比值' : unit === '%' ? '百分点' : unit;
       if (data[a]?.stale || (mode !== 'single' && data[b]?.stale)) {
         panel.append(el('p', '数据有缺年或使用了旧缓存，请核对图表末日并刷新重试。', 'short-rate'));
       }
