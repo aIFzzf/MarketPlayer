@@ -28,6 +28,19 @@ afterAll(async () => {
   await new Promise<void>(resolve => httpServer.close(() => resolve()));
 });
 
+it('keeps research navigation aligned with the workbench and marks only the current page', async () => {
+  const navigation = ['trade', 'decisions', 'committee'].map(page => {
+    const html = readFileSync(path.join(root, 'public', page + '.html'), 'utf8');
+    expect(html).toContain('href="/dashboard/topbar.css"');
+    const links = html.match(/<div class="topbar-left">[\s\S]*?<\/nav>/)?.[0] ?? '';
+    expect(links.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(links).toContain('class="active" href="/dashboard/' + page + '.html" aria-current="page"');
+    return links.replace(' class="active"', '').replace(' aria-current="page"', '');
+  });
+  expect(new Set(navigation).size).toBe(1);
+  expect((await fetch(base + '/dashboard/topbar.css')).status).toBe(200);
+});
+
 it('serves the trading workbench with v4 charts and reachable local assets', async () => {
   const response = await fetch(`${base}/dashboard/trade.html`);
   expect(response.status).toBe(200);

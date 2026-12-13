@@ -1,10 +1,8 @@
 :root { color-scheme:dark; font:15px/1.65 system-ui,sans-serif; background:#0b111b; color:#ebf2ff }
 * { box-sizing:border-box }
 body,h1,h2,h3,p,fieldset { margin:0 }
-header,main { width:min(1120px,92%); margin:auto }
-header,nav,.row { display:flex; flex-wrap:wrap; gap:12px; align-items:center }
-header { justify-content:space-between; padding:18px 0; border-bottom:1px solid #25354a }
-header strong { border-left:5px solid #73acff; padding-left:10px; font-size:19px }
+main { width:min(1120px,92%); margin:auto }
+main nav,.row { display:flex; flex-wrap:wrap; gap:12px; align-items:center }
 main { padding:24px 0 56px }
 a { color:#8cbcff; text-decoration:none }
 a:hover { text-decoration:underline }
@@ -47,6 +45,11 @@ summary { cursor:pointer }
 .sources { margin-bottom:4px }
 .sources strong { color:#bad6fa }
 [id] { scroll-margin-top:20px }
+.topbar + main { --nav-clearance:64px }
+.topbar + main [id] { scroll-margin-top:var(--nav-clearance) }
+@media(max-width:850px) { .topbar + main { --nav-clearance:96px } }
+@media(max-width:720px) { .topbar + main { --nav-clearance:132px } }
+@media(max-width:389px) { .topbar + main { --nav-clearance:166px } }
 article :target { outline:2px solid #79acff; outline-offset:4px }
 .group { margin-top:16px; background:#0e1725; border:1px solid #283a50; padding:12px 16px; border-radius:8px }
 .group h3 { display:inline-block; margin:0 16px 6px 0; font-size:16px }
