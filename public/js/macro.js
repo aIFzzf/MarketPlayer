@@ -219,13 +219,20 @@
   async function load() {
     active?.abort();
     const { signal } = active = new AbortController();
+    const quant = location.hash === '#quant';
+    document.querySelector('h1').textContent = quant ? '个股回测研究' : '宏观看板';
+    document.querySelector('#reload').hidden = quant;
     const treasury = location.hash === '#treasury', research = location.hash === '#research';
-    document.querySelectorAll('nav a').forEach(link => {
-      if (link.hash === (treasury ? '#treasury' : research ? '#research' : '#monitor')) link.setAttribute('aria-current', 'page');
+    document.querySelectorAll('main nav a').forEach(link => {
+      if (link.hash === (quant ? '#quant' : treasury ? '#treasury' : research ? '#research' : '#monitor')) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
     view.replaceChildren();
     if (!window.MarketAuth.getToken()) { status.textContent = '请先返回工作台登录。'; return; }
+    if (quant) {
+      window.EquityReplay.render({ signal, view, status, graph, fmt, el, table, metrics, button });
+      return;
+    }
     if (research) {
       window.MacroResearch.render({ signal, view, status, indicators, graph, fmt, el, table, button });
       return;

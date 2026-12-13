@@ -16,7 +16,18 @@
 4. 登录接口 `POST /api/market/research/sync` 使用既有 16 项行情及宏观来源，沿用一小时缓存。仅新内容归档，失败或回退数据保留上个有效版本。通过 `GET /api/market/research?from=2026-01-01&to=2026-12-31` 查询，附加 `asOf` 毫秒时间戳可回查历史快照。时间为本系统归档时间，不代表上游首次发布时间。
 5. DuckDB 使用进程内连接，Parquet 默认保存在工作目录的 `data/research/`，可用 `RESEARCH_DATA_DIR` 改到可写的持久化目录。多账户共享公开数据文件。目录不入 Git，需自行备份，旧版本不会自动删除。此次未改变 PostgreSQL 表结构。
 
-此次验收覆盖真实数据入库、两次版本查询、离线源回退、公式、浏览器导入导出和手机宽度。研究层目前只覆盖 16 个公共指标，尚未接入全市场 K 线、财报、回测引擎或自动交易。
+此次验收覆盖真实数据入库、两次版本查询、离线源回退、公式、浏览器导入导出和手机宽度。该页覆盖 16 个公共指标。个股日线研究使用下方独立接口。
+
+### V3.2 首期 · Python 个股回测
+
+登录交易工作台，选择 [个股回测](http://localhost:3000/dashboard/macro.html#quant)。本地需要 Node.js 及 Python 3.9+，Python 计算只用标准库。默认启动 `python3`，可通过 `RESEARCH_PYTHON` 指定解释器路径。使用编译版前执行 `npm run build` 复制 Python 脚本。
+
+1. 选择美股、港股或 A 股，例如 `AAPL`、`700`、`600519`。首次运行按需下载 Yahoo Finance 近五年日线，按交易所日期排除当天未定稿数据，存入研究目录下的 `equities/`。后续默认读本地快照。需要新数据时，在日线版本选择「更新日线并回测」。
+2. 选择双均线或 20 日动量。输入起止日期、每次成交的费率和滑点（基点）。如需启用 10Y − 2Y 利差过滤，请先在宏观研究同步数据。仅使用信号日前最多 7 天的共同观测值，缺值按空仓处理。整个区间缺值会明确报错。
+3. 回测结果提供净值、回撤、均线、动量与波动率、逐日明细和模拟成交。可导出 CSV、JSON。复现时将 JSON 的 `params` 作为请求体发给登录接口 `POST /api/market/research/backtest`，保留对应的 Parquet 文件及引擎版本。相同参数、日线版本、利差数据与引擎对应相同运行编号。
+4. 这是单标的历史模拟。默认允许碎股，全仓做多或空仓，未模拟手数、涨跌停、流动性、汇率、现金利息及券商最低收费。复权数据和宏观序列可能含事后修订。未实现组合回测、样本外选参或模拟盘前向验证，QNT-02 继续保留。
+
+[数据归档](src/services/research/equities.ts) · [Python 引擎](src/services/research/lab.py) · [接口与版本绑定](src/services/research/lab.ts) · [回归测试](tests/quant-lab.test.ts)
 
 ### 首轮分支合并
 
@@ -74,7 +85,7 @@
 | 命令 | 结果 |
 | --- | --- |
 | `./node_modules/.bin/tsc --noEmit --incremental false --pretty false` | 通过 |
-| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 62 个套件、1,845 个测试全部通过 |
+| `MP_TEST_REDIS_SOCKET=<临时套接字> npm test -- --runInBand --silent` | 63 个套件、1,851 个测试全部通过 |
 | `./node_modules/.bin/eslint src --ext .ts` | 0 个错误、474 个警告 |
 
 `npm run build` 通过。首轮合并时临时 PostgreSQL 15 按顺序执行 001–021 两轮，独立 Redis 套接字用于并发测试。回归覆盖旧接口鉴权、旧面板脚本、通知跳转、行情回退与合成样本隔离。未在生产库执行迁移，未测试真实券商下单、外部推送、历史 Python 工具链和桌面打包。
