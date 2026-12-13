@@ -1,0 +1,153 @@
+import { NewsItem } from '../../models/signal';
+import { AnalysisResult } from '../ai/analyzer';
+
+export type ImpactDirection = 'bullish' | 'bearish' | 'two_way';
+
+export interface NewsImpactAnalysis {
+  event: string;
+  direction: ImpactDirection;
+  directionLabel: string;
+  analysis: string;
+  symbols: string[];
+}
+
+interface EntityRule {
+  pattern: RegExp;
+  symbols: string[];
+  theme: string;
+}
+
+const ENTITY_RULES: EntityRule[] = [
+  { pattern: /\b(nvda|nvidia)\b|英伟达|辉达/i, symbols: ['NVDA.US', 'SOXX.US'], theme: 'AI 算力与半导体' },
+  { pattern: /\b(tsla|tesla|robotaxi|musk|elon)\b|特斯拉|马斯克/i, symbols: ['TSLA.US'], theme: '电动车与自动驾驶' },
+  { pattern: /\b(aapl|apple|iphone)\b|苹果/i, symbols: ['AAPL.US'], theme: '消费电子龙头' },
+  { pattern: /\b(msft|microsoft|openai)\b|微软/i, symbols: ['MSFT.US'], theme: 'AI 与云计算' },
+  { pattern: /\b(googl|goog|google|alphabet)\b|谷歌/i, symbols: ['GOOGL.US'], theme: '搜索与 AI 生态' },
+  { pattern: /\b(meta|facebook)\b/i, symbols: ['META.US'], theme: '社交广告与 AI' },
+  { pattern: /\b(amzn|amazon|aws)\b|亚马逊/i, symbols: ['AMZN.US'], theme: '电商与云服务' },
+  { pattern: /\b(amd|tsm|tsmc|semiconductor|chip|chips|asml|arm)\b|半导体|芯片|晶圆|光刻/i, symbols: ['SOXX.US', 'TSM.US', 'NVDA.US'], theme: '半导体产业链' },
+  { pattern: /\b(tencent)\b|腾讯/i, symbols: ['700.HK', '3033.HK'], theme: '港股互联网龙头' },
+  { pattern: /\b(alibaba|baba)\b|阿里巴巴|阿里/i, symbols: ['9988.HK', 'BABA.US'], theme: '中概电商与云' },
+  { pattern: /\b(meituan)\b|美团/i, symbols: ['3690.HK'], theme: '港股本地生活' },
+  { pattern: /\b(xiaomi)\b|小米/i, symbols: ['1810.HK'], theme: '港股智能硬件与汽车' },
+  { pattern: /\b(byd)\b|比亚迪/i, symbols: ['1211.HK', '002594.SZ'], theme: '新能源车龙头' },
+  { pattern: /\b(moutai)\b|茅台/i, symbols: ['600519.SH'], theme: 'A股消费权重' },
+  { pattern: /\b(china|beijing|xi jinping|tariff|trade war|sanction|export control|g20)\b|中美|美中|中国关系|关税|贸易战|制裁|出口管制|中概/i, symbols: ['KWEB.US', '9988.HK', '700.HK', 'SPY.US'], theme: '中美关系与关税博弈' },
+  { pattern: /\b(fed|fomc|powell|warsh|rate cut|rate hike|interest rate|dot plot|treasury|inflation|cpi|pce|payroll|nfp|ecb|boj|boe)\b|美联储|议息|点阵图|加息|降息|利率|美债|通胀|非农|央行/i, symbols: ['TLT.US', 'SPY.US', 'QQQ.US', 'GC=F'], theme: '央行利率与流动性预期' },
+  { pattern: /\b(iran|middle east|israel|ukraine|russia|war|strike|hormuz|oil|opec|crude|brent|wti)\b|伊朗|中东|战争|冲突|原油|石油|霍尔木兹/i, symbols: ['CL=F', 'USO.US', 'XOM.US', 'GC=F'], theme: '地缘冲突与能源避险' },
+  { pattern: /\b(gold|silver|bullion|precious metal)\b|黄金|白银|贵金属/i, symbols: ['GC=F', 'GLD.US'], theme: '贵金属与避险资产' },
+  { pattern: /\b(bitcoin|btc|crypto|ethereum|eth|binance|coinbase|sec)\b|比特币|以太坊|加密货币|虚拟货币|币安/i, symbols: ['BTC-USD', 'COIN.US', 'MSTR.US'], theme: '加密资产与相关概念股' },
+  { pattern: /\b(hang seng|hkex|hong kong)\b|港股|恒生|港交所/i, symbols: ['3033.HK', '700.HK'], theme: '港股大盘与科技' },
+];
+
+const BEARISH_PATTERNS: RegExp[] = [
+  /\b(hike|rate hike|hawkish|higher for longer|tighten|tightening)\b|加息|鹰派|紧缩|收紧/i,
+  /\b(tariff|sanction|ban|restrict|export control|crackdown|probe|lawsuit|antitrust|rocky|tension|escalat|conflict|war|strike)\b|关税|制裁|禁令|管制|调查|反垄断|崎岖|摩擦|升级|冲突|战争|打击/i,
+  /\b(miss|misses|plunge|slump|crash|drop|fell|fall|cut guidance|downgrade|layoff|recession|default|warning|termination|halt)\b|不及预期|暴跌|大跌|下调|裁员|衰退|违约|警告|终止|停产|承压|下跌/i,
+];
+
+const BULLISH_PATTERNS: RegExp[] = [
+  /\b(rate cut|dovish|easing|stimulus|liquidity|qe|lower rate)\b|降息|鸽派|宽松|刺激|放水|降准/i,
+  /\b(beat|beats|surge|rally|soar|record high|upgrade|buyback|approval|approved|deal|agreement|truce|ceasefire|boost|breakthrough|launch)\b|超预期|大涨|飙升|新高|上调|回购|获批|达成协议|缓和|停火|突破|利好/i,
+];
+
+function cleanEventText(newsItem: Partial<NewsItem>): string {
+  const title = (newsItem.title || '').trim();
+  const source = (newsItem.source || '').trim();
+  if (!title) return '最新市场快讯';
+  return source ? `${title}（来源：${source}）` : title;
+}
+
+function normalizeCandidateSymbol(raw: string): string | null {
+  const cleaned = raw.trim().toUpperCase();
+  if (!cleaned || cleaned.length > 24) return null;
+  if (/^[A-Z0-9.=^-]+$/.test(cleaned)) return cleaned;
+  return null;
+}
+
+function directionToLabel(direction: ImpactDirection): string {
+  if (direction === 'bullish') return '偏多 📈';
+  if (direction === 'bearish') return '偏空 📉';
+  return '双向波动 ⚖️';
+}
+
+export function analyzeNewsImpact(
+  newsItem: Partial<NewsItem>,
+  aiAnalysis?: Partial<AnalysisResult> | null,
+): NewsImpactAnalysis {
+  const title = (newsItem.title || '').trim();
+  const content = (newsItem.content || '').trim();
+  const combined = `${title} ${content}`;
+
+  const matchedSymbols = new Set<string>();
+  const matchedThemes: string[] = [];
+
+  for (const sym of newsItem.symbols || []) {
+    const normalized = normalizeCandidateSymbol(sym);
+    if (normalized) matchedSymbols.add(normalized);
+  }
+
+  for (const rule of ENTITY_RULES) {
+    if (rule.pattern.test(combined)) {
+      matchedThemes.push(rule.theme);
+      for (const s of rule.symbols) matchedSymbols.add(s);
+    }
+  }
+
+  if (matchedSymbols.size === 0) {
+    if (newsItem.market === 'hk') ['3033.HK', '700.HK'].forEach(s => matchedSymbols.add(s));
+    else if (newsItem.market === 'a') ['600519.SH', '000001.SZ'].forEach(s => matchedSymbols.add(s));
+    else if (newsItem.market === 'btc') ['BTC-USD', 'COIN.US'].forEach(s => matchedSymbols.add(s));
+    else ['SPY.US', 'QQQ.US', 'GC=F'].forEach(s => matchedSymbols.add(s));
+  }
+
+  const symbols = [...matchedSymbols].slice(0, 6);
+
+  let direction: ImpactDirection = 'two_way';
+  const rawSentiment = String(aiAnalysis?.sentiment || '').toLowerCase();
+  if (rawSentiment === 'positive' || rawSentiment === 'bullish') direction = 'bullish';
+  else if (rawSentiment === 'negative' || rawSentiment === 'bearish') direction = 'bearish';
+  else {
+    const bullHits = BULLISH_PATTERNS.reduce((acc, re) => acc + (re.test(combined) ? 1 : 0), 0);
+    const bearHits = BEARISH_PATTERNS.reduce((acc, re) => acc + (re.test(combined) ? 1 : 0), 0);
+    if (bearHits > bullHits) direction = 'bearish';
+    else if (bullHits > bearHits) direction = 'bullish';
+    else direction = 'two_way';
+  }
+
+  let analysis = '';
+  const aiText = [aiAnalysis?.impact, aiAnalysis?.summary].find(v => typeof v === 'string' && v.trim());
+  if (aiText) {
+    analysis = aiText.trim();
+  } else {
+    const themeStr = matchedThemes.length ? matchedThemes.slice(0, 2).join('、') : '大盘风险偏好';
+    if (direction === 'bearish') {
+      analysis = `涉及${themeStr}，事件偏向利空/风险扰动，短期可能压制相关权益与成长股估值，避险资产（黄金/美债）或相对抗跌。`;
+    } else if (direction === 'bullish') {
+      analysis = `涉及${themeStr}，事件偏向利多/预期改善，短期有望提振相关板块风险偏好与资金流入，关注量价配合。`;
+    } else {
+      analysis = `涉及${themeStr}，多空因素交织或属政策前瞻表态，短期易引发高波动与风格切换，建议等待市场方向确认。`;
+    }
+  }
+
+  return {
+    event: cleanEventText(newsItem),
+    direction,
+    directionLabel: directionToLabel(direction),
+    analysis,
+    symbols,
+  };
+}
+
+export function formatNewsPushBody(
+  newsItem: Partial<NewsItem>,
+  aiAnalysis?: Partial<AnalysisResult> | null,
+): string {
+  const impact = analyzeNewsImpact(newsItem, aiAnalysis);
+  const lines = [
+    `【事件】${impact.event}`,
+    `【方向分析】${impact.directionLabel}｜${impact.analysis}`,
+    `【涉及标的】${impact.symbols.join(', ')}`,
+  ];
+  return lines.join('\n');
+}

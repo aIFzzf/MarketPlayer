@@ -17,6 +17,7 @@ import { buildDailyMarketReview, pushDailyMarketReview } from '../../services/ma
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { getBenchmarkDisplay, getMarketClassification } from '../../services/market-data/benchmarks';
 import { searchStocks } from '../../services/market-data/search';
+import { analyzeNewsImpact } from '../../services/news/impact-analyzer';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { getBrokerAdapter } from '../../services/broker';
 import { config } from '../../config';
@@ -190,7 +191,11 @@ router.post('/market/news/refresh', endpoint(async (_req, res) => {
   // Load the ingestion queue only when a refresh is requested.
   const { triggerImmediateNewsRefresh } = await import('../../services/scheduler/news-fetcher');
   const result = await triggerImmediateNewsRefresh();
-  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await translateNewsItemsToChinese(workbenchNews(await db.getRecentNews(150))) });
+  const recentNews = (await translateNewsItemsToChinese(workbenchNews(await db.getRecentNews(150)))).map(item => ({
+    ...item,
+    impactAnalysis: analyzeNewsImpact(item),
+  }));
+  res.set('Cache-Control', 'no-store').json({ ...result, recentNews });
 }));
 router.get('/trade/overview', endpoint(async (_req, res) => {
   const id = userId(res);
@@ -202,8 +207,12 @@ router.get('/trade/overview', endpoint(async (_req, res) => {
     db.getPositionProtections(id, 'active'),
     query<NewsItem>(recentEventsSql, [150]),
   ]);
+  const enrichedNews = (await translateNewsItemsToChinese(workbenchNews(recentNews))).map(item => ({
+    ...item,
+    impactAnalysis: analyzeNewsImpact(item),
+  }));
   res.set('Cache-Control', 'no-store').json({ accountSnapshot, signals, deliveries, orders, protections,
-    recentNews: await translateNewsItemsToChinese(workbenchNews(recentNews)) });
+    recentNews: enrichedNews });
 }));
 router.post('/trade/orders/preview', endpoint(async (req, res) => {
   res.set('Cache-Control', 'no-store').json(await previewOrder(userId(res), directOrderSchema.parse(req.body)));

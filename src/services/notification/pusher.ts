@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { headlineKey, isDemoNews, priorityNews } from '../news/quality-filter';
+import { analyzeNewsImpact, formatNewsPushBody } from '../news/impact-analyzer';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { getUserById, getOrder, getSignal, getAllUsers } from '../../db/queries';
 import { redisClient } from '../../db/redis';
@@ -113,10 +114,11 @@ async function claimHeadline(userId: string, item: NewsItem): Promise<boolean> {
 
 export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysis: AnalysisResult): Promise<PushResult> {
   if (isDemoNews(newsItem)) return {};
-  publishTradingEvent('news', { newsItem, analysis }, user.id);
+  const impact = analyzeNewsImpact(newsItem, analysis);
+  publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact }, analysis }, user.id);
   if (!priorityNews(newsItem).pass || !await claimHeadline(user.id, newsItem)) return {};
-  const payload = createNotificationPayload('news', newsItem.title, `${analysis.summary}\n${analysis.impact}`, {
-    market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id,
+  const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, formatNewsPushBody(newsItem, analysis), {
+    market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
   });
   return pushLegacyCompatible(user, payload, {
     discord: () => user.discordUserId ? sendDiscordMessage(user.discordUserId, buildNewsOnlyMessage(newsItem, analysis)) : Promise.resolve(null),
@@ -132,10 +134,10 @@ export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void
     user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
     && user.notificationPreferences?.events?.news !== false);
   if (!targets.length) return;
-  const body = [newsItem.source ? `来源: ${newsItem.source}` : '', newsItem.content ? newsItem.content.slice(0, 180) : '']
-    .filter(Boolean).join('\n');
-  const payload = createNotificationPayload('news', newsItem.title, body || newsItem.title, {
-    market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+  const impact = analyzeNewsImpact(newsItem);
+  const body = formatNewsPushBody(newsItem);
+  const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, body, {
+    market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
   });
   await Promise.allSettled(targets.map(async user => {
     if (await claimHeadline(user.id, newsItem)) await pushNotification(user, payload);
@@ -144,19 +146,19 @@ export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void
 
 export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Promise<void> {
   if (isDemoNews(newsItem)) return;
-  publishTradingEvent('news', { newsItem });
+  const impact = analyzeNewsImpact(newsItem);
+  publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact } });
   const users = await getAllUsers().catch(() => [] as User[]);
   const targets = users.filter(user =>
     user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
     && user.notificationPreferences?.events?.news !== false);
   if (!targets.length) return;
-  const symbolsLine = newsItem.symbols?.length ? `关联标的: ${newsItem.symbols.join(', ')}` : '';
-  const excerpt = newsItem.content ? newsItem.content.slice(0, 220) : '';
-  const body = [symbolsLine, excerpt].filter(Boolean).join('\n') || newsItem.title;
-  const title = newsItem.title.startsWith('🔴') ? newsItem.title : `🔴 ${newsItem.title}`;
+  const body = formatNewsPushBody(newsItem);
+  const baseTitle = newsItem.title.startsWith('🔴') ? newsItem.title : `🔴 ${newsItem.title}`;
+  const title = `${baseTitle} [${impact.directionLabel}]`;
   const payload: NotificationPayload = {
     ...createNotificationPayload('news', title, body, {
-      market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url, vip: true,
+      market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url, vip: true,
     }),
     urgency: 'high',
   };

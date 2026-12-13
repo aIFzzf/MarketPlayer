@@ -460,12 +460,40 @@
     events.forEach(({ newsItem, analysis, sources }) => {
       const isVip = newsItem.source === 'vip_social' || /^\[VIP[·•]/.test((newsItem.title || '').trim());
       const card = node('article', null, isVip ? 'feed-card vip-card' : 'feed-card');
-      if (isVip) card.append(node('span', '🔴 VIP 突发', 'vip-badge'));
+      const headRow = node('div', null, 'feed-card-badges');
+      if (isVip) headRow.append(node('span', '🔴 VIP 突发', 'vip-badge'));
+      headRow.append(node('span', '事件', 'news-tag news-tag-event'));
+      card.append(headRow);
       const symbol = analysis?.symbol || newsItem.symbols?.[0];
       if (symbol && chartMarkets.includes(analysis?.market || newsItem.market)) {
         const title = button(newsItem.title, 'load-news', newsItem.id); title.className = 'feed-title'; title.disabled = false; card.append(title);
       } else card.append(node('strong', newsItem.title));
-      card.append(node('p', analysis?.summary || newsItem.aiSummary || '', 'muted'), node('p', (newsItem.source || '') + ' · ' + stamp(newsItem.publishedAt), 'muted'));
+
+      const impact = newsItem.impactAnalysis;
+      if (impact) {
+        const box = node('div', null, 'news-impact-box');
+        const dirCls = impact.direction === 'bullish' ? 'dir-bull' : impact.direction === 'bearish' ? 'dir-bear' : 'dir-two';
+        const header = node('div', null, 'news-impact-head');
+        header.append(node('span', '方向分析', 'news-tag news-tag-analysis'), node('span', impact.directionLabel || '双向波动 ⚖️', 'news-dir-badge ' + dirCls));
+        box.append(header);
+        if (impact.analysis) box.append(node('p', impact.analysis, 'news-impact-text'));
+        if (Array.isArray(impact.symbols) && impact.symbols.length) {
+          const symRow = node('div', null, 'news-impact-symbols');
+          symRow.append(node('span', '涉及标的：', 'muted'));
+          impact.symbols.slice(0, 5).forEach(sym => {
+            const chip = button(sym, 'load-impact-symbol', sym);
+            chip.className = 'news-sym-chip';
+            chip.disabled = false;
+            chip.title = '点击在图表查看 ' + sym;
+            symRow.append(chip);
+          });
+          box.append(symRow);
+        }
+        card.append(box);
+      } else if (analysis?.summary || newsItem.aiSummary) {
+        card.append(node('p', analysis?.summary || newsItem.aiSummary || '', 'muted'));
+      }
+      card.append(node('p', (newsItem.source || '') + ' · ' + stamp(newsItem.publishedAt), 'muted'));
       const addSource = (host, item) => {
         if (!item.url) return;
         try {
@@ -1927,6 +1955,15 @@
       const item = state.news.find(item => item.newsItem.id === id); if (!item) return;
       const analysis = item.analysis || {};
       fillTicket({ ...analysis, symbol: analysis.symbol || item.newsItem.symbols[0], market: analysis.market || item.newsItem.market, direction: analysis.direction || 'long' });
+    } else if (action === 'load-impact-symbol') {
+      const sym = String(id || '').trim().toUpperCase();
+      if (!sym) return;
+      const inferredMarket = /\.HK$/i.test(sym) ? 'hk'
+        : /\.(SH|SZ|SS)$/i.test(sym) ? 'a'
+        : /BTC|ETH/i.test(sym) ? 'btc'
+        : /=F$/i.test(sym) ? 'commodity'
+        : 'us';
+      fillTicket({ symbol: sym, market: inferredMarket, direction: 'long' });
     }
   });
   window.addEventListener('pagehide', () => { cancelStockSearch(); sessionAbort.abort(); chartAbort?.abort(); clearTimeout(reconnectTimer); clearInterval(overviewTimer); clearInterval(chartTimer); clearTimeout(newsTimer); state.session++; state.socket?.close(); chart?.destroy(); });

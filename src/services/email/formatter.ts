@@ -1,6 +1,7 @@
 import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import { AnalysisResult } from '../ai/analyzer';
+import { analyzeNewsImpact } from '../news/impact-analyzer';
 import { escapeHtml, protectionSummary, referencePriceLine } from '../notification/formatting';
 
 function protectionHtml(signal: Signal, referencePrice?: number | null): string {
@@ -104,8 +105,9 @@ export function buildNewsOnlyEmailHtml(
   const marketLabel = newsItem.market.toUpperCase();
   const headerColor = analysis.importance === 'high' ? '#dc2626' : analysis.importance === 'medium' ? '#2563eb' : '#6b7280';
 
-  const symbolsLine = newsItem.symbols?.length
-    ? `<div class="field"><div class="label">相关标的</div><div class="value">${newsItem.symbols.join(', ')}</div></div>`
+  const impact = analyzeNewsImpact(newsItem, analysis);
+  const symbolsLine = impact.symbols.length
+    ? `<div class="field"><div class="label">【涉及标的】</div><div class="value">${impact.symbols.join(', ')}</div></div>`
     : '';
 
   const sourceLine = newsItem.url
@@ -113,13 +115,11 @@ export function buildNewsOnlyEmailHtml(
     : '';
 
   const body = `
-    <div class="field"><div class="label">标题</div><div class="value" style="font-size:16px">${newsItem.title}</div></div>
-    ${symbolsLine}
+    <div class="field"><div class="label">【事件】客观新闻事实</div><div class="value" style="font-size:16px">${impact.event}</div></div>
     <hr class="divider">
-    <div class="field"><div class="label">摘要</div></div>
-    <div class="reasoning">${analysis.summary}</div>
-    <div class="field" style="margin-top:16px"><div class="label">市场影响</div></div>
-    <div class="reasoning">${analysis.impact}</div>
+    <div class="field"><div class="label">【方向分析】${impact.directionLabel}</div></div>
+    <div class="reasoning">${impact.analysis}</div>
+    ${symbolsLine}
     ${sourceLine}
   `;
 
