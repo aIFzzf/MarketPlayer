@@ -509,6 +509,8 @@ it('returns recent news and full order details from the overview', async () => {
 it('requires login for research and rejects invalid windows before querying storage', async () => {
   expect((await api('/market/research', undefined, null)).status).toBe(401);
   expect((await api('/market/research/sync', {}, null)).status).toBe(401);
+  expect((await api('/market/research/backtest', {}, null)).status).toBe(401);
+  expect((await api('/market/research/backtest', { market: 'us', symbol: '../x' })).status).toBe(400);
   for (const query of ['asOf=-1', 'from=2026-02-30', 'to=abc', 'from=2026-02-01&to=2026-01-01']) {
     expect((await api('/market/research?' + query)).status).toBe(400);
   }

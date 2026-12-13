@@ -22,7 +22,7 @@ export function validDay(day: string) {
 }
 
 // No database process, writable SQL endpoint or persistent database lock.
-async function withConnection<T>(action: (db: DuckDBConnection) => Promise<T>) {
+export async function withConnection<T>(action: (db: DuckDBConnection) => Promise<T>) {
   const { DuckDBInstance } = await import('@duckdb/node-api');
   const instance = await DuckDBInstance.create(':memory:', { threads: '2', memory_limit: '128MB' });
   try {
@@ -57,7 +57,7 @@ export class ResearchWarehouse {
     const versions = await this.versions();
     const at = this.clock();
     const summary: Summary = { at, added: [], unchanged: [], failed: [] };
-    const { listValue } = await import('@duckdb/node-api');
+    const { listValue, LIST, DOUBLE, VARCHAR, BIGINT } = await import('@duckdb/node-api');
     await withConnection(async db => {
       for (const [i, input] of inputs.entries()) {
         const id = macroIds[i];
@@ -77,7 +77,8 @@ export class ResearchWarehouse {
             $3::BIGINT AS fetched_at, $4::BIGINT AS archived_at,
             unnest($5::VARCHAR[])::DATE AS day, unnest($6::DOUBLE[]) AS value)
             TO '${temp.replace(/'/g, "''")}' (FORMAT PARQUET, COMPRESSION ZSTD)`,
-          [id, sources[id], fetchedAt, at, listValue(rows.map(r => r.day)), listValue(rows.map(r => r.value))]);
+          [id, sources[id], fetchedAt, at, listValue(rows.map(r => r.day)), listValue(rows.map(r => r.value))],
+          [VARCHAR, VARCHAR, BIGINT, BIGINT, LIST(VARCHAR), LIST(DOUBLE)]);
           await rename(temp, path.join(this.root, id + '-' + at + '-' + hash + '.parquet'));
           summary.added.push(id);
         } finally { await rm(temp, { force: true }); }
