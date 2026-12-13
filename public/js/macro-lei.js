@@ -134,6 +134,161 @@
     svg.innerHTML = html;
   }
 
+  const STRATEGY_LABELS = {
+    ema_cross: 'EMA 均线交叉 (ema_cross)',
+    kdj_cross: 'KDJ 金叉波段 (kdj_cross)',
+    macd_cross: 'MACD 动能交叉 (macd_cross)',
+    rsi_range: 'RSI 均值回归 (rsi_range)',
+    ema_kdj_and: 'EMA+KDJ 双确认 (ema_kdj_and)',
+    macd_rsi_or: 'MACD/RSI 复合 (macd_rsi_or)',
+  };
+
+  function strategyLabel(key) {
+    return STRATEGY_LABELS[key] || String(key || '—');
+  }
+
+  function stanceTone(stance) {
+    if (stance === 'overweight') return 'pos';
+    if (stance === 'underweight') return 'neg';
+    return 'warn';
+  }
+
+  function formatSignedMetric(value, decimals, suffix) {
+    const num = Number(value);
+    if (!Number.isFinite(num)) return '—';
+    const sign = num > 0 ? '+' : '';
+    return `${sign}${num.toFixed(decimals)}${suffix || ''}`;
+  }
+
+  function renderMacroAdviceHtml(advice) {
+    const ro = advice.riskOverlay || {};
+    const drivers = Array.isArray(advice.drivers) ? advice.drivers : [];
+    const markets = Array.isArray(advice.marketAdvice) ? advice.marketAdvice : [];
+
+    return `
+      <div class="lei-advisor-summary">
+        <div class="lei-advisor-regime">
+          <span class="lei-pill ${esc(advice.tone || 'warn')}">${esc(advice.label || advice.regime)}</span>
+          <span class="lei-advisor-summary-text">${esc(advice.summary || '')}</span>
+        </div>
+        <div class="lei-advisor-params">
+          <div class="lei-param-chip"><span>动态仓位系数</span><strong>${Number(ro.positionScale ?? 1).toFixed(2)}x</strong></div>
+          <div class="lei-param-chip"><span>建议总仓位上限</span><strong>${esc(ro.maxTotalPositionPct ?? 0)}%</strong></div>
+          <div class="lei-param-chip"><span>动态止损 / 止盈</span><strong>-${esc(ro.stopLossPct ?? 5)}% / +${esc(ro.takeProfitPct ?? 10)}%</strong></div>
+          <div class="lei-param-chip"><span>止损冷静期</span><strong>${esc(ro.cooldownBars ?? 5)} 根K线${ro.disableMeanReversion ? ' · 禁用均值回归' : ''}</strong></div>
+        </div>
+        ${drivers.length ? `
+          <div class="lei-advisor-drivers">
+            ${drivers.map(d => `<span class="lei-driver-tag">${esc(d)}</span>`).join('')}
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="lei-advisor-grid">
+        ${markets.map(item => {
+          const tradeMarket = item.market === 'defensive' ? 'us' : item.market;
+          const alloc = Math.max(0, Math.min(100, Number(item.suggestedAllocationPct || 0)));
+          const avoidText = Array.isArray(item.avoidStrategies) && item.avoidStrategies.length
+            ? item.avoidStrategies.map(s => esc(s)).join(', ')
+            : '无';
+          const symbols = Array.isArray(item.symbols) ? item.symbols : [];
+          return `
+            <article class="lei-advisor-card">
+              <div class="lei-advisor-card-head">
+                <div>
+                  <div class="lei-advisor-market">${esc(item.marketLabel)}</div>
+                  <span class="lei-pill ${stanceTone(item.stance)}">${esc(item.stanceLabel)}</span>
+                </div>
+                <div class="lei-advisor-alloc">
+                  <strong>${alloc}%</strong>
+                  <span>建议配比</span>
+                </div>
+              </div>
+              <div class="lei-alloc-bar" aria-hidden="true"><span style="width:${alloc}%"></span></div>
+              <div class="lei-advisor-meta">
+                <div><span>推荐策略：</span><strong>${esc(strategyLabel(item.recommendedStrategy))}</strong></div>
+                <div><span>规避策略：</span><span class="lei-avoid-text">${avoidText}</span></div>
+              </div>
+              <p class="lei-advisor-rationale">${esc(item.rationale)}</p>
+              <div class="lei-symbol-chips">
+                ${symbols.map(sym => `
+                  <a class="lei-sym-chip" href="/dashboard/trade.html?symbol=${encodeURIComponent(sym)}&market=${encodeURIComponent(tradeMarket)}" title="前往交易工作台查看 ${esc(sym)}（需人工二次确认）">${esc(sym)} ↗</a>
+                `).join('')}
+              </div>
+            </article>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="lei-advisor-disclaimer">${esc(advice.disclaimer || '仅供量化研究与决策辅助，不构成投资建议；任何实盘委托均须在交易台二次确认。')}</div>
+    `;
+  }
+
+  function renderBacktestComparisonHtml(result) {
+    const base = result.baselineSummary;
+    const guided = result.macroGuidedSummary;
+    const cmp = result.comparison;
+    const retCls = cmp.returnDeltaPct >= 0 ? 'pos' : 'neg';
+    const sharpeCls = cmp.sharpeDelta >= 0 ? 'pos' : 'neg';
+    const ddCls = cmp.drawdownDeltaPct <= 0 ? 'pos' : 'neg';
+
+    return `
+      <div class="lei-bt-head">
+        <strong>⚡ 宏观联动回测对比结果（${esc(guided.rounds)} 轮滚动模拟盘 · 零实盘委托）</strong>
+        <span class="lei-bt-mode">${guided.dataMode === 'market' ? '历史行情样本' : '离线确定性模拟盘基准'}</span>
+      </div>
+      <div class="lei-bt-deltas">
+        <div class="lei-bt-delta-item">
+          <span>收益变化 (Δ Return)</span>
+          <strong class="lei-pill ${retCls}">${esc(formatSignedMetric(cmp.returnDeltaPct, 2, '%'))}</strong>
+        </div>
+        <div class="lei-bt-delta-item">
+          <span>夏普变化 (Δ Sharpe)</span>
+          <strong class="lei-pill ${sharpeCls}">${esc(formatSignedMetric(cmp.sharpeDelta, 3, ''))}</strong>
+        </div>
+        <div class="lei-bt-delta-item">
+          <span>最大回撤变化 (Δ MaxDD)</span>
+          <strong class="lei-pill ${ddCls}">${esc(formatSignedMetric(cmp.drawdownDeltaPct, 2, '%'))}</strong>
+        </div>
+      </div>
+      <div class="lei-bt-table-wrap">
+        <table class="lei-bt-table">
+          <thead>
+            <tr>
+              <th>方案</th>
+              <th>平均收益</th>
+              <th>平均夏普</th>
+              <th>最大回撤</th>
+              <th>胜率</th>
+              <th>仓位 / 止损 / 止盈</th>
+              <th>策略组合</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>默认基线</td>
+              <td>${esc(formatSignedMetric(base.avgReturnPct, 2, '%'))}</td>
+              <td>${Number(base.avgSharpe).toFixed(3)}</td>
+              <td>${Number(base.worstMaxDrawdownPct).toFixed(2)}%</td>
+              <td>${Number(base.avgWinRatePct).toFixed(1)}%</td>
+              <td>${Number(base.positionScale).toFixed(2)}x / -${esc(base.stopLossPct)}% / +${esc(base.takeProfitPct)}%</td>
+              <td>${esc((base.strategiesUsed || []).join(', '))}</td>
+            </tr>
+            <tr class="guided">
+              <td>宏观联动 (${esc(result.advice?.label || '')})</td>
+              <td>${esc(formatSignedMetric(guided.avgReturnPct, 2, '%'))}</td>
+              <td>${Number(guided.avgSharpe).toFixed(3)}</td>
+              <td>${Number(guided.worstMaxDrawdownPct).toFixed(2)}%</td>
+              <td>${Number(guided.avgWinRatePct).toFixed(1)}%</td>
+              <td>${Number(guided.positionScale).toFixed(2)}x / -${esc(guided.stopLossPct)}% / +${esc(guided.takeProfitPct)}%</td>
+              <td>${esc((guided.strategiesUsed || []).join(', '))}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
   function render(data, { view }) {
     if (!data || !Array.isArray(data.indicators)) {
       view.innerHTML = '<p class="panel empty">领先指标数据暂不可用，请稍后刷新重试。</p>';
@@ -176,6 +331,17 @@
           <div class="lei-kpi-val">${r.dot2027Median.toFixed(3)}%</div>
           <div class="lei-kpi-sub">当前联邦基金 ${dotPlot.currentFedFunds.toFixed(2)}%</div>
         </div>
+      </section>
+
+      <section class="lei-panel lei-advisor-panel" id="lei-macro-advisor" aria-label="宏观联动量化策略与资产配置建议">
+        <div class="lei-panel-head">
+          <h2>🤖 宏观联动量化策略与资产配置建议</h2>
+          <div class="lei-advisor-actions">
+            <button class="lei-advisor-btn" id="lei-run-backtest-btn" type="button" disabled>⚡ 运行宏观联动回测对比</button>
+          </div>
+        </div>
+        <div id="lei-advisor-body" class="lei-advisor-loading">正在结合 LEI 周期状态生成量化配置建议…</div>
+        <div id="lei-backtest-result" class="lei-backtest-result" hidden></div>
       </section>
 
       <section class="lei-hero-grid" aria-label="点阵图与利差图表">
@@ -401,7 +567,68 @@
     renderSpreadSvg(spreadSvg, spreadSeries, '3y');
     renderSections('all');
 
+    const advisorBody = root.querySelector('#lei-advisor-body');
+    const backtestBtn = root.querySelector('#lei-run-backtest-btn');
+    const backtestResult = root.querySelector('#lei-backtest-result');
+    const advisorAbort = new AbortController();
+
+    async function loadMacroAdvice() {
+      if (!window.MarketAuth?.fetch) {
+        advisorBody.textContent = '量化策略建议暂不可用，请先登录交易工作台。';
+        return;
+      }
+      try {
+        const res = await window.MarketAuth.fetch('/api/trade/quant/macro-advice', {
+          signal: advisorAbort.signal,
+        });
+        if (advisorAbort.signal.aborted) return;
+        if (!res.ok) throw new Error('advice unavailable');
+        const advice = await res.json();
+        if (advisorAbort.signal.aborted) return;
+        advisorBody.className = 'lei-advisor-body';
+        advisorBody.innerHTML = renderMacroAdviceHtml(advice);
+        backtestBtn.disabled = false;
+      } catch {
+        if (advisorAbort.signal.aborted) return;
+        advisorBody.className = 'lei-advisor-loading';
+        advisorBody.textContent = '宏观联动量化建议暂不可用（不影响上方 LEI 指标浏览），请稍后刷新重试。';
+      }
+    }
+
+    backtestBtn.addEventListener('click', async () => {
+      if (!window.MarketAuth?.fetch) return;
+      backtestBtn.disabled = true;
+      const prevLabel = backtestBtn.textContent;
+      backtestBtn.textContent = '⏳ 正在运行回测对比…';
+      backtestResult.hidden = false;
+      backtestResult.innerHTML = '<div class="lei-advisor-loading">正在执行基线 vs 宏观联动 5 轮隔离模拟盘对比回测…</div>';
+      try {
+        const res = await window.MarketAuth.fetch('/api/trade/quant/macro-backtest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rounds: 5 }),
+          signal: advisorAbort.signal,
+        });
+        if (advisorAbort.signal.aborted) return;
+        if (!res.ok) throw new Error('backtest failed');
+        const result = await res.json();
+        if (advisorAbort.signal.aborted) return;
+        backtestResult.innerHTML = renderBacktestComparisonHtml(result);
+      } catch {
+        if (advisorAbort.signal.aborted) return;
+        backtestResult.innerHTML = '<div class="lei-advisor-loading">回测对比暂不可用，请稍后重试。</div>';
+      } finally {
+        if (!advisorAbort.signal.aborted) {
+          backtestBtn.disabled = false;
+          backtestBtn.textContent = prevLabel;
+        }
+      }
+    });
+
+    void loadMacroAdvice();
+
     return () => {
+      advisorAbort.abort();
       window.removeEventListener('keydown', onKeyDown);
       backdrop.remove();
     };

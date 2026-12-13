@@ -11,6 +11,10 @@ import {
   getTrainingStatus,
   runContinuousQuantTraining,
 } from '../../services/quant/continuous-trainer';
+import {
+  getMacroQuantAdvice,
+  runMacroGuidedBacktest,
+} from '../../services/quant/macro-advisor';
 import { logger } from '../../utils/logger';
 
 const router = Router();
@@ -55,6 +59,22 @@ router.post('/train', (req, res, next) => {
   void (async () => {
     const request = continuousTrainingRequestSchema.parse(req.body ?? {});
     res.json(await runContinuousQuantTraining(request));
+  })().catch(next);
+});
+const macroBacktestRequestSchema = z.object({
+  rounds: z.number().int().min(1).max(10).default(5),
+  forceRefresh: z.boolean().optional(),
+}).strict();
+router.get('/macro-advice', (req, res, next) => {
+  void (async () => {
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    res.json(await getMacroQuantAdvice({ forceRefresh }));
+  })().catch(next);
+});
+router.post('/macro-backtest', (req, res, next) => {
+  void (async () => {
+    const request = macroBacktestRequestSchema.parse(req.body ?? {});
+    res.json(await runMacroGuidedBacktest(request));
   })().catch(next);
 });
 // Mounted at /api/trade/paper, alongside the existing /api/trade/quant router.
