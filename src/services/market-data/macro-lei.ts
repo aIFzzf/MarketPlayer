@@ -1,3 +1,5 @@
+import { getForwardMacroTimeline, type MacroTimelineEvent } from './macro-timeline';
+
 export type MacroLeiCategory = 'labor' | 'consumption' | 'investment' | 'market' | 'global_liquidity';
 export type MacroLeiStatus = 'pos' | 'warn' | 'neg';
 
@@ -90,6 +92,7 @@ export interface MacroLeiOverview {
     '5y': SpreadPoint[];
   };
   indicators: MacroLeiIndicator[];
+  timeline: MacroTimelineEvent[];
 }
 
 const FRED_SERIES_IDS = [
@@ -862,6 +865,7 @@ function buildOverviewFromSeries(
   hkmaBalancePts?: FredPoint[] | null,
   eastmoneyYield?: { cn10y: FredPoint[]; us10y: FredPoint[] } | null,
   ismPmiPts?: FredPoint[] | null,
+  timeline: MacroTimelineEvent[] = [],
 ): MacroLeiOverview {
   const indicators = baselineIndicators();
   const byId = new Map(indicators.map(item => [item.id, item]));
@@ -1234,6 +1238,7 @@ function buildOverviewFromSeries(
     },
     spreadSeries,
     indicators,
+    timeline,
   };
 }
 
@@ -1254,19 +1259,20 @@ export async function getMacroLeiOverview(forceRefresh = false): Promise<MacroLe
   }
 
   const task = (async () => {
-    const [entries, hkmaBalancePts, eastmoneyYield, ismPmiPts] = await Promise.all([
+    const [entries, hkmaBalancePts, eastmoneyYield, ismPmiPts, timeline] = await Promise.all([
       Promise.all(
         FRED_SERIES_IDS.map(async id => [id, await fetchFredSeries(id)] as const),
       ),
       fetchHkmaAggregateBalance(),
       fetchEastmoneyCn10yYield(),
       fetchEastmoneyIsmPmi(),
+      getForwardMacroTimeline(),
     ]);
     const seriesMap: Partial<Record<FredSeriesId, FredPoint[]>> = {};
     for (const [id, pts] of entries) {
       if (pts) seriesMap[id] = pts;
     }
-    const overview = buildOverviewFromSeries(seriesMap, hkmaBalancePts, eastmoneyYield, ismPmiPts);
+    const overview = buildOverviewFromSeries(seriesMap, hkmaBalancePts, eastmoneyYield, ismPmiPts, timeline);
     cachedOverview = { data: overview, expiresAt: Date.now() + CACHE_TTL_MS };
     return overview;
   })().finally(() => {

@@ -407,6 +407,22 @@
         </div>
       </section>
 
+      <section class="lei-panel lei-timeline-panel" aria-label="未来重大事件时间轴">
+        <div class="lei-panel-head">
+          <div>
+            <h2>🗓️ 未来重大事件时间轴（宏观数据 · 核心财报 · 中美政治/选举）</h2>
+            <p class="lei-timeline-sub">按未来发生时间升序排列，结合东方财富实时宏观日历 + 中美政策与核心财报窗口，点击标的直达 K 线工作台</p>
+          </div>
+          <div class="lei-seg-tabs" id="lei-timeline-tabs">
+            <button class="active" type="button" data-tcat="all">全部</button>
+            <button type="button" data-tcat="macro_data">📊 重要数据</button>
+            <button type="button" data-tcat="earnings">💼 核心财报</button>
+            <button type="button" data-tcat="politics">🏛️ 中美政治/选举</button>
+          </div>
+        </div>
+        <div id="lei-timeline-list" class="lei-timeline-grid"></div>
+      </section>
+
       <section class="lei-filter-bar" aria-label="指标分类筛选">
         <div class="lei-cat-tabs" id="lei-cat-tabs">
           <button class="lei-cat-tab active" data-cat="all" type="button">全部指标 (${indicators.length})</button>
@@ -440,9 +456,83 @@
     const dotSvg = root.querySelector('#lei-dot-plot-svg');
     const dotTooltip = root.querySelector('#lei-dot-tooltip');
     const spreadSvg = root.querySelector('#lei-spread-svg');
+    const timelineRoot = root.querySelector('#lei-timeline-list');
     const sectionsRoot = root.querySelector('#lei-sections-root');
     const modalTitle = backdrop.querySelector('#lei-modal-title');
     const modalBody = backdrop.querySelector('#lei-modal-body');
+
+    const timelineEvents = Array.isArray(data.timeline) ? data.timeline : [];
+
+    function inferTradeMarket(sym) {
+      if (/\.HK$/i.test(sym)) return 'hk';
+      if (/\.(SH|SZ|SS)$/i.test(sym)) return 'a';
+      if (/BTC|ETH/i.test(sym)) return 'btc';
+      if (/=F$/i.test(sym)) return 'commodity';
+      return 'us';
+    }
+
+    function countdownLabel(days) {
+      if (days <= 0) return '今天';
+      if (days === 1) return '明天';
+      if (days <= 7) return `${days} 天后`;
+      return `${days} 天后`;
+    }
+
+    function regionLabel(region) {
+      if (region === 'US') return '美国';
+      if (region === 'CN') return '中国';
+      if (region === 'US-CN') return '中美';
+      return '全球';
+    }
+
+    function renderTimeline(filterCat) {
+      if (!timelineRoot) return;
+      const list = filterCat === 'all'
+        ? timelineEvents
+        : timelineEvents.filter(ev => ev.category === filterCat);
+      if (!list.length) {
+        timelineRoot.innerHTML = '<div class="lei-timeline-empty">该分类下暂无未来 180 天内的排期事件</div>';
+        return;
+      }
+      timelineRoot.innerHTML = list.map(ev => {
+        const soonCls = ev.daysUntil <= 7 ? 'soon' : '';
+        const impCls = ev.importance === 'high' ? 'high' : 'medium';
+        const srcTag = ev.source === 'Eastmoney' ? '东财实时日历' : '官方日程窗口';
+        const symChips = (ev.symbols || []).slice(0, 4).map(sym => `
+          <a class="lei-sym-chip" href="/dashboard/trade.html?symbol=${encodeURIComponent(sym)}&market=${encodeURIComponent(inferTradeMarket(sym))}" title="查看 ${esc(sym)} K 线">${esc(sym)} ↗</a>
+        `).join('');
+        return `
+          <article class="lei-tl-card ${impCls}">
+            <div class="lei-tl-head">
+              <div class="lei-tl-date-wrap">
+                <strong class="lei-tl-date">${esc(ev.date)}</strong>
+                <span class="lei-tl-countdown ${soonCls}">${esc(countdownLabel(ev.daysUntil))}</span>
+              </div>
+              <div class="lei-tl-tags">
+                <span class="lei-tl-region">${esc(regionLabel(ev.region))}</span>
+                <span class="lei-tl-cat cat-${esc(ev.category)}">${esc(ev.categoryLabel)}</span>
+                ${ev.importance === 'high' ? '<span class="lei-tl-imp">高影响</span>' : ''}
+              </div>
+            </div>
+            <div class="lei-tl-title">${esc(ev.title)}</div>
+            <p class="lei-tl-detail">${esc(ev.detail)}</p>
+            <div class="lei-tl-foot">
+              <div class="lei-symbol-chips">${symChips}</div>
+              <span class="lei-tl-src">${esc(srcTag)}</span>
+            </div>
+          </article>
+        `;
+      }).join('');
+    }
+
+    root.querySelectorAll('#lei-timeline-tabs button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        root.querySelectorAll('#lei-timeline-tabs button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        renderTimeline(btn.dataset.tcat || 'all');
+      });
+    });
+    renderTimeline('all');
 
     function openModal(ind) {
       modalTitle.textContent = `${ind.name}（${ind.en}）`;

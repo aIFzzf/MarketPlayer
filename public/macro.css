@@ -694,3 +694,137 @@ main { width: min(1320px, 94%); }
   .lei-advisor-grid { grid-template-columns: 1fr; }
   .lei-bt-deltas { grid-template-columns: 1fr; }
 }
+
+
+/* Forward Macro, Earnings & US-China Politics Timeline */
+.lei-timeline-panel {
+  margin-bottom: 18px;
+}
+.lei-timeline-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #8a9bb5;
+}
+.lei-timeline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.lei-timeline-empty {
+  grid-column: 1 / -1;
+  padding: 20px;
+  text-align: center;
+  color: #8a9bb5;
+  font-size: 13px;
+}
+.lei-tl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 13px;
+  border-radius: 9px;
+  background: rgba(11, 18, 30, 0.78);
+  border: 1px solid #1e2d45;
+  border-left: 3px solid #4c82fb;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.lei-tl-card.high {
+  border-left-color: #f2727d;
+}
+.lei-tl-card:hover {
+  border-color: #34507a;
+  transform: translateY(-1px);
+}
+.lei-tl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lei-tl-date-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lei-tl-date {
+  font-size: 13px;
+  color: #e6edf7;
+  font-variant-numeric: tabular-nums;
+}
+.lei-tl-countdown {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(130, 173, 255, 0.14);
+  color: #9cc0ff;
+  font-weight: 600;
+}
+.lei-tl-countdown.soon {
+  background: rgba(242, 114, 125, 0.2);
+  color: #ff949e;
+}
+.lei-tl-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.lei-tl-region,
+.lei-tl-cat,
+.lei-tl-imp {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.lei-tl-region {
+  background: rgba(255, 255, 255, 0.06);
+  color: #b7c6db;
+}
+.lei-tl-cat.cat-macro_data {
+  background: rgba(123, 181, 255, 0.15);
+  color: #7bb5ff;
+}
+.lei-tl-cat.cat-earnings {
+  background: rgba(75, 217, 172, 0.15);
+  color: #4bd9ac;
+}
+.lei-tl-cat.cat-politics {
+  background: rgba(245, 195, 104, 0.16);
+  color: #f5c368;
+}
+.lei-tl-imp {
+  background: rgba(242, 114, 125, 0.18);
+  color: #f2727d;
+}
+.lei-tl-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: #eef4fc;
+  line-height: 1.4;
+}
+.lei-tl-detail {
+  margin: 0;
+  font-size: 11.5px;
+  color: #a9bad3;
+  line-height: 1.5;
+}
+.lei-tl-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.lei-tl-src {
+  font-size: 10.5px;
+  color: #7c90ad;
+  white-space: nowrap;
+}
