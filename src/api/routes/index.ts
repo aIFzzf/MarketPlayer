@@ -588,40 +588,274 @@ router.get('/dashboard/signals', async (_req: Request, res: Response) => {
 // 获取新闻列表
 router.get('/dashboard/news', async (_req: Request, res: Response) => {
   try {
-    // 优先从 news_status 表读取（新闻监控系统）
-    const newsStatus = await query(`
+    // 直接从 news_items 表读取（新闻监控系统写入此表）
+    const news = await query(`
       SELECT
+        id,
         title,
         source,
-        published_at,
-        summary as ai_summary,
         symbols as related_symbols,
+        published_at,
+        ai_processed,
+        ai_summary,
         sentiment,
-        alert_level,
-        category
-      FROM news_status
+        market
+      FROM news_items
       ORDER BY published_at DESC
       LIMIT 100
     `);
 
-    // 如果 news_status 表有数据，使用新系统
-    if (newsStatus && newsStatus.length > 0) {
-      res.json({ success: true, data: newsStatus });
-      return;
-    }
-
-    // 降级到旧系统（news_items 表）
-    const news = await query(`
-      SELECT id, title, source, symbols as related_symbols,
-             published_at, ai_processed, ai_summary
-      FROM news_items
-      ORDER BY published_at DESC
-      LIMIT 30
-    `);
     res.json({ success: true, data: news });
   } catch (error) {
     logger.error('Error fetching news:', error);
     res.json({ success: false, error: 'Database error' });
+  }
+});
+
+// 获取情绪信号
+router.get('/sentiment/signals', async (req: Request, res: Response) => {
+  try {
+    const limit = parseInt(req.query.limit as string) || 50;
+    const symbol = req.query.symbol as string;
+
+    let queryStr = `
+      SELECT
+        id,
+        symbol,
+        action,
+        type,
+        reason,
+        sentiment_score,
+        momentum,
+        confidence,
+        priority,
+        created_at
+      FROM sentiment_signals
+    `;
+
+    const params: any[] = [];
+
+    if (symbol) {
+      queryStr += ` WHERE symbol = $1`;
+      params.push(symbol);
+      queryStr += ` ORDER BY created_at DESC LIMIT $2`;
+      params.push(limit);
+    } else {
+      queryStr += ` ORDER BY created_at DESC LIMIT $1`;
+      params.push(limit);
+    }
+
+    const signals = await query(queryStr, params);
+
+    res.json({ success: true, data: signals });
+  } catch (error) {
+    logger.error('Error fetching sentiment signals:', error);
+    res.json({ success: false, error: 'Database error' });
+  }
+});
+
+// ─── 情绪建议审批API ────────────────────────────────────────────────────────
+
+// 获取待审批建议
+router.get('/sentiment/suggestions', async (req: Request, res: Response) => {
+  try {
+    const status = (req.query.status as string) || 'pending';
+    const limit = parseInt(req.query.limit as string) || 50;
+
+    const suggestions = await query(`
+      SELECT
+        id,
+        symbol,
+        event_type,
+        sentiment_score,
+        sentiment_change,
+        momentum,
+        agent_analysis,
+        suggested_action,
+        confidence,
+        reason,
+        risk_level,
+        entry_price,
+        stop_loss,
+        take_profit,
+        status,
+        created_at,
+        reviewed_at,
+        reviewed_by,
+        review_note
+      FROM sentiment_suggestions
+      WHERE status = $1
+      ORDER BY created_at DESC
+      LIMIT $2
+    `, [status, limit]);
+
+    res.json({ success: true, data: suggestions });
+  } catch (error) {
+    logger.error('Error fetching suggestions:', error);
+    res.json({ success: false, error: 'Database error' });
+  }
+});
+
+// 批准建议
+router.post('/sentiment/suggestions/:id/approve', async (req: Request, res: Response) => {
+  try {
+    const suggestionId = parseInt(req.params.id);
+    const { review_note } = req.body;
+    const reviewed_by = (req as any).auth?.userId || 'system';
+
+    // 获取建议详情
+    const suggestion = await queryOne(`
+      SELECT * FROM sentiment_suggestions WHERE id = $1
+    `, [suggestionId]);
+
+    if (!suggestion) {
+      res.status(404).json({ success: false, error: 'Suggestion not found' });
+      return;
+    }
+
+    if (suggestion.status !== 'pending') {
+      res.status(400).json({ success: false, error: 'Suggestion already reviewed' });
+      return;
+    }
+
+    // 更新建议状态
+    await query(`
+      UPDATE sentiment_suggestions
+      SET status = 'approved',
+          reviewed_at = NOW(),
+          reviewed_by = $1,
+          review_note = $2
+      WHERE id = $3
+    `, [reviewed_by, review_note || null, suggestionId]);
+
+    // 生成交易信号
+    const signalResult = await query(`
+      INSERT INTO sentiment_signals (
+        symbol, action, type, reason,
+        sentiment_score, momentum, confidence, priority,
+        created_at
+      ) VALUES ($1, $2, 'sentiment', $3, $4, $5, $6, $7, NOW())
+      RETURNING id
+    `, [
+      suggestion.symbol,
+      suggestion.suggested_action,
+      suggestion.reason,
+      suggestion.sentiment_score,
+      suggestion.momentum,
+      suggestion.confidence,
+      suggestion.risk_level === 'HIGH' ? 'HIGH' : 'MEDIUM'
+    ]);
+
+    const signalId = signalResult[0].id;
+
+    // === P0-2: 联动 strategy_positions ===
+    // 检查是否已有持仓
+    const existingPosition = await queryOne(`
+      SELECT id, quantity FROM strategy_positions 
+      WHERE symbol = $1 AND status = 'open'
+    `, [suggestion.symbol]);
+
+    let positionAction = '';
+    if (existingPosition) {
+      // 已有持仓，根据信号调整
+      if (suggestion.suggested_action === 'BUY') {
+        // 增持
+        positionAction = `增持 ${suggestion.symbol}，当前持仓 ${existingPosition.quantity}股`;
+        await query(`
+          UPDATE strategy_positions SET 
+            quantity = quantity * 1.2,
+            updated_at = NOW()
+          WHERE id = $1
+        `, [existingPosition.id]);
+      } else if (suggestion.suggested_action === 'SELL') {
+        // 减持
+        positionAction = `减持 ${suggestion.symbol}，当前持仓 ${existingPosition.quantity}股`;
+        await query(`
+          UPDATE strategy_positions SET 
+            quantity = quantity * 0.5,
+            updated_at = NOW()
+          WHERE id = $1
+        `, [existingPosition.id]);
+      }
+    } else {
+      // 新建模拟持仓记录（供策略消费）
+      positionAction = `新建信号 ${suggestion.symbol} ${suggestion.suggested_action}`;
+      await query(`
+        INSERT INTO strategy_positions (symbol, market, quantity, open_price, status, created_at)
+        VALUES ($1, 'us', 100, 0, 'signal_pending', NOW())
+      `, [suggestion.symbol]);
+    }
+
+    // === 更新状态 ===
+    await query(`UPDATE sentiment_suggestions SET status = 'executed', executed_at = NOW() WHERE id = $1`, [suggestionId]);
+    await query(`UPDATE sentiment_signals SET status = 'executed' WHERE id = $1`, [signalId]);
+
+    // 发送飞书通知
+    try {
+      const { sendFeishuText } = await import('../../services/market/watcher/feishu-notify');
+      const priorityEmoji = suggestion.risk_level === 'HIGH' ? '🚨' : '✅';
+      await sendFeishuText(`
+${priorityEmoji} 交易信号已执行
+
+📊 股票：${suggestion.symbol}
+🎯 操作：${suggestion.suggested_action}
+💯 置信度：${(suggestion.confidence * 100).toFixed(0)}%
+📝 理由：${suggestion.reason}
+📋 持仓联动：${positionAction}
+👤 审批人：${reviewed_by}
+      `);
+    } catch (error) {
+      logger.error('Failed to send Feishu notification:', error);
+    }
+
+    res.json({ success: true, signal_id: signalId, position_action: positionAction });
+  } catch (error) {
+    logger.error('Error approving suggestion:', error);
+    res.status(500).json({ success: false, error: 'Server error' });
+  }
+});
+
+// 拒绝建议
+router.post('/sentiment/suggestions/:id/reject', async (req: Request, res: Response) => {
+  try {
+    const suggestionId = parseInt(req.params.id);
+    const { review_note } = req.body;
+    const reviewed_by = (req as any).auth?.userId || 'system';
+
+    if (!review_note) {
+      res.status(400).json({ success: false, error: 'Review note is required for rejection' });
+      return;
+    }
+
+    // 获取建议详情
+    const suggestion = await queryOne(`
+      SELECT * FROM sentiment_suggestions WHERE id = $1
+    `, [suggestionId]);
+
+    if (!suggestion) {
+      res.status(404).json({ success: false, error: 'Suggestion not found' });
+      return;
+    }
+
+    if (suggestion.status !== 'pending') {
+      res.status(400).json({ success: false, error: 'Suggestion already reviewed' });
+      return;
+    }
+
+    // 更新建议状态
+    await query(`
+      UPDATE sentiment_suggestions
+      SET status = 'rejected',
+          reviewed_at = NOW(),
+          reviewed_by = $1,
+          review_note = $2
+      WHERE id = $3
+    `, [reviewed_by, review_note, suggestionId]);
+
+    res.json({ success: true });
+  } catch (error) {
+    logger.error('Error rejecting suggestion:', error);
+    res.status(500).json({ success: false, error: 'Server error' });
   }
 });
 
