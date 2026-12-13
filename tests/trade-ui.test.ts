@@ -424,7 +424,17 @@ class UIElement {
   step = '';
   open = false;
   private text = '';
-  classList = { add: jest.fn(), remove: jest.fn() };
+  private classes = new Set<string>();
+  classList = {
+    add: jest.fn((...names: string[]) => { names.forEach(name => this.classes.add(name)); }),
+    remove: jest.fn((...names: string[]) => { names.forEach(name => this.classes.delete(name)); }),
+    toggle: jest.fn((name: string, force?: boolean) => {
+      const next = force ?? !this.classes.has(name);
+      if (next) this.classes.add(name); else this.classes.delete(name);
+      return next;
+    }),
+    contains: (name: string) => this.classes.has(name),
+  };
   constructor(public tagName = 'div') {}
   set textContent(value: string) { this.text = String(value); this.children = []; }
   get textContent(): string { return this.text + this.children.map(child => child.textContent).join(' '); }
@@ -479,8 +489,10 @@ function uiHarness(search = '', initial: Record<string, string> = {}) {
   const fetchMock = jest.fn(async (url: string, options?: any): Promise<any> =>
     url === '/api/trade/orders/preview' ? previewMock(url, options) : { ok: true, status: 200, json: async () => ({}) });
   const chart = { pick: (_price: number, _id?: string) => {}, setBacktestTrades: jest.fn(), setOverlays: jest.fn(), setKDJVisible: jest.fn(), setMarkerVisibility: jest.fn(), resetZoom: jest.fn(), clear: jest.fn(), setActivity: jest.fn(), setLevels: jest.fn(), setData: jest.fn(), setQuote: jest.fn(), destroy: jest.fn(), priceChart: { timeScale: () => ({ getVisibleLogicalRange: () => null }) } };
+  const body = new UIElement('body');
+  const doc = { body, activeElement: body as UIElement, getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false };
   const context = vm.createContext({
-    document: { getElementById: get, createElement: (tag: string) => new UIElement(tag), querySelectorAll: () => [], addEventListener: jest.fn(), hidden: false },
+    document: doc,
     location: { search, href: 'http://localhost/dashboard/trade.html' + search, protocol: 'http:', reload: jest.fn(), assign: jest.fn() },
     history: { replaceState: jest.fn() },
     localStorage, sessionStorage: { getItem: (key: string) => session.get(key) ?? null, setItem: (key: string, value: string) => session.set(key, value), removeItem: (key: string) => session.delete(key) },
@@ -1611,7 +1623,8 @@ it('preserves account IDs and adds multi-account management, breakdown and tradi
   }
   expect(html).toMatch(/<select id="active-trading-broker"[^>]*>.*value="longbridge".*value="futu".*value="binance"/);
   expect(html.indexOf('id="broker-accounts-breakdown"')).toBeGreaterThan(html.indexOf('id="account-source"'));
-  expect(html.indexOf('id="broker-accounts-breakdown"')).toBeLessThan(html.indexOf('id="notice"'));
+  expect(html.indexOf('id="broker-accounts-breakdown"')).toBeGreaterThan(html.indexOf('id="account-drawer"'));
+  expect(html.indexOf('id="account-drawer"')).toBeGreaterThan(html.indexOf('</main>'));
 });
 
 it('uses aggregated totals and preserves the live market-feed status while accounts refresh', async () => {
@@ -2601,4 +2614,100 @@ it('toggles buy/sell and LO/MO controls, auto-fills limit price, hides price on 
   expect(h.get('market').value).toBe('btc');
   expect(h.get('entry-price').step).toBe('any');
   expect(h.get('entry-price').value).toBe(90000);
+});
+
+it('keeps the account drawer closed by default and toggles via pill, ticket button, backdrop, Escape and A shortcut', async () => {
+  expect(existsSync(path.join(root, 'public/trade-layout-preview.html'))).toBe(false);
+  const h = multiAccountHarness(); h.run('trade-app.js'); await settleUI();
+  const drawer = h.get('account-drawer');
+  const backdrop = h.get('account-drawer-backdrop');
+  const trigger = h.get('account-drawer-open');
+  const keydown = h.context.document.addEventListener.mock.calls.find(([type]: [string]) => type === 'keydown')[1];
+
+  // Closed by default
+  expect(drawer.attributes['aria-hidden']).toBe('true');
+  expect(drawer.classList.contains('open')).toBe(false);
+  expect(backdrop.classList.contains('open')).toBe(false);
+  expect(trigger.attributes['aria-expanded']).toBe('false');
+
+  // Toggle open & close via topbar pill
+  trigger.fire('click');
+  expect(drawer.attributes['aria-hidden']).toBe('false');
+  expect(drawer.classList.contains('open')).toBe(true);
+  expect(backdrop.classList.contains('open')).toBe(true);
+  expect(trigger.attributes['aria-expanded']).toBe('true');
+
+  h.get('account-drawer-close').fire('click');
+  expect(drawer.attributes['aria-hidden']).toBe('true');
+  expect(drawer.classList.contains('open')).toBe(false);
+
+  // Open via ticket switch-account button, close via backdrop
+  h.get('ticket-switch-account').fire('click');
+  expect(drawer.classList.contains('open')).toBe(true);
+  backdrop.fire('click');
+  expect(drawer.classList.contains('open')).toBe(false);
+
+  // Open via A shortcut when focus is not in an input, close via Escape
+  keydown({ key: 'a', target: new UIElement('BODY') });
+  expect(drawer.classList.contains('open')).toBe(true);
+  keydown({ key: 'Escape', target: new UIElement('BODY') });
+  expect(drawer.classList.contains('open')).toBe(false);
+
+  // Ignore A shortcut when focus is inside INPUT / TEXTAREA / SELECT
+  for (const tag of ['INPUT', 'TEXTAREA', 'SELECT']) {
+    keydown({ key: 'A', target: new UIElement(tag) });
+    expect(drawer.classList.contains('open')).toBe(false);
+  }
+});
+
+it('synchronizes topbar account pill, privacy masking and compact authenticated header state', async () => {
+  const h = multiAccountHarness();
+  h.get('login-email').value = 'neozheng2336@gmail.com';
+  h.run('trade-app.js'); await settleUI();
+
+  // Compact auth state when signed in
+  expect(h.context.document.body.classList.contains('is-authenticated')).toBe(true);
+  expect(h.get('topbar-user').hidden).toBe(false);
+  expect(h.get('topbar-user-email').textContent).toBe('neozheng2336@gmail.com');
+
+  // Topbar pill sync with aggregated account, active broker and WebSocket status
+  expect(h.get('pill-net-assets').textContent).toBe('6,000 USD');
+  expect(h.get('pill-position-pct').textContent).toBe('60%');
+  expect(h.get('pill-active-broker').textContent).toBe('长桥');
+  expect(h.get('pill-ws-dot').dataset.status).toBe('connecting');
+
+  h.sockets[0].onmessage({ data: JSON.stringify({ type: 'ready' }) }); await settleUI();
+  expect(h.get('pill-ws-dot').dataset.status).toBe('connected');
+
+  // Switching active broker updates topbar pill broker tag
+  h.get('active-trading-broker').value = 'futu';
+  h.get('active-trading-broker').fire('change');
+  expect(h.get('pill-active-broker').textContent).toBe('富途牛牛');
+
+  // Privacy mask toggle masks and unmasks monetary fields
+  expect(h.get('privacy-mask-toggle').attributes['aria-pressed']).toBeUndefined();
+  h.get('privacy-mask-toggle').fire('click');
+  expect(h.get('privacy-mask-toggle').attributes['aria-pressed']).toBe('true');
+  expect(h.get('privacy-mask-toggle').textContent).toBe('🙈');
+  expect(h.get('pill-net-assets').textContent).toBe('****');
+  expect(h.get('net-assets').textContent).toBe('****');
+  expect(h.get('available-cash').textContent).toBe('****');
+  expect(brokerCard(h, 'longbridge').textContent).toContain('****');
+  expect(brokerCard(h, 'longbridge').textContent).not.toContain('1,000');
+
+  h.get('privacy-mask-toggle').fire('click');
+  expect(h.get('privacy-mask-toggle').attributes['aria-pressed']).toBe('false');
+  expect(h.get('privacy-mask-toggle').textContent).toBe('👁');
+  expect(h.get('pill-net-assets').textContent).toBe('6,000 USD');
+  expect(h.get('net-assets').textContent).toBe('6,000 USD');
+  expect(h.get('available-cash').textContent).toBe('2,400 USD');
+  expect(brokerCard(h, 'longbridge').textContent).toContain('1,000 USD');
+
+  // Topbar logout clears session and restores logged-out authbar state
+  h.get('topbar-logout').fire('click');
+  expect(h.context.document.body.classList.contains('is-authenticated')).toBe(false);
+  expect(h.get('topbar-user').hidden).toBe(true);
+  expect(h.get('pill-net-assets').textContent).toBe('—');
+  expect(h.get('pill-position-pct').textContent).toBe('—');
+  expect(h.get('pill-ws-dot').dataset.status).toBe('disconnected');
 });

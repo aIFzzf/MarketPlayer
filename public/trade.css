@@ -89,12 +89,15 @@ input[type="checkbox"] { width:14px; height:14px; min-height:0; flex-shrink:0; a
 
 /* Navigation and session controls. */
 .topbar {
+  position:sticky;
+  top:0;
+  z-index:30;
   justify-content:space-between;
-  min-height:60px;
-  gap:16px;
-  padding:10px var(--gutter);
+  min-height:52px;
+  gap:12px;
+  padding:8px var(--gutter);
   border-bottom:1px solid var(--border);
-  background:#0e1520;
+  background:#0d1420;
 }
 .topbar>div:first-child { display:flex; align-items:center; gap:10px; white-space:nowrap; }
 .topbar>div:first-child>.muted { font-size:12px; }
@@ -103,35 +106,156 @@ input[type="checkbox"] { width:14px; height:14px; min-height:0; flex-shrink:0; a
 .brand:hover { text-decoration:none; }
 .header-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:7px; font-size:11px; }
 .header-actions .checkbox,.header-actions .hint { margin:0; font-size:11px; }
-.header-actions button { min-height:30px; padding:5px 8px; font-size:11px; }
-.header-actions>a { margin-left:5px; white-space:nowrap; }
-.authbar { flex-wrap:wrap; padding:10px var(--gutter); gap:8px; font-size:12px; }
+.header-actions button { min-height:28px; padding:4px 8px; font-size:11px; }
+.header-actions>a { margin-left:4px; white-space:nowrap; }
+.account-pill {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  min-height:28px;
+  padding:4px 10px;
+  border-radius:999px;
+  border:1px solid rgba(130, 173, 255, 0.42);
+  background:rgba(130, 173, 255, 0.11);
+  color:#dceaff;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+}
+.account-pill:hover:not(:disabled) { background:rgba(130, 173, 255, 0.2); border-color:var(--blue); }
+.account-pill[aria-expanded="true"] { background:rgba(130, 173, 255, 0.22); border-color:var(--blue); }
+.account-pill .dot {
+  width:7px;
+  height:7px;
+  border-radius:50%;
+  flex-shrink:0;
+  background:#64748b;
+}
+.account-pill .dot[data-status="connected"] { background:var(--green); box-shadow:0 0 8px var(--green); }
+.account-pill .dot[data-status="connecting"] { background:#f5b942; box-shadow:0 0 6px #f5b942; }
+.account-pill .dot[data-status="error"] { background:var(--red); box-shadow:0 0 6px var(--red); }
+.account-pill .sep { color:#546a8c; }
+.account-pill .broker-tag {
+  padding:1px 6px;
+  border-radius:4px;
+  background:rgba(75, 217, 172, 0.14);
+  color:var(--green);
+  font-weight:600;
+  font-size:11px;
+}
+.header-actions .icon-btn {
+  width:28px;
+  height:28px;
+  min-height:28px;
+  padding:0;
+  border-radius:50%;
+  border:1px solid var(--border);
+  background:var(--panel);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  font-size:13px;
+}
+.header-actions .icon-btn:hover:not(:disabled) { border-color:var(--blue); background:var(--raised); }
+.user-chip {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:3px 9px;
+  border-radius:999px;
+  border:1px solid var(--border);
+  background:#0f1726;
+  color:var(--muted);
+  font-size:11px;
+  max-width:240px;
+}
+#topbar-user-email { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.link-btn {
+  min-height:0;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--blue);
+  font-size:inherit;
+  font-weight:500;
+}
+.link-btn:hover:not(:disabled) { background:transparent; text-decoration:underline; text-underline-offset:3px; }
+.user-chip .link-btn { min-height:0; padding:0 2px; font-size:11px; color:#9db8e0; }
+.authbar { flex-wrap:wrap; padding:8px var(--gutter); gap:8px; font-size:12px; border-bottom:1px solid var(--border); background:#0c1320; }
 .authbar>label { font-weight:600; margin-right:4px; }
 .authbar input { flex:1 1 220px; max-width:320px; min-width:180px; font-size:12px; }
 #auth-status { margin-left:4px; color:var(--muted); font-size:11px; overflow-wrap:anywhere; }
+body.is-authenticated .authbar { display:none; }
 
-/* Portfolio overview and broker allocation. */
+/* Slide-over account & positions drawer (closed by default). */
+.drawer-backdrop {
+  position:fixed;
+  inset:0;
+  background:rgba(5, 9, 16, 0.65);
+  backdrop-filter:blur(3px);
+  z-index:60;
+  opacity:0;
+  pointer-events:none;
+  transition:opacity .2s ease;
+}
+.drawer-backdrop.open { opacity:1; pointer-events:auto; }
+.account-drawer {
+  position:fixed;
+  top:0;
+  right:0;
+  bottom:0;
+  width:min(680px, 94vw);
+  background:#0f1726;
+  border-left:1px solid var(--border-strong);
+  box-shadow:-16px 0 40px rgba(0, 0, 0, 0.55);
+  z-index:70;
+  transform:translateX(100%);
+  visibility:hidden;
+  transition:transform .24s cubic-bezier(.2, .8, .2, 1), visibility .24s ease;
+  display:flex;
+  flex-direction:column;
+}
+.account-drawer.open { transform:translateX(0); visibility:visible; }
+.drawer-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  padding:12px 16px;
+  border-bottom:1px solid var(--border);
+  background:#0d1420;
+}
+.drawer-head h2 { margin:0; font-size:14px; }
+.drawer-body {
+  padding:14px 16px 20px;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+}
+
+/* Portfolio overview and broker allocation inside the drawer. */
 .account {
   display:grid;
-  grid-template-columns:1.15fr 1.15fr .7fr .8fr minmax(170px,1.2fr) minmax(130px,.9fr);
-  gap:16px;
-  margin:0 var(--gutter);
-  padding:14px 16px;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:10px;
+  margin:0;
+  padding:12px;
   border:1px solid var(--border);
   border-radius:var(--radius);
   background:var(--panel);
   box-shadow:var(--hairline);
 }
-.account>div { display:grid; align-content:center; min-width:0; gap:4px; }
-.account>div+div { border-left:1px solid var(--border); padding-left:16px; }
+.account>div { display:grid; align-content:center; min-width:0; gap:4px; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
 .account span,.trading-account-control label { font-size:11px; }
-.account strong { font-size:22px; line-height:1.25; font-weight:600; letter-spacing:-.6px; overflow-wrap:anywhere; }
+.account strong { font-size:18px; line-height:1.25; font-weight:600; letter-spacing:-.4px; overflow-wrap:anywhere; }
 #ws-status { font-size:13px; font-weight:500; letter-spacing:0; }
-#active-trading-broker { width:100%; min-height:32px; font-size:12px; border-color:#82adff30; }
-.account .account-meta { display:flex; align-items:center; justify-content:space-between; gap:10px; }
-#account-source { max-width:140px; overflow-wrap:anywhere; line-height:1.6; }
+.account .trading-account-control { grid-column:span 2; }
+#active-trading-broker { width:100%; min-height:30px; margin:2px 0 0; font-size:12px; border-color:#82adff30; }
+.account .account-meta { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:10px; }
+#account-source { overflow-wrap:anywhere; line-height:1.5; }
 .account-meta button { min-height:28px; padding:4px 8px; font-size:11px; }
-#broker-accounts-breakdown { margin:12px var(--gutter); padding:14px; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface); }
+#broker-accounts-breakdown { margin:0; padding:12px; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface); }
 #broker-accounts-breakdown>.panel-heading { flex-wrap:wrap; gap:6px 12px; margin-bottom:10px; }
 #broker-accounts-breakdown>.panel-heading>.hint { margin:0; }
 #broker-accounts-breakdown>.section-title { margin-top:14px; padding-top:12px; }
@@ -168,31 +292,32 @@ input[type="checkbox"] { width:14px; height:14px; min-height:0; flex-shrink:0; a
 .positions-table tbody tr:last-child td,.management-modal tbody tr:last-child td { border-bottom:0; }
 .positions-table tbody tr:hover,.management-modal tbody tr:hover { background:#82adff06; }
 .positions-table td.empty { height:52px; text-align:center; font-weight:400; }
-.notice { min-height:30px; margin:10px var(--gutter); padding:6px 10px; border-left:2px solid #82adff55; border-radius:0 4px 4px 0; background:#82adff06; color:var(--blue); font-size:11px; overflow-wrap:anywhere; }
+.notice { min-height:26px; margin:6px var(--gutter) 0; padding:4px 10px; border-left:2px solid #82adff55; border-radius:0 4px 4px 0; background:#82adff06; color:var(--blue); font-size:11px; overflow-wrap:anywhere; }
+.notice:empty { display:none; }
 .notice.error { border-color:var(--red); background:#ff7c8b09; color:var(--red); }
 
-/* Watchlist and search share one compact command row on desktop. */
-.watchlist { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,480px); align-items:center; gap:8px 24px; margin:0 var(--gutter) 12px; padding:12px 14px; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface); }
-.watchlist>.panel-heading { grid-column:1; grid-row:1; gap:12px; }
-.watchlist h2 { font-size:12px; }
-#watchlist-add { min-height:28px; padding:4px 8px; font-size:11px; }
+/* Compact Watchlist & Search Bar directly above the 3-column workbench. */
+.watchlist { display:grid; grid-template-columns:auto minmax(220px,320px) minmax(0,1fr); align-items:center; gap:6px 12px; margin:8px var(--gutter) 10px; padding:7px 12px; border:1px solid var(--border); border-radius:var(--radius); background:#0c1320; }
+.watchlist>.panel-heading { grid-column:1; grid-row:1; gap:8px; flex-shrink:0; }
+.watchlist h2 { font-size:12px; white-space:nowrap; }
+#watchlist-add { min-height:26px; padding:3px 8px; font-size:11px; }
 .stock-search-form { grid-column:2; grid-row:1; min-width:0; }
-.stock-search-form>label { font-size:10px; margin-bottom:4px; }
-.stock-search-form .actions { flex-wrap:nowrap; gap:6px; margin:0; }
-.stock-search-form input { flex:1; min-width:0; min-height:30px; font-size:12px; }
-.stock-search-form button { min-height:30px; }
-.stock-search-results { grid-column:1 / -1; list-style:none; max-height:280px; overflow:auto; margin:0; padding:0; border:1px solid var(--border); border-radius:6px; }
-.stock-search-result { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 10px; border-bottom:1px solid var(--border); }
+.stock-search-form>label { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
+.stock-search-form .actions { flex-wrap:nowrap; gap:5px; margin:0; }
+.stock-search-form input { flex:1; min-width:0; min-height:28px; padding:4px 8px; font-size:12px; }
+.stock-search-form button { min-height:28px; padding:3px 8px; font-size:11px; }
+.stock-search-results { grid-column:1 / -1; list-style:none; max-height:240px; overflow:auto; margin:2px 0 0; padding:0; border:1px solid var(--border); border-radius:6px; background:var(--panel); }
+.stock-search-result { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 10px; border-bottom:1px solid var(--border); }
 .stock-search-result:last-child { border-bottom:0; }
 .stock-search-result div { min-width:0; overflow-wrap:anywhere; }
 .stock-search-result button { flex-shrink:0; }
-.watchlist-items { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:6px; }
+.watchlist-items { grid-column:3; grid-row:1; display:flex; flex-wrap:nowrap; overflow-x:auto; gap:6px; min-width:0; padding-bottom:1px; }
 .watchlist-items:empty { display:none; }
-.watchlist-item { display:flex; align-items:center; gap:0; overflow:hidden; border:1px solid var(--border); border-radius:5px; }
-.watchlist-item button { min-height:28px; border:0; border-radius:0; padding:4px 8px; background:transparent; font-size:11px; }
-.watchlist-item button[aria-pressed="true"] { background:#82adff14; color:var(--blue); }
+.watchlist-item { display:flex; align-items:center; flex-shrink:0; gap:0; overflow:hidden; border:1px solid var(--border); border-radius:6px; background:var(--panel); }
+.watchlist-item button { min-height:26px; border:0; border-radius:0; padding:3px 8px; background:transparent; font-size:11px; }
+.watchlist-item button[aria-pressed="true"] { background:#82adff18; color:var(--blue); }
 .watchlist-item button+button { border-left:1px solid var(--border); color:var(--muted); }
-#stock-search-status,#watchlist-status { grid-column:1 / -1; margin:0; }
+#stock-search-status,#watchlist-status { grid-column:1 / -1; margin:0; font-size:11px; }
 #stock-search-status:empty,#watchlist-status:empty,#news-refresh-status:empty { display:none; }
 
 /* The chart remains the primary workspace; side rails use the same surfaces. */
@@ -209,7 +334,8 @@ button.feed-title { min-height:0; padding:0; border:0; background:transparent; c
 button.feed-title:hover:not(:disabled) { background:transparent; color:var(--blue); text-decoration:underline; text-underline-offset:3px; }
 .feed-card p,.monitor-card p { margin:6px 0; font-size:11px; line-height:1.65; }
 .feed-panel>.section-title { flex-wrap:wrap; gap:8px; }
-#news-refresh,#rule-nl-open,#new-order { min-height:28px; padding:4px 8px; font-size:11px; }
+#news-refresh,#rule-nl-open,#new-order,#ticket-switch-account { min-height:26px; padding:3px 8px; font-size:11px; }
+.ticket-header-actions { display:flex; align-items:center; gap:6px; flex-shrink:0; }
 .chart-toolbar { flex-wrap:wrap; align-items:flex-end; gap:8px; padding-bottom:12px; border-bottom:1px solid var(--border); }
 .chart-toolbar label { flex:1 1 90px; max-width:130px; font-size:10px; }
 .chart-toolbar label input,.chart-toolbar label select { margin:4px 0 0; min-height:32px; font-size:12px; }
@@ -346,13 +472,10 @@ button.primary.btn-sell:hover:not(:disabled) { background:#dc4f62; border-color:
 }
 @media(min-width:1250px) { .feed { max-height:550px; } }
 @media(max-width:1250px) {
-  .topbar { flex-wrap:wrap; gap:10px; }
+  .topbar { flex-wrap:wrap; gap:8px; }
   .header-actions { justify-content:flex-start; }
-  .account { grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
-  .account .trading-account-control { grid-column:1 / 3; border-left:0; padding:10px 0 0; border-top:1px solid var(--border); }
-  .account .account-meta { grid-column:3 / -1; border-left:0; padding:10px 0 0; border-top:1px solid var(--border); justify-content:flex-end; }
-  #active-trading-broker { max-width:320px; }
-  #account-source { max-width:none; }
+  .watchlist { grid-template-columns:auto minmax(200px,1fr); }
+  .watchlist-items { grid-column:1 / -1; grid-row:2; }
   .broker-account-card h3 span { display:block; margin:2px 0 0; }
   .chart-toolbar strong { font-size:22px; }
 }
@@ -378,12 +501,10 @@ button.primary.btn-sell:hover:not(:disabled) { background:#dc4f62; border-color:
   .authbar>label { width:100%; }
   .authbar input { max-width:none; min-width:150px; }
   #auth-status { width:100%; margin-left:0; }
-  .account { grid-template-columns:repeat(2,minmax(0,1fr)); padding:12px; gap:12px; }
-  .account>div+div { border-left:0; padding-left:0; }
-  .account>div:nth-child(even):not(.account-meta) { padding-left:12px; border-left:1px solid var(--border); }
-  .account strong { font-size:20px; }
+  .account { grid-template-columns:repeat(2,minmax(0,1fr)); padding:10px; gap:8px; }
+  .account strong { font-size:16px; }
   .account .trading-account-control { grid-column:1 / -1; }
-  .account .account-meta { grid-column:1 / -1; padding-top:10px; justify-content:space-between; }
+  .account .account-meta { grid-column:1 / -1; justify-content:space-between; }
   #active-trading-broker { max-width:none; }
   #broker-accounts-breakdown { padding:10px; }
   .broker-account-cards { grid-template-columns:1fr; gap:8px; }
@@ -392,9 +513,10 @@ button.primary.btn-sell:hover:not(:disabled) { background:#dc4f62; border-color:
   .broker-account-card h3 span { display:inline; margin-left:6px; }
   .broker-currencies { align-self:center; }
   .broker-quick-switch { align-self:end; }
-  .watchlist { grid-template-columns:minmax(0,1fr); gap:10px; padding:10px; }
+  .watchlist { grid-template-columns:minmax(0,1fr); gap:8px; padding:8px 10px; }
   .stock-search-form { grid-column:1; grid-row:2; }
-  .stock-search-results,.watchlist-items,#stock-search-status,#watchlist-status { grid-column:1; }
+  .watchlist-items { grid-column:1; grid-row:3; flex-wrap:wrap; }
+  .stock-search-results,#stock-search-status,#watchlist-status { grid-column:1; }
   .workbench { display:flex; flex-direction:column; gap:12px; padding-bottom:12px; }
   .panel { width:100%; padding:12px; }
   .chart-panel { order:0; }

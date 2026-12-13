@@ -17,6 +17,8 @@
   let benchmarkFilter = 'all';
   let benchmarksCollapsed = false;
   let priorityOnly = true;
+  let drawerOpen = false;
+  let privacyMasked = false;
   const state = { token: '', session: 0, symbol: 'AAPL', market: 'us', timeframe: '1d', benchmarks: [], signals: [], deliveries: [], orders: [], protections: [], news: [], selected: null, quote: null, socket: null, busy: false, requested: new Set() };
   const brokerLabels = { longbridge: '长桥', futu: '富途牛牛', binance: '币安' };
   const brokerNames = { longbridge: 'Longbridge', futu: 'Futu', binance: 'Binance' };
@@ -98,6 +100,66 @@
   const upsert = (list, item) => { if (!item?.id) return; const i = list.findIndex(row => row.id === item.id); if (i < 0) list.unshift(item); else list[i] = { ...list[i], ...item }; if (list.length > 100) list.length = 100; };
   const node = (tag, text, className) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (className) el.className = className; return el; };
   const notice = (message, error = false) => { $('notice').textContent = message; $('notice').className = 'notice' + (error ? ' error' : ''); };
+  function setMonetary(el, rawText) {
+    if (!el) return;
+    el.dataset.rawValue = rawText;
+    el.textContent = privacyMasked ? '****' : rawText;
+  }
+  function applyPrivacyMask() {
+    const toggle = $('privacy-mask-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', String(privacyMasked));
+      toggle.textContent = privacyMasked ? '🙈' : '👁';
+    }
+    ['pill-net-assets', 'net-assets', 'available-cash'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      const raw = el.dataset.rawValue ?? el.textContent;
+      setMonetary(el, raw);
+    });
+    renderBrokerAccounts();
+    renderMainPositions();
+  }
+  function setWsStatus(text, statusKey) {
+    $('ws-status').textContent = text;
+    const dot = $('pill-ws-dot');
+    if (dot) {
+      dot.dataset.status = statusKey;
+      dot.setAttribute('title', '行情' + text);
+    }
+  }
+  function setDrawerOpen(open) {
+    const next = typeof open === 'boolean' ? open : !drawerOpen;
+    drawerOpen = next;
+    const drawer = $('account-drawer');
+    const backdrop = $('account-drawer-backdrop');
+    const trigger = $('account-drawer-open');
+    if (drawer) {
+      if (drawer.classList?.toggle) drawer.classList.toggle('open', next);
+      else if (next) drawer.classList?.add('open');
+      else drawer.classList?.remove('open');
+      drawer.setAttribute('aria-hidden', String(!next));
+    }
+    if (backdrop) {
+      if (backdrop.classList?.toggle) backdrop.classList.toggle('open', next);
+      else if (next) backdrop.classList?.add('open');
+      else backdrop.classList?.remove('open');
+      backdrop.setAttribute('aria-hidden', String(!next));
+    }
+    if (trigger) trigger.setAttribute('aria-expanded', String(next));
+  }
+  function syncAuthUI() {
+    const authed = !!state.token;
+    if (document.body?.classList) {
+      if (document.body.classList.toggle) document.body.classList.toggle('is-authenticated', authed);
+      else if (authed) document.body.classList.add('is-authenticated');
+      else document.body.classList.remove('is-authenticated');
+    }
+    const userChip = $('topbar-user');
+    const userEmail = $('topbar-user-email');
+    if (userChip) userChip.hidden = !authed;
+    if (userEmail) userEmail.textContent = authed ? ($('login-email').value.trim() || '已登录') : '';
+  }
   function setActiveBroker(broker) {
     if (!Object.hasOwn(brokerLabels, broker) || state.busy) return;
     state.activeBroker = broker;
@@ -105,49 +167,6 @@
     renderBrokerAccounts();
     renderMainPositions();
     updateSizeMode();
-  }
-  function renderMainPositions() {
-    const body = $('main-positions-body');
-    const statusEl = $('main-positions-status');
-    if (!body) return;
-    const rows = [];
-    const accounts = state.accountData?.aggregatedAccount?.accounts;
-    if (accounts) {
-      for (const [broker, snap] of Object.entries(accounts)) {
-        if (!snap || !Array.isArray(snap.positions)) continue;
-        for (const p of snap.positions) rows.push({ ...p, _broker: brokerLabels[broker] || broker });
-      }
-    } else if (state.accountData?.accountSnapshot?.positions) {
-      for (const p of state.accountData.accountSnapshot.positions) rows.push({ ...p, _broker: brokerLabels[state.accountData.accountSnapshot.broker] || '长桥' });
-    }
-    body.replaceChildren();
-    if (!rows.length) {
-      const tr = node('tr'); const td = node('td', state.token ? '暂无实时持仓' : '登录后加载持仓', 'empty'); td.colSpan = 8;
-      tr.append(td); body.append(tr);
-      if (statusEl) statusEl.textContent = state.token ? '暂无持仓' : '登录后加载持仓';
-      return;
-    }
-    if (statusEl) statusEl.textContent = '共 ' + rows.length + ' 笔持仓 · 点击代码查看 K 线';
-    rows.forEach(item => {
-      const tr = node('tr');
-      tr.append(node('td', item._broker));
-      const symTd = node('td');
-      const symBtn = node('button', item.symbol + (item.currency ? ' · ' + item.currency : ''), 'link-btn');
-      symBtn.type = 'button';
-      symBtn.addEventListener('click', () => {
-        newTicket();
-        changeSymbol(item.symbol, item.market || state.market);
-      });
-      symTd.append(symBtn); tr.append(symTd);
-      tr.append(node('td', number(item.quantity)));
-      tr.append(node('td', price(item.costPrice)));
-      tr.append(node('td', price(item.currentPrice)));
-      tr.append(node('td', price(item.marketValue)));
-      const pnlTd = node('td', (Number(item.unrealizedPnl) > 0 ? '+' : '') + number(item.unrealizedPnl), Number(item.unrealizedPnl) >= 0 ? 'positive' : 'negative');
-      tr.append(pnlTd);
-      tr.append(node('td', number(item.positionPct) + '%'));
-      body.append(tr);
-    });
   }
   function currencyBalances(cashByCurrency) {
     if (Array.isArray(cashByCurrency)) return cashByCurrency;
@@ -160,6 +179,8 @@
     $('active-trading-broker').disabled = !state.token || state.busy;
     $('order-active-broker').textContent = '交易账户 · ' + brokerLabels[state.activeBroker];
     $('order-active-broker').dataset.broker = state.activeBroker;
+    const pillBroker = $('pill-active-broker');
+    if (pillBroker) pillBroker.textContent = brokerLabels[state.activeBroker];
     const data = state.accountData;
     const accounts = data.aggregatedAccount?.accounts || [];
     const entries = Array.isArray(accounts) ? accounts : Object.entries(accounts).map(([broker, account]) => ({ ...account, broker }));
@@ -179,13 +200,18 @@
       heading.append(name, node('span', status.oauthNeedsReauth ? '需重新授权' : connected ? '已连接' : status.connected === false ? '未连接' : '状态未知', 'broker-connection-badge' + (connected ? ' connected' : '')));
       const balances = node('div', null, 'broker-balances');
       [['净资产', 'totalAssets'], ['可用现金', 'availableCash']].forEach(([label, key]) => {
-        const balance = node('div'); balance.append(node('span', label, 'muted'), node('strong', number(snapshot[key]) + (snapshot.currency ? ' ' + snapshot.currency : ''))); balances.append(balance);
+        const balance = node('div');
+        const valueEl = node('strong');
+        setMonetary(valueEl, number(snapshot[key]) + (snapshot.currency ? ' ' + snapshot.currency : ''));
+        balance.append(node('span', label, 'muted'), valueEl);
+        balances.append(balance);
       });
       const currencies = node('div', null, 'broker-currencies');
       currencyBalances(snapshot.cashByCurrency || entry?.cashByCurrency).forEach(item => {
         if (!item?.currency) return;
         const amount = item.availableCash ?? item.cash ?? item.totalCash ?? item.amount ?? item.balance ?? item.available ?? item.free;
-        const pill = node('span', item.currency + ' ' + number(amount, 8), 'currency-pill');
+        const pill = node('span', null, 'currency-pill');
+        setMonetary(pill, item.currency + ' ' + number(amount, 8));
         pill.dataset.currency = item.currency; currencies.append(pill);
       });
       if (!currencies.children.length) currencies.append(node('span', '暂无币种明细', 'muted hint'));
@@ -208,9 +234,14 @@
       const assets = account.totalNetAssets ?? account.totalAssets;
       const cash = account.totalAvailableCash ?? account.availableCash;
       const cur = account.baseCurrency ?? account.currency ?? '';
-      $('net-assets').textContent = number(assets) + ' ' + cur;
-      $('available-cash').textContent = number(cash) + ' ' + cur;
-      $('position-pct').textContent = number(account.totalPositionPct) + '%';
+      const netText = number(assets) + ' ' + cur;
+      const cashText = number(cash) + ' ' + cur;
+      const pctText = number(account.totalPositionPct) + '%';
+      setMonetary($('net-assets'), netText);
+      setMonetary($('available-cash'), cashText);
+      $('position-pct').textContent = pctText;
+      setMonetary($('pill-net-assets'), netText.trim());
+      if ($('pill-position-pct')) $('pill-position-pct').textContent = pctText;
       $('account-source').textContent = (data.aggregatedAccount ? '多账户汇总' : account.broker || '账户') + ' · ' + (account.source || 'live') + ' · ' + stamp(account.fetchedAt);
     }
     renderBrokerAccounts();
@@ -245,6 +276,7 @@
       const symBtn = node('button', item.symbol + (item.currency ? ' · ' + item.currency : ''), 'link-btn');
       symBtn.type = 'button';
       symBtn.addEventListener('click', () => {
+        setDrawerOpen(false);
         newTicket();
         changeSymbol(item.symbol, item.market || state.market);
       });
@@ -252,8 +284,11 @@
       tr.append(node('td', number(item.quantity)));
       tr.append(node('td', price(item.costPrice)));
       tr.append(node('td', price(item.currentPrice)));
-      tr.append(node('td', price(item.marketValue)));
-      const pnlTd = node('td', (Number(item.unrealizedPnl) > 0 ? '+' : '') + number(item.unrealizedPnl), Number(item.unrealizedPnl) >= 0 ? 'positive' : 'negative');
+      const mvTd = node('td');
+      setMonetary(mvTd, price(item.marketValue));
+      tr.append(mvTd);
+      const pnlTd = node('td', null, Number(item.unrealizedPnl) >= 0 ? 'positive' : 'negative');
+      setMonetary(pnlTd, (Number(item.unrealizedPnl) > 0 ? '+' : '') + number(item.unrealizedPnl));
       tr.append(pnlTd);
       tr.append(node('td', number(item.positionPct) + '%'));
       body.append(tr);
@@ -1301,12 +1336,12 @@
     const url = new URL('/ws', location.href); url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     // Pass credentials via Sec-WebSocket-Protocol, keeping them out of URLs and access logs.
     const socket = new WebSocket(url, ['bearer', state.token]); state.socket = socket;
-    $('ws-status').textContent = '连接中';
+    setWsStatus('连接中', 'connecting');
     socket.onmessage = event => {
       if (session !== state.session || socket !== state.socket) return;
       let message; try { message = JSON.parse(event.data); } catch { return; }
       const data = message.data;
-      if (message.type === 'ready') { reconnectAttempt = 0; $('ws-status').textContent = '已连接'; subscribe('subscribe'); void refreshOverview(); void loadChart(true); }
+      if (message.type === 'ready') { reconnectAttempt = 0; setWsStatus('已连接', 'connected'); subscribe('subscribe'); void refreshOverview(); void loadChart(true); }
       else if (message.type === 'quote') quoteReceived(data);
       else if (message.type === 'error') notice(data?.message || '行情订阅失败', true);
       else if (message.type === 'news' && data?.newsItem) {
@@ -1326,10 +1361,10 @@
     socket.onclose = event => {
       if (session !== state.session || socket !== state.socket) return;
       if (event.code === 1008) { window.MarketAuth.clear(); notice('会话已过期，请重新登录。', true); return; }
-      $('ws-status').textContent = '已断开 · 重连中';
+      setWsStatus('已断开 · 重连中', 'disconnected');
       reconnectTimer = setTimeout(connectSocket, Math.min(30000, 1000 * 2 ** reconnectAttempt++));
     };
-    socket.onerror = () => { if (session === state.session) $('ws-status').textContent = '连接异常'; };
+    socket.onerror = () => { if (session === state.session) setWsStatus('连接异常', 'error'); };
   }
   function changeSymbol(symbol, market) {
     if (!symbol || !chartMarkets.includes(market)) return;
@@ -1645,15 +1680,19 @@
     benchmarkFilter = 'all'; renderBenchmarks(); $('benchmarks-status').textContent = '登录后加载基准行情';
     state.overviewEvents = {}; state.requested.clear(); state.selected = null; state.quote = null; state.pendingLevels = null;
     state.accountData = {}; state.brokerStatuses = {};
-    $('auth-status').textContent = '尚未连接'; $('ws-status').textContent = '未连接';
-    ['net-assets', 'available-cash', 'position-pct', 'quote-price', 'quote-change'].forEach(id => { $(id).textContent = '—'; });
+    $('auth-status').textContent = '尚未连接'; setWsStatus('未连接', 'disconnected');
+    ['net-assets', 'available-cash', 'pill-net-assets'].forEach(id => { setMonetary($(id), '—'); });
+    ['position-pct', 'pill-position-pct', 'quote-price', 'quote-change'].forEach(id => { $(id).textContent = '—'; });
     $('account-source').textContent = '等待账户快照'; $('chip-metrics').replaceChildren();
     $('chart-status').textContent = chartError ? '图表初始化失败 · ' + chartError : '等待行情';
     $('order-type').value = 'LO';
-    chart?.clear(); newTicket(); render(); renderNews();
+    setDrawerOpen(false);
+    syncAuthUI();
+    chart?.clear(); newTicket(); render(); renderMainPositions(); renderNews();
   }
   function startSession(token) {
     endSession(); state.token = token;
+    syncAuthUI();
     settingsControls(); featureControls(); void loadWatchlist();
     $('auth-status').textContent = '验证中'; notice('正在加载交易数据…');
     render(); void refreshOverview(); void loadChart(); connectSocket(); void reconnectBroker();
@@ -1888,7 +1927,24 @@
     $('benchmarks-toggle').setAttribute('aria-expanded', String(!benchmarksCollapsed));
     $('benchmarks-toggle').textContent = benchmarksCollapsed ? '展开行情' : '收起行情';
   });
+  $('account-drawer-open').addEventListener('click', () => setDrawerOpen());
+  $('account-drawer-close').addEventListener('click', () => setDrawerOpen(false));
+  $('account-drawer-backdrop').addEventListener('click', () => setDrawerOpen(false));
+  $('ticket-switch-account').addEventListener('click', () => setDrawerOpen(true));
+  $('privacy-mask-toggle').addEventListener('click', () => { privacyMasked = !privacyMasked; applyPrivacyMask(); });
+  $('topbar-logout').addEventListener('click', () => window.MarketAuth.clear());
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && drawerOpen) { setDrawerOpen(false); return; }
+    if ((event.key === 'a' || event.key === 'A') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const tag = (event.target?.tagName || document.activeElement?.tagName || '').toUpperCase();
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+      if (['daily-review-modal', 'order-confirm-modal', 'notification-settings', 'broker-modal', 'risk-modal'].some(id => $(id)?.open)) return;
+      setDrawerOpen();
+    }
+  });
   renderBenchmarks();
+  syncAuthUI();
+  setDrawerOpen(false);
   const savedToken = window.MarketAuth.getToken();
   state.overviewEvents = {};
   if (savedToken) startSession(savedToken); else { render(); featureControls(); }

@@ -17,6 +17,15 @@
   <header class="topbar">
     <div><a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a><span class="muted"> / 交易工作台</span></div>
     <div class="header-actions">
+      <button id="account-drawer-open" type="button" class="account-pill" aria-expanded="false" aria-controls="account-drawer" title="点击展开账户总览、多平台资金与持仓明细 (快捷键 A)">
+        <span id="pill-ws-dot" class="dot" data-status="disconnected" title="行情未连接"></span>
+        <span>资产 <strong id="pill-net-assets">—</strong></span>
+        <span class="sep" aria-hidden="true">|</span>
+        <span>仓位 <strong id="pill-position-pct">—</strong></span>
+        <span id="pill-active-broker" class="broker-tag">长桥</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+      <button id="privacy-mask-toggle" type="button" class="icon-btn" aria-pressed="false" aria-label="隐藏或显示金额" title="隐藏 / 显示金额">👁</button>
       <label class="checkbox"><input id="desktop-notifications" type="checkbox" aria-describedby="desktop-notifications-status">桌面弹窗</label>
       <span id="desktop-notifications-status" class="muted hint" role="status"></span>
       <button id="broker-open" type="button" class="secondary" aria-haspopup="dialog" disabled>💼 多账户管理</button>
@@ -25,6 +34,7 @@
       <a href="/dashboard/macro.html">宏观看板 ↗</a>
       <a href="/dashboard/insights.html">投资复盘 ↗</a>
       <a href="/dashboard/dashboard.html">后台监控 ↗</a>
+      <span id="topbar-user" class="user-chip" hidden><span id="topbar-user-email"></span><button id="topbar-logout" type="button" class="link-btn">退出</button></span>
     </div>
   </header>
   <section class="benchmarks" aria-labelledby="benchmarks-title">
@@ -47,20 +57,6 @@
     <button id="logout" data-auth-logout type="button" class="secondary">退出</button>
     <span id="auth-status" data-auth-status role="status">尚未连接</span>
   </form>
-  <section class="account" aria-label="账户概览">
-    <div><span>净资产</span><strong id="net-assets">—</strong></div>
-    <div><span>可用现金</span><strong id="available-cash">—</strong></div>
-    <div><span>总仓位</span><strong id="position-pct">—</strong></div>
-    <div><span>行情连接</span><strong id="ws-status">未连接</strong></div>
-    <div class="trading-account-control"><label for="active-trading-broker">实时交易账户</label><select id="active-trading-broker" disabled><option value="longbridge">长桥 · Longbridge</option><option value="futu">富途牛牛 · Futu</option><option value="binance">币安 · Binance</option></select></div>
-    <div class="account-meta"><span id="account-source">等待账户快照</span><button id="refresh" class="secondary" type="button">刷新</button></div>
-  </section>
-  <section id="broker-accounts-breakdown" aria-labelledby="broker-accounts-title">
-    <div class="panel-heading"><h2 id="broker-accounts-title">各平台账户资金明细</h2><span class="muted hint">选择用于提交委托的交易账户</span></div>
-    <div id="broker-account-cards" class="broker-account-cards"></div>
-    <div class="panel-heading section-title"><h3>📊 实时持仓明细</h3><span id="main-positions-status" class="muted hint">登录后加载持仓</span></div>
-    <div class="table-scroll"><table class="positions-table"><thead><tr><th>平台</th><th>代码 / 币种</th><th>数量</th><th>成本价</th><th>现价</th><th>市值</th><th>浮动盈亏</th><th>仓位 %</th></tr></thead><tbody id="main-positions-body"><tr><td colspan="8" class="empty">暂无持仓数据</td></tr></tbody></table></div>
-  </section>
   <p id="notice" class="notice" role="status" aria-live="polite">连接账户后加载信号、行情和订单。</p>
   <section class="watchlist" aria-label="自选股">
     <div class="panel-heading"><h2>⭐ 自选股</h2><button id="watchlist-add" type="button" class="secondary" disabled>⭐ 加入自选</button></div>
@@ -127,7 +123,7 @@
       <p class="muted hint">筹码为换手衰减估算；K线与指标每分钟刷新，实时报价以价格线显示。<a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">Charts by TradingView</a></p>
     </section>
     <aside class="panel ticket-panel">
-      <div class="panel-heading"><h2>委托单</h2><button id="new-order" type="button" class="secondary">新委托</button></div>
+      <div class="panel-heading"><h2>委托单</h2><div class="ticket-header-actions"><button id="ticket-switch-account" type="button" class="secondary">切换账户 ▾</button><button id="new-order" type="button" class="secondary">新委托</button></div></div>
       <span id="order-active-broker" class="order-broker-badge" role="status" aria-live="polite" data-broker="longbridge">交易账户 · 长桥</span>
       <p id="ticket-context" class="hint">直接下单 · AAPL / US</p>
       <p id="ticket-readonly" class="ticket-readonly hint" role="status" hidden>此标的仅支持行情分析，不支持下单（大盘指数 / 大宗商品 / 日股 / 欧洲股市 / 韩国股市 / 虚拟货币）。可正常查看日 / 周 / 月 K 线、MACD 与筹码分布。</p>
@@ -165,6 +161,29 @@
       <h2 class="section-title">OCO 持仓保护</h2><div id="active-protections"><p class="empty">暂无活动保护</p></div>
     </aside>
   </main>
+  <div id="account-drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+  <aside id="account-drawer" class="account-drawer" aria-hidden="true" aria-label="账户与持仓详情">
+    <div class="drawer-head">
+      <h2>💼 账户资产与持仓明细</h2>
+      <button id="account-drawer-close" type="button" class="secondary">✕ 收起 (Esc)</button>
+    </div>
+    <div class="drawer-body">
+      <section class="account" aria-label="账户概览">
+        <div><span>净资产</span><strong id="net-assets">—</strong></div>
+        <div><span>可用现金</span><strong id="available-cash">—</strong></div>
+        <div><span>总仓位</span><strong id="position-pct">—</strong></div>
+        <div><span>行情连接</span><strong id="ws-status">未连接</strong></div>
+        <div class="trading-account-control"><label for="active-trading-broker">实时交易账户</label><select id="active-trading-broker" disabled><option value="longbridge">长桥 · Longbridge</option><option value="futu">富途牛牛 · Futu</option><option value="binance">币安 · Binance</option></select></div>
+        <div class="account-meta"><span id="account-source">等待账户快照</span><button id="refresh" class="secondary" type="button">刷新</button></div>
+      </section>
+      <section id="broker-accounts-breakdown" aria-labelledby="broker-accounts-title">
+        <div class="panel-heading"><h2 id="broker-accounts-title">各平台账户资金明细</h2><span class="muted hint">选择用于提交委托的交易账户</span></div>
+        <div id="broker-account-cards" class="broker-account-cards"></div>
+        <div class="panel-heading section-title"><h3>📊 实时持仓明细</h3><span id="main-positions-status" class="muted hint">登录后加载持仓</span></div>
+        <div class="table-scroll"><table class="positions-table"><thead><tr><th>平台</th><th>代码 / 币种</th><th>数量</th><th>成本价</th><th>现价</th><th>市值</th><th>浮动盈亏</th><th>仓位 %</th></tr></thead><tbody id="main-positions-body"><tr><td colspan="8" class="empty">暂无持仓数据</td></tr></tbody></table></div>
+      </section>
+    </div>
+  </aside>
   <dialog id="daily-review-modal" class="management-modal" aria-labelledby="daily-review-title">
     <div class="panel-heading"><h2 id="daily-review-title">每日市场复盘</h2><button id="daily-review-close" type="button" class="secondary">关闭 ✕</button></div>
     <p id="daily-review-generated" class="hint muted"></p>
