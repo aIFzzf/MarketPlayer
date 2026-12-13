@@ -19,11 +19,13 @@ router.get('/macro/:id', async (req, res) => {
     res.status(400).json({ error: '未知宏观指标' });
     return;
   }
-  try { res.json(await macroHistory(id)); }
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  try { res.json(await macroHistory(id, forceRefresh)); }
   catch { res.status(503).json({ error: '指标数据暂不可用' }); }
 });
-router.get('/treasury', async (_req, res) => {
-  const history = await treasuryHistory().catch(() => null);
+router.get('/treasury', async (req, res) => {
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  const history = await treasuryHistory(forceRefresh).catch(() => null);
   if (!history?.rows.length) {
     res.status(503).json({ error: '美国财政部数据暂不可用' });
     return;

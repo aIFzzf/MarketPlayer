@@ -10,9 +10,13 @@ import {
   computeMonthlyDiff,
   computeMonthlyPctChange,
   computeRateSpreadSeries,
+  EASTMONEY_CN10Y_URL,
+  EASTMONEY_ISM_PMI_URL,
   getMacroLeiOverview,
   HKMA_AGGREGATE_BALANCE_URL,
   MACRO_LEI_CATEGORIES,
+  parseEastmoneyCn10yYield,
+  parseEastmoneyIsmPmi,
   parseFredCsv,
   parseHkmaAggregateBalance,
 } from '../src/services/market-data/macro-lei';
@@ -116,7 +120,7 @@ describe('Macro LEI service & route', () => {
     expect(first.regimeSummary.score).toBeLessThanOrEqual(100);
 
     const callsAfterFirst = fetchMock.mock.calls.length;
-    expect(callsAfterFirst).toBe(16);
+    expect(callsAfterFirst).toBe(17);
 
     // Cached call should not re-fetch
     const second = await getMacroLeiOverview();
@@ -160,7 +164,7 @@ describe('Macro LEI service & route', () => {
 
     const overview = await getMacroLeiOverview(true);
     expect(overview.source).toBe('partial');
-    expect(overview.liveCount).toBe(5);
+    expect(overview.liveCount).toBe(3);
 
     const nfp = overview.indicators.find(i => i.id === 'nfp')!;
     expect(nfp.source).toBe('FRED');
@@ -289,26 +293,48 @@ describe('Macro LEI service & route', () => {
         '2026-02-01,2.50',
         '2026-03-01,2.60',
       ].join('\n'),
-      IRLTLT01CNM156N: [
-        'observation_date,IRLTLT01CNM156N',
-        '2026-02-01,1.80',
-        '2026-03-01,1.75',
-      ].join('\n'),
     };
 
     const hkmaPayload = {
       result: {
         records: [
-          { end_of_date: '2026-03-15', closing_aggregate_balance: 85200 },
-          { end_of_date: '2026-03-14', closing_aggregate_balance: 81000 },
+          { end_of_date: '2026-03-15', closing_balance: 85200 },
+          { end_of_date: '2026-03-14', closing_balance: 81000 },
         ],
       },
     };
+
+    const eastmoneyCnPayload = {
+      result: {
+        data: [
+          { SOLAR_DATE: '2026-03-15 00:00:00', EMM00166466: 1.75, EMG00001310: 4.45 },
+          { SOLAR_DATE: '2026-02-15 00:00:00', EMM00166466: 1.80, EMG00001310: 4.30 },
+        ],
+      },
+    };
+
+    const eastmoneyIsmPayload = {
+      result: {
+        data: [
+          { REPORT_DATE: '2026-03-01 00:00:00', VALUE: 55.4 },
+          { REPORT_DATE: '2026-02-01 00:00:00', VALUE: 54.8 },
+        ],
+      },
+    };
+
+    expect(parseEastmoneyCn10yYield(eastmoneyCnPayload).cn10y).toHaveLength(2);
+    expect(parseEastmoneyIsmPmi(eastmoneyIsmPayload)).toHaveLength(2);
 
     global.fetch = jest.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url === HKMA_AGGREGATE_BALANCE_URL) {
         return { ok: true, json: async () => hkmaPayload } as Response;
+      }
+      if (url === EASTMONEY_CN10Y_URL) {
+        return { ok: true, json: async () => eastmoneyCnPayload } as Response;
+      }
+      if (url === EASTMONEY_ISM_PMI_URL) {
+        return { ok: true, json: async () => eastmoneyIsmPayload } as Response;
       }
       const id = new URL(url).searchParams.get('id') || '';
       if (csvBySeries[id]) {
@@ -335,10 +361,14 @@ describe('Macro LEI service & route', () => {
 
     const usCn = overview.indicators.find(i => i.id === 'us_cn_spread')!;
     expect(usCn.cat).toBe('global_liquidity');
-    expect(usCn.source).toBe('FRED');
+    expect(usCn.source).toBe('Eastmoney');
     expect(usCn.value).toBe('+2.70%');
     expect(usCn.status).toBe('neg');
     expect(usCn.url).toBe('https://tradingeconomics.com/china/government-bond-yield');
+
+    const ism = overview.indicators.find(i => i.id === 'ism_new_orders')!;
+    expect(ism.source).toBe('Eastmoney');
+    expect(ism.value).toBe('55.4');
 
     const hkBal = overview.indicators.find(i => i.id === 'hk_aggregate_balance')!;
     expect(hkBal.cat).toBe('global_liquidity');

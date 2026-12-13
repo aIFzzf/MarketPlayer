@@ -12,6 +12,7 @@
   function sourceLabel(source, verbose) {
     if (source === 'FRED') return verbose ? 'FRED 实测' : 'FRED';
     if (source === 'HKMA') return verbose ? 'HKMA 官方实测' : 'HKMA';
+    if (source === 'Eastmoney') return verbose ? '东财/中债实测' : 'Eastmoney';
     return verbose ? '基准参考' : '参考基线';
   }
 

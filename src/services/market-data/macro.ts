@@ -36,10 +36,10 @@ export function parseFred(csv: string, id: string): MacroPoint[] {
   return rows.slice(-1350);
 }
 
-async function read(id: string): Promise<Pick<Result, 'rows' | 'stale'>> {
+async function read(id: string, forceRefresh = false): Promise<Pick<Result, 'rows' | 'stale'>> {
   if (id === 'US10Y' || id === 'US2Y') {
     const term = id === 'US10Y' ? '10Y' : '2Y';
-    const { rows, unavailable } = await treasuryHistory();
+    const { rows, unavailable } = await treasuryHistory(forceRefresh);
     const values = rows.filter(row => Number.isFinite(row.rates[term])).map(row => ({ day: row.day, value: row.rates[term] }));
     return { rows: values, stale: unavailable.length > 0 };
   }
@@ -62,15 +62,16 @@ async function read(id: string): Promise<Pick<Result, 'rows' | 'stale'>> {
 }
 
 type Result = { rows: MacroPoint[]; fetchedAt: number; stale: boolean };
+const MACRO_CACHE_TTL_MS = 10 * 60 * 1000;
 const cache = new Map<string, Result>();
 const loading = new Map<string, Promise<Result>>();
-export async function macroHistory(id: string): Promise<Result> {
+export async function macroHistory(id: string, forceRefresh = false): Promise<Result> {
   if (!macroIds.includes(id)) throw new Error('Unknown indicator');
   const prior = cache.get(id);
-  if (prior && Date.now() - prior.fetchedAt < 3600000) return prior;
+  if (!forceRefresh && prior && Date.now() - prior.fetchedAt < MACRO_CACHE_TTL_MS) return prior;
   const pending = loading.get(id);
-  if (pending) return pending;
-  const task = read(id).then(({ rows, stale }) => {
+  if (!forceRefresh && pending) return pending;
+  const task = read(id, forceRefresh).then(({ rows, stale }) => {
     if (!rows.length) throw new Error('No observations');
     const result = { rows, fetchedAt: Date.now(), stale };
     if (!stale) cache.set(id, result);

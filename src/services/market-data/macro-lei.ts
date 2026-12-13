@@ -39,7 +39,7 @@ export interface MacroLeiIndicator {
   series: number[];
   dates: string[];
   latestDate: string;
-  source: 'FRED' | 'HKMA' | 'baseline';
+  source: 'FRED' | 'HKMA' | 'Eastmoney' | 'baseline';
   url: string;
   secondaryUrl?: string;
 }
@@ -107,16 +107,21 @@ const FRED_SERIES_IDS = [
   'SP500',
   'IRLTLT01JPM156N',
   'IRLTLT01EZM156N',
-  'IRLTLT01CNM156N',
 ] as const;
 
 export const HKMA_AGGREGATE_BALANCE_URL =
   'https://api.hkma.gov.hk/public/market-data-and-statistics/daily-monetary-statistics/daily-figures-interbank-liquidity?pagesize=60';
 
+export const EASTMONEY_CN10Y_URL =
+  'https://datacenter.eastmoney.com/api/data/get?type=RPTA_WEB_TREASURYYIELD&sty=SOLAR_DATE,EMM00166466,EMG00001310&st=SOLAR_DATE&sr=-1&p=1&ps=500';
+
+export const EASTMONEY_ISM_PMI_URL =
+  'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMICVALUE_USA&columns=REPORT_DATE,VALUE&filter=(INDICATOR_ID=%22EMG00002790%22)&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1';
+
 type FredSeriesId = (typeof FRED_SERIES_IDS)[number];
 
-const CACHE_TTL_MS = 60 * 60 * 1000;
-const FRED_TIMEOUT_MS = 5000;
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const FRED_TIMEOUT_MS = 6000;
 
 const BASELINE_DOT_PLOT: MacroLeiOverview['dotPlot'] = {
   currentFedFunds: 3.75,
@@ -751,6 +756,91 @@ async function fetchHkmaAggregateBalance(): Promise<FredPoint[] | null> {
   }
 }
 
+export function parseEastmoneyCn10yYield(payload: unknown): { cn10y: FredPoint[]; us10y: FredPoint[] } {
+  if (!payload || typeof payload !== 'object') return { cn10y: [], us10y: [] };
+  const result = (payload as { result?: unknown }).result;
+  if (!result || typeof result !== 'object') return { cn10y: [], us10y: [] };
+  const data = (result as { data?: unknown }).data;
+  if (!Array.isArray(data)) return { cn10y: [], us10y: [] };
+
+  const cnPoints = new Map<string, number>();
+  const usPoints = new Map<string, number>();
+  for (const row of data) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as { SOLAR_DATE?: unknown; EMM00166466?: unknown; EMG00001310?: unknown };
+    const day = typeof rec.SOLAR_DATE === 'string' ? rec.SOLAR_DATE.slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const cn = Number(rec.EMM00166466);
+    if (rec.EMM00166466 !== null && rec.EMM00166466 !== undefined && Number.isFinite(cn) && cn > 0) {
+      cnPoints.set(day, Number(cn.toFixed(4)));
+    }
+    const us = Number(rec.EMG00001310);
+    if (rec.EMG00001310 !== null && rec.EMG00001310 !== undefined && Number.isFinite(us) && us > 0) {
+      usPoints.set(day, Number(us.toFixed(4)));
+    }
+  }
+
+  return {
+    cn10y: [...cnPoints.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, value]) => ({ day, value })),
+    us10y: [...usPoints.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, value]) => ({ day, value })),
+  };
+}
+
+export function parseEastmoneyIsmPmi(payload: unknown): FredPoint[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const result = (payload as { result?: unknown }).result;
+  if (!result || typeof result !== 'object') return [];
+  const data = (result as { data?: unknown }).data;
+  if (!Array.isArray(data)) return [];
+
+  const points = new Map<string, number>();
+  for (const row of data) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as { REPORT_DATE?: unknown; VALUE?: unknown };
+    const day = typeof rec.REPORT_DATE === 'string' ? rec.REPORT_DATE.slice(0, 10) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    if (rec.VALUE === null || rec.VALUE === undefined) continue;
+    const val = Number(rec.VALUE);
+    if (Number.isFinite(val) && val > 0) {
+      points.set(day, Number(val.toFixed(2)));
+    }
+  }
+
+  return [...points.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, value]) => ({ day, value }));
+}
+
+async function fetchEastmoneyCn10yYield(): Promise<{ cn10y: FredPoint[]; us10y: FredPoint[] } | null> {
+  try {
+    const response = await fetch(EASTMONEY_CN10Y_URL, {
+      signal: AbortSignal.timeout(FRED_TIMEOUT_MS),
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (!response.ok) return null;
+    const json: unknown = await response.json();
+    const parsed = parseEastmoneyCn10yYield(json);
+    return parsed.cn10y.length ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchEastmoneyIsmPmi(): Promise<FredPoint[] | null> {
+  try {
+    const response = await fetch(EASTMONEY_ISM_PMI_URL, {
+      signal: AbortSignal.timeout(FRED_TIMEOUT_MS),
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (!response.ok) return null;
+    const json: unknown = await response.json();
+    const parsed = parseEastmoneyIsmPmi(json);
+    return parsed.length ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function formatSigned(n: number, decimals = 1, suffix = ''): string {
   const sign = n > 0 ? '+' : '';
   return `${sign}${n.toFixed(decimals)}${suffix}`;
@@ -770,15 +860,11 @@ function tail12(points: FredPoint[]): { series: number[]; dates: string[]; lates
 function buildOverviewFromSeries(
   seriesMap: Partial<Record<FredSeriesId, FredPoint[]>>,
   hkmaBalancePts?: FredPoint[] | null,
+  eastmoneyYield?: { cn10y: FredPoint[]; us10y: FredPoint[] } | null,
+  ismPmiPts?: FredPoint[] | null,
 ): MacroLeiOverview {
   const indicators = baselineIndicators();
   const byId = new Map(indicators.map(item => [item.id, item]));
-  let liveCount = 0;
-
-  for (const id of FRED_SERIES_IDS) {
-    if (seriesMap[id]?.length) liveCount++;
-  }
-  if (hkmaBalancePts?.length) liveCount++;
 
   // 1. NFP (PAYEMS MoM change in thousands) + UNRATE
   const unratePts = seriesMap.UNRATE;
@@ -1036,9 +1122,10 @@ function buildOverviewFromSeries(
     }
   }
 
-  // 14. US - CN 10Y Yield Spread (DGS10 - IRLTLT01CNM156N)
-  if (seriesMap.DGS10?.length && seriesMap.IRLTLT01CNM156N?.length) {
-    const rows = computeCrossBorderSpreadSeries(seriesMap.DGS10, seriesMap.IRLTLT01CNM156N);
+  // 14. US - CN 10Y Yield Spread (Eastmoney ChinaBond 10Y + US 10Y)
+  const us10yForCn = seriesMap.DGS10?.length ? seriesMap.DGS10 : eastmoneyYield?.us10y;
+  if (us10yForCn?.length && eastmoneyYield?.cn10y?.length) {
+    const rows = computeCrossBorderSpreadSeries(us10yForCn, eastmoneyYield.cn10y);
     if (rows.length >= 2) {
       const last12 = rows.slice(-12);
       const latest = last12[last12.length - 1];
@@ -1054,7 +1141,28 @@ function buildOverviewFromSeries(
       ind.status = latest.spread <= 1.8 ? 'pos' : latest.spread <= 2.6 ? 'warn' : 'neg';
       ind.badge = latest.spread <= 1.8 ? '利差收窄' : latest.spread <= 2.6 ? '汇压中性' : '倒挂承压';
       ind.note = `US 10Y (${latest.us10y.toFixed(2)}%) - 中国 10Y (${latest.foreign10y.toFixed(2)}%)，直接影响人民币汇率（USD/CNY）压力与外资配置港股/A股节奏。`;
-      ind.source = 'FRED';
+      ind.source = 'Eastmoney';
+    }
+  }
+
+  // 14b. ISM Manufacturing PMI / New Orders Sentiment (Eastmoney live US Economic Calendar)
+  if (ismPmiPts?.length) {
+    const t = tail12(ismPmiPts);
+    if (t) {
+      const ind = byId.get('ism_new_orders')!;
+      ind.name = 'ISM 制造业 PMI（景气与新订单）';
+      ind.en = 'ISM Manufacturing PMI · LEI 景气度';
+      ind.series = t.series;
+      ind.dates = t.dates;
+      ind.latestDate = t.latest.day;
+      ind.numericValue = t.latest.value;
+      ind.numericPrev = t.prev.value;
+      ind.value = t.latest.value.toFixed(1);
+      ind.prev = `前值 ${t.prev.value.toFixed(1)}`;
+      ind.status = t.latest.value >= 51 ? 'pos' : t.latest.value >= 48.5 ? 'warn' : 'neg';
+      ind.badge = t.latest.value >= 52 ? '加速扩张' : t.latest.value >= 50 ? '温和扩张' : t.latest.value >= 48.5 ? '荣枯临界' : '制造业收缩';
+      ind.note = `ISM 制造业综合 PMI ${t.latest.value.toFixed(1)}（高于 50 为扩张），综合反映制造业新订单、产出与就业前瞻景气度。`;
+      ind.source = 'Eastmoney';
     }
   }
 
@@ -1094,7 +1202,8 @@ function buildOverviewFromSeries(
   const claimsInd = byId.get('jobless_claims')!;
   const latestSpreadBp = Math.round((latest10Y - latestFedFunds) * 100);
 
-  const totalSources = FRED_SERIES_IDS.length + 1;
+  const liveCount = indicators.filter(i => i.source !== 'baseline').length;
+  const totalSources = indicators.length;
   const source: MacroLeiOverview['source'] =
     liveCount === totalSources ? 'live' : liveCount > 0 ? 'partial' : 'fallback';
 
@@ -1102,7 +1211,7 @@ function buildOverviewFromSeries(
     fetchedAt: new Date().toISOString(),
     source,
     liveCount,
-    totalFredSeries: FRED_SERIES_IDS.length,
+    totalFredSeries: totalSources,
     regimeSummary: {
       score,
       label: regimeLabel,
@@ -1145,17 +1254,19 @@ export async function getMacroLeiOverview(forceRefresh = false): Promise<MacroLe
   }
 
   const task = (async () => {
-    const [entries, hkmaBalancePts] = await Promise.all([
+    const [entries, hkmaBalancePts, eastmoneyYield, ismPmiPts] = await Promise.all([
       Promise.all(
         FRED_SERIES_IDS.map(async id => [id, await fetchFredSeries(id)] as const),
       ),
       fetchHkmaAggregateBalance(),
+      fetchEastmoneyCn10yYield(),
+      fetchEastmoneyIsmPmi(),
     ]);
     const seriesMap: Partial<Record<FredSeriesId, FredPoint[]>> = {};
     for (const [id, pts] of entries) {
       if (pts) seriesMap[id] = pts;
     }
-    const overview = buildOverviewFromSeries(seriesMap, hkmaBalancePts);
+    const overview = buildOverviewFromSeries(seriesMap, hkmaBalancePts, eastmoneyYield, ismPmiPts);
     cachedOverview = { data: overview, expiresAt: Date.now() + CACHE_TTL_MS };
     return overview;
   })().finally(() => {

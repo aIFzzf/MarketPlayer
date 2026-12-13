@@ -233,9 +233,9 @@
       return response.json();
     }
     if (tab === '#treasury') {
-      const data = await get('treasury').catch(() => null);
+      const data = await get(forceRefresh ? 'treasury?refresh=1' : 'treasury').catch(() => null);
       if (signal.aborted) return;
-      status.textContent = data ? '美国财政部 · 每日收益率' : '数据暂不可用，可以导入 CSV。';
+      status.textContent = data ? '美国财政部 · 每日收益率 · 缓存 10 分钟（点刷新强制实时拉取）' : '数据暂不可用，可以导入 CSV。';
       signal.addEventListener('abort', window.Treasury.render(data, { view, el, metrics, table, select }), { once: true });
       return;
     }
@@ -244,11 +244,11 @@
       if (signal.aborted) return;
       if (data) {
         const srcText = data.source === 'live'
-          ? 'FRED 实时全量'
+          ? `全量实时 ${data.liveCount}/${data.totalFredSeries} 项（FRED + HKMA + Eastmoney）`
           : data.source === 'partial'
-            ? `FRED 实时 ${data.liveCount}/${data.totalFredSeries} 项（其余使用基线参考）`
+            ? `实时 ${data.liveCount}/${data.totalFredSeries} 项（其余使用基线参考）`
             : '离线基线参考数据';
-        status.textContent = `美国领先经济指标（LEI）& FOMC 点阵图 · ${srcText} · 缓存 1 小时`;
+        status.textContent = `美国领先经济指标（LEI）& FOMC 点阵图 · ${srcText} · 缓存 10 分钟`;
       } else {
         status.textContent = '领先指标数据暂不可用，请稍后刷新重试。';
       }
@@ -260,13 +260,13 @@
     const data = {};
     let done = 0;
     await Promise.all(ids.map(async id => {
-      const result = await get('macro/' + id).catch(() => null);
+      const result = await get(forceRefresh ? 'macro/' + id + '?refresh=1' : 'macro/' + id).catch(() => null);
       if (signal.aborted) return;
       if (result) data[id] = result;
       status.textContent = '正在获取数据　' + (++done) + ' / ' + ids.length;
     }));
     if (signal.aborted) return;
-    status.textContent = '可用 ' + Object.keys(data).length + ' / ' + ids.length + '　·　数据源缓存 1 小时，详见各卡片日期';
+    status.textContent = '可用 ' + Object.keys(data).length + ' / ' + ids.length + '　·　数据源缓存 10 分钟（点刷新强制实时拉取），详见各卡片日期';
     monitor(data);
   }
   document.querySelector('#reload').onclick = () => load(true);
