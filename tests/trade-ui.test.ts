@@ -409,8 +409,7 @@ it('shares auth and removes legacy pages, credentials and root clutter', async (
     expect(html).toContain('name="email"');
     expect(html).toContain('谷歌邮箱登录');
     expect(html).toContain('type="email"');
-    expect(html).toContain('placeholder="neozheng2336@gmail.com"');
-    expect(html).toContain('value="neozheng2336@gmail.com"');
+    expect(html).not.toContain('neozheng2336@gmail.com');
     expect(html).not.toMatch(/devToken|eyJhbGci|console\.log|jwt-token|admin-token-input/);
   }
   for (const panel of ['news', 'orders', 'signals', 'system']) {
@@ -1821,7 +1820,10 @@ it('sorts overview, refresh and live news by publication time, with undated arti
   });
   h.run('trade-app.js'); await settleUI();
   h.get('news-filter-commentary').checked = false; h.get('news-filter-commentary').fire('change');
-  const titles = () => h.get('news-feed').children.map(card => card.children[0].textContent);
+  const titles = () => h.get('news-feed').children.map(card => {
+    expect(card.children[0].textContent).toContain('事件');
+    return card.children.find(child => child.className === 'feed-title')!.textContent;
+  });
   expect(titles()).toEqual(['new', 'old', 'unknown']);
   h.get('news-refresh').fire('click'); await settleUI();
   expect(titles()).toEqual(['new', 'middle', 'old', 'unknown']);
