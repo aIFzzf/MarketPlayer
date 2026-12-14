@@ -54,9 +54,15 @@ export async function bootstrap() {
       logger.warn(`Discord error: ${error.message}`);
     }
     
-    // 4. 启动 BullMQ Workers
+    // 4. 启动 BullMQ Workers（使用 autorun: false，确保在 Postgres/Redis/迁移就绪后再开始消费）
     logger.info('Starting BullMQ workers...');
-    // newsWorker、orderWorker、remindWorker、deliveryWorker 已在导入时自动启动
+    for (const worker of [newsWorker, orderWorker, remindWorker, deliveryWorker]) {
+      if (typeof worker.run === 'function' && !worker.isRunning?.()) {
+        void worker.run().catch((error: unknown) => {
+          logger.error('BullMQ worker run loop failed:', error);
+        });
+      }
+    }
 
     // 5. 启动定时任务
     logger.info('Starting scheduled tasks...');

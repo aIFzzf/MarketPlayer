@@ -169,7 +169,7 @@ export const newsWorker = new Worker<NewsJobData>(
 
     await processNewsItem(newsItemId);
   },
-  { connection, concurrency: 3 },
+  { connection, concurrency: 3, autorun: false },
 );
 
 // 推送逻辑已迁移到 delivery-queue.ts（每用户独立 job，互不干扰）

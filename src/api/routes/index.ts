@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express, { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { query, queryOne } from '../../db/postgres';
@@ -447,19 +448,87 @@ router.get('/admin/protections', requireAuth, requireAdmin, async (req: Request,
   }
 });
 
+const authRateLimitBuckets = new Map<string, number[]>();
+
+export function resetAuthRateLimiter(): void {
+  authRateLimitBuckets.clear();
+}
+
+function timingSafeEquals(expected: string, provided: string): boolean {
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  return expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
+function authRateLimit(req: Request, res: Response, next: NextFunction): void {
+  const windowMs = Math.max(1_000, Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 60_000);
+  const maxRequests = Math.max(1, Number(process.env.AUTH_RATE_LIMIT_MAX) || 30);
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const now = Date.now();
+  const cutoff = now - windowMs;
+
+  if (authRateLimitBuckets.size > 1000) {
+    for (const [key, timestamps] of authRateLimitBuckets) {
+      const fresh = timestamps.filter(ts => ts > cutoff);
+      if (fresh.length === 0) authRateLimitBuckets.delete(key);
+      else authRateLimitBuckets.set(key, fresh);
+    }
+  }
+
+  const timestamps = (authRateLimitBuckets.get(ip) ?? []).filter(ts => ts > cutoff);
+  if (timestamps.length >= maxRequests) {
+    const retryAfterSec = Math.max(1, Math.ceil((timestamps[0] + windowMs - now) / 1000));
+    res.set('Retry-After', String(retryAfterSec));
+    res.status(429).json({ error: 'Too many authentication attempts, please try again later' });
+    return;
+  }
+  timestamps.push(now);
+  authRateLimitBuckets.set(ip, timestamps);
+  next();
+}
+
 const tokenRequest = z.object({
   email: z.string().trim().email().max(254).transform(email => email.toLowerCase()).optional(),
   discordUserId: z.string().trim().regex(/^\d+$/).max(32).optional(),
   discordUsername: z.string().trim().min(1).max(100).optional(),
+  passcode: z.string().max(256).optional(),
+  adminSecret: z.string().max(256).optional(),
 }).refine(value => Boolean(value.email) !== Boolean(value.discordUserId), 'Provide email or discordUserId');
-// Internal identity exchange, using the existing configured-admin trust model.
+// Identity exchange with optional AUTH_PASSCODE / ADMIN_TOKEN_SECRET enforcement and IP rate limiting.
 function tokenEndpoint(adminOnly: boolean) {
   return async (req: Request, res: Response): Promise<void> => {
     const parsed = tokenRequest.safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: 'Invalid request', details: parsed.error.issues }); return; }
-    const { email, discordUserId, discordUsername } = parsed.data;
-    const isAdminEmail = Boolean(email && email === config.ADMIN_EMAIL?.trim().toLowerCase());
-    if (adminOnly && (email ? !isAdminEmail : discordUserId !== config.ADMIN_DISCORD_USER_ID)) {
+    const { email, discordUserId, discordUsername, passcode, adminSecret } = parsed.data;
+    const isAdminEmail = Boolean(email && config.ADMIN_EMAIL && email === config.ADMIN_EMAIL.trim().toLowerCase());
+    const isAdminDiscord = Boolean(discordUserId && config.ADMIN_DISCORD_USER_ID && discordUserId === config.ADMIN_DISCORD_USER_ID);
+    const isAdminIdentity = isAdminEmail || isAdminDiscord;
+
+    const requiredAdminSecret = (config.ADMIN_TOKEN_SECRET ?? process.env.ADMIN_TOKEN_SECRET)?.trim();
+    if (requiredAdminSecret && (adminOnly || isAdminIdentity)) {
+      const providedAdminSecret = (
+        adminSecret
+        ?? passcode
+        ?? req.header('x-admin-token-secret')
+        ?? req.header('x-admin-secret')
+        ?? ''
+      ).trim();
+      if (!providedAdminSecret || !timingSafeEquals(requiredAdminSecret, providedAdminSecret)) {
+        res.status(401).json({ error: 'Invalid or missing admin token secret' });
+        return;
+      }
+    }
+
+    const requiredPasscode = (config.AUTH_PASSCODE ?? process.env.AUTH_PASSCODE)?.trim();
+    if (requiredPasscode && !adminOnly) {
+      const providedPasscode = (passcode ?? req.header('x-auth-passcode') ?? '').trim();
+      if (!providedPasscode || !timingSafeEquals(requiredPasscode, providedPasscode)) {
+        res.status(401).json({ error: 'Invalid or missing auth passcode' });
+        return;
+      }
+    }
+
+    if (adminOnly && (email ? !isAdminEmail : !isAdminDiscord)) {
       res.status(403).json({ error: 'Not authorized' });
       return;
     }
@@ -475,8 +544,8 @@ function tokenEndpoint(adminOnly: boolean) {
     }
   };
 }
-router.post('/auth/token', tokenEndpoint(false));
-router.post('/admin/token', tokenEndpoint(true));
+router.post('/auth/token', authRateLimit, tokenEndpoint(false));
+router.post('/admin/token', authRateLimit, tokenEndpoint(true));
 router.get('/auth/me', requireTradingAuth, (req: Request, res: Response) => {
   const { userId, role } = res.locals.auth as AuthPayload;
   res.json({ userId, role: role ?? 'user' });

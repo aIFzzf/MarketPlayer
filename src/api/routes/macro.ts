@@ -20,11 +20,15 @@ router.get('/macro/lei', async (req, res) => {
   }
 });
 router.post('/macro/timeline/push', async (req, res) => {
+  const userId = (res.locals as { auth?: { userId?: string } }).auth?.userId;
+  if (!userId) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
   try {
-    const authUser = (res.locals as { user?: { id?: string } }).user;
     const lookaheadDays = Math.min(30, Math.max(3, Number(req.body?.lookaheadDays) || 10));
     const { runWeeklyEventsPush } = await import('../../services/scheduler/weekly-events');
-    const result = await runWeeklyEventsPush({ userId: authUser?.id, lookaheadDays });
+    const result = await runWeeklyEventsPush({ userId, lookaheadDays });
     res.json({ ok: true, ...result });
   } catch {
     res.status(503).json({ error: '下周大事推送失败，请稍后重试' });

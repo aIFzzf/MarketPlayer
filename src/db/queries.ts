@@ -409,6 +409,9 @@ export async function createSignalDelivery(data: Partial<SignalDelivery>): Promi
     INSERT INTO signal_deliveries (
       signal_id, user_id, order_token, risk_check_result, sent_at, status
     ) VALUES ($1, $2, $3, $4, $5, $6)
+    ON CONFLICT (signal_id, user_id) DO UPDATE SET
+      risk_check_result = EXCLUDED.risk_check_result,
+      sent_at = COALESCE(EXCLUDED.sent_at, signal_deliveries.sent_at)
     RETURNING *
   `, [
     data.signalId,
@@ -437,6 +440,10 @@ export async function updateSignalDelivery(
   if (updates.discordChannelId !== undefined) {
     fields.push(`discord_channel_id = $${paramIndex++}`);
     values.push(updates.discordChannelId);
+  }
+  if (updates.feishuMessageId !== undefined) {
+    fields.push(`feishu_message_id = $${paramIndex++}`);
+    values.push(updates.feishuMessageId);
   }
   if (updates.status !== undefined) {
     fields.push(`status = $${paramIndex++}`);

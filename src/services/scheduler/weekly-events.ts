@@ -75,10 +75,12 @@ export async function runWeeklyEventsPush(options: {
   });
 
   let targets: User[] = [];
-  if (options.userId) {
-    const user = await getUserById(options.userId).catch(() => null);
-    if (user && user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0) {
-      targets = [user];
+  if ('userId' in options) {
+    if (options.userId) {
+      const user = await getUserById(options.userId).catch(() => null);
+      if (user && user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0) {
+        targets = [user];
+      }
     }
   } else {
     const users = await getAllUsers().catch(() => [] as User[]);

@@ -46,13 +46,38 @@ const signal = { id, symbol: 'AAPL', stopLossPct: 5, takeProfitPct: 10, trailing
 const server = createServer(app);
 let base: string;
 
-it('returns the listening MCP handle and rejects startup on an occupied port', async () => {
+it('returns the listening MCP handle bound to 127.0.0.1 by default and rejects startup on an occupied port', async () => {
   const started = await startMCPServer(0);
   try {
     expect(started.listening).toBe(true);
-    await expect(startMCPServer((started.address() as AddressInfo).port)).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    const addr = started.address() as AddressInfo;
+    expect(addr.address).toBe('127.0.0.1');
+    await expect(startMCPServer(addr.port)).rejects.toMatchObject({ code: 'EADDRINUSE' });
   } finally {
     await new Promise<void>(resolve => started.close(() => resolve()));
+  }
+});
+
+it('enforces Bearer token auth on /tools endpoints when MCP_AUTH_TOKEN is configured', async () => {
+  const originalToken = process.env.MCP_AUTH_TOKEN;
+  process.env.MCP_AUTH_TOKEN = 'super-secret-mcp-token';
+  try {
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+    expect((await fetch(`${base}/tools`)).status).toBe(401);
+    expect((await fetch(`${base}/tools`, { headers: { Authorization: 'Bearer wrong-token' } })).status).toBe(401);
+    expect((await fetch(`${base}/tools/get_quote`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong-token' },
+      body: JSON.stringify({ symbol: 'AAPL', market: 'us' }),
+    })).status).toBe(401);
+
+    const authorized = await fetch(`${base}/tools`, { headers: { Authorization: 'Bearer super-secret-mcp-token' } });
+    expect(authorized.status).toBe(200);
+    const data = await authorized.json() as { tools: string[] };
+    expect(data.tools).toContain('get_quote');
+  } finally {
+    if (originalToken === undefined) delete process.env.MCP_AUTH_TOKEN;
+    else process.env.MCP_AUTH_TOKEN = originalToken;
   }
 });
 
