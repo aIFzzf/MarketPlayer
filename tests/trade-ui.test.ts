@@ -2733,3 +2733,61 @@ it('synchronizes topbar account pill, privacy masking and compact authenticated 
   expect(h.get('pill-position-pct').textContent).toBe('—');
   expect(h.get('pill-ws-dot').dataset.status).toBe('disconnected');
 });
+
+it('renders reconciliation unlock actions and resolves locked orders via API', async () => {
+  const calls: Array<{ url: string; body?: string }> = [];
+  let orderStatus = 'reconciliation';
+  const h = multiAccountHarness();
+  const baseFetch = h.fetchMock.getMockImplementation()!;
+  h.fetchMock.mockImplementation(async (url: string, options: any = {}) => {
+    calls.push({ url, body: options?.body ? String(options.body) : undefined });
+    if (url === '/api/trade/overview') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          accountSnapshot: { broker: 'longbridge', totalAssets: 10000, availableCash: 5000, positions: [], totalPositionPct: 0, source: 'live' },
+          signals: [],
+          deliveries: [],
+          orders: [{ id: 'rec-order-1', symbol: 'AAPL.US', market: 'us', direction: 'buy', quantity: 10, filledQuantity: 0, status: orderStatus, orderRole: 'entry', createdAt: new Date().toISOString() }],
+          protections: [],
+          recentNews: [],
+        }),
+      };
+    }
+    if (url === '/api/trade/orders/rec-order-1/resolve-reconciliation') {
+      const parsed = JSON.parse(String(options?.body || '{}'));
+      orderStatus = parsed.resolution;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'rec-order-1', symbol: 'AAPL.US', market: 'us', direction: 'buy', quantity: 10, filledQuantity: 0, status: orderStatus, orderRole: 'entry' }),
+      };
+    }
+    return baseFetch(url, options);
+  });
+  h.context.confirm.mockReturnValue(true);
+  h.run('trade-app.js'); await settleUI();
+
+  const activeOrders = h.get('active-orders');
+  const buttons: any[] = [];
+  const collect = (node: any) => {
+    if (!node) return;
+    if (String(node.tagName || '').toLowerCase() === 'button') buttons.push(node);
+    for (const child of node.children || []) collect(child);
+  };
+  collect(activeOrders);
+  const cancelBtn = buttons.find(btn => btn.textContent === '标记已撤单/解锁');
+  const filledBtn = buttons.find(btn => btn.textContent === '标记已成交/解锁');
+  expect(cancelBtn).toBeDefined();
+  expect(filledBtn).toBeDefined();
+  expect(cancelBtn.dataset.action).toBe('resolve-reconciliation-cancelled');
+  expect(filledBtn.dataset.action).toBe('resolve-reconciliation-filled');
+
+  const click = h.context.document.addEventListener.mock.calls.find(([type]: [string]) => type === 'click')[1];
+  click({ target: cancelBtn });
+  await settleUI();
+  const resolveCall = calls.find(c => c.url === '/api/trade/orders/rec-order-1/resolve-reconciliation');
+  expect(resolveCall).toBeDefined();
+  expect(JSON.parse(resolveCall!.body!)).toEqual({ resolution: 'cancelled' });
+});

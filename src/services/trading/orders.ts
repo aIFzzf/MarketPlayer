@@ -13,7 +13,9 @@ import * as db from '../../db/queries';
 import { queryOne } from '../../db/postgres';
 import { Order } from '../../models/order';
 import { Signal, SignalDelivery } from '../../models/signal';
+import { User } from '../../models/user';
 import { getBrokerAdapter } from '../broker';
+import type { BrokerOrderResult } from '../broker/types';
 import { checkRisk } from '../risk/engine';
 import { slTpEngine } from '../sl-tp/engine';
 import { logger } from '../../utils/logger';
@@ -213,6 +215,12 @@ export async function ignoreDelivery(userId: string, deliveryId: string): Promis
 
 export const abandonDelivery = ignoreDelivery;
 
+type CancelOrderWithContext = (
+  user: User,
+  brokerOrderId: string,
+  context?: { symbol?: string; market?: string },
+) => Promise<BrokerOrderResult>;
+
 export async function cancelEntryOrder(userId: string, orderId: string) {
   return withUserTradingLock(userId, async () => {
     const user = await db.getUserById(userId);
@@ -223,7 +231,8 @@ export async function cancelEntryOrder(userId: string, orderId: string) {
       throw new TradeError(409, 'Order cannot be cancelled directly');
     }
     const adapter = getBrokerAdapter(order.broker);
-    const result = await adapter.cancelOrder(user, order.brokerOrderId);
+    const cancelOrder = adapter.cancelOrder.bind(adapter) as CancelOrderWithContext;
+    const result = await cancelOrder(user, order.brokerOrderId, { symbol: order.symbol, market: order.market });
     if (!result.success) throw new TradeError(502, result.failureMessage ?? 'Cancellation failed');
     const detail = await adapter.orderDetail?.(order.brokerOrderId, userId);
     if (detail) {
@@ -233,6 +242,51 @@ export async function cancelEntryOrder(userId: string, orderId: string) {
     }
     await adapter.invalidatePositionCache(userId).catch(error => logger.warn('Order cache invalidation deferred', error));
     return { orderId, status: detail?.status ?? order.status, cancellationRequested: true };
+  });
+}
+
+export async function resolveReconciliationOrder(
+  userId: string,
+  orderId: string,
+  resolution: 'cancelled' | 'filled',
+): Promise<Order> {
+  return withUserTradingLock(userId, async () => {
+    validateActiveUser(await db.getUserById(userId));
+    const order = await db.getOrder(orderId);
+    if (!order || order.userId !== userId) throw new TradeError(404, 'Order not found');
+    if (order.status !== 'reconciliation') {
+      throw new TradeError(409, 'Order is not in reconciliation state', { currentStatus: order.status });
+    }
+    const failureMessage = resolution === 'filled'
+      ? '用户已人工核对：标记已成交并解锁'
+      : '用户已人工核对：标记已撤单并解锁';
+    const extra = resolution === 'filled'
+      ? { failureMessage, filledQuantity: order.filledQuantity || order.quantity }
+      : { failureMessage };
+    await db.updateOrderStatus(order.id, resolution, extra);
+    if (order.deliveryId) {
+      const delivery = await db.getDelivery(order.deliveryId);
+      if (delivery && delivery.userId === userId && delivery.status === 'reconciliation') {
+        await setDeliveryStatus(delivery, resolution === 'filled' ? 'completed' : 'order_failed');
+      }
+    }
+    const updated: Order = { ...order, status: resolution, ...extra };
+    logger.info('Reconciliation order resolved by user', {
+      audit: 'reconciliation_resolved',
+      userId,
+      orderId: order.id,
+      deliveryId: order.deliveryId,
+      broker: order.broker,
+      symbol: order.symbol,
+      market: order.market,
+      previousStatus: order.status,
+      resolution,
+      resolvedAt: new Date().toISOString(),
+    });
+    publishTradingEvent('order', updated, userId);
+    await getBrokerAdapter(order.broker).invalidatePositionCache(userId)
+      .catch(error => logger.warn('Order cache invalidation deferred', error));
+    return updated;
   });
 }
 

@@ -81,7 +81,18 @@ function mergePositions(
   return merged;
 }
 
-export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult> {
+export function isReducingExposure(
+  signedCurrentPositionPct: number,
+  deltaPositionPct: number,
+): boolean {
+  const currentAbs = Math.abs(signedCurrentPositionPct);
+  const projectedSigned = signedCurrentPositionPct + deltaPositionPct;
+  const projectedAbs = Math.abs(projectedSigned);
+  return projectedAbs < currentAbs &&
+    Math.sign(projectedSigned) !== -Math.sign(signedCurrentPositionPct);
+}
+
+export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult & { isReducingExposure?: boolean }> {
   const { user, symbol, market, suggestedPositionPct, accountSnapshot, manualPositions } = input;
   
   const limits = getRiskLimits(user);
@@ -146,8 +157,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   const projectedTotalPositionPct = currentTotalPositionPct - currentSinglePositionPct + projectedSinglePositionPct;
   
   // 判断是否为纯减仓/平空单（同方向减少敞口且未反向翻仓）
-  const isReducingExposure = projectedSinglePositionPct < currentSinglePositionPct &&
-    Math.sign(projectedSignedSinglePositionPct) !== -Math.sign(signedSinglePositionPct);
+  const reducingExposure = isReducingExposure(signedSinglePositionPct, delta);
   const closingPct = Math.sign(delta) === -Math.sign(signedSinglePositionPct)
     ? Math.min(suggestedPositionPct, currentSinglePositionPct)
     : 0;
@@ -180,7 +190,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   }
 
   // 规则1：单标的上限（纯减仓/平空单豁免拦截）
-  if (!isReducingExposure && projectedSinglePositionPct > limits.singlePositionLimit) {
+  if (!reducingExposure && projectedSinglePositionPct > limits.singlePositionLimit) {
     if (currentSinglePositionPct >= limits.singlePositionLimit) {
       blockReasons.push(
         `${symbol}当前持仓${currentSinglePositionPct.toFixed(1)}%，已达单标的上限${limits.singlePositionLimit}%`
@@ -193,7 +203,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   }
   
   // 规则2：总仓位上限（纯减仓/平空单豁免拦截）
-  if (!isReducingExposure && projectedTotalPositionPct > limits.totalPositionLimit) {
+  if (!reducingExposure && projectedTotalPositionPct > limits.totalPositionLimit) {
     if (currentTotalPositionPct >= limits.totalPositionLimit) {
       blockReasons.push(
         `当前总仓位${currentTotalPositionPct.toFixed(1)}%，已达上限${limits.totalPositionLimit}%`
@@ -205,7 +215,14 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
     }
   }
   
-  // 规则3：可用资金/保证金检查（纯减仓/平空单不占用资金）
+  // 规则3：单笔委托上限（纯减仓/平空单豁免拦截）
+  if (!reducingExposure && Number.isFinite(limits.singleOrderLimit) && suggestedPositionPct > limits.singleOrderLimit) {
+    blockReasons.push(
+      `单笔委托仓位${suggestedPositionPct.toFixed(1)}%超出单笔上限${limits.singleOrderLimit}%`
+    );
+  }
+
+  // 规则4：可用资金/保证金检查（纯减仓/平空单不占用资金）
   if (requiredCash > 0 && requiredCash > availableCash) {
     blockReasons.push(
       `可用资金不足，需要约$${requiredCash.toFixed(0)}，当前可用$${availableCash.toFixed(0)}`
@@ -224,6 +241,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
   
   return {
     status, dailyLossPassed, dailyLossPct,
+    isReducingExposure: reducingExposure,
     currentSinglePositionPct,
     projectedSinglePositionPct,
     currentTotalPositionPct,

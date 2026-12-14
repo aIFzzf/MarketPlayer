@@ -29,6 +29,7 @@ import { directOrderSchema, orderOptionsSchema, placeDirectOrder, confirmDeliver
   cancelEntryOrder, closeProtection, TradeError } from '../../services/trading';
 
 import { previewOrder } from '../../services/trading/order-preview';
+import { resolveReconciliationOrder } from '../../services/trading/orders';
 
 const router = Router();
 router.use(['/market', '/trade'], requireTradingAuth);
@@ -234,6 +235,12 @@ router.post('/trade/deliveries/:id/ignore', endpoint(async (req, res) => {
 }));
 router.post('/trade/orders/:id/cancel', endpoint(async (req, res) => {
   res.status(202).json(await cancelEntryOrder(userId(res), idSchema.parse(req.params.id)));
+}));
+const resolveReconciliationSchema = z.object({ resolution: z.enum(['cancelled', 'filled']) }).strict();
+router.post('/trade/orders/:id/resolve-reconciliation', endpoint(async (req, res) => {
+  const id = idSchema.parse(req.params.id);
+  const { resolution } = resolveReconciliationSchema.parse(req.body ?? {});
+  res.set('Cache-Control', 'no-store').json(await resolveReconciliationOrder(userId(res), id, resolution));
 }));
 router.post('/trade/protections/:id/close', endpoint(async (req, res) => {
   res.status(202).json(await closeProtection(userId(res), idSchema.parse(req.params.id)));

@@ -8,6 +8,9 @@ jest.mock('../src/db/queries', () => ({ getManualPositions: async () => [] }));
 jest.mock('../src/services/broker', () => ({
   getBrokerAdapter: () => ({ getAccountSnapshotForOrder: async () => mockSnapshot }),
 }));
+jest.mock('../src/services/broker/fx', () => ({
+  getUsdExchangeRates: jest.fn(async () => ({ USD: 1, USDT: 1, USDC: 1, HKD: 7.8, CNY: 7.2 })),
+}));
 jest.mock('../src/services/notification/pusher', () => ({ pushOrderNotification: jest.fn() }));
 jest.mock('../src/services/notification/events', () => ({}));
 jest.mock('../src/services/sl-tp/engine', () => ({}));
@@ -39,4 +42,27 @@ it.each([
   const { riskCheck } = await stepPreOrderRisk(user, signal, delivery);
   expect(riskCheck).toMatchObject({ status: direct.status, projectedSinglePositionPct: expected,
     projectedTotalPositionPct: expected, blockReasons: direct.blockReasons });
+});
+
+it('converts queued intent notional from HKD to USD account currency before evaluating risk', async () => {
+  mockSnapshot.currency = 'USD';
+  mockSnapshot.totalAssets = 31887;
+  mockSnapshot.availableCash = 17727;
+  mockSnapshot.positions = [];
+  const hkSignal = {
+    symbol: '3968.HK', market: 'hk', direction: 'long', status: 'sent',
+    expiresAt: new Date(Date.now() + 60000), suggestedPositionPct: 10,
+  } as Signal;
+  const delivery = {
+    adjustedPositionPct: 10,
+    queuedIntent: {
+      broker: 'longbridge', binding: 'b1', symbol: '3968.HK', market: 'hk',
+      direction: 'buy', orderType: 'LO', quantity: 500, price: 51, expires: Date.now() + 60000,
+    },
+  } as unknown as SignalDelivery;
+  // 500 * 51 = 25,500 HKD / 7.8 = 3,269.23 USD -> 10.25% of 31,887 USD (not 80%!)
+  const { riskCheck } = await stepPreOrderRisk({ ...user, riskPreference: 'aggressive' }, hkSignal, delivery);
+  expect(riskCheck.status).toBe('pass');
+  expect(riskCheck.projectedSinglePositionPct).toBeCloseTo(10.25, 1);
+  expect(riskCheck.blockReasons).toEqual([]);
 });

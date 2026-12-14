@@ -151,3 +151,29 @@ describe('Short Position Risk Math', () => {
     expect(result.blockReasons.some(r => r.includes('可用资金不足'))).toBe(true);
   });
 });
+
+describe('Single Order Limit', () => {
+  it('blocks opening or adding orders exceeding singleOrderLimit', async () => {
+    const result = await checkRisk({
+      user: { ...baseUser, customSingleOrderLimit: 5 },
+      symbol: 'AAPL', market: 'us', direction: 'buy',
+      suggestedPositionPct: 6, accountSnapshot: baseSnapshot, manualPositions: [],
+    });
+    expect(result.status).toBe('blocked');
+    expect(result.blockReasons.some(r => r.includes('单笔上限5%'))).toBe(true);
+  });
+
+  it('exempts risk-reducing orders from singleOrderLimit', async () => {
+    const snapshot: AccountSnapshot = {
+      ...baseSnapshot,
+      positions: [{ symbol: 'AAPL.US', market: 'us', quantity: 200, marketValue: 20000, positionPct: 20 }],
+    };
+    const result = await checkRisk({
+      user: { ...baseUser, customSingleOrderLimit: 5 },
+      symbol: 'AAPL', market: 'us', direction: 'sell',
+      suggestedPositionPct: 12, accountSnapshot: snapshot, manualPositions: [],
+    });
+    expect(result.status).toBe('pass');
+    expect(result.blockReasons).toEqual([]);
+  });
+});

@@ -304,12 +304,41 @@ it('rejects duplicate confirmations, ignores pending deliveries, and enforces ow
 
 it('cancels entries using broker confirmation and delegates manual close to the OCO engine', async () => {
   expect((await api(`/trade/orders/${resourceId}/cancel`, {})).status).toBe(202);
-  expect(adapter.cancelOrder).toHaveBeenCalledWith(expect.objectContaining({ id: owner }), 'broker-order');
+  expect(adapter.cancelOrder).toHaveBeenCalledWith(expect.objectContaining({ id: owner }), 'broker-order', { symbol: 'AAPL', market: 'us' });
   expect(db.updateOrderStatus).toHaveBeenCalledWith(resourceId, 'cancelled', expect.anything());
   expect((await api(`/trade/protections/${resourceId}/close`, {})).status).toBe(202);
   expect(slTpEngine.closePositionNow).toHaveBeenCalledWith(resourceId);
   jest.mocked(db.getOrder).mockResolvedValue({ ...order, orderRole: 'stop_loss' });
   expect((await api(`/trade/orders/${resourceId}/cancel`, {})).status).toBe(409);
+});
+
+it('resolves owned reconciliation orders to cancelled or filled and rejects invalid states/owners', async () => {
+  const recOrder = { ...order, status: 'reconciliation' as const, filledQuantity: 0 };
+  jest.mocked(db.getOrder).mockResolvedValue(recOrder);
+  jest.mocked(db.getDelivery).mockResolvedValue({ ...delivery, status: 'reconciliation' });
+
+  const cancelled = await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'cancelled' });
+  expect(cancelled.status).toBe(200);
+  expect(cancelled.body.status).toBe('cancelled');
+  expect(db.updateOrderStatus).toHaveBeenCalledWith(resourceId, 'cancelled', expect.objectContaining({ failureMessage: expect.stringContaining('已撤单') }));
+  expect(db.updateDeliveryStatus).toHaveBeenCalledWith(resourceId, 'order_failed');
+
+  jest.mocked(db.getOrder).mockResolvedValue(recOrder);
+  jest.mocked(db.getDelivery).mockResolvedValue({ ...delivery, status: 'reconciliation' });
+  const filled = await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'filled' });
+  expect(filled.status).toBe(200);
+  expect(filled.body.status).toBe('filled');
+  expect(db.updateOrderStatus).toHaveBeenCalledWith(resourceId, 'filled', expect.objectContaining({ filledQuantity: recOrder.quantity }));
+  expect(db.updateDeliveryStatus).toHaveBeenCalledWith(resourceId, 'completed');
+
+  // Invalid resolution payload -> 400
+  expect((await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'submitted' })).status).toBe(400);
+  // Non-reconciliation order -> 409
+  jest.mocked(db.getOrder).mockResolvedValue({ ...order, status: 'submitted' });
+  expect((await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'cancelled' })).status).toBe(409);
+  // Foreign order -> 404
+  jest.mocked(db.getOrder).mockResolvedValue({ ...recOrder, userId: other });
+  expect((await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'cancelled' })).status).toBe(404);
 });
 
 it('reports broker rejections and never marks accepted cancellation as final without detail', async () => {
@@ -427,6 +456,11 @@ it('rejects unknown/inactive emails, ambiguous identities and invalid email addr
   expect(db.upsertUserByEmail).not.toHaveBeenCalled();
 });
 
+const expectedImpact = (title: string, symbols: string[]) => ({
+  event: expect.stringContaining(title), direction: expect.stringMatching(/^(bullish|bearish|two_way)$/),
+  directionLabel: expect.any(String), analysis: expect.any(String), symbols,
+});
+
 it('translates existing English news in both overview and manual refresh using the shared cache', async () => {
   const cache = new Map<string, string>();
   jest.mocked(redisClient.get).mockImplementation(async (...args: unknown[]) => cache.get(String(args[0])) ?? null);
@@ -442,7 +476,9 @@ it('translates existing English news in both overview and manual refresh using t
   for (const response of [await api('/trade/overview'), await api('/market/news/refresh', {})]) {
     expect(response.status).toBe(200);
     expect(response.body.recentNews).toEqual([
-      { ...news[0], title: '苹果股价上涨', content: 'Earnings report\n\n原始标题: Apple shares rise' }, news[1],
+      { ...news[0], title: '苹果股价上涨', content: 'Earnings report\n\n原始标题: Apple shares rise',
+        impactAnalysis: expectedImpact('苹果股价上涨', ['AAPL.US']) },
+      { ...news[1], impactAnalysis: expectedImpact(news[1].title, ['SPY.US', 'QQQ.US', 'GC=F']) },
     ]);
   }
   expect(axios.get).toHaveBeenCalledTimes(1);
@@ -504,7 +540,7 @@ it('returns recent news and full order details from the overview', async () => {
   jest.mocked(query).mockImplementation(async sql => sql.includes('FROM news_items') ? [news] : sql.includes('FROM orders') ? [fullOrder] : []);
   const response = await api('/trade/overview');
   expect(response.body.orders).toEqual([fullOrder]);
-  expect(response.body.recentNews).toEqual([news]);
+  expect(response.body.recentNews).toEqual([{ ...news, impactAnalysis: expectedImpact(news.title, ['SPY.US', 'QQQ.US', 'GC=F']) }]);
 });
 
 it('requires admin credentials for all dashboard and protection inventory endpoints', async () => {

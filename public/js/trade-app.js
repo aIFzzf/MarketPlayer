@@ -529,6 +529,15 @@
       card.append(node('p', stamp(order.createdAt) + (order.failureMessage ? ' · ' + order.failureMessage : ''), 'muted'));
       const cancellable = (!order.orderRole || order.orderRole === 'entry') && ['submitted', 'partial_filled'].includes(order.status) && order.brokerOrderId && !order.deepLink;
       if (cancellable) card.append(button(state.requested.has('order:' + order.id) ? '已请求撤单 · 等待回报' : 'Cancel Order · 撤单', 'cancel', order.id, state.requested.has('order:' + order.id)));
+      if (order.status === 'reconciliation') {
+        const actions = node('div', null, 'actions');
+        const resolving = state.requested.has('reconcile:' + order.id);
+        actions.append(
+          button(resolving ? '处理中…' : '标记已撤单/解锁', 'resolve-reconciliation-cancelled', order.id, resolving),
+          button(resolving ? '处理中…' : '标记已成交/解锁', 'resolve-reconciliation-filled', order.id, resolving),
+        );
+        card.append(actions);
+      }
       orders.append(card);
     });
     const protections = $('active-protections'); protections.replaceChildren();
@@ -1685,6 +1694,7 @@
         if (delivery) delivery.status = 'order_placed';
       }
       if (path.endsWith('/ignore')) upsert(state.deliveries, result);
+      if (path.endsWith('/resolve-reconciliation')) upsert(state.orders, result);
       notice(message + ' · 请以订单及保护回报为准。');
     } catch (error) {
       if (session === state.session && error.name !== 'AbortError') notice(error.message + ' · 请检查最新状态；请求不会自动重试。', true);
@@ -1953,6 +1963,12 @@
     } else if (action === 'confirm') void confirmDelivery(id);
     else if (action === 'ignore') void mutate('/api/trade/deliveries/' + encodeURIComponent(id) + '/ignore', {}, '已忽略推送');
     else if (action === 'cancel') void mutate('/api/trade/orders/' + encodeURIComponent(id) + '/cancel', {}, '已请求撤单', 'order:' + id);
+    else if (action === 'resolve-reconciliation-cancelled' || action === 'resolve-reconciliation-filled') {
+      const resolution = action === 'resolve-reconciliation-filled' ? 'filled' : 'cancelled';
+      const label = resolution === 'filled' ? '已成交' : '已撤单';
+      if (typeof window.confirm === 'function' && !window.confirm(`确认已在券商端核实该笔委托为「${label}」并解锁？`)) return;
+      void mutate('/api/trade/orders/' + encodeURIComponent(id) + '/resolve-reconciliation', { resolution }, `已标记${label}并解锁`, 'reconcile:' + id);
+    }
     else if (action === 'close') void mutate('/api/trade/protections/' + encodeURIComponent(id) + '/close', {}, '已请求 OCO 平仓', 'protection:' + id);
     else if (action === 'load-protection') {
       const p = state.protections.find(item => item.id === id); if (!p) return;
