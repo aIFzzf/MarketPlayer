@@ -505,3 +505,31 @@ it('maps MO orders without price for Longbridge OAuth MCP, Futu MCP (official an
     symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: '0.01', newClientOrderId: 'order',
   });
 });
+
+it('distinguishes deterministic broker rejections from unknown network errors in Futu and Binance MCP adapters', async () => {
+  snapshot.broker = 'binance';
+  jest.mocked(decrypt).mockReturnValue(JSON.stringify({ authType: 'oauth_mcp', mcpUrl: 'https://binance.example/mcp',
+    clientId: 'client', accessToken: 'token', expiresAt: clock + 3600000 }));
+  const binance = new BinanceAdapter();
+  jest.spyOn(binance, 'getAccountSnapshotForOrder').mockResolvedValue(snapshot);
+  jest.mocked(BinanceMcpClient.prototype.listTools).mockResolvedValue([{ name: 'spot_new_order' }]);
+  const preparedBinance = await binance.prepareOrder(owner);
+  const terms: DirectOrderInput = { symbol: 'BTC-USD', market: 'btc', broker: 'binance', direction: 'buy', quantity: 0.01, price: 100 };
+
+  const preview1 = await consumeOrderPreview(owner, await confirmed(terms));
+  jest.mocked(BinanceMcpClient.prototype.callTool).mockRejectedValueOnce(new Error('Account has insufficient balance for requested action'));
+  const order = { id: 'o1', userId: owner, broker: 'binance', symbol: preview1.symbol, market: 'btc', direction: 'buy',
+    quantity: preview1.normalizedQuantity, limitPrice: 100, referencePrice: 100, orderType: 'LO' } as Order;
+  expect(await preparedBinance.executeOrder(user, order, { confirmed: true, preview: preview1 }))
+    .toMatchObject({ success: false, failureType: 'insufficient_funds', orderStatus: 'failed' });
+
+  const preview2 = await consumeOrderPreview(owner, await confirmed(terms));
+  jest.mocked(BinanceMcpClient.prototype.callTool).mockRejectedValueOnce(new Error('Filter failure: MIN_NOTIONAL'));
+  expect(await preparedBinance.executeOrder(user, order, { confirmed: true, preview: preview2 }))
+    .toMatchObject({ success: false, failureType: 'price_deviation', orderStatus: 'failed' });
+
+  const preview3 = await consumeOrderPreview(owner, await confirmed(terms));
+  jest.mocked(BinanceMcpClient.prototype.callTool).mockRejectedValueOnce(new Error('ECONNRESET'));
+  expect(await preparedBinance.executeOrder(user, order, { confirmed: true, preview: preview3 }))
+    .toMatchObject({ success: false, failureType: 'system_error' });
+});

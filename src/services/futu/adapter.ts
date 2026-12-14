@@ -1,5 +1,5 @@
 import { executeFutuOrder, cancelFutuOrder } from './order';
-import { BrokerAdapter } from '../broker/types';
+import { BrokerAdapter, BrokerOrderResult } from '../broker/types';
 import { getAccountSnapshot, getAccountSnapshotForOrder, invalidatePositionCache } from './position';
 import { z } from 'zod';
 import { config } from '../../config';
@@ -13,6 +13,24 @@ import { normalizeSymbol } from '../market-data/symbol';
 
 const EQUITY_MARKETS = new Set([1, 2, 4, 10, 14, 15]);
 const accountIdSchema = z.union([z.string().min(1), z.number().finite().transform(value => String(value))]);
+
+function classifyFutuMcpError(error: unknown): BrokerOrderResult {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const lower = message.toLowerCase();
+  if (lower.includes('insufficient') || lower.includes('buying power') || lower.includes('balance') || lower.includes('fund') || lower.includes('cash')) {
+    return { success: false, mode: 'A', orderStatus: 'failed', failureType: 'insufficient_funds',
+      failureMessage: 'Futu rejected order: insufficient funds' };
+  }
+  if (lower.includes('price') || lower.includes('deviation') || lower.includes('tick') || lower.includes('lot') || lower.includes('notional')) {
+    return { success: false, mode: 'A', orderStatus: 'failed', failureType: 'price_deviation',
+      failureMessage: 'Futu rejected order: price or order rule rejected' };
+  }
+  if (lower.includes('broker rejected') || lower.includes('rejected') || lower.includes('unsupported') || lower.includes('mismatch') || lower.includes('missing')) {
+    return { success: false, mode: 'A', orderStatus: 'failed', failureType: 'price_deviation',
+      failureMessage: `Futu rejected order: ${message}` };
+  }
+  return mcpOrderFailure('Futu');
+}
 
 export class FutuAdapter implements BrokerAdapter {
   readonly broker = 'futu';
@@ -92,7 +110,7 @@ export class FutuAdapter implements BrokerAdapter {
               const item = Array.isArray(orders) ? orders.find(row => String(row.order_id ?? row.orderId) === result.brokerOrderId) : payload;
               return mcpOrderResult(item);
             } : undefined);
-          } catch { return mcpOrderFailure('Futu'); }
+          } catch (error) { return classifyFutuMcpError(error); }
         },
       };
     } catch (error) {

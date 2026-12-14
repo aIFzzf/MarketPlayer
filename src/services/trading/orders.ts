@@ -2,7 +2,13 @@ import { submitOnce } from './submission';
 import { config } from '../../config';
 import { queueBinding } from './queued-intent';
 import { randomUUID } from 'crypto';
-import { consumeOrderPreview, verifyPreviewBinding, runPreTradeRisk, reserveOrderSubmission } from './order-preview';
+import { consumeOrderPreview, verifyPreviewBinding, runPreTradeRisk, reserveOrderSubmission, OrderPreview, PreviewRiskCheck, PREVIEW_TTL_MS } from './order-preview';
+import { authorizeMcpOrderPreview, McpExecutionConfirmation } from '../broker/order-confirmation';
+import { orderPayload } from '../broker/mcp-order';
+import { getLongbridgeCredentials } from '../longbridge/connection';
+import { ensureLongbridgeOAuth } from '../longbridge/oauth';
+import { LongbridgeMcpClient } from '../longbridge/mcp-client';
+import { normalizeSymbol } from '../market-data/symbol';
 import * as db from '../../db/queries';
 import { queryOne } from '../../db/postgres';
 import { Order } from '../../models/order';
@@ -101,7 +107,57 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       riskCheckResult: risk, sentAt: new Date(), status: 'pending' });
     // Expiry/ignore/confirm all use conditional updates: only one can win this claim.
     // Recheck expiry in the UPDATE because quotes and risk checks may take time.
-    const orderType = preview?.orderType ?? input.orderType ?? 'LO';
+    const orderType = (preview?.orderType ?? input.orderType ?? 'LO') as 'LO' | 'MO';
+    const limitPrice = orderType === 'MO' ? undefined : (preview?.price ?? input.entryPrice ?? input.price ?? referencePrice);
+    let confirmation: McpExecutionConfirmation | undefined;
+    if (preview) {
+      confirmation = { confirmed: true, preview };
+    } else if (!queued) {
+      const confirmationSymbol = adapter.broker === 'binance' ? symbol : normalizeSymbol(symbol, market);
+      let confirmationCode: string | undefined;
+      if (adapter.broker === 'longbridge') {
+        const credentials = await getLongbridgeCredentials(userId);
+        if (credentials && 'authType' in credentials && credentials.authType === 'oauth_mcp') {
+          try {
+            const ready = await ensureLongbridgeOAuth(userId, credentials);
+            const client = new LongbridgeMcpClient(ready.mcpUrl, ready.accessToken);
+            const mcpArgs: Record<string, unknown> = {
+              symbol: confirmationSymbol,
+              side: direction === 'buy' ? 'Buy' : 'Sell',
+              order_type: orderType,
+              submitted_quantity: String(quantity),
+              time_in_force: 'Day',
+            };
+            if (orderType === 'LO') mcpArgs.submitted_price = String(limitPrice);
+            const mcpPreview = orderPayload(await client.callTool('submit_order', mcpArgs));
+            const code = mcpPreview.confirmation_code ?? mcpPreview.confirmationCode;
+            if (typeof code !== 'string' || !code.trim()) throw new Error('Missing confirmation code');
+            confirmationCode = code;
+          } catch {
+            throw new TradeError(502, 'Longbridge official order preview unavailable');
+          }
+        }
+      }
+      const deliveryPreview: OrderPreview = {
+        previewToken: randomUUID(),
+        broker: adapter.broker,
+        symbol: confirmationSymbol,
+        market,
+        direction,
+        orderType,
+        requestedQuantity: quantity,
+        normalizedQuantity: quantity,
+        price: limitPrice ?? referencePrice,
+        estimatedNotional: quantity * (limitPrice ?? referencePrice),
+        lotRuleNote: 'Confirmed delivery order',
+        adjustmentWarnings: [],
+        riskCheck: risk as PreviewRiskCheck,
+        ...(confirmationCode ? { confirmationCode } : {}),
+        expiresAt: new Date(Date.now() + PREVIEW_TTL_MS).toISOString(),
+      };
+      authorizeMcpOrderPreview(userId, deliveryPreview);
+      confirmation = { confirmed: true, preview: deliveryPreview };
+    }
     const orderToken = delivery.status === 'order_failed' ? randomUUID() : delivery.orderToken;
     const claimed = await queryOne<SignalDelivery>(`UPDATE signal_deliveries SET status = 'confirmed', confirmed_at = NOW(),
       adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5, queued_intent = $7::jsonb, next_dispatch_at = NULL,
@@ -121,11 +177,10 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     }
     let order = await db.createOrder({ deliveryId: delivery.id, userId, broker: adapter.broker,
       symbol, market, direction, quantity, referencePrice,
-      limitPrice: orderType === 'MO' ? undefined : (preview?.price ?? input.entryPrice ?? input.price),
+      limitPrice,
       orderType, orderRole: 'entry', preOrderRiskCheck: risk });
     const automatic = await createEntryProtection(order, { ...signal, ...protection });
-    const result = await submitOnce(order, claimed, () => preview
-      ? adapter.executeOrder(user, order, { confirmed: true, preview }) : adapter.executeOrder(user, order));
+    const result = await submitOnce(order, claimed, () => adapter.executeOrder(user, order, confirmation));
     if (!result.success) {
       await db.updateOrderStatus(order.id, 'failed', { failureType: result.failureType, failureMessage: result.failureMessage });
       publishTradingEvent('order', { ...order, status: 'failed', failureMessage: result.failureMessage }, userId);

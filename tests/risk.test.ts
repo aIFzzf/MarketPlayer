@@ -90,3 +90,64 @@ it.each([['longbridge', '长桥'], ['futu', '富途']])('describes %s coverage c
   expect(result.coverageNote).toContain(name);
   expect(result.status).toBe('pass');
 });
+
+describe('Short Position Risk Math', () => {
+  it('increases exposure when adding to an existing short (even if broker reports positive marketValue)', async () => {
+    const snapshot: AccountSnapshot = {
+      ...baseSnapshot,
+      broker: 'binance',
+      totalAssets: 10000,
+      availableCash: 5000,
+      positions: [{ symbol: 'ETHUSDT', market: 'btc', quantity: -1, marketValue: 1500, positionPct: 15, currency: 'USDT' }],
+    };
+    const result = await checkRisk({
+      user: baseUser, symbol: 'ETHUSDT', market: 'btc', direction: 'sell',
+      suggestedPositionPct: 10, accountSnapshot: snapshot, manualPositions: [],
+    });
+    expect(result.currentSinglePositionPct).toBeCloseTo(15);
+    expect(result.projectedSinglePositionPct).toBeCloseTo(25);
+    expect(result.projectedTotalPositionPct).toBeCloseTo(25);
+    expect(result.status).toBe('warning');
+  });
+
+  it('exempts buying to cover a short from max-position and cash blocking', async () => {
+    const snapshot: AccountSnapshot = {
+      ...baseSnapshot,
+      broker: 'binance',
+      totalAssets: 10000,
+      availableCash: 0,
+      positions: [
+        { symbol: 'ETHUSDT', market: 'btc', quantity: -2, marketValue: -2500, positionPct: 25, currency: 'USDT' },
+        { symbol: 'BTCUSDT', market: 'btc', quantity: 1, marketValue: 6000, positionPct: 60, currency: 'USDT' },
+      ],
+    };
+    const result = await checkRisk({
+      user: baseUser, symbol: 'ETHUSDT', market: 'btc', direction: 'buy',
+      suggestedPositionPct: 5, accountSnapshot: snapshot, manualPositions: [],
+    });
+    expect(result.currentSinglePositionPct).toBeCloseTo(25);
+    expect(result.projectedSinglePositionPct).toBeCloseTo(20);
+    expect(result.currentTotalPositionPct).toBeCloseTo(85);
+    expect(result.projectedTotalPositionPct).toBeCloseTo(80);
+    expect(result.blockReasons).toEqual([]);
+    expect(result.warningMessages).toEqual([]);
+    expect(result.status).toBe('pass');
+  });
+
+  it('checks required margin when opening a new short instead of treating requiredCash as 0', async () => {
+    const snapshot: AccountSnapshot = {
+      ...baseSnapshot,
+      broker: 'binance',
+      totalAssets: 10000,
+      availableCash: 500,
+      positions: [],
+    };
+    const result = await checkRisk({
+      user: baseUser, symbol: 'ETHUSDT', market: 'btc', direction: 'sell',
+      suggestedPositionPct: 10, accountSnapshot: snapshot, manualPositions: [],
+    });
+    expect(result.projectedSinglePositionPct).toBeCloseTo(10);
+    expect(result.status).toBe('blocked');
+    expect(result.blockReasons.some(r => r.includes('可用资金不足'))).toBe(true);
+  });
+});

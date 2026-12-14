@@ -33,9 +33,13 @@ function mergePositions(
 ): Position[] {
   const merged = futuPositions.map(position => {
     const posCurrency = position.currency?.trim() || marketCurrency(position.market);
+    const directionSign = Math.sign(position.quantity);
+    const signedMarketValue = directionSign !== 0
+      ? directionSign * Math.abs(position.marketValue)
+      : position.marketValue;
     return {
       ...position,
-      marketValue: convertWithRates(position.marketValue, posCurrency, targetCurrency, rates),
+      marketValue: convertWithRates(signedMarketValue, posCurrency, targetCurrency, rates),
       currency: targetCurrency,
     };
   });
@@ -59,8 +63,9 @@ function mergePositions(
     );
     
     if (existing) {
-      // 相同标的合并市值
+      // 相同标的合并市值与方向
       existing.marketValue += manualValue;
+      existing.quantity += manual.quantity;
     } else {
       merged.push({
         symbol: manual.symbol,
@@ -120,27 +125,37 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
     };
   }
 
-  // 计算当前该标的持仓占比
+  // 计算当前该标的持仓占比（保留多空方向符号，对外暴露绝对敞口占比）
   const currentSymbolPosition = allPositions.find(
     p => positionKey(p.symbol, p.market) === positionKey(symbol, market)
   );
-  const currentSinglePositionPct = currentSymbolPosition
+  const signedSinglePositionPct = currentSymbolPosition
     ? (currentSymbolPosition.marketValue / totalAssets) * 100
     : 0;
+  const currentSinglePositionPct = Math.abs(signedSinglePositionPct);
   
   // 计算下单后预计占比
   const delta = (input.direction === 'sell' ? -1 : 1) * suggestedPositionPct;
-  const projectedSinglePositionPct = Math.abs(currentSinglePositionPct + delta);
+  const projectedSignedSinglePositionPct = signedSinglePositionPct + delta;
+  const projectedSinglePositionPct = Math.abs(projectedSignedSinglePositionPct);
   
-  // 当前总仓位
+  // 当前总仓位（总敞口按绝对值累加）
   const currentTotalPositionPct = allPositions.reduce(
     (sum, p) => sum + (Math.abs(p.marketValue) / totalAssets * 100), 0
   );
-  const projectedTotalPositionPct = currentTotalPositionPct - Math.abs(currentSinglePositionPct) + projectedSinglePositionPct;
+  const projectedTotalPositionPct = currentTotalPositionPct - currentSinglePositionPct + projectedSinglePositionPct;
   
-  // 可用资金
+  // 判断是否为纯减仓/平空单（同方向减少敞口且未反向翻仓）
+  const isReducingExposure = projectedSinglePositionPct < currentSinglePositionPct &&
+    Math.sign(projectedSignedSinglePositionPct) !== -Math.sign(signedSinglePositionPct);
+  const closingPct = Math.sign(delta) === -Math.sign(signedSinglePositionPct)
+    ? Math.min(suggestedPositionPct, currentSinglePositionPct)
+    : 0;
+  const openingExposurePct = Math.max(0, suggestedPositionPct - closingPct);
+
+  // 可用资金 / 保证金检查：平多/平空不占用新资金，开多/开空/加空均按新增敞口校验资金或保证金
   const availableCash = accountSnapshot.availableCash;
-  const requiredCash = input.direction === 'sell' ? 0 : totalAssets * (suggestedPositionPct / 100);
+  const requiredCash = totalAssets * (openingExposurePct / 100);
   
   // ---- 风控规则检查 ----
   // Count held symbols before netting: opposite holdings at different brokers
@@ -164,8 +179,8 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
       : `当日亏损${dailyLossPct!.toFixed(2)}%，已达上限${limit}%`);
   }
 
-  // 规则1：单标的上限
-  if (projectedSinglePositionPct > limits.singlePositionLimit) {
+  // 规则1：单标的上限（纯减仓/平空单豁免拦截）
+  if (!isReducingExposure && projectedSinglePositionPct > limits.singlePositionLimit) {
     if (currentSinglePositionPct >= limits.singlePositionLimit) {
       blockReasons.push(
         `${symbol}当前持仓${currentSinglePositionPct.toFixed(1)}%，已达单标的上限${limits.singlePositionLimit}%`
@@ -177,8 +192,8 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
     }
   }
   
-  // 规则2：总仓位上限
-  if (projectedTotalPositionPct > limits.totalPositionLimit) {
+  // 规则2：总仓位上限（纯减仓/平空单豁免拦截）
+  if (!isReducingExposure && projectedTotalPositionPct > limits.totalPositionLimit) {
     if (currentTotalPositionPct >= limits.totalPositionLimit) {
       blockReasons.push(
         `当前总仓位${currentTotalPositionPct.toFixed(1)}%，已达上限${limits.totalPositionLimit}%`
@@ -190,8 +205,8 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult>
     }
   }
   
-  // 规则3：可用资金检查
-  if (requiredCash > availableCash) {
+  // 规则3：可用资金/保证金检查（纯减仓/平空单不占用资金）
+  if (requiredCash > 0 && requiredCash > availableCash) {
     blockReasons.push(
       `可用资金不足，需要约$${requiredCash.toFixed(0)}，当前可用$${availableCash.toFixed(0)}`
     );

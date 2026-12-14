@@ -1742,9 +1742,15 @@
     else if (query.get('futu_oauth') === 'success') notice('富途 OAuth 授权成功。');
     if (query.get('binance_oauth') === 'error') notice('币安授权未完成，请点击一键币安 OAuth 登录重试。', true);
     else if (query.get('binance_oauth') === 'success') notice('币安 OAuth 授权成功，已连接账户。');
-    overviewTimer = setInterval(() => { void refreshOverview(); }, 30000);
-    chartTimer = setInterval(() => { if (!document.hidden) void loadChart(true); }, 60000);
+    overviewTimer = setInterval(() => { if (document.hidden) return; void refreshOverview(); }, 30000);
+    chartTimer = setInterval(() => { if (document.hidden) return; void loadChart(true); }, 60000);
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || !state.token) return;
+    void refreshOverview();
+    void loadChart(true);
+  });
 
   try {
     chart = new window.TradeChart(setChartPrice);

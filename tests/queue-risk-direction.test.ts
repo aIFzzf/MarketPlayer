@@ -26,8 +26,8 @@ const user = { id: 'test', isActive: true, riskPreference: 'balanced' } as User;
 
 it.each([
   ['long', 2, 500, 7], ['short', 2, 0, 3], ['short', 5, 0, 0],
-  // Existing short-side policy counts exposure beyond zero by absolute value.
-  ['short', 7, 0, 2],
+  // Existing short-side policy counts exposure beyond zero by absolute value and checks margin for new short leg.
+  ['short', 7, 200, 2],
 ] as const)('rechecks %s %d%% against the same exposure as direct orders', async (direction, pct, cash, expected) => {
   mockSnapshot.availableCash = cash;
   const signal = { symbol: 'AAPL.US', market: 'us', direction, status: 'sent',

@@ -11,6 +11,24 @@ import { BinanceMcpClient } from './mcp-client';
 import { ensureBinanceOAuth, oauthCredentialsSchema } from './oauth';
 import { getBinanceSnapshot } from './position';
 
+function classifyBinanceMcpError(error: unknown): BrokerOrderResult {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const lower = message.toLowerCase();
+  if (lower.includes('insufficient') || lower.includes('balance') || lower.includes('fund') || lower.includes('cash') || lower.includes('-2010')) {
+    return { success: false, mode: 'A', orderStatus: 'failed', failureType: 'insufficient_funds',
+      failureMessage: 'Binance rejected order: insufficient funds' };
+  }
+  if (lower.includes('price') || lower.includes('deviation') || lower.includes('tick') || lower.includes('notional') || lower.includes('lot_size') || lower.includes('filter')) {
+    return { success: false, mode: 'A', orderStatus: 'failed', failureType: 'price_deviation',
+      failureMessage: 'Binance rejected order: price or filter rule rejected' };
+  }
+  if (lower.includes('broker rejected') || lower.includes('rejected') || lower.includes('unsupported') || lower.includes('mismatch') || lower.includes('missing')) {
+    return { success: false, mode: 'A', orderStatus: 'failed', failureType: 'price_deviation',
+      failureMessage: `Binance rejected order: ${message}` };
+  }
+  return mcpOrderFailure('Binance');
+}
+
 export class BinanceAdapter implements BrokerAdapter {
   readonly broker = 'binance';
   getAccountSnapshot = getBinanceSnapshot;
@@ -68,14 +86,14 @@ export class BinanceAdapter implements BrokerAdapter {
           const query = findOrderTool(tools, ['spot_get_order', 'get_spot_order', 'spot_query_order', 'query_order', 'get_order']);
           return reconcileMcpOrder(this, userId, result, query ? async () =>
             mcpOrderResult(await client.callTool(query.name, { symbol: pair, orderId: result.brokerOrderId })) : undefined);
-        } catch { return mcpOrderFailure('Binance'); }
+        } catch (error) { return classifyBinanceMcpError(error); }
       },
     };
   }
 
   async executeOrder(user: User, order: Order, confirmation?: McpExecutionConfirmation): Promise<BrokerOrderResult> {
     try { return await (await this.prepareOrder(user.id)).executeOrder(user, order, confirmation); }
-    catch { return mcpOrderFailure('Binance'); }
+    catch (error) { return classifyBinanceMcpError(error); }
   }
 
   async cancelOrder(_user: User, _brokerOrderId: string): Promise<BrokerOrderResult> {

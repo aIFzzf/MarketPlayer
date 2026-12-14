@@ -1,8 +1,16 @@
+import { randomUUID } from 'crypto';
 import { Order, PositionProtection } from '../../models/order';
 import { Signal } from '../../models/signal';
 import * as db from '../../db/queries';
 import { query, queryOne, transaction } from '../../db/postgres';
 import { getBrokerAdapter, BrokerOrderUpdate } from '../broker';
+import { authorizeMcpOrderPreview, McpExecutionConfirmation } from '../broker/order-confirmation';
+import { orderPayload } from '../broker/mcp-order';
+import { getLongbridgeCredentials } from '../longbridge/connection';
+import { ensureLongbridgeOAuth } from '../longbridge/oauth';
+import { LongbridgeMcpClient } from '../longbridge/mcp-client';
+import { normalizeSymbol } from '../market-data/symbol';
+import type { OrderPreview, PreviewRiskCheck } from '../trading/order-preview';
 import * as marketData from '../market-data';
 import { logger } from '../../utils/logger';
 import { config } from '../../config';
@@ -285,25 +293,80 @@ export class SlTpEngine {
     }
     if (remaining <= 0) { await this.updateProtectionState(p.id, { status: 'triggered' }); return; }
     // A persisted exit is also an idempotency barrier after restart or a lost response.
-    if (p.takeProfitOrderId) throw new Error('Exit already exists; reconcile its status before resubmitting');
+    if (p.takeProfitOrderId) {
+      const existingExit = await db.getOrder(p.takeProfitOrderId);
+      if (!existingExit || existingExit.status !== 'failed' || existingExit.brokerOrderId) {
+        throw new Error('Exit already exists; reconcile its status before resubmitting');
+      }
+    }
     const entry = await db.getOrder(p.entryOrderId);
     if (!entry) throw new Error('Entry order missing');
+    const exitDirection: 'buy' | 'sell' = p.direction === 'long' ? 'sell' : 'buy';
+    const normalizedSymbol = normalizeSymbol(p.symbol, p.market);
+    let confirmationCode: string | undefined;
+    if (typeof db.getBrokerAccount === 'function') {
+      const credentials = await getLongbridgeCredentials(p.userId);
+      if (credentials && 'authType' in credentials && credentials.authType === 'oauth_mcp') {
+        const ready = await ensureLongbridgeOAuth(p.userId, credentials);
+        const client = new LongbridgeMcpClient(ready.mcpUrl, ready.accessToken);
+        const mcpPreview = orderPayload(await client.callTool('submit_order', {
+          symbol: normalizedSymbol,
+          side: exitDirection === 'buy' ? 'Buy' : 'Sell',
+          order_type: 'MO',
+          submitted_quantity: String(remaining),
+          time_in_force: 'Day',
+        }));
+        const code = mcpPreview.confirmation_code ?? mcpPreview.confirmationCode;
+        if (typeof code !== 'string' || !code.trim()) throw new Error('Longbridge official exit preview unavailable');
+        confirmationCode = code;
+      }
+    }
+    const exitPrice = price ?? Number(p.entryPrice ?? 0);
+    const exitPreview: OrderPreview = {
+      previewToken: randomUUID(),
+      broker: 'longbridge',
+      symbol: normalizedSymbol,
+      market: p.market,
+      direction: exitDirection,
+      orderType: 'MO',
+      requestedQuantity: remaining,
+      normalizedQuantity: remaining,
+      price: exitPrice,
+      estimatedNotional: remaining * exitPrice,
+      lotRuleNote: 'Protective exit order',
+      adjustmentWarnings: [],
+      riskCheck: {} as PreviewRiskCheck,
+      ...(confirmationCode ? { confirmationCode } : {}),
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    };
+    authorizeMcpOrderPreview(p.userId, exitPreview);
+    const confirmation: McpExecutionConfirmation = { confirmed: true, preview: exitPreview };
     const exit = await db.createOrder({
       deliveryId: entry.deliveryId, userId: p.userId, broker: 'longbridge', symbol: p.symbol, market: p.market,
-      direction: p.direction === 'long' ? 'sell' : 'buy', quantity: remaining,
+      direction: exitDirection, quantity: remaining,
       orderRole: 'exit', parentOrderId: entry.id, ocoGroupId: p.ocoGroupId, orderType: 'MO', timeInForce: 'Day',
     });
-    await this.updateProtectionState(p.id, { takeProfitOrderId: exit.id, status: 'triggered' });
-    const result = await adapter.executeOrder(user, exit);
+    let result;
+    try {
+      result = await adapter.executeOrder(user, exit, confirmation);
+    } catch (err) {
+      const failureMessage = err instanceof Error ? err.message : String(err);
+      await this.updateOrderState(exit.id, 'failed', { failureType: 'retryable', failureMessage });
+      throw err;
+    }
     if (!result.success || result.mode !== 'A' || !result.brokerOrderId) {
-      await this.updateOrderState(exit.id, 'failed', { failureMessage: result.failureMessage });
+      await this.updateOrderState(exit.id, 'failed', {
+        failureType: result.failureType,
+        failureMessage: result.failureMessage,
+      });
       throw new Error(result.failureMessage ?? 'Exit placement failed');
     }
     await this.updateOrderState(exit.id, result.orderStatus ?? 'submitted', {
       brokerOrderId: result.brokerOrderId, executedPrice: result.executedPrice, filledQuantity: result.executedQty,
     });
-    if (result.orderStatus === 'filled') await this.updateProtectionState(p.id, { status: 'completed' });
-    await this.notify({ ...p, status: 'triggered', quantity: remaining }, event, price ?? result.executedPrice);
+    const nextStatus = result.orderStatus === 'filled' ? 'completed' : 'triggered';
+    await this.updateProtectionState(p.id, { takeProfitOrderId: exit.id, status: nextStatus });
+    await this.notify({ ...p, status: nextStatus, quantity: remaining }, event, price ?? result.executedPrice);
     await adapter.invalidatePositionCache(p.userId);
   }
 

@@ -192,7 +192,7 @@ it.each([false, true])('maps Spot, Futures and Wallet without double counting, i
   const snapshot = await fetchLiveBinanceSnapshot(userId);
   expect(snapshot).toMatchObject({ broker: 'binance', currency: 'USDT', totalAssets: 1500, availableCash: 1150,
     positions: [{ symbol: 'BTCUSDT', quantity: 0.01, currentPrice: 20000, marketValue: 200 },
-      { symbol: 'ETHUSDT', quantity: -0.1, costPrice: 3200, currentPrice: 3000, marketValue: 300, unrealizedPnl: 20 }] });
+      { symbol: 'ETHUSDT', quantity: -0.1, costPrice: 3200, currentPrice: 3000, marketValue: -300, unrealizedPnl: 20 }] });
   expect(snapshot.totalPositionPct).toBeCloseTo(100 / 3);
   const calls = requests.filter(item => item.body.method === 'tools/call');
   expect(calls.map(item => item.body.params.name)).toEqual(expect.arrayContaining(['get_spot_account', 'get_futures_account', 'get_wallet_balances']));
@@ -281,4 +281,21 @@ it('adds a separate Binance section and JS connect/disconnect/callback handling 
   expect(js).toContain("api('/api/account/broker/binance', undefined, sessionAbort.signal, 'DELETE')");
   expect(js).toContain("query.get('binance_oauth') === 'success'"); expect(js).toContain("query.get('binance_oauth') === 'error'");
   expect(js).toContain("searchParams.delete('binance_oauth')");
+});
+it('keeps spot-only Binance accounts working when futures tools fail with permission errors', async () => {
+  bind();
+  const originalCallTool = BinanceMcpClient.prototype.callTool;
+  const spy = jest.spyOn(BinanceMcpClient.prototype, 'callTool').mockImplementation(async function (this: BinanceMcpClient, name: string, args?: Record<string, unknown>) {
+    if (name === 'get_futures_account') throw new Error('Futures permission denied');
+    return originalCallTool.call(this, name, args);
+  });
+  try {
+    const snapshot = await fetchLiveBinanceSnapshot(userId);
+    expect(snapshot).toMatchObject({
+      broker: 'binance', currency: 'USDT', totalAssets: 1000, availableCash: 750,
+      positions: [{ symbol: 'BTCUSDT', quantity: 0.01, currentPrice: 20000, marketValue: 200 }],
+    });
+  } finally {
+    spy.mockRestore();
+  }
 });

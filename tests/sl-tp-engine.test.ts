@@ -201,7 +201,11 @@ it('subtracts partial SL fills from the close quantity after cancellation', asyn
   await activate();
   adapter.orderDetail.mockResolvedValue({ orderId: 'broker-stop_loss', status: 'cancelled', filledQuantity: 30 });
   await engine.closePosition('protection');
-  expect(adapter.executeOrder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ quantity: 70 }));
+  expect(adapter.executeOrder).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ quantity: 70 }),
+    expect.objectContaining({ confirmed: true, preview: expect.objectContaining({ broker: 'longbridge', orderType: 'MO', normalizedQuantity: 70 }) }),
+  );
 });
 
 it('tracks the trailing high-water mark and notifies on a retracement', async () => {
@@ -226,7 +230,11 @@ it('supports short protections and reverses the closing side', async () => {
   await engine.handleQuote('protection', 79);
   expect(adapter.executeOrder).not.toHaveBeenCalled();
   await engine.closePosition('protection');
-  expect(adapter.executeOrder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ direction: 'buy' }));
+  expect(adapter.executeOrder).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ direction: 'buy' }),
+    expect.objectContaining({ confirmed: true, preview: expect.objectContaining({ broker: 'longbridge', direction: 'buy', orderType: 'MO' }) }),
+  );
 });
 
 it('marks the protection completed when the TP exit fills', async () => {
@@ -305,4 +313,27 @@ it('drains an in-flight manual close before shutdown resolves', async () => {
   release();
   await Promise.all([activating, stopping]);
   expect(protection.status).toBe('triggered');
+});
+
+it('keeps protection active and retryable when broker exit submission fails transiently', async () => {
+  await activate(false);
+  adapter.executeOrder.mockResolvedValueOnce({
+    success: false, mode: 'A', failureType: 'retryable', failureMessage: 'temporary network timeout',
+  });
+  await expect(engine.closePosition('protection')).rejects.toThrow('temporary network timeout');
+  expect(protection.status).toBe('active');
+  expect(protection.takeProfitOrderId).toBeUndefined();
+
+  adapter.executeOrder.mockRejectedValueOnce(new Error('socket hang up'));
+  await expect(engine.closePosition('protection')).rejects.toThrow('socket hang up');
+  expect(protection.status).toBe('active');
+  expect(protection.takeProfitOrderId).toBeUndefined();
+
+  // Subsequent retry succeeds and transitions protection to triggered.
+  adapter.executeOrder.mockResolvedValueOnce({
+    success: true, mode: 'A', brokerOrderId: 'broker-exit-retry', orderStatus: 'submitted',
+  });
+  await engine.closePosition('protection');
+  expect(protection.status).toBe('triggered');
+  expect(protection.takeProfitOrderId).toBeDefined();
 });
