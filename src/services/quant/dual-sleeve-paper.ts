@@ -21,7 +21,9 @@ export interface SleeveUniverseInstrument {
 
 export const LONG_TERM_BUDGET_PCT = 60;
 export const SHORT_TERM_BUDGET_PCT = 40;
-export const DEFAULT_AUTO_INTERVAL_SECONDS = 900;
+export const DEFAULT_SHORT_TERM_INTERVAL_SECONDS = 300; // 5 min for tactical US swing trades
+export const DEFAULT_LONG_TERM_INTERVAL_SECONDS = 3600; // 60 min for macro + EMA core rebalance
+export const DEFAULT_AUTO_INTERVAL_SECONDS = DEFAULT_SHORT_TERM_INTERVAL_SECONDS;
 
 export const LONG_TERM_RISK_BANDS = {
   stopLossPct: 8,
@@ -35,8 +37,13 @@ export const SHORT_TERM_RISK_BANDS = {
 
 export const LONG_TERM_UNIVERSE: readonly SleeveUniverseInstrument[] = [
   { symbol: 'SPY.US', market: 'us', role: 'core' },
+  { symbol: 'QQQ.US', market: 'us', role: 'core' },
   { symbol: 'AAPL.US', market: 'us', role: 'core' },
+  { symbol: 'MSFT.US', market: 'us', role: 'core' },
   { symbol: 'NVDA.US', market: 'us', role: 'core' },
+  { symbol: 'GOOGL.US', market: 'us', role: 'core' },
+  { symbol: 'AMZN.US', market: 'us', role: 'core' },
+  { symbol: 'META.US', market: 'us', role: 'core' },
   { symbol: '700.HK', market: 'hk', role: 'core' },
   { symbol: 'GC=F', market: 'commodity', role: 'defensive_hedge' },
   { symbol: 'SGOV.US', market: 'us', role: 'defensive_cash' },
@@ -45,9 +52,13 @@ export const LONG_TERM_UNIVERSE: readonly SleeveUniverseInstrument[] = [
 export const SHORT_TERM_UNIVERSE: readonly SleeveUniverseInstrument[] = [
   { symbol: 'NVDA.US', market: 'us', role: 'swing' },
   { symbol: 'TSLA.US', market: 'us', role: 'swing' },
-  { symbol: '3033.HK', market: 'hk', role: 'swing' },
+  { symbol: 'AMD.US', market: 'us', role: 'swing' },
+  { symbol: 'META.US', market: 'us', role: 'swing' },
+  { symbol: 'AMZN.US', market: 'us', role: 'swing' },
+  { symbol: 'QQQ.US', market: 'us', role: 'swing' },
+  { symbol: 'COIN.US', market: 'us', role: 'swing' },
   { symbol: '700.HK', market: 'hk', role: 'swing' },
-  { symbol: 'GC=F', market: 'commodity', role: 'swing' },
+  { symbol: '3033.HK', market: 'hk', role: 'swing' },
   { symbol: 'BTC-USD', market: 'btc', role: 'swing' },
 ];
 
@@ -85,8 +96,12 @@ export const sleevePaperOrderSchema = z.object({
 export type SleevePaperOrderInput = z.input<typeof sleevePaperOrderSchema>;
 
 export const dualSleeveAutoStartSchema = z.object({
-  intervalSeconds: z.number().int().min(10).max(86400).default(DEFAULT_AUTO_INTERVAL_SECONDS),
+  intervalSeconds: z.number().int().min(10).max(86400).optional(),
+  shortTermIntervalSeconds: z.number().int().min(10).max(86400).optional(),
+  longTermIntervalSeconds: z.number().int().min(10).max(86400).optional(),
 }).strict();
+
+export type DualSleeveAutoStartInput = z.input<typeof dualSleeveAutoStartSchema>;
 
 export interface MacroRegimeSnapshot {
   regime: 'expansion' | 'neutral' | 'defensive';
@@ -147,6 +162,10 @@ export interface SleeveSummary {
 export interface DualSleeveStatus {
   running: boolean;
   intervalSeconds: number;
+  shortTermIntervalSeconds: number;
+  longTermIntervalSeconds: number;
+  nextShortTermRunAt: string | null;
+  nextLongTermRunAt: string | null;
   lastRunAt: string | null;
   runCount: number;
   macroRegime: MacroRegimeSnapshot | null;
@@ -189,7 +208,12 @@ interface InternalPositionMeta {
 interface UserSleeveState {
   running: boolean;
   intervalSeconds: number;
+  shortTermIntervalSeconds: number;
+  longTermIntervalSeconds: number;
+  nextShortTermRunAt: string | null;
+  nextLongTermRunAt: string | null;
   timer: ReturnType<typeof setInterval> | null;
+  longTermTimer: ReturnType<typeof setInterval> | null;
   inFlight: boolean;
   lastRunAt: string | null;
   runCount: number;
@@ -423,8 +447,13 @@ export class DualSleevePaperEngine {
     if (!state) {
       state = {
         running: false,
-        intervalSeconds: DEFAULT_AUTO_INTERVAL_SECONDS,
+        intervalSeconds: DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
+        shortTermIntervalSeconds: DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
+        longTermIntervalSeconds: DEFAULT_LONG_TERM_INTERVAL_SECONDS,
+        nextShortTermRunAt: null,
+        nextLongTermRunAt: null,
         timer: null,
+        longTermTimer: null,
         inFlight: false,
         lastRunAt: null,
         runCount: 0,
@@ -604,6 +633,10 @@ export class DualSleevePaperEngine {
     return {
       running: state.running,
       intervalSeconds: state.intervalSeconds,
+      shortTermIntervalSeconds: state.shortTermIntervalSeconds,
+      longTermIntervalSeconds: state.longTermIntervalSeconds,
+      nextShortTermRunAt: state.nextShortTermRunAt,
+      nextLongTermRunAt: state.nextLongTermRunAt,
       lastRunAt: state.lastRunAt,
       runCount: state.runCount,
       macroRegime: state.macroRegime ? structuredClone(state.macroRegime) : null,
@@ -698,7 +731,8 @@ export class DualSleevePaperEngine {
     };
   }
 
-  async runCycle(userId: string): Promise<DualSleeveStatus> {
+  async runCycle(userId: string, options: { scope?: 'both' | 'short_term' | 'long_term' } = {}): Promise<DualSleeveStatus> {
+    const scope = options.scope ?? 'both';
     const state = this.getOrCreateState(userId);
     if (state.inFlight) {
       return this.getStatus(userId);
@@ -770,16 +804,18 @@ export class DualSleevePaperEngine {
       await this.processLongTermExits(userId, state, barsByKey, warnings);
       await this.processShortTermExits(userId, state, barsByKey, warnings);
 
-      // 4. Refresh account after exits, then process entries / macro allocations
-      account = await this.deps.trader.summary(userId);
-      this.reconcileWithAccount(state, account);
+      // 4. Refresh account after exits, then process entries / macro allocations by scope
+      if (scope === 'both' || scope === 'long_term') {
+        account = await this.deps.trader.summary(userId);
+        this.reconcileWithAccount(state, account);
+        await this.processLongTermEntries(userId, state, account, macroRegime, barsByKey, warnings);
+      }
 
-      await this.processLongTermEntries(userId, state, account, macroRegime, barsByKey, warnings);
-
-      account = await this.deps.trader.summary(userId);
-      this.reconcileWithAccount(state, account);
-
-      await this.processShortTermEntries(userId, state, account, barsByKey, warnings);
+      if (scope === 'both' || scope === 'short_term') {
+        account = await this.deps.trader.summary(userId);
+        this.reconcileWithAccount(state, account);
+        await this.processShortTermEntries(userId, state, account, barsByKey, warnings);
+      }
 
       state.lastRunAt = this.deps.now().toISOString();
       state.runCount += 1;
@@ -927,7 +963,16 @@ export class DualSleevePaperEngine {
 
     if (coreCandidates.length === 0) return;
 
-    const perSymbolTargetUsd = coreBudgetUsd / coreCandidates.length;
+    // Prioritize US core equities and diversify across tickers (cap single equity at 30% of long-term sleeve; non-US capped at 15%)
+    coreCandidates.sort((a, b) => (a.item.market === 'us' ? 0 : 1) - (b.item.market === 'us' ? 0 : 1));
+    const singleCoreCapUsd = longTermBudgetUsd * 0.30;
+    const nonUsCapUsd = longTermBudgetUsd * 0.15;
+    let nonUsAllocated = 0;
+    for (const pos of state.holdings.long_term.values()) {
+      if (pos.market !== 'us' && pos.symbol !== 'GC=F') nonUsAllocated += pos.quantity * pos.markPrice;
+    }
+
+    const perSymbolTargetUsd = Math.min(coreBudgetUsd / coreCandidates.length, singleCoreCapUsd);
     for (const candidate of coreCandidates) {
       const norm = normalizeSymbol(candidate.item.symbol, candidate.item.market);
       const key = instrumentKey(norm, candidate.item.market);
@@ -935,10 +980,14 @@ export class DualSleevePaperEngine {
       const existing = state.holdings.long_term.get(key);
       const currentValue = existing ? existing.quantity * latestBar.close : 0;
 
-      // Only add if not held or materially under target (>25% gap)
-      if (existing && currentValue >= perSymbolTargetUsd * 0.75) continue;
+      const effectiveTargetUsd = candidate.item.market === 'us'
+        ? perSymbolTargetUsd
+        : Math.min(perSymbolTargetUsd, Math.max(0, nonUsCapUsd - nonUsAllocated + currentValue));
 
-      const neededUsd = perSymbolTargetUsd - currentValue;
+      // Only add if not held or materially under target (>25% gap)
+      if (existing && currentValue >= effectiveTargetUsd * 0.75) continue;
+
+      const neededUsd = effectiveTargetUsd - currentValue;
       const remainingSleeveBudget = Math.max(0, longTermBudgetUsd - currentAllocated);
       const buyUsd = Math.min(neededUsd, remainingSleeveBudget, availableCash);
       if (buyUsd < MIN_ORDER_NOTIONAL_USD) continue;
@@ -962,6 +1011,7 @@ export class DualSleevePaperEngine {
       );
       if (bought) {
         currentAllocated = this.computeSleeveAllocatedUsd(state, 'long_term');
+        if (candidate.item.market !== 'us') nonUsAllocated += buyUsd;
         availableCash = Math.max(0, availableCash - buyUsd);
       }
     }
@@ -1008,6 +1058,11 @@ export class DualSleevePaperEngine {
     let currentAllocated = this.computeSleeveAllocatedUsd(state, 'short_term');
     let availableCash = account.cash * CASH_BUFFER_FACTOR;
     const perTradeCapUsd = shortTermBudgetUsd / 4; // Max 25% of short-term sleeve (10% total) per swing trade
+    const nonUsShortCapUsd = shortTermBudgetUsd * 0.25; // Prioritize US equities (>=75% short-term budget for US)
+    let nonUsShortAllocated = 0;
+    for (const pos of state.holdings.short_term.values()) {
+      if (pos.market !== 'us') nonUsShortAllocated += pos.quantity * pos.markPrice;
+    }
 
     for (const item of SHORT_TERM_UNIVERSE) {
       const norm = normalizeSymbol(item.symbol, item.market);
@@ -1021,7 +1076,10 @@ export class DualSleevePaperEngine {
       if (!swing || swing.action !== 'buy') continue;
 
       const remainingSleeveBudget = Math.max(0, shortTermBudgetUsd - currentAllocated);
-      const buyUsd = Math.min(perTradeCapUsd, remainingSleeveBudget, availableCash);
+      const nonUsAllowance = item.market === 'us'
+        ? perTradeCapUsd
+        : Math.max(0, nonUsShortCapUsd - nonUsShortAllocated);
+      const buyUsd = Math.min(perTradeCapUsd, nonUsAllowance, remainingSleeveBudget, availableCash);
       if (buyUsd < MIN_ORDER_NOTIONAL_USD) continue;
 
       const latestBar = bars[bars.length - 1];
@@ -1044,6 +1102,7 @@ export class DualSleevePaperEngine {
       );
       if (bought) {
         currentAllocated = this.computeSleeveAllocatedUsd(state, 'short_term');
+        if (item.market !== 'us') nonUsShortAllocated += buyUsd;
         availableCash = Math.max(0, availableCash - buyUsd);
       }
     }
@@ -1127,21 +1186,50 @@ export class DualSleevePaperEngine {
     }
   }
 
-  async startAuto(userId: string, intervalSeconds = DEFAULT_AUTO_INTERVAL_SECONDS): Promise<DualSleeveStatus> {
-    const parsed = dualSleeveAutoStartSchema.parse({ intervalSeconds });
+  async startAuto(
+    userId: string,
+    intervalOrOptions: number | DualSleeveAutoStartInput = DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
+  ): Promise<DualSleeveStatus> {
+    const raw = typeof intervalOrOptions === 'number'
+      ? { intervalSeconds: intervalOrOptions }
+      : intervalOrOptions;
+    const parsed = dualSleeveAutoStartSchema.parse(raw);
+    const shortTermSeconds = parsed.shortTermIntervalSeconds ?? parsed.intervalSeconds ?? DEFAULT_SHORT_TERM_INTERVAL_SECONDS;
+    const longTermSeconds = parsed.longTermIntervalSeconds ?? Math.max(shortTermSeconds, DEFAULT_LONG_TERM_INTERVAL_SECONDS);
+
     const state = this.getOrCreateState(userId);
     if (state.timer) {
       clearInterval(state.timer);
       state.timer = null;
     }
+    if (state.longTermTimer) {
+      clearInterval(state.longTermTimer);
+      state.longTermTimer = null;
+    }
+    const nowMs = this.deps.now().getTime();
     state.running = true;
-    state.intervalSeconds = parsed.intervalSeconds;
+    state.intervalSeconds = shortTermSeconds;
+    state.shortTermIntervalSeconds = shortTermSeconds;
+    state.longTermIntervalSeconds = longTermSeconds;
+    state.nextShortTermRunAt = new Date(nowMs + shortTermSeconds * 1000).toISOString();
+    state.nextLongTermRunAt = new Date(nowMs + longTermSeconds * 1000).toISOString();
+
     state.timer = setInterval(() => {
-      void this.runCycle(userId).catch(error => {
-        logger.warn(`Dual-sleeve auto paper cycle failed for ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      state.nextShortTermRunAt = new Date(this.deps.now().getTime() + shortTermSeconds * 1000).toISOString();
+      void this.runCycle(userId, { scope: 'short_term' }).catch(error => {
+        logger.warn(`Dual-sleeve short-term auto paper cycle failed for ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`);
       });
-    }, parsed.intervalSeconds * 1000);
+    }, shortTermSeconds * 1000);
     state.timer.unref?.();
+
+    state.longTermTimer = setInterval(() => {
+      state.nextLongTermRunAt = new Date(this.deps.now().getTime() + longTermSeconds * 1000).toISOString();
+      void this.runCycle(userId, { scope: 'long_term' }).catch(error => {
+        logger.warn(`Dual-sleeve long-term auto paper cycle failed for ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      });
+    }, longTermSeconds * 1000);
+    state.longTermTimer.unref?.();
+
     return this.getStatus(userId);
   }
 
@@ -1151,7 +1239,13 @@ export class DualSleevePaperEngine {
       clearInterval(state.timer);
       state.timer = null;
     }
+    if (state.longTermTimer) {
+      clearInterval(state.longTermTimer);
+      state.longTermTimer = null;
+    }
     state.running = false;
+    state.nextShortTermRunAt = null;
+    state.nextLongTermRunAt = null;
     return this.getStatus(userId);
   }
 
@@ -1161,7 +1255,13 @@ export class DualSleevePaperEngine {
         clearInterval(state.timer);
         state.timer = null;
       }
+      if (state.longTermTimer) {
+        clearInterval(state.longTermTimer);
+        state.longTermTimer = null;
+      }
       state.running = false;
+      state.nextShortTermRunAt = null;
+      state.nextLongTermRunAt = null;
     }
   }
 
@@ -1169,6 +1269,7 @@ export class DualSleevePaperEngine {
     if (userId) {
       const state = this.states.get(userId);
       if (state?.timer) clearInterval(state.timer);
+      if (state?.longTermTimer) clearInterval(state.longTermTimer);
       this.states.delete(userId);
       return;
     }
@@ -1183,8 +1284,11 @@ export function getDualSleeveStatus(userId: string): Promise<DualSleeveStatus> {
   return dualSleevePaperEngine.getStatus(userId);
 }
 
-export function runDualSleevePaperCycle(userId: string): Promise<DualSleeveStatus> {
-  return dualSleevePaperEngine.runCycle(userId);
+export function runDualSleevePaperCycle(
+  userId: string,
+  options?: { scope?: 'both' | 'short_term' | 'long_term' },
+): Promise<DualSleeveStatus> {
+  return dualSleevePaperEngine.runCycle(userId, options);
 }
 
 export function placeSleevePaperOrder(
@@ -1196,9 +1300,9 @@ export function placeSleevePaperOrder(
 
 export function startDualSleeveAutoPaper(
   userId: string,
-  intervalSeconds = DEFAULT_AUTO_INTERVAL_SECONDS,
+  intervalOrOptions: number | DualSleeveAutoStartInput = DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
 ): Promise<DualSleeveStatus> {
-  return dualSleevePaperEngine.startAuto(userId, intervalSeconds);
+  return dualSleevePaperEngine.startAuto(userId, intervalOrOptions);
 }
 
 export function stopDualSleeveAutoPaper(userId: string): Promise<DualSleeveStatus> {

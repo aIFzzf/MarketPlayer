@@ -1065,6 +1065,8 @@
     if (startBtn) startBtn.disabled = busy || running;
     if (stopBtn) stopBtn.disabled = busy || !running;
     if (intervalSel) intervalSel.disabled = busy || running;
+    const longSel = $('ds-long-interval');
+    if (longSel) longSel.disabled = busy || running;
     if (submitBtn) submitBtn.disabled = busy;
   }
 
@@ -1167,20 +1169,34 @@
     state.dsStatus = data;
 
     const running = Boolean(data.running);
-    const intervalMin = Math.max(1, Math.round((Number(data.intervalSeconds) || 900) / 60));
+    const shortMin = Math.max(1, Math.round((Number(data.shortTermIntervalSeconds || data.intervalSeconds) || 300) / 60));
+    const longMin = Math.max(1, Math.round((Number(data.longTermIntervalSeconds) || 3600) / 60));
 
     const autoPill = $('ds-auto-pill');
     if (autoPill) {
       autoPill.dataset.state = running ? 'running' : 'idle';
-      autoPill.textContent = running ? `● 自动模拟运行中（每 ${intervalMin} 分钟）` : '自动模拟未开启';
+      autoPill.textContent = running ? `● 自动运行中（短线每 ${shortMin}m · 长线每 ${longMin}m）` : '自动模拟未开启';
     }
 
     const intervalSel = $('ds-auto-interval');
-    if (intervalSel && data.intervalSeconds) {
-      const candidate = String(data.intervalSeconds);
+    const shortSec = data.shortTermIntervalSeconds || data.intervalSeconds;
+    if (intervalSel && shortSec) {
+      const candidate = String(shortSec);
       if ([...intervalSel.options].some(opt => opt.value === candidate)) {
         intervalSel.value = candidate;
       }
+    }
+    const longSel = $('ds-long-interval');
+    if (longSel && data.longTermIntervalSeconds) {
+      const candidate = String(data.longTermIntervalSeconds);
+      if ([...longSel.options].some(opt => opt.value === candidate)) {
+        longSel.value = candidate;
+      }
+    }
+    if (running) {
+      const nextS = data.nextShortTermRunAt ? formatActionTimestamp(data.nextShortTermRunAt) : '—';
+      const nextL = data.nextLongTermRunAt ? formatActionTimestamp(data.nextLongTermRunAt) : '—';
+      setDsStatus(`🟢 美股优先双轨自动运行中 · 下次短线 ${nextS} ｜ 下次长线 ${nextL}`, 'success');
     }
 
     const macroBadge = $('ds-macro-badge');
@@ -1274,13 +1290,14 @@
   }
 
   async function startDualSleeveAuto() {
-    const intervalSeconds = Math.max(60, parseInt($('ds-auto-interval')?.value, 10) || 900);
+    const shortTermIntervalSeconds = Math.max(60, parseInt($('ds-auto-interval')?.value, 10) || 300);
+    const longTermIntervalSeconds = Math.max(300, parseInt($('ds-long-interval')?.value, 10) || 3600);
     setDsBusy(true);
-    setDsStatus(`正在开启后台自动模拟交易（每 ${Math.round(intervalSeconds / 60)} 分钟）…`, 'running');
+    setDsStatus(`正在开启双轨自动模拟（短线每 ${Math.round(shortTermIntervalSeconds / 60)} 分钟 · 长线每 ${Math.round(longTermIntervalSeconds / 60)} 分钟）…`, 'running');
     try {
       const data = await apiFetch('/api/trade/paper/dual-sleeve/auto/start', {
         method: 'POST',
-        body: JSON.stringify({ intervalSeconds }),
+        body: JSON.stringify({ shortTermIntervalSeconds, longTermIntervalSeconds }),
       });
       renderDualSleeveStatus(data);
       await refreshPaperAccount();

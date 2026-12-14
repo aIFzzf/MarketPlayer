@@ -276,8 +276,8 @@ router.post('/trade/paper/dual-sleeve/order', paperEndpoint(async (req, res) => 
   res.status(201).set('Cache-Control', 'no-store').json(await placeSleevePaperOrder(userId(res), input));
 }));
 router.post('/trade/paper/dual-sleeve/auto/start', paperEndpoint(async (req, res) => {
-  const { intervalSeconds } = dualSleeveAutoStartSchema.parse(req.body ?? {});
-  res.set('Cache-Control', 'no-store').json(await startDualSleeveAutoPaper(userId(res), intervalSeconds));
+  const parsed = dualSleeveAutoStartSchema.parse(req.body ?? {});
+  res.set('Cache-Control', 'no-store').json(await startDualSleeveAutoPaper(userId(res), parsed));
 }));
 router.post('/trade/paper/dual-sleeve/auto/stop', paperEndpoint(async (_req, res) => {
   res.set('Cache-Control', 'no-store').json(await stopDualSleeveAutoPaper(userId(res)));

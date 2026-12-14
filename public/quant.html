@@ -125,13 +125,22 @@
       <div class="ds-controls-bar">
         <button id="btn-ds-run" type="button" class="primary">▶ 立即执行一轮短线+长线模拟交易</button>
         <button id="btn-ds-auto-start" type="button" class="accent">🔁 开启后台自动模拟交易</button>
-        <select id="ds-auto-interval" class="loop-interval-select" aria-label="后台自动模拟交易间隔">
-          <option value="300">5分钟</option>
-          <option value="900" selected>15分钟</option>
-          <option value="1800">30分钟</option>
-        </select>
+        <label class="muted" style="font-size:12px;">⚡ 短线频率
+          <select id="ds-auto-interval" class="loop-interval-select" aria-label="短线触发频率">
+            <option value="60">1分钟</option>
+            <option value="300" selected>5分钟</option>
+            <option value="900">15分钟</option>
+          </select>
+        </label>
+        <label class="muted" style="font-size:12px;">🏛️ 长线频率
+          <select id="ds-long-interval" class="loop-interval-select" aria-label="长线触发频率">
+            <option value="1800">30分钟</option>
+            <option value="3600" selected>1小时</option>
+            <option value="14400">4小时</option>
+          </select>
+        </label>
         <button id="btn-ds-auto-stop" type="button" class="danger-outline" disabled>⏹ 停止自动模拟</button>
-        <span id="ds-status-text" class="run-status" role="status" aria-live="polite">就绪：点击按钮执行双轨模拟交易或开启后台自动模拟</span>
+        <span id="ds-status-text" class="run-status" role="status" aria-live="polite">就绪：美股优先 · 点击按钮执行双轨模拟交易或开启后台自动模拟</span>
       </div>
       <div id="ds-warnings" class="warnings-box" hidden></div>
 
