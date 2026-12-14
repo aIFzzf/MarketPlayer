@@ -30,6 +30,15 @@ import { directOrderSchema, orderOptionsSchema, placeDirectOrder, confirmDeliver
 
 import { previewOrder } from '../../services/trading/order-preview';
 import { resolveReconciliationOrder } from '../../services/trading/orders';
+import {
+  dualSleeveAutoStartSchema,
+  getDualSleeveStatus,
+  placeSleevePaperOrder,
+  runDualSleevePaperCycle,
+  sleevePaperOrderSchema,
+  startDualSleeveAutoPaper,
+  stopDualSleeveAutoPaper,
+} from '../../services/quant/dual-sleeve-paper';
 
 const router = Router();
 router.use(['/market', '/trade'], requireTradingAuth);
@@ -244,6 +253,34 @@ router.post('/trade/orders/:id/resolve-reconciliation', endpoint(async (req, res
 }));
 router.post('/trade/protections/:id/close', endpoint(async (req, res) => {
   res.status(202).json(await closeProtection(userId(res), idSchema.parse(req.params.id)));
+}));
+
+const paperEndpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
+  endpoint(async (req, res) => {
+    try {
+      await handler(req, res);
+    } catch (err) {
+      if (err instanceof RangeError) throw new TradeError(400, err.message);
+      throw err;
+    }
+  });
+
+router.get('/trade/paper/dual-sleeve/status', paperEndpoint(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await getDualSleeveStatus(userId(res)));
+}));
+router.post('/trade/paper/dual-sleeve/run', paperEndpoint(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await runDualSleevePaperCycle(userId(res)));
+}));
+router.post('/trade/paper/dual-sleeve/order', paperEndpoint(async (req, res) => {
+  const input = sleevePaperOrderSchema.parse(req.body ?? {});
+  res.status(201).set('Cache-Control', 'no-store').json(await placeSleevePaperOrder(userId(res), input));
+}));
+router.post('/trade/paper/dual-sleeve/auto/start', paperEndpoint(async (req, res) => {
+  const { intervalSeconds } = dualSleeveAutoStartSchema.parse(req.body ?? {});
+  res.set('Cache-Control', 'no-store').json(await startDualSleeveAutoPaper(userId(res), intervalSeconds));
+}));
+router.post('/trade/paper/dual-sleeve/auto/stop', paperEndpoint(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await stopDualSleeveAutoPaper(userId(res)));
 }));
 // Return a stable validation/conflict contract without exposing broker internals on unexpected failures.
 router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
