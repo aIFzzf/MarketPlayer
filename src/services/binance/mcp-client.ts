@@ -100,7 +100,8 @@ export class BinanceMcpClient {
         'futures_position_information', 'get_futures_position_risk', 'get_futures_position_information', 'position_risk',
         'wallet_balance', 'wallet_balances', 'get_wallet_balance', 'get_wallet_balances', 'get_account_balance',
         'account_balance', 'get_user_asset', 'get_user_assets', 'ticker_price', 'get_ticker_price', 'get_symbol_price_ticker',
-        'symbol_price_ticker', 'get_price', 'get_spot_price', 'get_symbol_price'].includes(normalized)) throw error;
+        'symbol_price_ticker', 'get_price', 'get_spot_price', 'get_symbol_price',
+        'spot_get_order', 'get_spot_order', 'spot_query_order', 'query_order', 'get_order'].includes(normalized)) throw error;
       return this.callReadyTool(name, args);
     }
   }
@@ -111,7 +112,10 @@ export class BinanceMcpClient {
     if (result.structuredContent !== undefined) return result.structuredContent;
     const text = result.content?.filter(item => item.type === 'text').map(item => item.text ?? '').join('\n');
     if (!text) throw new Error('Missing Binance tool result');
-    try { return JSON.parse(text) as unknown; } catch { throw new Error('Invalid Binance tool result'); }
+    try {
+      const safeText = text.replace(/"(orderId|order_id)"\s*:\s*(\d{16,})/g, '"$1":"$2"');
+      return JSON.parse(safeText) as unknown;
+    } catch { throw new Error('Invalid Binance tool result'); }
   }
 }
 

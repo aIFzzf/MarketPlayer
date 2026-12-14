@@ -12,9 +12,11 @@ import * as db from '../src/db/queries';
 import { redisClient } from '../src/db/redis';
 import { decrypt, encrypt } from '../src/utils/encryption';
 import { BrokerAccount } from '../src/models/user';
-import { BinanceOAuthCredentials, ensureBinanceOAuth, startBinanceOAuth, completeBinanceOAuth, discoverBinanceOAuth } from '../src/services/binance/oauth';
+import { BinanceOAuthCredentials, ensureBinanceOAuth, startBinanceOAuth, completeBinanceOAuth, discoverBinanceOAuth, filterBinanceOAuthScopes } from '../src/services/binance/oauth';
 import { fetchLiveBinanceSnapshot, buildBinanceSnapshot } from '../src/services/binance/position';
 import { BinanceMcpClient } from '../src/services/binance/mcp-client';
+import { BinanceAdapter } from '../src/services/binance/adapter';
+import { User } from '../src/models/user';
 
 jest.mock('../src/config', () => ({ config: { PUBLIC_BASE_URL: 'http://localhost', JWT_SECRET: 'test-secret', COLD_START_MODE: false,
   ENCRYPTION_KEY: '11'.repeat(32), ENCRYPTION_IV: '22'.repeat(16), LONGBRIDGE_ORDER_MODE: 'B' } }));
@@ -40,7 +42,7 @@ app.get('/.well-known/oauth-authorization-server', (req, res) => {
   res.json({ authorization_endpoint: origin + '/authorize', token_endpoint: origin + '/token',
     ...(registration ? { registration_endpoint: origin + '/register' } : {}),
     client_id_metadata_document_supported: metadataDocument, revocation_endpoint: origin + '/revoke',
-    scopes_supported: ['read:account', 'read:market', 'trade', 'transfer'], code_challenge_methods_supported: [challenge] });
+    scopes_supported: ['read:account', 'read:market', 'trade', 'spot:trade', 'transfer', 'withdraw', 'margin:trade', 'futures:trade'], code_challenge_methods_supported: [challenge] });
 });
 app.post('/register', (req, res) => { requests.push({ path: '/register', body: req.body, headers: req.headers }); res.status(201).json({ client_id: 'dynamic-public-client' }); });
 app.post('/token', (req, res) => {
@@ -58,7 +60,7 @@ app.post('/mcp/agentic', (req, res) => {
   let result: any;
   if (method === 'initialize') { res.set('Mcp-Session-Id', 'binance-session'); result = { protocolVersion: '2025-03-26', capabilities: {} }; }
   else if (method === 'notifications/initialized') { res.sendStatus(202); return; }
-  else if (method === 'tools/list') result = params.cursor ? { tools: [{ name: 'get_ticker_price', inputSchema: { required: ['symbol'] } }] }
+  else if (method === 'tools/list') result = params.cursor ? { tools: [{ name: 'get_ticker_price', inputSchema: { required: ['symbol'] } }, { name: 'spot_cancel_order' }, { name: 'spot_get_order' }] }
     : { tools: [{ name: 'get_spot_account' }, { name: 'get_futures_account' }, { name: 'get_wallet_balances' }, { name: 'transfer' }], nextCursor: 'page-2' };
   else if (method === 'tools/call') {
     let data: any;
@@ -66,6 +68,8 @@ app.post('/mcp/agentic', (req, res) => {
     else if (params.name === 'get_futures_account') data = { totalMarginBalance: '500', availableBalance: '400',
       positions: [{ symbol: 'ETHUSDT', positionAmt: '-0.1', entryPrice: '3200', markPrice: '3000', unRealizedProfit: '20' }] };
     else if (params.name === 'get_wallet_balances') data = [{ asset: 'USDT', balance: '1300' }];
+    else if (params.name === 'spot_cancel_order') data = { orderId: params.arguments.orderId, symbol: params.arguments.symbol, status: 'CANCELED' };
+    else if (params.name === 'spot_get_order') data = { orderId: params.arguments.orderId, symbol: params.arguments.symbol, status: 'PARTIALLY_FILLED', executedQty: '0.005', cummulativeQuoteQty: '300' };
     else data = { symbol: params.arguments.symbol, price: '20000' };
     result = { isError: toolError, content: [{ type: 'text', text: JSON.stringify({ code: '000000', data }) }] };
   }
@@ -132,7 +136,7 @@ it('discovers on the derived origin, registers, uses PKCE S256 and persists encr
     redirect_uris: [origin + '/api/account/broker/binance/oauth/callback'] });
   expect(url.searchParams.get('code_challenge_method')).toBe('S256');
   expect(url.searchParams.get('resource')).toBe(origin + '/mcp/agentic');
-  expect(url.searchParams.get('scope')).toBe('read:account read:market');
+  expect(url.searchParams.get('scope')).toBe('read:account read:market trade spot:trade');
   const route = '/broker/binance/oauth/callback?' + new URLSearchParams({ state: url.searchParams.get('state')!, code: 'once-code' });
   const callback = await request(route, { headers: { Cookie: cookie } });
   expect(callback.headers.get('location')).toBe('/dashboard/trade.html?binance_oauth=success');
@@ -298,4 +302,32 @@ it('keeps spot-only Binance accounts working when futures tools fail with permis
   } finally {
     spy.mockRestore();
   }
+});
+
+it('allows spot trade scopes while strictly blocking withdraw, transfer, margin, and futures scopes', () => {
+  expect(filterBinanceOAuthScopes([
+    'read:account', 'read:market', 'trade', 'spot:trade', 'trade:spot',
+    'withdraw', 'wallet:withdraw', 'transfer', 'internal_transfer',
+    'margin', 'margin:trade', 'futures', 'futures:trade',
+  ])).toEqual(['read:account', 'read:market', 'trade', 'spot:trade', 'trade:spot']);
+});
+
+it('routes Binance cancelOrder and getOrderDetail through Binance MCP when symbol is provided and validates missing symbol', async () => {
+  bind();
+  const adapter = new BinanceAdapter();
+  const missingSymbol = await adapter.cancelOrder({ id: userId } as User, 'bn-order-99');
+  expect(missingSymbol).toMatchObject({ success: false, failureMessage: expect.stringContaining('symbol') });
+  await expect(adapter.getOrderDetail(userId, 'bn-order-99')).rejects.toThrow('symbol');
+
+  const cancelled = await adapter.cancelOrder({ id: userId } as User, 'bn-order-99', { symbol: 'BTC-USD', market: 'btc' });
+  expect(cancelled).toMatchObject({ success: true, mode: 'A', brokerOrderId: 'bn-order-99', orderStatus: 'cancelled' });
+  const cancelCall = requests.find(item => item.body.method === 'tools/call' && item.body.params?.name === 'spot_cancel_order');
+  expect(cancelCall?.body.params?.arguments).toEqual({ symbol: 'BTCUSDT', orderId: 'bn-order-99' });
+
+  const detail = await adapter.getOrderDetail(userId, 'bn-order-99', { symbol: 'BTC-USD', market: 'btc' });
+  expect(detail).toEqual({ orderId: 'bn-order-99', status: 'partial_filled', executedPrice: 60000, filledQuantity: 0.005 });
+  const detailCall = requests.find(item => item.body.method === 'tools/call' && item.body.params?.name === 'spot_get_order');
+  expect(detailCall?.body.params?.arguments).toEqual({ symbol: 'BTCUSDT', orderId: 'bn-order-99' });
+
+  expect(await adapter.orderDetail('bn-order-99', userId, { symbol: 'BTCUSDT' })).toEqual(detail);
 });

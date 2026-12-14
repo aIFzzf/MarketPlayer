@@ -1,13 +1,23 @@
 import type { TradeContext, OrderDetail, PushOrderChanged } from 'longport';
-import { LongbridgeSdkContext } from '../src/services/longbridge/connection';
+import {
+  LongbridgeSdkContext,
+  LongbridgePaperModeError,
+  buildLongbridgeSdkConfigParams,
+  getLongbridgeContext,
+  resetLongbridgeContext,
+  testLongbridgeCredentials,
+} from '../src/services/longbridge/connection';
 import { buildPlaceOrderRequest, executeLongbridgeOrder } from '../src/services/longbridge/order';
 import { Order } from '../src/models/order';
-import { User } from '../src/models/user';
+import { BrokerAccount, User } from '../src/models/user';
 import { config } from '../src/config';
 import { invalidateLongbridgeCache } from '../src/services/longbridge/position';
+import * as db from '../src/db/queries';
+import { encrypt } from '../src/utils/encryption';
 
 jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(async () => null) }));
-jest.mock('../src/config', () => ({ config: { LONGBRIDGE_ORDER_MODE: 'A', LONGBRIDGE_PRICE_SLIPPAGE_PCT: 0.01 } }));
+jest.mock('../src/config', () => ({ config: { LONGBRIDGE_ORDER_MODE: 'A', LONGBRIDGE_PRICE_SLIPPAGE_PCT: 0.01,
+  ENCRYPTION_KEY: '11'.repeat(32), ENCRYPTION_IV: '22'.repeat(16) } }));
 jest.mock('../src/services/longbridge/position', () => ({ invalidateLongbridgeCache: jest.fn(async () => {}) }));
 jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('longport', () => ({
@@ -27,6 +37,9 @@ let wrapper: LongbridgeSdkContext;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetLongbridgeContext();
+  config.LONGBRIDGE_ORDER_MODE = 'A';
+  jest.mocked(db.getBrokerAccount).mockResolvedValue(null);
   wrapper = new LongbridgeSdkContext(mockContext as unknown as TradeContext);
 });
 
@@ -80,4 +93,60 @@ it('does not report broker failure when cache invalidation fails after a success
   expect(result).toMatchObject({ success: true, brokerOrderId: 'broker' });
   expect(mockContext.submitOrder).toHaveBeenCalledTimes(1);
   expect(config.LONGBRIDGE_ORDER_MODE).toBe('A');
+});
+
+it('rejects Longbridge apiMode paper instead of silently routing to live production endpoints', async () => {
+  const paperCreds = {
+    appKey: 'app-key',
+    appSecret: 'app-secret',
+    accessToken: 'access-token',
+    apiMode: 'paper' as const,
+  };
+  expect(() => buildLongbridgeSdkConfigParams(paperCreds)).toThrow(LongbridgePaperModeError);
+  expect(() => buildLongbridgeSdkConfigParams(paperCreds)).toThrow(
+    'Longbridge SDK paper mode is not supported; use built-in PaperTrader or LONGBRIDGE_ORDER_MODE=B/C',
+  );
+  await expect(testLongbridgeCredentials(paperCreds)).rejects.toThrow(
+    'Longbridge SDK paper mode is not supported; use built-in PaperTrader or LONGBRIDGE_ORDER_MODE=B/C',
+  );
+
+  jest.mocked(db.getBrokerAccount).mockResolvedValueOnce({
+    id: 'acc-paper',
+    userId: 'user-paper',
+    broker: 'longbridge',
+    isActive: true,
+    encryptedCredentials: encrypt(JSON.stringify({ ...paperCreds, orderMode: 'B' })),
+  } as BrokerAccount);
+  await expect(getLongbridgeContext('user-paper')).rejects.toThrow(
+    'Longbridge SDK paper mode is not supported; use built-in PaperTrader or LONGBRIDGE_ORDER_MODE=B/C',
+  );
+  expect(mockContext.submitOrder).not.toHaveBeenCalled();
+});
+
+it.each(['B', 'C'] as const)('respects LONGBRIDGE_ORDER_MODE=%s before executing OAuth MCP orders', async mode => {
+  config.LONGBRIDGE_ORDER_MODE = mode;
+  jest.mocked(db.getBrokerAccount).mockResolvedValue({
+    id: 'acc-oauth',
+    userId: 'user-oauth',
+    broker: 'longbridge',
+    isActive: true,
+    encryptedCredentials: encrypt(JSON.stringify({
+      authType: 'oauth_mcp',
+      region: 'global',
+      mcpUrl: 'https://mcp.longbridge.com',
+      clientId: 'client-1',
+      accessToken: 'token-1',
+      expiresAt: Date.now() + 3600_000,
+      orderMode: 'A',
+    })),
+  } as BrokerAccount);
+
+  const result = await executeLongbridgeOrder(
+    { id: 'user-oauth' } as User,
+    { ...order, userId: 'user-oauth' },
+    { confirmed: true, preview: {} as never },
+  );
+  expect(result).toMatchObject({ success: true, mode, orderStatus: 'submitted' });
+  if (mode === 'B') expect(result.deepLink).toContain('longbridge://trade/order?');
+  expect(mockContext.submitOrder).not.toHaveBeenCalled();
 });

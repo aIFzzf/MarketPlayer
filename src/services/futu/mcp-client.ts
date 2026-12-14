@@ -103,7 +103,8 @@ export class FutuMcpClient {
       // Portfolio reads are safe to replay once after a new initialize handshake.
       if (!(error instanceof McpSessionExpired)) throw error;
       this.ready = undefined; this.sessionId = undefined;
-      if (!['account_authorized_trd_accs', 'account_funds', 'account_positions'].includes(name)) throw error;
+      if (!['account_authorized_trd_accs', 'account_funds', 'account_positions',
+        'account_orders_detail', 'trade_order_list', 'order_list', 'get_order', 'order_detail'].includes(name)) throw error;
       return this.callReadyTool(name, args);
     }
   }
@@ -115,8 +116,8 @@ export class FutuMcpClient {
     const text = result.content?.filter(item => item.type === 'text').map(item => item.text ?? '').join('\n');
     if (!text) throw new Error('Missing Futu tool result');
     try {
-      // Preserve 64-bit integer account IDs (> Number.MAX_SAFE_INTEGER) as strings before JSON.parse.
-      const safeText = text.replace(/"(account_id|acc_id)"\s*:\s*(\d{16,})/g, '"$1":"$2"');
+      // Preserve 64-bit integer account/order IDs (> Number.MAX_SAFE_INTEGER) as strings before JSON.parse.
+      const safeText = text.replace(/"(account_id|acc_id|order_id|orderId)"\s*:\s*(\d{16,})/g, '"$1":"$2"');
       return JSON.parse(safeText) as unknown;
     } catch { throw new Error('Invalid Futu tool result'); }
   }

@@ -16,6 +16,8 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { fetchLiveFutuSnapshot } from '../src/services/futu/position';
 import { FutuMcpClient } from '../src/services/futu/mcp-client';
+import { FutuAdapter } from '../src/services/futu/adapter';
+import { User } from '../src/models/user';
 
 jest.mock('../src/config', () => ({ config: { PUBLIC_BASE_URL: 'http://localhost', JWT_SECRET: 'test-secret', COLD_START_MODE: false,
   ENCRYPTION_KEY: '11'.repeat(32), ENCRYPTION_IV: '22'.repeat(16), FUTU_ORDER_MODE: 'B' } }));
@@ -59,13 +61,17 @@ app.post('/mcp', (req, res) => {
   let result: any;
   if (method === 'initialize') { res.set('Mcp-Session-Id', 'test-session'); result = { protocolVersion: '2025-03-26', capabilities: {} }; }
   else if (method === 'notifications/initialized') { res.sendStatus(202); return; }
-  else if (method === 'tools/list') result = params.cursor ? { tools: [{ name: 'account_positions' }] } : { tools: [{ name: 'account_authorized_trd_accs' }, { name: 'account_funds' }], nextCursor: 'page-2' };
+  else if (method === 'tools/list') result = params.cursor
+    ? { tools: [{ name: 'account_positions' }, { name: 'trading_order_cancel' }, { name: 'account_orders_detail' }] }
+    : { tools: [{ name: 'account_authorized_trd_accs' }, { name: 'account_funds' }], nextCursor: 'page-2' };
   else if (method === 'tools/call') {
     let data: any;
     if (params.name === 'account_funds') {
       balanceToken = req.headers.authorization;
       data = { currency: params.arguments.currency, total_assets: params.arguments.currency === 'HKD' ? '7800' : '1000', cash: '800', available_funds: '750' };
     } else if (params.name === 'account_positions') data = { positions: holdings };
+    else if (params.name === 'trading_order_cancel') data = { order_id: params.arguments.order_id, status: 'CANCELLED_ALL' };
+    else if (params.name === 'account_orders_detail') data = { orders: [{ order_id: params.arguments.order_ids?.[0] ?? 'futu-1', status: 'FILLED_ALL', dealt_qty: '10', dealt_avg_price: '125.5' }] };
     else data = { accounts: [{ acc_id: '90071992547409931' }] };
     result = { ...(toolsError ? { isError: true } : {}), content: [{ type: 'text', text: JSON.stringify(data) }] };
   }
@@ -287,4 +293,22 @@ it('keeps Longbridge UI elements and wires Futu OAuth controls and callback feed
   expect(js).toContain('/api/account/broker/futu/oauth/start');
   expect(js).toContain("query.get('futu_oauth') === 'success'");
   expect(js).toContain("query.get('futu_oauth') === 'error'");
+});
+
+it('routes Futu OAuth MCP cancelOrder and getOrderDetail through Futu MCP instead of OpenD', async () => {
+  bind();
+  const adapter = new FutuAdapter();
+  const cancelResult = await adapter.cancelOrder({ id: userId } as User, 'futu-order-42', { symbol: 'AAPL.US', market: 'us' });
+  expect(cancelResult).toMatchObject({ success: true, mode: 'A', brokerOrderId: 'futu-order-42', orderStatus: 'cancelled' });
+  const cancelCall = requests.find(item => item.body.method === 'tools/call' && item.body.params?.name === 'trading_order_cancel');
+  expect(cancelCall?.body.params?.arguments).toEqual({ acc_id: '90071992547409931', order_id: 'futu-order-42', exchange: 'US' });
+  expect(redisClient.del).toHaveBeenCalledWith('position:cache:' + userId + ':futu');
+
+  const detail = await adapter.getOrderDetail(userId, 'futu-order-42', { symbol: 'AAPL.US', market: 'us' });
+  expect(detail).toEqual({ orderId: 'futu-order-42', status: 'filled', executedPrice: 125.5, filledQuantity: 10 });
+  const detailCall = requests.find(item => item.body.method === 'tools/call' && item.body.params?.name === 'account_orders_detail');
+  expect(detailCall?.body.params?.arguments).toEqual({ acc_id: '90071992547409931', order_ids: ['futu-order-42'], exchange: 'US' });
+
+  const detailViaAlias = await adapter.orderDetail('futu-order-42', userId, { symbol: 'AAPL.US' });
+  expect(detailViaAlias).toEqual(detail);
 });
