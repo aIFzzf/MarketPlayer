@@ -308,7 +308,7 @@ export async function runContinuousQuantTraining(
     const report = await runQuantAutoRegression({
       rounds,
       symbols: [...symbolMap.values()],
-      fetchMarketData: options.fetchMarketData ?? false,
+      fetchMarketData: options.fetchMarketData ?? (process.env.NODE_ENV !== 'test'),
       ...(options.inSampleBars !== undefined ? { inSampleBars: options.inSampleBars } : {}),
       ...(options.strategies !== undefined ? { strategies: options.strategies } : {}),
       ...(options.fetchCandlesticks !== undefined ? { fetchCandlesticks: options.fetchCandlesticks } : {}),

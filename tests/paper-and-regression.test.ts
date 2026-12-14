@@ -12,7 +12,7 @@ import { getBrokerAdapter } from '../src/services/broker';
 import { placeDirectOrder } from '../src/services/trading/orders';
 import { getCandlesticks } from '../src/services/market-data';
 import { PaperAccount, PaperTrader, PostgresPaperAccountStore } from '../src/services/quant/paper-trader';
-import { regressionMarkdown, runQuantAutoRegression, syntheticCandlesticks } from '../src/services/quant/regression';
+import { regressionMarkdown, runQuantAutoRegression, syntheticCandlesticks, weightedWinRatePct } from '../src/services/quant/regression';
 import type { Candlestick } from '../src/services/market-data/types';
 
 jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'paper-test-secret-at-least-32-characters' } }));
@@ -204,8 +204,11 @@ it('does not allow future test slices to change earlier fills or metrics', async
 });
 
 it.each(['stop_loss', 'take_profit'] as const)('replays next-open entries and paper %s exits in the regression harness', async reason => {
-  const warmup = Array.from({ length: 120 }, (_, index) => ({ timestamp: 1700000000 + index * 86400,
-    open: 220 - index, high: 220 - index, low: 220 - index, close: 220 - index, volume: 1 }));
+  // Downtrend into oversold, then a turn-up on bar 119 so rsi_range confirms rebound instead of catching a falling knife.
+  const warmup = Array.from({ length: 120 }, (_, index) => {
+    const price = index === 119 ? 105 : 220 - index;
+    return { timestamp: 1700000000 + index * 86400, open: price, high: price, low: price, close: price, volume: 1 };
+  });
   const bars = [...warmup, ...[0, 1].map(index => ({ timestamp: 1700000000 + (120 + index) * 86400,
     open: 100, high: reason === 'take_profit' ? 112 : 101, low: reason === 'stop_loss' ? 94 : 99, close: 100, volume: 1 }))];
   const report = await runQuantAutoRegression({ rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0,
@@ -213,6 +216,55 @@ it.each(['stop_loss', 'take_profit'] as const)('replays next-open entries and pa
   const ledger = report.results[0].ledger;
   expect(ledger[0]).toMatchObject({ side: 'buy', referencePrice: 100, timestamp: bars[120].timestamp });
   expect(ledger[1]).toMatchObject({ side: 'sell', reason, referencePrice: expect.closeTo(reason === 'stop_loss' ? 95 : 110) });
+});
+
+it('prevents rsi_range falling-knife entries, applies trend filter to kdj/macd, weights win rate by closed trades, and scales positions in PaperTrader', async () => {
+  // 1) Monotonically falling knife should NOT trigger rsi_range entry
+  const falling = Array.from({ length: 124 }, (_, index) => ({
+    timestamp: 1700000000 + index * 86400,
+    open: 250 - index, high: 250 - index, low: 250 - index, close: 250 - index, volume: 100,
+  }));
+  const knifeReport = await runQuantAutoRegression({
+    rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0,
+    symbols: [{ ...instrument, candlesticks: falling }],
+  });
+  expect(knifeReport.results[0].metrics.closedTrades).toBe(0);
+
+  // 2) weightedWinRatePct ignores zero-trade slices instead of diluting with 0%
+  const winSlice = {
+    round: 1, symbol: 'AAPL.US', market: 'us' as const, strategy: 'ema_cross' as const, dataSource: 'provided' as const,
+    inSample: { start: 0, end: 120 }, outOfSample: { start: 120, end: 130 }, testStartTime: 1, testEndTime: 2,
+    metrics: { returnPct: 5, benchmarkReturnPct: 1, alphaPct: 4, sharpe: 1, winRatePct: 100, maxDrawdownPct: 1, paperTrades: 2, closedTrades: 1, finalEquity: 105000 },
+    ledger: [
+      { id: 1, symbol: 'AAPL.US', market: 'us' as const, side: 'buy' as const, quantity: 10, referencePrice: 100, fillPrice: 100, commission: 0, realizedPnl: 0, timestamp: 1, reason: 'signal' as const },
+      { id: 2, symbol: 'AAPL.US', market: 'us' as const, side: 'sell' as const, quantity: 10, referencePrice: 110, fillPrice: 110, commission: 0, realizedPnl: 100, timestamp: 2, reason: 'signal' as const },
+    ],
+  };
+  const idleSlice = {
+    ...winSlice, round: 2,
+    metrics: { ...winSlice.metrics, returnPct: 0, winRatePct: 0, paperTrades: 0, closedTrades: 0, finalEquity: 100000 },
+    ledger: [],
+  };
+  expect(weightedWinRatePct([winSlice, idleSlice])).toBe(100);
+  expect(weightedWinRatePct([idleSlice])).toBe(0);
+
+  // 3) positionScale genuinely scales PaperTrader order quantities and PnL
+  const warmup = Array.from({ length: 120 }, (_, index) => {
+    const price = index === 119 ? 105 : 220 - index;
+    return { timestamp: 1700000000 + index * 86400, open: price, high: price, low: price, close: price, volume: 1 };
+  });
+  const bars = [...warmup, { timestamp: 1700000000 + 120 * 86400, open: 100, high: 112, low: 99, close: 100, volume: 1 },
+    { timestamp: 1700000000 + 121 * 86400, open: 100, high: 101, low: 99, close: 100, volume: 1 }];
+  const fullScale = await runQuantAutoRegression({
+    rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0, positionScale: 1,
+    symbols: [{ ...instrument, candlesticks: bars }],
+  });
+  const halfScale = await runQuantAutoRegression({
+    rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0, positionScale: 0.5,
+    symbols: [{ ...instrument, candlesticks: bars }],
+  });
+  expect(halfScale.results[0].ledger[0].quantity).toBeCloseTo(fullScale.results[0].ledger[0].quantity * 0.5, 6);
+  expect(halfScale.results[0].metrics.returnPct).toBeCloseTo(fullScale.results[0].metrics.returnPct * 0.5, 6);
 });
 
 let server: Server, base: string;

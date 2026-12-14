@@ -284,9 +284,31 @@ describe('Macro-Driven Quant Advisor', () => {
       expect(result.macroGuidedSummary.sampleCount).toBeGreaterThan(0);
       expect(result.macroGuidedSummary.stopLossPct).toBe(result.advice.riskOverlay.stopLossPct);
       expect(result.macroGuidedSummary.takeProfitPct).toBe(result.advice.riskOverlay.takeProfitPct);
+      expect(result.macroGuidedSummary.cooldownBars).toBe(result.advice.riskOverlay.cooldownBars);
+      expect(result.macroGuidedSummary.positionScale).toBe(result.advice.riskOverlay.positionScale);
+      expect(result.warnings.some(w => w.includes('synthetic'))).toBe(true);
       expect(Number.isFinite(result.comparison.returnDeltaPct)).toBe(true);
       expect(Number.isFinite(result.comparison.drawdownDeltaPct)).toBe(true);
       expect(Number.isFinite(result.comparison.sharpeDelta)).toBe(true);
+    });
+
+    it('shares cached market bars across baseline and guided runs and uses real market data when available', async () => {
+      global.fetch = jest.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch;
+      const { syntheticCandlesticks } = await import('../src/services/quant/regression');
+      const fetchBars = jest.fn(async (symbol: string) => syntheticCandlesticks(symbol, 220));
+
+      const result = await runMacroGuidedBacktest({
+        rounds: 2,
+        forceRefresh: true,
+        fetchMarketData: true,
+        fetchCandlesticks: fetchBars,
+      });
+
+      expect(result.baselineSummary.dataMode).toBe('market');
+      expect(result.macroGuidedSummary.dataMode).toBe('market');
+      // 5 default symbols fetched once each (shared between baseline and guided)
+      expect(fetchBars).toHaveBeenCalledTimes(5);
+      expect(result.warnings.some(w => w.includes('macro-guided backtest fell back to synthetic bars'))).toBe(false);
     });
   });
 

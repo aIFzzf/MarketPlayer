@@ -99,7 +99,7 @@ describe('Macro LEI service & route', () => {
     expect(spreadSeries['1y'][11].spread).toBe(1.2);
   });
 
-  it('falls back gracefully when offline and caches overview for 1 hour', async () => {
+  it('falls back gracefully when offline without caching fallback overview, and caches non-fallback responses', async () => {
     const fetchMock = jest.fn().mockRejectedValue(new Error('network offline'));
     global.fetch = fetchMock as unknown as typeof fetch;
 
@@ -122,14 +122,67 @@ describe('Macro LEI service & route', () => {
     const callsAfterFirst = fetchMock.mock.calls.length;
     expect(callsAfterFirst).toBe(17);
 
-    // Cached call should not re-fetch
+    // Fallback overview must NOT be cached so transient network outages recover on the next request
     const second = await getMacroLeiOverview();
-    expect(second).toBe(first);
-    expect(fetchMock.mock.calls.length).toBe(callsAfterFirst);
-
-    // Force refresh re-fetches
-    await getMacroLeiOverview(true);
+    expect(second.source).toBe('fallback');
     expect(fetchMock.mock.calls.length).toBe(callsAfterFirst * 2);
+
+    // Once at least one live series succeeds (source !== 'fallback'), overview IS cached
+    const partialFetch = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('id=AWHMAN')) {
+        return { ok: true, text: async () => 'observation_date,AWHMAN\n2026-02-01,40.4\n2026-03-01,40.6' } as Response;
+      }
+      return { ok: false, status: 503, text: async () => '' } as Response;
+    });
+    global.fetch = partialFetch as unknown as typeof fetch;
+
+    const liveFirst = await getMacroLeiOverview();
+    expect(liveFirst.source).toBe('partial');
+    const callsAfterLive = partialFetch.mock.calls.length;
+
+    const liveCached = await getMacroLeiOverview();
+    expect(liveCached).toBe(liveFirst);
+    expect(partialFetch.mock.calls.length).toBe(callsAfterLive);
+
+    // Force refresh bypasses cache
+    await getMacroLeiOverview(true);
+    expect(partialFetch.mock.calls.length).toBe(callsAfterLive * 2);
+  });
+
+  it('samples SP500 sparkline over recent ~12 monthly endpoints instead of 10-year stride', async () => {
+    // Generate ~10 years of daily trading observations (~2520 business days)
+    const lines = ['observation_date,SP500'];
+    const start = new Date('2016-01-04T00:00:00Z');
+    let value = 2000;
+    for (let i = 0; i < 2520; i++) {
+      const d = new Date(start.getTime() + i * 86400 * 1000 * 1.45);
+      const day = d.toISOString().slice(0, 10);
+      value = Number((value + 2).toFixed(2));
+      lines.push(`${day},${value}`);
+    }
+    const sp500Csv = lines.join('\n');
+
+    global.fetch = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('id=SP500')) {
+        return { ok: true, text: async () => sp500Csv } as Response;
+      }
+      return { ok: false, status: 503, text: async () => '' } as Response;
+    }) as unknown as typeof fetch;
+
+    const overview = await getMacroLeiOverview(true);
+    const sp = overview.indicators.find(i => i.id === 'stock_index')!;
+    expect(sp.source).toBe('FRED');
+    expect(sp.series).toHaveLength(12);
+    expect(sp.dates).toHaveLength(12);
+
+    // Latest and prev should be ~1 month apart (not ~10 months stale)
+    const latestMs = Date.parse(sp.dates[sp.dates.length - 1]);
+    const prevMs = Date.parse(sp.dates[sp.dates.length - 2]);
+    const gapDays = (latestMs - prevMs) / (86400 * 1000);
+    expect(gapDays).toBeGreaterThan(0);
+    expect(gapDays).toBeLessThanOrEqual(45);
   });
 
   it('integrates live FRED responses for NFP, claims, and 10Y-FedFunds spread', async () => {

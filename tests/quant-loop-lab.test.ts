@@ -149,6 +149,46 @@ describe('Quant Simulation Backtest & Loop Optimization Lab', () => {
     expect(report.iterations[1].params).toEqual({ stopLossPct: 6, takeProfitPct: 18, cooldownBars: 8 });
   });
 
+  it('caches public historical bars across candidate iterations when fetchMarketData is true', async () => {
+    const bars = syntheticCandlesticks('AAPL.US', 240);
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        chart: {
+          result: [{
+            timestamp: bars.map(bar => bar.timestamp),
+            indicators: {
+              quote: [{
+                open: bars.map(bar => bar.open),
+                high: bars.map(bar => bar.high),
+                low: bars.map(bar => bar.low),
+                close: bars.map(bar => bar.close),
+                volume: bars.map(bar => bar.volume),
+              }],
+            },
+          }],
+        },
+      }),
+    } as Response);
+
+    try {
+      const report = await runQuantBacktestLoop({
+        rounds: 2,
+        iterations: 3,
+        instruments: [{ symbol: 'AAPL.US', market: 'us' }],
+        strategies: ['ema_cross'],
+        fetchMarketData: true,
+      });
+
+      expect(report.iterations).toHaveLength(3);
+      expect(report.bestMatrix[0].dataSource).toBe('fetched');
+      // Only 1 network fetch for AAPL.US across all 3 candidate iterations
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('exposes authenticated & Zod-validated POST /api/trade/quant/loop route', async () => {
     const app = express();
     app.use(express.json());

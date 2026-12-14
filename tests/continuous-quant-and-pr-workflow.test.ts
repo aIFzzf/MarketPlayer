@@ -113,6 +113,47 @@ describe('Continuous Quant Training', () => {
     expect(history[0].runId).toBe(run.runId);
   });
 
+  it('defaults fetchMarketData to true outside test environment', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    const { syntheticCandlesticks } = await import('../src/services/quant/regression');
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input: string | URL | Request) => {
+      const url = String(input);
+      const bars = syntheticCandlesticks(url, 220);
+      return {
+        ok: true,
+        json: async () => ({
+          chart: {
+            result: [{
+              timestamp: bars.map(b => b.timestamp),
+              indicators: {
+                quote: [{
+                  open: bars.map(b => b.open),
+                  high: bars.map(b => b.high),
+                  low: bars.map(b => b.low),
+                  close: bars.map(b => b.close),
+                  volume: bars.map(b => b.volume),
+                }],
+              },
+            }],
+          },
+        }),
+      } as Response;
+    });
+    try {
+      process.env.NODE_ENV = 'production';
+      const run = await runContinuousQuantTraining({
+        rounds: 2,
+        strategies: ['ema_cross'],
+        fetchCandlesticks: async symbol => syntheticCandlesticks(symbol, 220),
+      });
+      expect(run.summary.hasSamples).toBe(true);
+      expect(run.findings.some(f => f.code === 'SYNTHETIC_DATA_FALLBACK')).toBe(false);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('persists training runs to PostgreSQL when pool is available', async () => {
     const queryMock = jest.fn().mockResolvedValue({ rows: [] });
     jest.mocked(getPool).mockReturnValue({ query: queryMock } as unknown as ReturnType<typeof getPool>);

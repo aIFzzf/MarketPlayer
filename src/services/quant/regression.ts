@@ -3,7 +3,15 @@ import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import type { Candlestick } from '../market-data/types';
 import { normalizeSymbol } from '../market-data/symbol';
 import { candlesticks as fetchYahooCandlesticks } from '../market-data/public-fallback';
-import { calculateBacktestIndicators, evaluateCondition, evaluateStrategy, quantStrategySchema, validateBars } from './backtest';
+import {
+  calculateBacktestIndicators,
+  evaluateCondition,
+  evaluateStrategy,
+  isRsiTurningUpFromOversold,
+  isUptrendRegime,
+  quantStrategySchema,
+  validateBars,
+} from './backtest';
 import { PaperTrader, PaperTrade, paperResetSchema } from './paper-trader';
 
 export const STRATEGY_PRESETS = ['ema_cross', 'kdj_cross', 'macd_cross', 'rsi_range', 'ema_kdj_and', 'macd_rsi_or'] as const;
@@ -28,6 +36,7 @@ export const regressionRequestSchema = paperResetSchema.extend({
   stopLossPct: z.number().finite().positive().lt(100).default(5),
   takeProfitPct: z.number().finite().positive().max(10000).default(10),
   cooldownBars: z.number().int().min(0).max(50).default(STOP_LOSS_COOLDOWN_BARS),
+  positionScale: z.number().finite().positive().max(1).default(1),
 }).strict().superRefine((input, context) => {
   const keys = new Set<string>();
   input.symbols.forEach((item, index) => {
@@ -91,7 +100,7 @@ export function syntheticCandlesticks(symbol: string, count = 520): Candlestick[
   });
 }
 /** Public history only, independent of app configuration, Redis and broker SDKs. */
-async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
+export async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
   if (process.env.NODE_ENV !== 'test') {
     try {
       const viaAxios = await fetchYahooCandlesticks(symbol, market, '1d');
@@ -124,6 +133,22 @@ async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<
 
 function average(values: number[]): number { return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0; }
 
+/** Trade-weighted win rate across slices with closed trades, avoiding zero-trade dilution. */
+export function weightedWinRatePct(rows: readonly RegressionRound[]): number {
+  let totalClosed = 0;
+  let totalWins = 0;
+  for (const row of rows) {
+    const closed = row.metrics.closedTrades;
+    if (closed <= 0) continue;
+    totalClosed += closed;
+    const wins = row.ledger.length
+      ? row.ledger.filter(trade => trade.side === 'sell' && trade.realizedPnl > 0).length
+      : (row.metrics.winRatePct / 100) * closed;
+    totalWins += wins;
+  }
+  return totalClosed > 0 ? (totalWins / totalClosed) * 100 : 0;
+}
+
 const MAX_SLICE_DRAWDOWN_PCT = 10;
 const EMA_KDJ_CONFIRMATION_BARS = 5;
 const MEAN_REVERSION_PRESETS = new Set<StrategyPreset>(['rsi_range', 'macd_rsi_or']);
@@ -151,6 +176,18 @@ function evaluatePresetEntry(
     const emaAligned = index >= 119 && indicators.ema[20].series[index].value > indicators.ema[120].series[index].value;
     const kdjAligned = index >= 8 && indicators.kdj[index].k > indicators.kdj[index].d;
     return triggeredNow && emaAligned && kdjAligned;
+  }
+  if (preset === 'kdj_cross' || preset === 'macd_cross') {
+    return evaluateStrategy(strategy, index, window, indicators) && isUptrendRegime(index, window, indicators);
+  }
+  if (preset === 'rsi_range') {
+    return isRsiTurningUpFromOversold(index, window, indicators, 35);
+  }
+  if (preset === 'macd_rsi_or') {
+    const macdTriggered =
+      evaluateCondition({ type: 'macd_cross', direction: 'golden' }, index, window, indicators)
+      && isUptrendRegime(index, window, indicators);
+    return macdTriggered || isRsiTurningUpFromOversold(index, window, indicators, 35);
   }
   return evaluateStrategy(strategy, index, window, indicators);
 }
@@ -220,7 +257,7 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
           const bar = window[index];
           let account = await engine.summary(userId);
           if (pendingEntry && !account.positions.length && account.cash > 0 && account.maxDrawdownPct < MAX_SLICE_DRAWDOWN_PCT) {
-            const allocation = positionAllocationFraction(preset, index - 1, indicators, consecutiveStopLosses);
+            const allocation = positionAllocationFraction(preset, index - 1, indicators, consecutiveStopLosses) * request.positionScale;
             const deployCash = account.cash * allocation;
             const quantity = deployCash / (bar.open * (1 + request.slippageBps / 10000) * (1 + request.commissionBps / 10000));
             await engine.placeOrder(userId, { symbol, market, side: 'buy', quantity, price: bar.open, timestamp: bar.timestamp,
@@ -287,7 +324,7 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
   }
   return { rounds: request.rounds, results, warnings, summary: { hasSamples: true, sampleCount: eligible.length, excludedSynthetic,
     avgReturnPct: average(eligible.map(result => result.metrics.returnPct)), avgAlphaPct: average(eligible.map(result => result.metrics.alphaPct)),
-    avgSharpe: average(eligible.map(result => result.metrics.sharpe)), avgWinRatePct: average(eligible.map(result => result.metrics.winRatePct)),
+    avgSharpe: average(eligible.map(result => result.metrics.sharpe)), avgWinRatePct: weightedWinRatePct(eligible),
     worstMaxDrawdownPct: Math.max(...eligible.map(result => result.metrics.maxDrawdownPct)),
     totalPaperTrades: eligible.reduce((sum, result) => sum + result.metrics.paperTrades, 0), bestStrategyByMarket } };
 }

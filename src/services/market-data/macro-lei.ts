@@ -849,6 +849,20 @@ function formatSigned(n: number, decimals = 1, suffix = ''): string {
   return `${sign}${n.toFixed(decimals)}${suffix}`;
 }
 
+export function sampleRecentMonthly(points: FredPoint[], maxMonths = 12): FredPoint[] {
+  if (points.length < 2) return [...points];
+  const recent = points.slice(-260);
+  const byMonth = new Map<string, FredPoint>();
+  for (const pt of recent) {
+    byMonth.set(monthKey(pt.day), pt);
+  }
+  const monthly = [...byMonth.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, pt]) => pt)
+    .slice(-maxMonths);
+  return monthly.length >= 2 ? monthly : recent.slice(-maxMonths);
+}
+
 function tail12(points: FredPoint[]): { series: number[]; dates: string[]; latest: FredPoint; prev: FredPoint } | null {
   if (points.length < 2) return null;
   const slice = points.slice(-12);
@@ -1056,13 +1070,8 @@ function buildOverviewFromSeries(
 
   // 11. S&P 500 (SP500)
   if (seriesMap.SP500 && seriesMap.SP500.length >= 2) {
-    // Sample roughly monthly (every ~21 trading days) for 12-point sparkline
-    const pts = seriesMap.SP500;
-    const sampled: FredPoint[] = [];
-    const step = Math.max(1, Math.floor(pts.length / 12));
-    for (let i = pts.length - 1; i >= 0 && sampled.length < 12; i -= step) {
-      sampled.unshift(pts[i]);
-    }
+    // Sample last ~12 monthly endpoints from recent ~252 trading days so prev is ~1 month prior, not ~10 months stale.
+    const sampled = sampleRecentMonthly(seriesMap.SP500, 12);
     if (sampled.length >= 2) {
       const latest = sampled[sampled.length - 1];
       const prev = sampled[sampled.length - 2];
@@ -1273,7 +1282,9 @@ export async function getMacroLeiOverview(forceRefresh = false): Promise<MacroLe
       if (pts) seriesMap[id] = pts;
     }
     const overview = buildOverviewFromSeries(seriesMap, hkmaBalancePts, eastmoneyYield, ismPmiPts, timeline);
-    cachedOverview = { data: overview, expiresAt: Date.now() + CACHE_TTL_MS };
+    if (overview.source !== 'fallback') {
+      cachedOverview = { data: overview, expiresAt: Date.now() + CACHE_TTL_MS };
+    }
     return overview;
   })().finally(() => {
     inflight = null;

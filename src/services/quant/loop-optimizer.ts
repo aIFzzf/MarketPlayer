@@ -5,10 +5,12 @@ import type { Candlestick } from '../market-data/types';
 import { normalizeSymbol } from '../market-data/symbol';
 import { paperResetSchema } from './paper-trader';
 import {
+  fetchPublicHistory,
   RegressionRound,
   runQuantAutoRegression,
   STRATEGY_PRESETS,
   StrategyPreset,
+  weightedWinRatePct,
 } from './regression';
 
 const candleSchema = z.object({
@@ -209,7 +211,7 @@ export function aggregateSymbolStrategyMatrix(results: RegressionRound[]): {
     const avgReturnPct = roundNum(average(rows.map(r => r.metrics.returnPct)), 4);
     const avgAlphaPct = roundNum(average(rows.map(r => r.metrics.alphaPct)), 4);
     const avgSharpe = roundNum(average(rows.map(r => r.metrics.sharpe)), 4);
-    const avgWinRatePct = roundNum(average(rows.map(r => r.metrics.winRatePct)), 4);
+    const avgWinRatePct = roundNum(weightedWinRatePct(rows), 4);
     const worstMaxDrawdownPct = roundNum(Math.max(...rows.map(r => r.metrics.maxDrawdownPct)), 4);
     const totalTrades = rows.reduce((sum, r) => sum + r.metrics.paperTrades, 0);
     const compositeScore = computeCompositeScore({
@@ -289,14 +291,15 @@ export async function runQuantBacktestLoop(input: LoopRequestInput = {}): Promis
   const request = loopRequestSchema.parse(rawInput);
   const candidates = resolveLoopCandidates(request.iterations, request.candidates);
 
-  // Memoize custom fetchCandlesticks per instrument so all iterations compare on identical bars.
+  // Memoize historical bar fetches per instrument (custom or public Yahoo) so all iterations compare on identical bars.
   const barCache = new Map<string, Promise<Candlestick[]>>();
-  const cachedFetcher = fetchCandlesticks
+  const baseFetcher = fetchCandlesticks ?? (request.fetchMarketData ? fetchPublicHistory : undefined);
+  const cachedFetcher = baseFetcher
     ? (symbol: string, market: ChartMarket): Promise<Candlestick[]> => {
       const key = `${market}:${symbol}`;
       let pending = barCache.get(key);
       if (!pending) {
-        pending = fetchCandlesticks(symbol, market);
+        pending = baseFetcher(symbol, market);
         barCache.set(key, pending);
       }
       return pending;
@@ -332,7 +335,7 @@ export async function runQuantBacktestLoop(input: LoopRequestInput = {}): Promis
     const avgReturnPct = roundNum(average(matrix.map(cell => cell.avgReturnPct)), 4);
     const avgAlphaPct = roundNum(average(matrix.map(cell => cell.avgAlphaPct)), 4);
     const avgSharpe = roundNum(average(matrix.map(cell => cell.avgSharpe)), 4);
-    const avgWinRatePct = roundNum(average(matrix.map(cell => cell.avgWinRatePct)), 4);
+    const avgWinRatePct = roundNum(weightedWinRatePct(report.results), 4);
     const worstMaxDrawdownPct = matrix.length
       ? roundNum(Math.max(...matrix.map(cell => cell.worstMaxDrawdownPct)), 4)
       : 0;

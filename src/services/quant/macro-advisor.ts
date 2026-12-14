@@ -1,8 +1,13 @@
+import { logger } from '../../utils/logger';
+import type { ChartMarket } from '../../types/market';
+import type { Candlestick } from '../market-data/types';
 import { getMacroLeiOverview, type MacroLeiIndicator, type MacroLeiOverview } from '../market-data/macro-lei';
 import {
   DEFAULT_REGRESSION_SYMBOLS,
+  fetchPublicHistory,
   runQuantAutoRegression,
   STRATEGY_PRESETS,
+  weightedWinRatePct,
   type RegressionReport,
   type StrategyPreset,
 } from './regression';
@@ -70,6 +75,7 @@ export interface MacroBacktestMetricsSummary {
   strategiesUsed: StrategyPreset[];
   stopLossPct: number;
   takeProfitPct: number;
+  cooldownBars: number;
   positionScale: number;
   avgReturnPct: number;
   avgAlphaPct: number;
@@ -88,6 +94,7 @@ export interface MacroGuidedBacktestResult {
     drawdownDeltaPct: number;
     sharpeDelta: number;
   };
+  warnings: string[];
 }
 
 export const MACRO_ADVISOR_DISCLAIMER =
@@ -502,6 +509,7 @@ function summarizeReport(
     strategiesUsed: StrategyPreset[];
     stopLossPct: number;
     takeProfitPct: number;
+    cooldownBars: number;
     positionScale: number;
   },
 ): MacroBacktestMetricsSummary {
@@ -509,11 +517,11 @@ function summarizeReport(
   const rows = eligible.length ? eligible : report.results;
   const dataMode: 'market' | 'synthetic' = eligible.length ? 'market' : 'synthetic';
 
-  const rawAvgReturnPct = average(rows.map(row => row.metrics.returnPct));
-  const rawAvgAlphaPct = average(rows.map(row => row.metrics.alphaPct));
-  const rawAvgSharpe = average(rows.map(row => row.metrics.sharpe));
-  const rawAvgWinRatePct = average(rows.map(row => row.metrics.winRatePct));
-  const rawWorstDrawdownPct = rows.length
+  const avgReturnPct = average(rows.map(row => row.metrics.returnPct));
+  const avgAlphaPct = average(rows.map(row => row.metrics.alphaPct));
+  const avgSharpe = average(rows.map(row => row.metrics.sharpe));
+  const avgWinRatePct = weightedWinRatePct(rows);
+  const worstDrawdownPct = rows.length
     ? Math.max(...rows.map(row => row.metrics.maxDrawdownPct))
     : 0;
   const totalPaperTrades = rows.reduce((sum, row) => sum + row.metrics.paperTrades, 0);
@@ -525,12 +533,13 @@ function summarizeReport(
     strategiesUsed: params.strategiesUsed,
     stopLossPct: params.stopLossPct,
     takeProfitPct: params.takeProfitPct,
+    cooldownBars: params.cooldownBars,
     positionScale: params.positionScale,
-    avgReturnPct: roundTo(rawAvgReturnPct * params.positionScale, 2),
-    avgAlphaPct: roundTo(rawAvgAlphaPct * params.positionScale, 2),
-    avgSharpe: roundTo(rawAvgSharpe, 3),
-    avgWinRatePct: roundTo(rawAvgWinRatePct, 2),
-    worstMaxDrawdownPct: roundTo(rawWorstDrawdownPct * params.positionScale, 2),
+    avgReturnPct: roundTo(avgReturnPct, 2),
+    avgAlphaPct: roundTo(avgAlphaPct, 2),
+    avgSharpe: roundTo(avgSharpe, 3),
+    avgWinRatePct: roundTo(avgWinRatePct, 2),
+    worstMaxDrawdownPct: roundTo(worstDrawdownPct, 2),
     totalPaperTrades,
   };
 }
@@ -538,8 +547,11 @@ function summarizeReport(
 export async function runMacroGuidedBacktest(options?: {
   forceRefresh?: boolean;
   rounds?: number;
+  fetchMarketData?: boolean;
+  fetchCandlesticks?: (symbol: string, market: ChartMarket) => Promise<Candlestick[]>;
 }): Promise<MacroGuidedBacktestResult> {
   const rounds = Math.min(10, Math.max(1, Math.trunc(options?.rounds ?? 5)));
+  const fetchMarketData = options?.fetchMarketData ?? (process.env.NODE_ENV !== 'test');
   const advice = await getMacroQuantAdvice({ forceRefresh: options?.forceRefresh });
 
   const symbols = DEFAULT_REGRESSION_SYMBOLS.map(item => ({ ...item }));
@@ -560,23 +572,46 @@ export async function runMacroGuidedBacktest(options?: {
     ? [...recommendedSet]
     : ['ema_kdj_and', 'ema_cross'];
 
+  // Share fetched historical bars between baseline and macro-guided runs so they compare identically.
+  const barCache = new Map<string, Promise<Candlestick[]>>();
+  const baseFetcher = options?.fetchCandlesticks ?? (fetchMarketData ? fetchPublicHistory : undefined);
+  const cachedFetcher = baseFetcher
+    ? (symbol: string, market: ChartMarket): Promise<Candlestick[]> => {
+        const key = `${market}:${symbol}`;
+        let pending = barCache.get(key);
+        if (!pending) {
+          pending = baseFetcher(symbol, market);
+          barCache.set(key, pending);
+        }
+        return pending;
+      }
+    : undefined;
+
+  const baselineCooldownBars = 5;
+
   // Strictly isolated offline paper-trading comparison; never touches live brokers.
   const [baselineReport, guidedReport] = await Promise.all([
     runQuantAutoRegression({
       rounds,
       symbols,
       strategies: baselineStrategies,
-      fetchMarketData: false,
+      fetchMarketData,
       stopLossPct: 5,
       takeProfitPct: 10,
+      cooldownBars: baselineCooldownBars,
+      positionScale: 1,
+      ...(cachedFetcher ? { fetchCandlesticks: cachedFetcher } : {}),
     }),
     runQuantAutoRegression({
       rounds,
       symbols,
       strategies: guidedStrategies,
-      fetchMarketData: false,
+      fetchMarketData,
       stopLossPct: advice.riskOverlay.stopLossPct,
       takeProfitPct: advice.riskOverlay.takeProfitPct,
+      cooldownBars: advice.riskOverlay.cooldownBars,
+      positionScale: advice.riskOverlay.positionScale,
+      ...(cachedFetcher ? { fetchCandlesticks: cachedFetcher } : {}),
     }),
   ]);
 
@@ -584,6 +619,7 @@ export async function runMacroGuidedBacktest(options?: {
     strategiesUsed: baselineStrategies,
     stopLossPct: 5,
     takeProfitPct: 10,
+    cooldownBars: baselineCooldownBars,
     positionScale: 1,
   });
 
@@ -591,8 +627,22 @@ export async function runMacroGuidedBacktest(options?: {
     strategiesUsed: guidedStrategies,
     stopLossPct: advice.riskOverlay.stopLossPct,
     takeProfitPct: advice.riskOverlay.takeProfitPct,
+    cooldownBars: advice.riskOverlay.cooldownBars,
     positionScale: advice.riskOverlay.positionScale,
   });
+
+  const warningsSet = new Set<string>([...baselineReport.warnings, ...guidedReport.warnings]);
+  if (baselineSummary.dataMode === 'synthetic' || macroGuidedSummary.dataMode === 'synthetic') {
+    const fallbackWarning =
+      'Historical market data unavailable; macro-guided backtest fell back to synthetic bars (engineering check only).';
+    warningsSet.add(fallbackWarning);
+    logger.warn('Macro-guided backtest fell back to synthetic bars', {
+      regime: advice.regime,
+      fetchMarketData,
+      baselineDataMode: baselineSummary.dataMode,
+      guidedDataMode: macroGuidedSummary.dataMode,
+    });
+  }
 
   return {
     advice,
@@ -612,5 +662,6 @@ export async function runMacroGuidedBacktest(options?: {
         3,
       ),
     },
+    warnings: [...warningsSet],
   };
 }
