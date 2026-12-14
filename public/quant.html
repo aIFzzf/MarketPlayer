@@ -108,6 +108,116 @@
       <p id="paper-status" class="muted hint" role="status" aria-live="polite"></p>
     </section>
 
+    <!-- Dual-Sleeve Isolated Paper Trading Console -->
+    <section id="dual-sleeve-panel" class="panel dual-sleeve-panel" aria-label="隔离模拟盘实战：短线与长线双轨交易">
+      <div class="ds-head">
+        <div class="ds-title-wrap">
+          <h2>🚀 隔离模拟盘实战：短线 + 长线双轨交易</h2>
+          <span class="safety-badge ds-safety-badge" title="全部仓位与成交均仅写入独立虚拟账本，绝不触碰真实券商账户">🔒 100% 虚拟资金 · 零实盘风险</span>
+          <span id="ds-auto-pill" class="ds-status-pill" data-state="idle">自动模拟未开启</span>
+        </div>
+        <div class="ds-meta-row">
+          <span id="ds-macro-badge" class="meta-chip">宏观状态：—</span>
+          <span id="ds-run-meta" class="meta-chip">已执行 0 轮 · 最近运行 —</span>
+        </div>
+      </div>
+
+      <div class="ds-controls-bar">
+        <button id="btn-ds-run" type="button" class="primary">▶ 立即执行一轮短线+长线模拟交易</button>
+        <button id="btn-ds-auto-start" type="button" class="accent">🔁 开启后台自动模拟交易</button>
+        <select id="ds-auto-interval" class="loop-interval-select" aria-label="后台自动模拟交易间隔">
+          <option value="300">5分钟</option>
+          <option value="900" selected>15分钟</option>
+          <option value="1800">30分钟</option>
+        </select>
+        <button id="btn-ds-auto-stop" type="button" class="danger-outline" disabled>⏹ 停止自动模拟</button>
+        <span id="ds-status-text" class="run-status" role="status" aria-live="polite">就绪：点击按钮执行双轨模拟交易或开启后台自动模拟</span>
+      </div>
+      <div id="ds-warnings" class="warnings-box" hidden></div>
+
+      <!-- Side-by-Side Dual Sleeve Cards -->
+      <div class="ds-sleeves-grid">
+        <div class="ds-sleeve-card ds-sleeve-long">
+          <div class="ds-sleeve-head">
+            <div>
+              <h3>🏛️ 长线核心仓（<span id="ds-long-budget-pct">60%</span> · 宏观 + EMA趋势）</h3>
+              <p class="muted ds-sleeve-desc">顺大势配置核心资产，低频调仓，宽止损追踪长周期趋势</p>
+            </div>
+            <div class="ds-sleeve-stats">
+              <span class="ds-stat-chip">已分配 <strong id="ds-long-allocated">—</strong></span>
+              <span class="ds-stat-chip">持仓 <strong id="ds-long-pos-count">0</strong></span>
+              <span class="ds-stat-chip">成交 <strong id="ds-long-trades-count">0</strong></span>
+            </div>
+          </div>
+          <div id="ds-long-positions" class="table-wrap ds-table-wrap">
+            <div class="ds-empty">暂无长线模拟持仓</div>
+          </div>
+        </div>
+
+        <div class="ds-sleeve-card ds-sleeve-short">
+          <div class="ds-sleeve-head">
+            <div>
+              <h3>⚡ 短线波段仓（<span id="ds-short-budget-pct">40%</span> · KDJ/RSI/MACD）</h3>
+              <p class="muted ds-sleeve-desc">捕捉动量与超买超卖波段机会，紧止损快进快出</p>
+            </div>
+            <div class="ds-sleeve-stats">
+              <span class="ds-stat-chip">已分配 <strong id="ds-short-allocated">—</strong></span>
+              <span class="ds-stat-chip">持仓 <strong id="ds-short-pos-count">0</strong></span>
+              <span class="ds-stat-chip">成交 <strong id="ds-short-trades-count">0</strong></span>
+            </div>
+          </div>
+          <div id="ds-short-positions" class="table-wrap ds-table-wrap">
+            <div class="ds-empty">暂无短线模拟持仓</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compact Manual Paper Order Bar -->
+      <form id="ds-manual-order-form" class="ds-order-bar" autocomplete="off">
+        <span class="ds-order-title">🎯 手动模拟下单</span>
+        <select id="ds-order-sleeve" aria-label="选择模拟仓位">
+          <option value="long_term">🏛️ 长线核心仓</option>
+          <option value="short_term">⚡ 短线波段仓</option>
+        </select>
+        <input id="ds-order-symbol" type="text" maxlength="24" placeholder="标的代码，如 AAPL.US / 700.HK" required aria-label="标的代码">
+        <select id="ds-order-market" aria-label="市场">
+          <option value="us">美股 (US)</option>
+          <option value="hk">港股 (HK)</option>
+          <option value="a">A股 (A)</option>
+          <option value="commodity">大宗 (Commodity)</option>
+          <option value="crypto">加密 (Crypto)</option>
+        </select>
+        <select id="ds-order-side" aria-label="买卖方向">
+          <option value="buy">买入 (BUY)</option>
+          <option value="sell">卖出 (SELL)</option>
+        </select>
+        <label class="ds-order-num-field" title="模拟下单金额 (USD)">
+          <span>$</span>
+          <input id="ds-order-notional" type="number" min="10" max="500000" step="50" value="2000" required aria-label="金额 USD">
+        </label>
+        <label class="ds-order-num-field ds-order-pct-field" title="止损百分比 (%)">
+          <span>SL%</span>
+          <input id="ds-order-sl" type="number" min="0.5" max="50" step="0.5" value="8" aria-label="止损百分比">
+        </label>
+        <label class="ds-order-num-field ds-order-pct-field" title="止盈百分比 (%)">
+          <span>TP%</span>
+          <input id="ds-order-tp" type="number" min="1" max="200" step="0.5" value="20" aria-label="止盈百分比">
+        </label>
+        <button id="btn-ds-order-submit" type="submit" class="primary">提交模拟单</button>
+      </form>
+
+      <!-- Recent Simulated Actions -->
+      <div class="ds-actions-section">
+        <div class="ds-actions-head">
+          <h3>📜 最近模拟成交记录</h3>
+          <span id="ds-actions-count" class="muted">共 0 条</span>
+        </div>
+        <div id="ds-recent-actions" class="ds-actions-list">
+          <div class="ds-empty">暂无模拟成交记录，点击上方按钮执行双轨交易或手动提交模拟单。</div>
+        </div>
+      </div>
+    </section>
+
     <!-- Controls Panel -->
     <section id="quant-controls" class="panel controls-panel" aria-label="回测与寻优参数配置">
       <div class="panel-head">

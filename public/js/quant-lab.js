@@ -27,6 +27,10 @@
     bgLoopJob: null,
     bgPollTimer: null,
     bgPollInFlight: false,
+    dsStatus: null,
+    dsBusy: false,
+    dsPollTimer: null,
+    dsPollInFlight: false,
     busy: false,
   };
 
@@ -229,6 +233,7 @@
       });
       renderPaperSummary(account);
       if (statusEl) statusEl.textContent = '模拟盘账户已重置为 $100,000.00（持仓与流水已清空）。';
+      void loadDualSleeveStatus(true);
     } catch (error) {
       if (statusEl) statusEl.textContent = `重置模拟盘失败：${error.message}`;
     } finally {
@@ -994,6 +999,374 @@
     }
   }
 
+  /* ========================================================================
+   * Dual-Sleeve Isolated Paper Trading Console (Long-Term + Short-Term)
+   * ======================================================================== */
+
+  function formatActionTimestamp(value) {
+    if (value == null || value === '') return '—';
+    let d;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      d = new Date(value > 1e12 ? value : value * 1000);
+    } else {
+      d = new Date(value);
+    }
+    if (Number.isNaN(d.getTime())) return String(value);
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function formatBudgetPct(value, fallback) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+    const pct = value <= 1 ? value * 100 : value;
+    return `${Math.round(pct)}%`;
+  }
+
+  function formatMacroRegimeLabel(macroRegime) {
+    if (!macroRegime) return '—';
+    if (typeof macroRegime === 'string') return macroRegime;
+    if (typeof macroRegime === 'object') {
+      const label = macroRegime.label || macroRegime.regime || macroRegime.state || macroRegime.name;
+      const score = typeof macroRegime.score === 'number' ? ` (${formatNum(macroRegime.score, 1)})` : '';
+      return label ? `${label}${score}` : JSON.stringify(macroRegime);
+    }
+    return String(macroRegime);
+  }
+
+  function setDsStatus(message, tone = '') {
+    const el = $('ds-status-text');
+    if (!el) return;
+    el.textContent = message;
+    el.className = 'run-status' + (tone ? ` ${tone}` : '');
+  }
+
+  function renderDsWarnings(warnings) {
+    const box = $('ds-warnings');
+    if (!box) return;
+    if (!Array.isArray(warnings) || warnings.length === 0) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = `<strong>⚠️ 模拟盘提示 (${warnings.length})</strong><ul>${warnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>`;
+  }
+
+  function syncDsButtons() {
+    const running = Boolean(state.dsStatus?.running);
+    const busy = state.dsBusy;
+    const runBtn = $('btn-ds-run');
+    const startBtn = $('btn-ds-auto-start');
+    const stopBtn = $('btn-ds-auto-stop');
+    const intervalSel = $('ds-auto-interval');
+    const submitBtn = $('btn-ds-order-submit');
+
+    if (runBtn) runBtn.disabled = busy;
+    if (startBtn) startBtn.disabled = busy || running;
+    if (stopBtn) stopBtn.disabled = busy || !running;
+    if (intervalSel) intervalSel.disabled = busy || running;
+    if (submitBtn) submitBtn.disabled = busy;
+  }
+
+  function setDsBusy(busy) {
+    state.dsBusy = busy;
+    syncDsButtons();
+  }
+
+  function stopDsPolling() {
+    if (state.dsPollTimer !== null) {
+      clearInterval(state.dsPollTimer);
+      state.dsPollTimer = null;
+    }
+  }
+
+  function startDsPolling() {
+    if (state.dsPollTimer !== null) return;
+    state.dsPollTimer = setInterval(() => {
+      void loadDualSleeveStatus(true);
+    }, 15000);
+  }
+
+  function renderSleevePositionsTable(containerId, positions, emptyText) {
+    const container = $(containerId);
+    if (!container) return;
+    const list = Array.isArray(positions) ? positions : [];
+    if (list.length === 0) {
+      container.innerHTML = `<div class="ds-empty">${escapeHtml(emptyText)}</div>`;
+      return;
+    }
+
+    let html = '<table class="ds-positions-table"><thead><tr><th>标的</th><th>数量</th><th>成本价</th><th>现价</th><th>浮盈亏</th><th>SL / TP</th><th>策略理由</th></tr></thead><tbody>';
+    for (const pos of list) {
+      const marketLabel = MARKET_LABELS[(pos.market || '').toLowerCase()] || (pos.market || '').toUpperCase();
+      const pnl = typeof pos.unrealizedPnl === 'number' ? pos.unrealizedPnl : null;
+      const pnlPct = typeof pos.unrealizedPnlPct === 'number' ? pos.unrealizedPnlPct : null;
+      const pnlClass = (pnlPct != null ? pnlPct : (pnl ?? 0)) >= 0 ? 'positive' : 'negative';
+      const pnlText = pnlPct != null
+        ? `${formatSignedPct(pnlPct)}${pnl != null ? `<div class="ds-sub-num">${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)}</div>` : ''}`
+        : (pnl != null ? `${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)}` : '—');
+      const slText = typeof pos.stopLossPct === 'number' ? `-${formatNum(pos.stopLossPct, 1)}%` : '—';
+      const tpText = typeof pos.takeProfitPct === 'number' ? `+${formatNum(pos.takeProfitPct, 1)}%` : '—';
+      const avgPrice = pos.averageCost ?? pos.avgPrice;
+      const lastPrice = pos.markPrice ?? pos.lastPrice;
+      const reasonText = pos.lastSignalReason || pos.reason || '—';
+
+      html += `<tr>
+        <td>
+          <div class="ds-sym-code">${escapeHtml(pos.symbol)}</div>
+          ${marketLabel ? `<span class="ds-market-pill">${escapeHtml(marketLabel)}</span>` : ''}
+        </td>
+        <td>${escapeHtml(formatNum(pos.quantity, 4))}</td>
+        <td>${escapeHtml(formatNum(avgPrice, 2))}</td>
+        <td>${escapeHtml(formatNum(lastPrice, 2))}</td>
+        <td class="${pnlClass}"><strong>${pnlText}</strong></td>
+        <td class="ds-sltp-cell"><span class="negative">${escapeHtml(slText)}</span> / <span class="positive">${escapeHtml(tpText)}</span></td>
+        <td class="ds-reason-cell" title="${escapeHtml(reasonText)}">${escapeHtml(reasonText)}</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    container.innerHTML = html;
+  }
+
+  function renderDualSleeveRecentActions(actions) {
+    const listEl = $('ds-recent-actions');
+    const countEl = $('ds-actions-count');
+    const list = Array.isArray(actions) ? actions : [];
+    if (countEl) countEl.textContent = `共 ${list.length} 条`;
+    if (!listEl) return;
+
+    if (list.length === 0) {
+      listEl.innerHTML = '<div class="ds-empty">暂无模拟成交记录，点击上方按钮执行双轨交易或手动提交模拟单。</div>';
+      return;
+    }
+
+    listEl.innerHTML = list.map(act => {
+      const isLong = act.sleeve === 'long_term';
+      const sleeveLabel = isLong ? '长线' : '短线';
+      const sleeveCls = isLong ? 'ds-sleeve-badge-long' : 'ds-sleeve-badge-short';
+      const side = String(act.action || act.side || '').toLowerCase();
+      const isBuy = side === 'buy';
+      const sideLabel = isBuy ? '买入' : side === 'sell' ? '卖出' : side.toUpperCase();
+      const sideCls = isBuy ? 'ds-side-buy' : 'ds-side-sell';
+      const reasonText = act.signalReason || act.reason || '—';
+
+      return `<div class="ds-action-row">
+        <span class="ds-action-time">${escapeHtml(formatActionTimestamp(act.timestamp))}</span>
+        <span class="ds-sleeve-badge ${sleeveCls}">${escapeHtml(sleeveLabel)}</span>
+        <strong class="ds-action-symbol">${escapeHtml(act.symbol || '—')}</strong>
+        <span class="ds-side-badge ${sideCls}">${escapeHtml(sideLabel)}</span>
+        <span class="ds-action-qty">${escapeHtml(formatNum(act.quantity, 4))} 股</span>
+        <span class="ds-action-price">@ ${escapeHtml(formatNum(act.price, 2))}</span>
+        <span class="ds-action-reason" title="${escapeHtml(reasonText)}">${escapeHtml(reasonText)}</span>
+      </div>`;
+    }).join('');
+  }
+
+  function renderDualSleeveStatus(data) {
+    if (!data || typeof data !== 'object') return;
+    state.dsStatus = data;
+
+    const running = Boolean(data.running);
+    const intervalMin = Math.max(1, Math.round((Number(data.intervalSeconds) || 900) / 60));
+
+    const autoPill = $('ds-auto-pill');
+    if (autoPill) {
+      autoPill.dataset.state = running ? 'running' : 'idle';
+      autoPill.textContent = running ? `● 自动模拟运行中（每 ${intervalMin} 分钟）` : '自动模拟未开启';
+    }
+
+    const intervalSel = $('ds-auto-interval');
+    if (intervalSel && data.intervalSeconds) {
+      const candidate = String(data.intervalSeconds);
+      if ([...intervalSel.options].some(opt => opt.value === candidate)) {
+        intervalSel.value = candidate;
+      }
+    }
+
+    const macroBadge = $('ds-macro-badge');
+    if (macroBadge) {
+      macroBadge.textContent = `宏观状态：${formatMacroRegimeLabel(data.macroRegime)}`;
+    }
+
+    const runMeta = $('ds-run-meta');
+    if (runMeta) {
+      const count = Number(data.runCount) || 0;
+      const lastAt = data.lastRunAt ? formatActionTimestamp(data.lastRunAt) : '—';
+      runMeta.textContent = `已执行 ${count} 轮 · 最近运行 ${lastAt}`;
+    }
+
+    const longSleeve = data.sleeves?.long_term || {};
+    const shortSleeve = data.sleeves?.short_term || {};
+
+    const longPctEl = $('ds-long-budget-pct');
+    const shortPctEl = $('ds-short-budget-pct');
+    if (longPctEl) longPctEl.textContent = formatBudgetPct(longSleeve.budgetPct, '60%');
+    if (shortPctEl) shortPctEl.textContent = formatBudgetPct(shortSleeve.budgetPct, '40%');
+
+    const longAllocEl = $('ds-long-allocated');
+    const shortAllocEl = $('ds-short-allocated');
+    if (longAllocEl) longAllocEl.textContent = formatCurrency(longSleeve.allocatedUsd);
+    if (shortAllocEl) shortAllocEl.textContent = formatCurrency(shortSleeve.allocatedUsd);
+
+    const longPosCount = Array.isArray(longSleeve.positions) ? longSleeve.positions.length : 0;
+    const shortPosCount = Array.isArray(shortSleeve.positions) ? shortSleeve.positions.length : 0;
+    const longTradesCount = Array.isArray(longSleeve.trades) ? longSleeve.trades.length : (Number(longSleeve.trades) || 0);
+    const shortTradesCount = Array.isArray(shortSleeve.trades) ? shortSleeve.trades.length : (Number(shortSleeve.trades) || 0);
+
+    if ($('ds-long-pos-count')) $('ds-long-pos-count').textContent = String(longPosCount);
+    if ($('ds-short-pos-count')) $('ds-short-pos-count').textContent = String(shortPosCount);
+    if ($('ds-long-trades-count')) $('ds-long-trades-count').textContent = String(longTradesCount);
+    if ($('ds-short-trades-count')) $('ds-short-trades-count').textContent = String(shortTradesCount);
+
+    renderSleevePositionsTable('ds-long-positions', longSleeve.positions, '暂无长线模拟持仓');
+    renderSleevePositionsTable('ds-short-positions', shortSleeve.positions, '暂无短线模拟持仓');
+    renderDualSleeveRecentActions(data.recentActions);
+    renderDsWarnings(data.warnings);
+
+    if (data.accountSummary && typeof data.accountSummary === 'object') {
+      renderPaperSummary(data.accountSummary);
+    }
+
+    if (running) {
+      startDsPolling();
+    } else {
+      stopDsPolling();
+    }
+    syncDsButtons();
+  }
+
+  async function loadDualSleeveStatus(silent = false) {
+    if (state.dsPollInFlight) return;
+    if (!window.MarketAuth || !window.MarketAuth.getToken()) {
+      stopDsPolling();
+      if (!silent) setDsStatus('登录后可查看或运行双轨模拟盘交易。');
+      return;
+    }
+    state.dsPollInFlight = true;
+    try {
+      const data = await apiFetch('/api/trade/paper/dual-sleeve/status', { method: 'GET' });
+      renderDualSleeveStatus(data);
+      if (!silent) {
+        setDsStatus('已同步双轨模拟盘最新状态。', 'success');
+      }
+    } catch (error) {
+      if (!silent) {
+        setDsStatus(`加载双轨模拟盘状态失败：${error.message}`, 'error');
+      }
+    } finally {
+      state.dsPollInFlight = false;
+    }
+  }
+
+  async function runDualSleeveCycle() {
+    setDsBusy(true);
+    setDsStatus('正在执行一轮短线 + 长线双轨模拟交易…', 'running');
+    try {
+      const data = await apiFetch('/api/trade/paper/dual-sleeve/run', { method: 'POST' });
+      renderDualSleeveStatus(data);
+      await refreshPaperAccount();
+      setDsStatus(`已完成第 ${Number(data?.runCount) || 1} 轮双轨模拟交易（100% 虚拟资金）。`, 'success');
+    } catch (error) {
+      setDsStatus(`执行双轨模拟交易失败：${error.message}`, 'error');
+    } finally {
+      setDsBusy(false);
+    }
+  }
+
+  async function startDualSleeveAuto() {
+    const intervalSeconds = Math.max(60, parseInt($('ds-auto-interval')?.value, 10) || 900);
+    setDsBusy(true);
+    setDsStatus(`正在开启后台自动模拟交易（每 ${Math.round(intervalSeconds / 60)} 分钟）…`, 'running');
+    try {
+      const data = await apiFetch('/api/trade/paper/dual-sleeve/auto/start', {
+        method: 'POST',
+        body: JSON.stringify({ intervalSeconds }),
+      });
+      renderDualSleeveStatus(data);
+      await refreshPaperAccount();
+      setDsStatus(`后台自动模拟交易已开启（每 ${Math.round(intervalSeconds / 60)} 分钟自动运行一次）。`, 'success');
+    } catch (error) {
+      setDsStatus(`开启后台自动模拟交易失败：${error.message}`, 'error');
+    } finally {
+      setDsBusy(false);
+    }
+  }
+
+  async function stopDualSleeveAuto() {
+    setDsBusy(true);
+    setDsStatus('正在停止后台自动模拟交易…', 'running');
+    try {
+      const data = await apiFetch('/api/trade/paper/dual-sleeve/auto/stop', { method: 'POST' });
+      renderDualSleeveStatus(data);
+      await refreshPaperAccount();
+      setDsStatus('已停止后台自动模拟交易，当前模拟持仓与流水已保留。');
+    } catch (error) {
+      setDsStatus(`停止后台自动模拟失败：${error.message}`, 'error');
+    } finally {
+      setDsBusy(false);
+    }
+  }
+
+  function inferMarketFromSymbol(symbol) {
+    const upper = String(symbol || '').trim().toUpperCase();
+    if (!upper) return null;
+    if (upper.endsWith('.HK') || /^\d{3,5}$/.test(upper)) return 'hk';
+    if (upper.endsWith('.SS') || upper.endsWith('.SZ') || /^\d{6}$/.test(upper)) return 'a';
+    if (upper.endsWith('=F')) return 'commodity';
+    if (upper.endsWith('-USD') || upper.startsWith('BTC') || upper.startsWith('ETH')) return 'crypto';
+    if (upper.endsWith('.US')) return 'us';
+    return null;
+  }
+
+  async function submitDualSleeveOrder(event) {
+    event.preventDefault();
+    const sleeve = $('ds-order-sleeve')?.value === 'short_term' ? 'short_term' : 'long_term';
+    const symbolInput = $('ds-order-symbol');
+    const symbol = (symbolInput?.value || '').trim().toUpperCase();
+    const market = $('ds-order-market')?.value || 'us';
+    const side = $('ds-order-side')?.value === 'sell' ? 'sell' : 'buy';
+    const notionalUsd = Number($('ds-order-notional')?.value);
+    const stopLossPct = Number($('ds-order-sl')?.value);
+    const takeProfitPct = Number($('ds-order-tp')?.value);
+
+    if (!symbol) {
+      setDsStatus('请输入要模拟下单的标的代码（如 AAPL.US / 700.HK）。', 'error');
+      symbolInput?.focus();
+      return;
+    }
+    if (!Number.isFinite(notionalUsd) || notionalUsd <= 0) {
+      setDsStatus('请输入有效的模拟下单金额 (USD)。', 'error');
+      return;
+    }
+
+    setDsBusy(true);
+    setDsStatus(`正在提交模拟${side === 'buy' ? '买入' : '卖出'}单：${symbol} ($${notionalUsd})…`, 'running');
+    try {
+      const payload = {
+        sleeve,
+        symbol,
+        market,
+        side,
+        notionalUsd,
+      };
+      if (side === 'buy') {
+        payload.stopLossPct = Number.isFinite(stopLossPct) && stopLossPct > 0 ? stopLossPct : (sleeve === 'long_term' ? 8 : 4);
+        payload.takeProfitPct = Number.isFinite(takeProfitPct) && takeProfitPct > 0 ? takeProfitPct : (sleeve === 'long_term' ? 20 : 10);
+      }
+      const data = await apiFetch('/api/trade/paper/dual-sleeve/order', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      renderDualSleeveStatus(data?.status && typeof data.status === 'object' ? data.status : data);
+      await refreshPaperAccount();
+      setDsStatus(`模拟单已成交：${sleeve === 'long_term' ? '长线' : '短线'} ${side === 'buy' ? '买入' : '卖出'} ${symbol} (${formatCurrency(notionalUsd)})`, 'success');
+    } catch (error) {
+      setDsStatus(`模拟下单失败：${error.message}`, 'error');
+    } finally {
+      setDsBusy(false);
+    }
+  }
+
   function init() {
     if (window.MarketAuth) {
       const authForm = $('quant-auth-form');
@@ -1001,12 +1374,14 @@
       window.MarketAuth.subscribe(() => {
         updateAuthUI();
         refreshPaperAccount();
+        void loadDualSleeveStatus(true);
         void restoreBackgroundLoopStatus();
       });
     }
     updateAuthUI();
     updateSelectionCounts();
     refreshPaperAccount();
+    void loadDualSleeveStatus(true);
     void restoreBackgroundLoopStatus();
 
     const continuousToggle = $('loop-continuous');
@@ -1089,9 +1464,27 @@
     $('btn-refresh-paper-inline')?.addEventListener('click', refreshPaperAccount);
     $('btn-paper-reset')?.addEventListener('click', resetPaperAccount);
 
+    $('btn-ds-run')?.addEventListener('click', runDualSleeveCycle);
+    $('btn-ds-auto-start')?.addEventListener('click', startDualSleeveAuto);
+    $('btn-ds-auto-stop')?.addEventListener('click', stopDualSleeveAuto);
+    $('ds-manual-order-form')?.addEventListener('submit', submitDualSleeveOrder);
+    $('ds-order-sleeve')?.addEventListener('change', event => {
+      const isShort = event.target.value === 'short_term';
+      const slEl = $('ds-order-sl');
+      const tpEl = $('ds-order-tp');
+      if (slEl) slEl.value = isShort ? '4' : '8';
+      if (tpEl) tpEl.value = isShort ? '10' : '20';
+    });
+    $('ds-order-symbol')?.addEventListener('blur', event => {
+      const inferred = inferMarketFromSymbol(event.target.value);
+      const marketSel = $('ds-order-market');
+      if (inferred && marketSel) marketSel.value = inferred;
+    });
+
     window.addEventListener('beforeunload', () => {
-      // Only stop client-side polling; never stop the server-side background loop job.
+      // Only stop client-side polling; never stop server-side background jobs.
       stopLoopPolling();
+      stopDsPolling();
     });
 
     $('drawer-close')?.addEventListener('click', () => {

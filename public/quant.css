@@ -792,9 +792,318 @@ tr:last-child td {
   margin-top: 2px;
 }
 
+/* ========================================================================
+ * Dual-Sleeve Isolated Paper Trading Console
+ * ======================================================================== */
+.dual-sleeve-panel {
+  border-color: rgba(75, 217, 172, 0.28);
+  background: linear-gradient(180deg, rgba(19, 29, 43, 0.98) 0%, rgba(14, 22, 33, 0.98) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ds-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ds-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ds-title-wrap h2 {
+  font-size: 15.5px;
+  font-weight: 700;
+}
+.ds-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ds-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+.ds-status-pill[data-state="running"] {
+  color: var(--green);
+  border-color: rgba(75, 217, 172, 0.45);
+  background: rgba(75, 217, 172, 0.12);
+}
+
+.ds-controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+/* Two Side-by-Side Sleeve Cards */
+.ds-sleeves-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.ds-sleeve-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.ds-sleeve-long {
+  border-top: 2px solid rgba(130, 173, 255, 0.6);
+}
+.ds-sleeve-short {
+  border-top: 2px solid rgba(245, 195, 104, 0.6);
+}
+.ds-sleeve-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ds-sleeve-head h3 {
+  font-size: 14px;
+  font-weight: 650;
+  margin-bottom: 2px;
+}
+.ds-sleeve-desc {
+  font-size: 11.5px;
+}
+.ds-sleeve-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ds-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.ds-stat-chip strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.ds-table-wrap {
+  max-height: 280px;
+  overflow-y: auto;
+}
+.ds-positions-table th,
+.ds-positions-table td {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+.ds-sym-code {
+  font-weight: 650;
+  color: var(--text);
+}
+.ds-market-pill {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--blue);
+  background: rgba(130, 173, 255, 0.12);
+  border: 1px solid rgba(130, 173, 255, 0.25);
+}
+.ds-sub-num {
+  font-size: 10.5px;
+  font-weight: 400;
+  opacity: 0.85;
+}
+.ds-sltp-cell {
+  font-size: 11.5px;
+}
+.ds-reason-cell {
+  text-align: left;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.ds-empty {
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* Compact Manual Order Bar */
+.ds-order-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px dashed rgba(130, 173, 255, 0.35);
+}
+.ds-order-title {
+  font-weight: 650;
+  font-size: 12.5px;
+  color: var(--blue);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.ds-order-bar input[type="text"] {
+  width: 170px;
+  text-transform: uppercase;
+}
+.ds-order-num-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.ds-order-num-field input {
+  width: 78px;
+  border: 0;
+  background: transparent;
+  padding: 6px 2px;
+  font-weight: 600;
+  color: var(--text);
+}
+.ds-order-num-field input:focus {
+  outline: none;
+}
+.ds-order-pct-field input {
+  width: 48px;
+}
+
+/* Recent Actions List */
+.ds-actions-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.ds-actions-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.ds-actions-head h3 {
+  font-size: 13px;
+  font-weight: 650;
+}
+.ds-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.ds-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.ds-action-time {
+  color: var(--muted);
+  font-size: 11.5px;
+  min-width: 112px;
+}
+.ds-sleeve-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.ds-sleeve-badge-long {
+  background: rgba(130, 173, 255, 0.14);
+  border: 1px solid rgba(130, 173, 255, 0.35);
+  color: var(--blue);
+}
+.ds-sleeve-badge-short {
+  background: rgba(245, 195, 104, 0.14);
+  border: 1px solid rgba(245, 195, 104, 0.38);
+  color: var(--amber);
+}
+.ds-action-symbol {
+  min-width: 72px;
+  color: var(--text);
+}
+.ds-side-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 650;
+}
+.ds-side-buy {
+  background: rgba(75, 217, 172, 0.14);
+  color: var(--green);
+}
+.ds-side-sell {
+  background: rgba(255, 124, 139, 0.14);
+  color: var(--red);
+}
+.ds-action-qty,
+.ds-action-price {
+  color: var(--text);
+  font-size: 12px;
+}
+.ds-action-reason {
+  color: var(--muted);
+  font-size: 11.5px;
+  flex: 1 1 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 1100px) {
   .paper-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .controls-grid { grid-template-columns: 1fr; }
+  .ds-sleeves-grid { grid-template-columns: 1fr; }
   .params-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 680px) {
