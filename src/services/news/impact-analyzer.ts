@@ -34,15 +34,15 @@ const ENTITY_RULES: EntityRule[] = [
   { pattern: /\b(moutai)\b|茅台/i, symbols: ['600519.SH'], theme: 'A股消费权重' },
   { pattern: /\b(china|beijing|xi jinping|tariff|trade war|sanction|export control|g20)\b|中美|美中|中国关系|关税|贸易战|制裁|出口管制|中概/i, symbols: ['KWEB.US', '9988.HK', '700.HK', 'SPY.US'], theme: '中美关系与关税博弈' },
   { pattern: /\b(fed|fomc|powell|warsh|rate cut|rate hike|interest rate|dot plot|treasury|inflation|cpi|pce|payroll|nfp|ecb|boj|boe)\b|美联储|议息|点阵图|加息|降息|利率|美债|通胀|非农|央行/i, symbols: ['TLT.US', 'SPY.US', 'QQQ.US', 'GC=F'], theme: '央行利率与流动性预期' },
-  { pattern: /\b(iran|middle east|israel|ukraine|russia|war|strike|hormuz|oil|opec|crude|brent|wti)\b|伊朗|中东|战争|冲突|原油|石油|霍尔木兹/i, symbols: ['CL=F', 'USO.US', 'XOM.US', 'GC=F'], theme: '地缘冲突与能源避险' },
+  { pattern: /\b(iran|middle east|israel|ukraine|russia|hormuz|oil|opec|crude|brent|wti)\b|\b(?:military|nuclear|regional|proxy|ground|full-scale)\s+war\b|\bwar\s+(?:in|with|between|breaks?\s+out|escalation|zone)\b|\b(?:air\s*strike|missile\s+strike|drone\s+strike|military\s+strike|retaliatory\s+strike|preemptive\s+strike)s?\b|伊朗|中东|战争|冲突|原油|石油|霍尔木兹/i, symbols: ['CL=F', 'USO.US', 'XOM.US', 'GC=F'], theme: '地缘冲突与能源避险' },
   { pattern: /\b(gold|silver|bullion|precious metal)\b|黄金|白银|贵金属/i, symbols: ['GC=F', 'GLD.US'], theme: '贵金属与避险资产' },
-  { pattern: /\b(bitcoin|btc|crypto|ethereum|eth|binance|coinbase|sec)\b|比特币|以太坊|加密货币|虚拟货币|币安/i, symbols: ['BTC-USD', 'COIN.US', 'MSTR.US'], theme: '加密资产与相关概念股' },
+  { pattern: /\b(bitcoin|btc|crypto|ethereum|eth|binance|coinbase)\b|\bSEC\b.{0,40}\b(?:crypto|bitcoin|btc|ethereum|eth|spot\s+etf|coinbase|binance|digital\s+asset)\b|比特币|以太坊|加密货币|虚拟货币|币安/i, symbols: ['BTC-USD', 'COIN.US', 'MSTR.US'], theme: '加密资产与相关概念股' },
   { pattern: /\b(hang seng|hkex|hong kong)\b|港股|恒生|港交所/i, symbols: ['3033.HK', '700.HK'], theme: '港股大盘与科技' },
 ];
 
 const BEARISH_PATTERNS: RegExp[] = [
   /\b(hike|rate hike|hawkish|higher for longer|tighten|tightening)\b|加息|鹰派|紧缩|收紧/i,
-  /\b(tariff|sanction|ban|restrict|export control|crackdown|probe|lawsuit|antitrust|rocky|tension|escalat|conflict|war|strike)\b|关税|制裁|禁令|管制|调查|反垄断|崎岖|摩擦|升级|冲突|战争|打击/i,
+  /\b(tariff|sanction|ban|restrict|export control|crackdown|probe|lawsuit|antitrust|rocky|tension|escalat|conflict)\b|\b(?:trade|price|tariff|military|nuclear|regional|full-scale)\s+war\b|\bwar\s+(?:in|with|between|breaks?\s+out|escalation|risk)\b|\b(?:air\s*strike|missile\s+strike|drone\s+strike|military\s+strike|labor\s+strike|worker\s+strike|union\s+strike|port\s+strike|factory\s+strike)s?\b|关税|制裁|禁令|管制|调查|反垄断|崎岖|摩擦|升级|冲突|战争|打击/i,
   /\b(miss|misses|plunge|slump|crash|drop|fell|fall|cut guidance|downgrade|layoff|recession|default|warning|termination|halt)\b|不及预期|暴跌|大跌|下调|裁员|衰退|违约|警告|终止|停产|承压|下跌/i,
 ];
 

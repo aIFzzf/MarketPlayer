@@ -24,11 +24,22 @@ const BASE_STYLES = `
   .footer { padding: 16px 24px; background: #f8f8f8; border-top: 1px solid #eee; font-size: 12px; color: #999; }
 `;
 
+function safeHttpUrl(raw?: string | null): string | null {
+  if (!raw?.trim()) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function wrap(headerColor: string, headerContent: string, bodyContent: string): string {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${BASE_STYLES}</style></head>
 <body><div class="container">
   <div class="header" style="background:${headerColor}">
-    <h1>${headerContent}</h1>
+    <h1>${escapeHtml(headerContent)}</h1>
   </div>
   <div class="body">${bodyContent}</div>
   <div class="footer">免责声明：本内容仅供信息参考，不构成投资建议，盈亏自负。</div>
@@ -48,16 +59,16 @@ export function buildSignalEmailHtml(
   const expiresText = expiresAt.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
 
   const body = `
-    <div class="field"><div class="label">标的</div><div class="value">${signal.symbol}</div></div>
+    <div class="field"><div class="label">标的</div><div class="value">${escapeHtml(String(signal.symbol))}</div></div>
     <div class="field"><div class="label">方向</div><div class="value">${directionEmoji} ${directionText}</div></div>
-    <div class="field"><div class="label">建议仓位</div><div class="value">${signal.suggestedPositionPct}%</div></div>
+    <div class="field"><div class="label">建议仓位</div><div class="value">${escapeHtml(String(signal.suggestedPositionPct))}%</div></div>
     ${protectionHtml(signal, referencePrice)}
-    <div class="field"><div class="label">置信度</div><div class="value">${signal.confidence}%</div></div>
+    <div class="field"><div class="label">置信度</div><div class="value">${escapeHtml(String(signal.confidence))}%</div></div>
     <div class="field"><div class="label">风控状态</div><div class="value" style="color:#16a34a">✅ 通过</div></div>
     <hr class="divider">
     <div class="field"><div class="label">推理依据</div></div>
-    <div class="reasoning">${signal.reasoning}</div>
-    <div class="field" style="margin-top:12px"><div class="label">信号有效期至</div><div class="value" style="font-size:13px;color:#666">${expiresText}</div></div>
+    <div class="reasoning">${escapeHtml(String(signal.reasoning ?? ''))}</div>
+    <div class="field" style="margin-top:12px"><div class="label">信号有效期至</div><div class="value" style="font-size:13px;color:#666">${escapeHtml(expiresText)}</div></div>
   `;
 
   return {
@@ -77,16 +88,16 @@ export function buildWarningSignalEmailHtml(
   const warningMessages = riskCheck.warningMessages?.join('；') || '存在风险提示';
 
   const body = `
-    <div class="field"><div class="label">标的</div><div class="value">${signal.symbol}</div></div>
+    <div class="field"><div class="label">标的</div><div class="value">${escapeHtml(String(signal.symbol))}</div></div>
     <div class="field"><div class="label">方向</div><div class="value">${directionEmoji} ${directionText}</div></div>
-    <div class="field"><div class="label">建议仓位</div><div class="value">${signal.suggestedPositionPct}%</div></div>
+    <div class="field"><div class="label">建议仓位</div><div class="value">${escapeHtml(String(signal.suggestedPositionPct))}%</div></div>
     ${protectionHtml(signal, referencePrice)}
-    <div class="field"><div class="label">置信度</div><div class="value">${signal.confidence}%</div></div>
+    <div class="field"><div class="label">置信度</div><div class="value">${escapeHtml(String(signal.confidence))}%</div></div>
     <div class="field"><div class="label">风控状态</div><div class="value" style="color:#d97706">⚠️ 存在风险提示</div></div>
-    <div class="reasoning" style="border-left-color:#d97706;background:#fffbeb">${warningMessages}</div>
+    <div class="reasoning" style="border-left-color:#d97706;background:#fffbeb">${escapeHtml(warningMessages)}</div>
     <hr class="divider">
     <div class="field"><div class="label">推理依据</div></div>
-    <div class="reasoning">${signal.reasoning}</div>
+    <div class="reasoning">${escapeHtml(String(signal.reasoning ?? ''))}</div>
     <p style="font-size:13px;color:#888;margin-top:16px">如需确认，请前往 Dashboard 操作。</p>
   `;
 
@@ -107,18 +118,19 @@ export function buildNewsOnlyEmailHtml(
 
   const impact = analyzeNewsImpact(newsItem, analysis);
   const symbolsLine = impact.symbols.length
-    ? `<div class="field"><div class="label">【涉及标的】</div><div class="value">${impact.symbols.join(', ')}</div></div>`
+    ? `<div class="field"><div class="label">【涉及标的】</div><div class="value">${escapeHtml(impact.symbols.join(', '))}</div></div>`
     : '';
 
-  const sourceLine = newsItem.url
-    ? `<a href="${newsItem.url}" class="cta" style="background:#6b7280">查看原文</a>`
+  const validUrl = safeHttpUrl(newsItem.url);
+  const sourceLine = validUrl
+    ? `<a href="${escapeHtml(validUrl)}" class="cta" style="background:#6b7280">查看原文</a>`
     : '';
 
   const body = `
-    <div class="field"><div class="label">【事件】客观新闻事实</div><div class="value" style="font-size:16px">${impact.event}</div></div>
+    <div class="field"><div class="label">【事件】客观新闻事实</div><div class="value" style="font-size:16px">${escapeHtml(impact.event)}</div></div>
     <hr class="divider">
-    <div class="field"><div class="label">【方向分析】${impact.directionLabel}</div></div>
-    <div class="reasoning">${impact.analysis}</div>
+    <div class="field"><div class="label">【方向分析】${escapeHtml(impact.directionLabel)}</div></div>
+    <div class="reasoning">${escapeHtml(impact.analysis)}</div>
     ${symbolsLine}
     ${sourceLine}
   `;

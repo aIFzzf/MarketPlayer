@@ -139,7 +139,7 @@ const MARKET_MOVING_RULES: KeywordRule[] = [
     label: 'apple',
     pattern: /\b(apple|aapl|iphone)\b|苹果公司/i,
     exclude: /\b(apple\s+pie|apple\s+cider|apple\s+tree)\b/i,
-    symbols: ['SPY.US'],
+    symbols: ['AAPL.US'],
   },
   {
     label: 'crypto',
@@ -161,17 +161,30 @@ export function isMarketMovingVipPost(text: string): VipMarketMatchResult {
 
   const matchedKeywords: string[] = [];
   const symbols = new Set<string>();
+  const deferredCompanyMatches: Array<{ keyword: string; symbols: string[] }> = [];
+  const hasCompanyCatalyst = COMPANY_CATALYST_PATTERN.test(normalized);
 
   for (const rule of MARKET_MOVING_RULES) {
     if (rule.exclude && rule.exclude.test(normalized)) continue;
     const hit = normalized.match(rule.pattern);
     if (!hit) continue;
-    if ((rule.label === 'tesla' || rule.label === 'apple') && !COMPANY_CATALYST_PATTERN.test(normalized)) {
+    if ((rule.label === 'tesla' || rule.label === 'apple') && !hasCompanyCatalyst) {
+      deferredCompanyMatches.push({ keyword: hit[0], symbols: rule.symbols });
       continue;
     }
     matchedKeywords.push(hit[0]);
     for (const symbol of rule.symbols) {
       symbols.add(symbol);
+    }
+  }
+
+  // If another market-moving rule matched (e.g. chip_ai, tariff), include mentioned company tickers too.
+  if (matchedKeywords.length > 0 && deferredCompanyMatches.length > 0) {
+    for (const deferred of deferredCompanyMatches) {
+      matchedKeywords.push(deferred.keyword);
+      for (const symbol of deferred.symbols) {
+        symbols.add(symbol);
+      }
     }
   }
 

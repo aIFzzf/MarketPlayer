@@ -184,4 +184,26 @@ describe('NewsService Bloomberg priority', () => {
     expect(merged.items).toEqual([...bloombergItems, { title: 'Finnhub unique' }, { title: 'Builtin unique' }]);
     expect(merged.source).toBe('bloomberg+finnhub+google+builtin');
   });
+
+  it('shares a single in-flight fetch and 3-minute cache across all 5 markets', async () => {
+    fetchMock.mockImplementation(async () => response(feed(article('Fed holds rates', 'https://www.bloomberg.com/news/fed'))));
+    const service = createNewsService();
+    const markets = ['us', 'hk', 'a', 'btc', 'macro'] as const;
+
+    // Concurrent calls across all 5 markets should trigger only 1 set of 3 Bloomberg RSS requests.
+    const results = await Promise.all(
+      markets.map(market => service.getMarketAdapters(market)[0].fetchNews({ market })),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    results.forEach((res, idx) => {
+      expect(res.source).toBe('bloomberg');
+      expect(res.items).toHaveLength(1);
+      expect(res.items[0].market).toBe(markets[idx]);
+    });
+
+    // Subsequent call within 3 minutes should hit the cache without any network calls.
+    const cached = await service.getMarketAdapters('hk')[0].fetchNews({ market: 'hk' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(cached.items[0].market).toBe('hk');
+  });
 });

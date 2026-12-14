@@ -182,6 +182,8 @@ export function createNewsService(): NewsService {
   return new NewsService(serviceConfig);
 }
 
+const BLOOMBERG_CACHE_TTL_MS = 3 * 60 * 1000;
+
 /**
  * 内置默认 adapter — Bloomberg 优先级 60，其余 source 为 80–100。
  * 若设置 MCP_NEWS_SERVER，自动注册 priority=50 的 MCP adapter，覆盖内置 source。
@@ -192,6 +194,39 @@ export function createNewsService(): NewsService {
 function getDefaultAdapters(): NewsServiceConfig['adapters'] {
   const mcpServer = process.env.MCP_NEWS_SERVER;
   const mcpTool = process.env.MCP_NEWS_TOOL ?? 'fetch_news';
+
+  // Single in-flight + 3-minute cache shared across all 5 markets to prevent Bloomberg 429 storms.
+  let bloombergCache: { items: NewsResult['items']; fetchedAt: number } | null = null;
+  let bloombergInFlight: Promise<NewsResult['items']> | null = null;
+
+  const fetchBloombergCached = async (market: NewsFetchParams['market']): Promise<NewsResult> => {
+    const now = Date.now();
+    if (bloombergCache && now - bloombergCache.fetchedAt < BLOOMBERG_CACHE_TTL_MS) {
+      return {
+        items: bloombergCache.items.map(item => ({ ...item, market })),
+        source: 'bloomberg',
+        fetchedAt: new Date(bloombergCache.fetchedAt),
+      };
+    }
+
+    if (!bloombergInFlight) {
+      bloombergInFlight = (async () => {
+        const { fetchBloombergNews } = await import('../sources/bloomberg');
+        const items = await fetchBloombergNews(market);
+        bloombergCache = { items, fetchedAt: Date.now() };
+        return items;
+      })().finally(() => {
+        bloombergInFlight = null;
+      });
+    }
+
+    const items = await bloombergInFlight;
+    return {
+      items: items.map(item => ({ ...item, market })),
+      source: 'bloomberg',
+      fetchedAt: new Date(bloombergCache?.fetchedAt ?? Date.now()),
+    };
+  };
 
   const mcpAdapter: NewsServiceConfig['adapters'] = mcpServer ? [
     {
@@ -214,11 +249,7 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
       type: 'custom' as const,
       config: {
         name: 'bloomberg',
-        fetchFunction: async (params: NewsFetchParams): Promise<NewsResult> => {
-          const { fetchBloombergNews } = await import('../sources/bloomberg');
-          const items = await fetchBloombergNews(params.market);
-          return { items, source: 'bloomberg', fetchedAt: new Date() };
-        },
+        fetchFunction: async (params: NewsFetchParams): Promise<NewsResult> => fetchBloombergCached(params.market),
       },
       markets: ['us', 'hk', 'a', 'btc', 'macro'],
       priority: 60,

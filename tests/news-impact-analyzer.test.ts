@@ -50,4 +50,42 @@ describe('News impact analyzer & push formatter', () => {
     expect(impact.analysis).toBe('短端利率走高，成长股估值承压');
     expect(impact.symbols).toContain('SPY.US');
   });
+
+  it('avoids false positives for sec, war, and strike outside crypto/geopolitical contexts', () => {
+    const secFiling = analyzeNewsImpact({
+      title: 'Apple files annual report with SEC in 5 sec turnaround',
+      source: 'bloomberg',
+      market: 'us',
+      symbols: [],
+    });
+    expect(secFiling.symbols).toContain('AAPL.US');
+    expect(secFiling.symbols).not.toContain('BTC-USD');
+
+    const strikeDeal = analyzeNewsImpact({
+      title: 'Apple and supplier strike a deal at $200 strike price',
+      source: 'bloomberg',
+      market: 'us',
+      symbols: [],
+    });
+    expect(strikeDeal.symbols).not.toContain('CL=F');
+    expect(strikeDeal.direction).toBe('bullish');
+
+    const priceWar = analyzeNewsImpact({
+      title: 'EV price war intensifies for Tesla',
+      source: 'bloomberg',
+      market: 'us',
+      symbols: [],
+    });
+    expect(priceWar.symbols).not.toContain('CL=F');
+    expect(priceWar.direction).toBe('bearish');
+
+    const airstrike = analyzeNewsImpact({
+      title: 'Missile strike disrupts Middle East shipping',
+      source: 'bloomberg',
+      market: 'macro',
+      symbols: [],
+    });
+    expect(airstrike.symbols).toContain('CL=F');
+    expect(airstrike.direction).toBe('bearish');
+  });
 });

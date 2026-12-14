@@ -81,6 +81,7 @@ describe('VIP Social / Celebrity Tracker', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(createNewsItem).mockReset();
     process.env = { ...originalEnv };
     delete process.env.X_BEARER_TOKEN;
     delete process.env.RSSHUB_BASE_URL;
@@ -138,6 +139,10 @@ describe('VIP Social / Celebrity Tracker', () => {
       const oilGold = isMarketMovingVipPost('OPEC crude oil output cut pushes gold prices to record highs');
       expect(oilGold.match).toBe(true);
       expect(oilGold.symbols).toContain('GC=F');
+
+      const apple = isMarketMovingVipPost('Apple iPhone earnings beat revenue guidance');
+      expect(apple.match).toBe(true);
+      expect(apple.symbols).toEqual(['AAPL.US']);
     });
 
     it('rejects casual, sports, food, and entertainment chatter', () => {
@@ -296,7 +301,8 @@ describe('VIP Social / Celebrity Tracker', () => {
         expect.objectContaining({
           eventType: 'news',
           urgency: 'high',
-          title: '🔴 [VIP·特朗普] 特朗普宣布对中国进口商品加征60%关税',
+          title: '🔴 [VIP·特朗普] 特朗普宣布对中国进口商品加征60%关税 [偏空 📉]',
+          body: expect.stringMatching(/【事件】.*加征60%关税.*\n【方向分析】偏空.*\n【涉及标的】.*SPY.US/),
         }),
         {},
       );

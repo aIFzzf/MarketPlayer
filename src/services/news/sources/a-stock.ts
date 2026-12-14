@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { proxyAwareFetch } from '../../../utils/http';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
@@ -20,6 +21,19 @@ interface EastMoneyResponse {
 // DataCenter API：返回稳定 JSON，无需登录
 const PRIMARY_URL = 'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_KUAIBAO_NEWS&columns=ALL&filter=(MARK%3D%221%22)&pageNumber=1&pageSize=30&sortTypes=-1&sortColumns=ACTIVE_TIME&source=WEB&client=WEB';
 const FALLBACK_URL = 'https://gblobapi.eastmoney.com/Information/NewFlash/GetInformationList?client=WAP&type=1&IsGlobalNews=0&count=30';
+
+export function buildEastMoneyExternalId(
+  securityCode: string | undefined,
+  activeTime: string | undefined,
+  title: string | undefined,
+): string {
+  const payload = [
+    (securityCode ?? '').trim(),
+    (activeTime ?? '').trim(),
+    (title ?? '').trim(),
+  ].join('|');
+  return createHash('sha256').update(payload).digest('hex');
+}
 
 function extractAStockCodes(text: string): string[] {
   const matches = text.match(/\b[036]\d{5}\b/g);
@@ -44,12 +58,17 @@ async function fetchEastMoneyNews(url: string): Promise<EastMoneyNewsItem[]> {
   // DataCenter API 返回格式：{ result: { data: [...] } }
   const dcData = (data as any)?.result?.data;
   if (dcData) {
-    return dcData.map((item: any): EastMoneyNewsItem => ({
-      InfoCode: item.SECURITY_CODE ?? item.CODE,
-      Title: item.TITLE ?? item.NOTICE_TITLE,
-      Content: item.CONTENT ?? item.MEDIA_NAME,
-      ShowTime: item.ACTIVE_TIME ?? item.UPDATE_DATE,
-    }));
+    return dcData.map((item: any): EastMoneyNewsItem => {
+      const securityCode = item.SECURITY_CODE ?? item.CODE;
+      const title = item.TITLE ?? item.NOTICE_TITLE;
+      const showTime = item.ACTIVE_TIME ?? item.UPDATE_DATE;
+      return {
+        InfoCode: buildEastMoneyExternalId(securityCode, showTime, title),
+        Title: title,
+        Content: item.CONTENT ?? item.MEDIA_NAME,
+        ShowTime: showTime,
+      };
+    });
   }
   return data?.data?.list ?? data?.re ?? [];
 }
@@ -74,9 +93,9 @@ export async function fetchAStockNews(): Promise<Partial<NewsItem>[]> {
 
   const results: Partial<NewsItem>[] = items.map((item): Partial<NewsItem> => {
     const title = item.Title ?? '';
-    const externalId = item.InfoCode ?? item.id ?? title;
-    const symbols = extractAStockCodes(title);
     const publishedRaw = item.ShowTime ?? item.CreateTime;
+    const externalId = item.InfoCode ?? item.id ?? buildEastMoneyExternalId('', publishedRaw, title);
+    const symbols = extractAStockCodes(title);
 
     return {
       source: 'eastmoney',
