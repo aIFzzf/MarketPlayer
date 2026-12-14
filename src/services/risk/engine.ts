@@ -19,6 +19,37 @@ export interface RiskCheckInput {
   dailyLossPct?: number;
 }
 
+const CASH_EQUIVALENT_OR_BOND_SYMBOLS = new Set([
+  // US T-Bills / Ultra-Short Treasury / Money Market ETFs
+  'SGOV', 'BIL', 'SHV', 'GBIL', 'USFR', 'TFLO', 'TBIL', 'CLIP', 'BOXX',
+  'JPST', 'MINT', 'PULS', 'ICSH', 'VMFXX', 'SPAXX', 'SWVXX',
+  // US Treasury & Core Fixed-Income Bond ETFs
+  'SHY', 'VGSH', 'IEI', 'IEF', 'TLT', 'EDV', 'ZROZ', 'BND', 'AGG',
+  'SCHO', 'SCHR', 'GOVT', 'LQD', 'TIP', 'VTIP', 'STIP', 'MUB',
+  'VCIT', 'VCSH', 'BSV', 'BIV', 'BLV', 'IGSB', 'IGIB', 'HYG', 'JNK',
+  // HK Money Market & Bond ETFs
+  '3053.HK', '3096.HK', '3196.HK', '3071.HK', '3122.HK', '3189.HK', '3416.HK', '2819.HK', '2821.HK',
+  // A-Share Money Market & Bond ETFs
+  '511880.SH', '511990.SH', '511660.SH', '511010.SH', '511090.SH', '511260.SH', '511360.SH',
+  // Stablecoins
+  'USDT', 'USDC', 'FDUSD', 'DAI', 'TUSD', 'USDS',
+]);
+
+/** Cash-equivalent T-Bills, money-market and bond ETFs are defensive holdings, not risky equity exposure. */
+export function isCashEquivalentOrBondSymbol(symbol: string): boolean {
+  const normalized = (symbol || '').trim().toUpperCase();
+  if (!normalized) return false;
+  if (CASH_EQUIVALENT_OR_BOND_SYMBOLS.has(normalized)) return true;
+  const base = normalized.replace(/\.US$/i, '');
+  if (CASH_EQUIVALENT_OR_BOND_SYMBOLS.has(base)) return true;
+  // Normalize HK leading zeros (e.g. 03053.HK -> 3053.HK)
+  if (/^0+\d+\.HK$/.test(normalized)) {
+    const trimmedHk = normalized.replace(/^0+/, '');
+    if (CASH_EQUIVALENT_OR_BOND_SYMBOLS.has(trimmedHk)) return true;
+  }
+  return false;
+}
+
 function positionKey(symbol: string, market: string): string {
   try { return `${market}:${normalizeSymbol(symbol, market as Position['market'])}`; }
   catch { return `${market}:${symbol}`; }
@@ -150,11 +181,24 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult 
   const projectedSignedSinglePositionPct = signedSinglePositionPct + delta;
   const projectedSinglePositionPct = Math.abs(projectedSignedSinglePositionPct);
   
-  // 当前总仓位（总敞口按绝对值累加）
-  const currentTotalPositionPct = allPositions.reduce(
-    (sum, p) => sum + (Math.abs(p.marketValue) / totalAssets * 100), 0
-  );
-  const projectedTotalPositionPct = currentTotalPositionPct - currentSinglePositionPct + projectedSinglePositionPct;
+  // 当前总仓位：自动剔除债券/美债ETF/货币基金等现金等价防御仓位，仅按风险权益敞口累计
+  const isBondOrder = isCashEquivalentOrBondSymbol(symbol);
+  let excludedBondPct = 0;
+  let currentTotalPositionPct = 0;
+  for (const p of allPositions) {
+    const pct = (Math.abs(p.marketValue) / totalAssets) * 100;
+    if (isCashEquivalentOrBondSymbol(p.symbol)) {
+      excludedBondPct += pct;
+    } else {
+      currentTotalPositionPct += pct;
+    }
+  }
+  const projectedTotalPositionPct = isBondOrder
+    ? currentTotalPositionPct
+    : currentTotalPositionPct - currentSinglePositionPct + projectedSinglePositionPct;
+  const effectiveCoverageNote = excludedBondPct > 0.05
+    ? `${coverageNote}（已剔除债券/货基类防御仓位 ${excludedBondPct.toFixed(1)}%，仅按风险资产计算总仓位上限）`
+    : coverageNote;
   
   // 判断是否为纯减仓/平空单（同方向减少敞口且未反向翻仓）
   const reducingExposure = isReducingExposure(signedSinglePositionPct, delta);
@@ -170,11 +214,12 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult 
   // ---- 风控规则检查 ----
   // Count held symbols before netting: opposite holdings at different brokers
   // still represent an open symbol, even when their net quantity is zero.
+  // Defensive cash-equivalent/bond ETFs do not consume risky open-position slots.
   const openPositions = new Set([...accountSnapshot.positions,
     ...manualPositions.filter(p => Date.now() - p.updatedAt.getTime() <= 24 * 3600000),
-  ].filter(p => Number(p.quantity) !== 0)
+  ].filter(p => Number(p.quantity) !== 0 && !isCashEquivalentOrBondSymbol(p.symbol))
     .map(p => positionKey(p.symbol, p.market)));
-  if (user.maxOpenPositions != null && !openPositions.has(positionKey(symbol, market)) &&
+  if (!isBondOrder && user.maxOpenPositions != null && !openPositions.has(positionKey(symbol, market)) &&
       openPositions.size >= user.maxOpenPositions) {
     blockReasons.push(`当前持仓标的数${openPositions.size}，已达上限${user.maxOpenPositions}，不能新开标的仓位`);
   }
@@ -189,8 +234,8 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult 
       : `当日亏损${dailyLossPct!.toFixed(2)}%，已达上限${limit}%`);
   }
 
-  // 规则1：单标的上限（纯减仓/平空单豁免拦截）
-  if (!reducingExposure && projectedSinglePositionPct > limits.singlePositionLimit) {
+  // 规则1：单标的上限（纯减仓/平空单及现金等价/债券ETF豁免拦截）
+  if (!reducingExposure && !isBondOrder && projectedSinglePositionPct > limits.singlePositionLimit) {
     if (currentSinglePositionPct >= limits.singlePositionLimit) {
       blockReasons.push(
         `${symbol}当前持仓${currentSinglePositionPct.toFixed(1)}%，已达单标的上限${limits.singlePositionLimit}%`
@@ -202,21 +247,21 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult 
     }
   }
   
-  // 规则2：总仓位上限（纯减仓/平空单豁免拦截）
-  if (!reducingExposure && projectedTotalPositionPct > limits.totalPositionLimit) {
+  // 规则2：总仓位上限（纯减仓/平空单及现金等价/债券ETF豁免拦截）
+  if (!reducingExposure && !isBondOrder && projectedTotalPositionPct > limits.totalPositionLimit) {
     if (currentTotalPositionPct >= limits.totalPositionLimit) {
       blockReasons.push(
-        `当前总仓位${currentTotalPositionPct.toFixed(1)}%，已达上限${limits.totalPositionLimit}%`
+        `当前风险总仓位${currentTotalPositionPct.toFixed(1)}%，已达上限${limits.totalPositionLimit}%`
       );
     } else {
       warningMessages.push(
-        `确认后总仓位将达${projectedTotalPositionPct.toFixed(1)}%，超出上限${limits.totalPositionLimit}%`
+        `确认后风险总仓位将达${projectedTotalPositionPct.toFixed(1)}%，超出上限${limits.totalPositionLimit}%`
       );
     }
   }
   
-  // 规则3：单笔委托上限（纯减仓/平空单豁免拦截）
-  if (!reducingExposure && Number.isFinite(limits.singleOrderLimit) && suggestedPositionPct > limits.singleOrderLimit) {
+  // 规则3：单笔委托上限（纯减仓/平空单及现金等价/债券ETF豁免拦截）
+  if (!reducingExposure && !isBondOrder && Number.isFinite(limits.singleOrderLimit) && suggestedPositionPct > limits.singleOrderLimit) {
     blockReasons.push(
       `单笔委托仓位${suggestedPositionPct.toFixed(1)}%超出单笔上限${limits.singleOrderLimit}%`
     );
@@ -253,7 +298,7 @@ export async function checkRisk(input: RiskCheckInput): Promise<RiskCheckResult 
     blockReasons,
     dataSource: accountSnapshot.source,
     checkedAt: new Date(),
-    coverageNote,
+    coverageNote: effectiveCoverageNote,
   };
 }
 
