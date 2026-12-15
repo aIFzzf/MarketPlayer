@@ -202,6 +202,7 @@ interface InternalPositionMeta {
   stopLossPct?: number;
   takeProfitPct?: number;
   openedAt: string;
+  openedBarTimestamp?: number;
   lastSignalReason?: string;
 }
 
@@ -220,6 +221,8 @@ interface UserSleeveState {
   macroRegime: MacroRegimeSnapshot | null;
   holdings: Record<SleeveId, Map<string, InternalPositionMeta>>;
   trades: Record<SleeveId, SleevePaperTrade[]>;
+  cooldownUntil: Map<string, number>;
+  lastExitBarTimestamp: Map<string, number>;
   recentActions: DualSleeveAction[];
   warnings: string[];
 }
@@ -228,6 +231,7 @@ const MIN_ORDER_NOTIONAL_USD = 100;
 const CASH_BUFFER_FACTOR = 0.995;
 const MAX_RECENT_ACTIONS = 50;
 const MAX_SLEEVE_TRADES = 200;
+const EXIT_COOLDOWN_MS = 24 * 3600_000;
 
 function instrumentKey(symbol: string, market: ChartMarket): string {
   return `${market}:${normalizeSymbol(symbol, market)}`;
@@ -366,7 +370,7 @@ export function evaluateShortTermSwing(bars: readonly Candlestick[]): ShortTermS
   }
 
   const entryReasons: string[] = [];
-  if (kdjGoldenCross) entryReasons.push(`KDJ金叉(K=${currKdj.k.toFixed(1)}>D=${currKdj.d.toFixed(1)})`);
+  if (kdjGoldenCross && currKdj.k < 65) entryReasons.push(`KDJ金叉(K=${currKdj.k.toFixed(1)}>D=${currKdj.d.toFixed(1)})`);
   if (rsiOversoldTurnUp) entryReasons.push(`RSI超卖拐头(${prevRsi.value.toFixed(1)}->${currRsi.value.toFixed(1)})`);
   if (macdGolden && currRsi.value < 65) entryReasons.push('MACD金叉');
   if (!entryReasons.length && macdBullish && currKdj.k > currKdj.d && currRsi.value < 62) {
@@ -412,6 +416,18 @@ function checkBarStopTarget(
   const target = position.takeProfitPct !== undefined
     ? position.averageCost * (1 + position.takeProfitPct / 100)
     : undefined;
+
+  // On the same daily bar that we entered, only evaluate live current price (bar.close),
+  // never earlier pre-entry intraday low/high/open that would immediately whipsaw-stop us.
+  if (position.openedBarTimestamp !== undefined && bar.timestamp <= position.openedBarTimestamp) {
+    if (stop !== undefined && bar.close <= stop) {
+      return { price: bar.close, reason: 'stop_loss', label: `实时止损触发 (${position.stopLossPct}%)` };
+    }
+    if (target !== undefined && bar.close >= target) {
+      return { price: bar.close, reason: 'take_profit', label: `实时止盈触发 (${position.takeProfitPct}%)` };
+    }
+    return null;
+  }
 
   if (stop !== undefined && bar.open <= stop) {
     return { price: bar.open, reason: 'stop_loss', label: `跳空止损触发 (${position.stopLossPct}%)` };
@@ -466,6 +482,8 @@ export class DualSleevePaperEngine {
           long_term: [],
           short_term: [],
         },
+        cooldownUntil: new Map(),
+        lastExitBarTimestamp: new Map(),
         recentActions: [],
         warnings: [],
       };
@@ -539,6 +557,7 @@ export class DualSleevePaperEngine {
           stopLossPct,
           takeProfitPct,
           openedAt: nowIso,
+          openedBarTimestamp: trade.timestamp,
           lastSignalReason: signalReason,
         });
       }
@@ -550,6 +569,9 @@ export class DualSleevePaperEngine {
       existing.lastSignalReason = signalReason;
       if (existing.quantity <= 1e-9) {
         map.delete(key);
+        const cdKey = `${sleeve}:${key}`;
+        state.cooldownUntil.set(cdKey, this.deps.now().getTime() + EXIT_COOLDOWN_MS);
+        state.lastExitBarTimestamp.set(cdKey, trade.timestamp);
       }
     }
 
@@ -1072,6 +1094,15 @@ export class DualSleevePaperEngine {
       const bars = barsByKey.get(key);
       if (!bars || bars.length < 16) continue;
 
+      const latestBar = bars[bars.length - 1];
+      const cdKey = `short_term:${key}`;
+      const nowMs = this.deps.now().getTime();
+      const cdUntil = state.cooldownUntil.get(cdKey) ?? 0;
+      const lastExitBar = state.lastExitBarTimestamp.get(cdKey);
+      if (nowMs < cdUntil || (lastExitBar !== undefined && latestBar.timestamp <= lastExitBar)) {
+        continue;
+      }
+
       const swing = evaluateShortTermSwing(bars);
       if (!swing || swing.action !== 'buy') continue;
 
@@ -1082,7 +1113,6 @@ export class DualSleevePaperEngine {
       const buyUsd = Math.min(perTradeCapUsd, nonUsAllowance, remainingSleeveBudget, availableCash);
       if (buyUsd < MIN_ORDER_NOTIONAL_USD) continue;
 
-      const latestBar = bars[bars.length - 1];
       const qty = roundQty(buyUsd / latestBar.close);
       if (qty <= 0) continue;
 
