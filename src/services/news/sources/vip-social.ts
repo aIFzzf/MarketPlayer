@@ -25,6 +25,9 @@ interface RawVipPost {
   content?: string;
   url: string;
   publishedAt: Date;
+  publisherName?: string;
+  publisherDomain?: string;
+  isGoogleNews?: boolean;
 }
 
 const FETCH_TIMEOUT_MS = 5_000;
@@ -93,6 +96,216 @@ interface KeywordRule {
 }
 
 const VIP_NOISE_PATTERN = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|the\s+sun|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?|girlfriend|dating|wedding|birthday|divorce|mansion|yacht)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
+
+const VIP_SPAM_OR_EDITORIAL_PATTERN =
+  /^\s*(?:editorial|opinion|commentary|op-ed|letters?\s+to\s+the\s+editor|sponsored|advertorial)\s*:|\b(?:tradingview|tgsignals|facebook|reddit|tiktok|instagram|youtube|substack|medium\.com|quora|wetm|whdh|news4jax|the\s+herald\s+journal|the\s+press\s+democrat|boston\s+herald|scranton\s+times-tribune|how\s+i\s+trade|my\s+trading\s+strategy)\b|我如何围绕.*交易|交易教程|实盘教学/i;
+
+const LOCAL_SYNDICATION_PUBLISHER_PATTERN =
+  /\b(?:wetm|whdh|news4jax|the\s+herald\s+journal|the\s+press\s+democrat|boston\s+herald|scranton\s+times-tribune|facebook|tradingview|w[a-z]{3}(?:-tv|\s+tv|\s+news)?|k[a-z]{3}(?:-tv|\s+tv|\s+news)?|times-tribune|herald\s+journal|press\s+democrat|daily\s+herald|star-telegram|patch\.com|local\s+\d+)\b/i;
+
+export const VIP_REPUTABLE_PUBLISHERS = new Set<string>([
+  'reuters',
+  'bloomberg',
+  'bloomberg.com',
+  'bloomberg news',
+  'financial times',
+  'ft',
+  'the wall street journal',
+  'wall street journal',
+  'wsj',
+  'cnbc',
+  'associated press',
+  'ap news',
+  'ap',
+  'bbc',
+  'bbc news',
+  'nikkei',
+  'nikkei asia',
+  'marketwatch',
+  "barron's",
+  'barrons',
+  'the economist',
+  'economist',
+  'yahoo finance',
+  'federal reserve',
+  'board of governors of the federal reserve system',
+  'the white house',
+  'white house',
+  'sec',
+  'u.s. securities and exchange commission',
+  'u.s. department of the treasury',
+  'caixin',
+  'caixin global',
+  '财新',
+  'south china morning post',
+  'scmp',
+  'wallstreetcn',
+  '华尔街见闻',
+  'seeking alpha',
+  'politico',
+  'axios',
+  'the new york times',
+  'new york times',
+  'the washington post',
+  'washington post',
+  'cnn',
+  'cnn business',
+  'npr',
+  'cbs news',
+  'nbc news',
+  'abc news',
+  'fox business',
+  'forbes',
+  'fortune',
+  'business insider',
+  'the guardian',
+  'al jazeera',
+  'kyodo news',
+  'nhk',
+  'the straits times',
+  'channel newsasia',
+  'cna',
+  'euronews',
+  'dw',
+  'deutsche welle',
+  'france 24',
+  'coindesk',
+  'the block',
+  'cointelegraph',
+]);
+
+export const VIP_REPUTABLE_DOMAINS = new Set<string>([
+  'reuters.com',
+  'bloomberg.com',
+  'ft.com',
+  'wsj.com',
+  'cnbc.com',
+  'apnews.com',
+  'bbc.com',
+  'bbc.co.uk',
+  'nikkei.com',
+  'asia.nikkei.com',
+  'marketwatch.com',
+  'barrons.com',
+  'economist.com',
+  'finance.yahoo.com',
+  'federalreserve.gov',
+  'whitehouse.gov',
+  'sec.gov',
+  'treasury.gov',
+  'caixinglobal.com',
+  'caixin.com',
+  'scmp.com',
+  'wallstreetcn.com',
+  'seekingalpha.com',
+  'politico.com',
+  'axios.com',
+  'nytimes.com',
+  'washingtonpost.com',
+  'cnn.com',
+  'npr.org',
+  'cbsnews.com',
+  'nbcnews.com',
+  'abcnews.go.com',
+  'foxbusiness.com',
+  'forbes.com',
+  'fortune.com',
+  'businessinsider.com',
+  'theguardian.com',
+  'aljazeera.com',
+  'coindesk.com',
+  'theblock.co',
+  'cointelegraph.com',
+]);
+
+function normalizeDomain(urlOrDomain?: string): string | undefined {
+  if (!urlOrDomain) return undefined;
+  try {
+    const host = urlOrDomain.includes('://')
+      ? new URL(urlOrDomain).hostname
+      : urlOrDomain.trim();
+    return host.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return undefined;
+  }
+}
+
+function isAllowedDomain(domain?: string): boolean {
+  if (!domain) return false;
+  if (VIP_REPUTABLE_DOMAINS.has(domain)) return true;
+  for (const allowed of VIP_REPUTABLE_DOMAINS) {
+    if (domain.endsWith(`.${allowed}`)) return true;
+  }
+  return false;
+}
+
+export function stripPublisherSuffix(rawTitle: string): { cleanTitle: string; publisher?: string } {
+  const trimmed = stripHtml(rawTitle);
+  const match = trimmed.match(/^(.*?)\s+[-–—|]\s+([^–—|]{2,60})$/);
+  if (!match) return { cleanTitle: trimmed };
+  const candidateTitle = match[1].trim();
+  const candidatePublisher = match[2].trim();
+  // Only strip if the left side looks like a real headline (>= 12 chars)
+  if (candidateTitle.length < 12) return { cleanTitle: trimmed };
+  return { cleanTitle: candidateTitle, publisher: candidatePublisher };
+}
+
+export function isReputableVipSource(post: {
+  title: string;
+  content?: string;
+  url?: string;
+  publisherName?: string;
+  publisherDomain?: string;
+  isGoogleNews?: boolean;
+}): boolean {
+  const combined = `${post.title} ${post.content || ''}`;
+  if (VIP_SPAM_OR_EDITORIAL_PATTERN.test(combined)) return false;
+
+  const { publisher: suffixPublisher } = stripPublisherSuffix(post.title);
+  const publisherName = (post.publisherName || suffixPublisher || '').trim();
+  const normalizedPublisher = publisherName.toLowerCase().replace(/\s+/g, ' ');
+
+  if (normalizedPublisher && LOCAL_SYNDICATION_PUBLISHER_PATTERN.test(normalizedPublisher)) {
+    return false;
+  }
+
+  const urlDomain = normalizeDomain(post.url);
+  const sourceDomain = normalizeDomain(post.publisherDomain);
+
+  // Explicit blocked social/retail-tutorial domains
+  const blockedDomains = ['facebook.com', 'm.facebook.com', 'tradingview.com', 'reddit.com', 'tiktok.com', 'youtube.com', 'instagram.com'];
+  if ((urlDomain && blockedDomains.some(d => urlDomain === d || urlDomain.endsWith(`.${d}`))) ||
+      (sourceDomain && blockedDomains.some(d => sourceDomain === d || sourceDomain.endsWith(`.${d}`)))) {
+    return false;
+  }
+
+  const isGoogleNewsLink = urlDomain === 'news.google.com';
+  const hasPublisherSignal = Boolean(normalizedPublisher || sourceDomain || isGoogleNewsLink);
+
+  // Enforce strict reputable publisher/domain allowlist for Google News results or whenever a publisher is present.
+  if (post.isGoogleNews && hasPublisherSignal) {
+    if (normalizedPublisher && VIP_REPUTABLE_PUBLISHERS.has(normalizedPublisher)) return true;
+    if (isAllowedDomain(sourceDomain)) return true;
+    if (!isGoogleNewsLink && isAllowedDomain(urlDomain)) return true;
+    return false;
+  }
+
+  if (normalizedPublisher) {
+    if (VIP_REPUTABLE_PUBLISHERS.has(normalizedPublisher)) return true;
+    if (isAllowedDomain(sourceDomain) || isAllowedDomain(urlDomain)) return true;
+    return false;
+  }
+
+  return true;
+}
+
+function normalizeVipDedupeTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/['"`“”‘’]/g, '')
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .trim();
+}
 
 const COMPANY_CATALYST_PATTERN = /\b(earnings?|revenues?|profits?|loss(?:es)?|eps|guidance|deliver(?:y|ies)|sales|recall(?:s|ed)?|sec\b|doj\b|nhtsa|lawsuit|sued|probe|investigation|antitrust|tariff|sanction|export|ban|price\s+(?:cut|hike)|production|factory|gigafactory|layoffs?|stock|shares?|market\s+cap|billion|million|surge[sd]?|plunge[sd]?|tumble[sd]?|rally|buyback|ipo|acquisition|merger|deal|contract|approv(?:al|ed)|margin|ceo\s+resign)\b|财报|营收|利润|盈利|亏损|指引|交付|销量|召回|监管|调查|起诉|反垄断|关税|制裁|出口|禁令|降价|涨价|停产|产能|工厂|裁员|股价|市值|大涨|大跌|暴涨|暴跌|回购|上市|收购|并购|订单|合同|获批|毛利率/i;
 
@@ -249,6 +462,28 @@ async function fetchFromXApi(account: VipAccount, bearerToken: string): Promise<
   }
 }
 
+function extractRssSourceMetadata(xml: string): Map<string, { publisherName?: string; publisherDomain?: string }> {
+  const map = new Map<string, { publisherName?: string; publisherDomain?: string }>();
+  const itemPattern = /<item\b[^>]*>([\s\S]*?)<\/item\s*>/gi;
+  for (const match of xml.matchAll(itemPattern)) {
+    const block = match[1];
+    const linkMatch = block.match(/<link\b[^>]*>([\s\S]*?)<\/link\s*>/i);
+    const link = linkMatch ? linkMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() : '';
+    if (!link) continue;
+
+    const sourceMatch = block.match(/<source\b([^>]*)>([\s\S]*?)<\/source\s*>/i);
+    if (!sourceMatch) continue;
+    const attrs = sourceMatch[1] || '';
+    const urlAttr = attrs.match(/\burl\s*=\s*["']([^"']+)["']/i)?.[1];
+    const publisherName = sourceMatch[2].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim();
+    map.set(link, {
+      publisherName: publisherName || undefined,
+      publisherDomain: normalizeDomain(urlAttr),
+    });
+  }
+  return map;
+}
+
 async function fetchRssFeed(url: string, label: string, limit = 10): Promise<RawVipPost[]> {
   try {
     const res = await proxyAwareFetch(url, {
@@ -260,13 +495,21 @@ async function fetchRssFeed(url: string, label: string, limit = 10): Promise<Raw
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const xml = await res.text();
-    return parseRSSItems(xml, limit).map(item => ({
-      externalId: item.link,
-      title: item.title,
-      content: stripHtml(item.description || '') || undefined,
-      url: item.link,
-      publishedAt: item.publishedAt,
-    }));
+    const sourceMeta = extractRssSourceMetadata(xml);
+    const isGoogleNews = label.startsWith('google_news:');
+    return parseRSSItems(xml, limit).map(item => {
+      const meta = sourceMeta.get(item.link);
+      return {
+        externalId: item.link,
+        title: item.title,
+        content: stripHtml(item.description || '') || undefined,
+        url: item.link,
+        publishedAt: item.publishedAt,
+        publisherName: meta?.publisherName,
+        publisherDomain: meta?.publisherDomain,
+        isGoogleNews,
+      };
+    });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
     logger.warn(`VIP RSS fetch failed (${label}): ${msg}`);
@@ -318,15 +561,21 @@ export async function fetchVipSocialNews(accounts?: VipAccount[]): Promise<Parti
   for (const batch of batches) {
     if (batch.status !== 'fulfilled') continue;
     for (const { account, post } of batch.value) {
-      const checkText = [post.title, post.content].filter(Boolean).join('\n');
+      if (!isReputableVipSource(post)) continue;
+
+      const { cleanTitle } = stripPublisherSuffix(post.title);
+      const checkText = [cleanTitle, post.content].filter(Boolean).join('\n');
       const verdict = isMarketMovingVipPost(checkText);
       if (!verdict.match) continue;
 
-      const title = formatVipTitle(account.name, post.title);
+      const title = formatVipTitle(account.name, cleanTitle);
+      const normalizedCleanTitle = normalizeVipDedupeTitle(cleanTitle);
       const dedupeKeys = [
         post.externalId?.trim(),
         post.url?.trim(),
         title.toLowerCase(),
+        normalizedCleanTitle ? `clean:${account.handle}:${normalizedCleanTitle}` : '',
+        normalizedCleanTitle ? `headline:${normalizedCleanTitle}` : '',
       ].filter((key): key is string => Boolean(key));
 
       if (dedupeKeys.some(key => seen.has(key))) continue;

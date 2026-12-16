@@ -98,7 +98,8 @@ export class NewsService {
         sources.push(result.value.source);
         for (const item of result.value.items) {
           if (isDemoNews(item)) continue;
-          const title = item.title?.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '')
+          const title = item.title
+            ?.replace(/\s+[-–—]\s+(?:Bloomberg(?:\.com)?|Reuters|CNBC|(?:The\s+)?Wall\s+Street\s+Journal|WSJ|Financial\s+Times|MarketWatch|Nikkei\s+Asia|South\s+China\s+Morning\s+Post|SCMP|Seeking\s+Alpha)\s*$/i, '')
             .toLowerCase().replace(/\s+/g, ' ').trim();
           const keys = [
             item.externalId ? `id:${item.externalId}` : '',
@@ -185,17 +186,18 @@ export function createNewsService(): NewsService {
 const BLOOMBERG_CACHE_TTL_MS = 3 * 60 * 1000;
 
 /**
- * 内置默认 adapter — Bloomberg 优先级 60，其余 source 为 80–100。
+ * 内置默认 adapter — Bloomberg 优先级 60，Global Media 优先级 65，其余 source 为 80–100。
  * 若设置 MCP_NEWS_SERVER，自动注册 priority=50 的 MCP adapter，覆盖内置 source。
  * 可被 NEWS_ADAPTERS 中 priority ≤ 10 的外部 adapter 进一步覆盖。
  *
- * 优先级顺序：外部 (1-10) > MCP (50) > Bloomberg (60) > Finnhub (80) > Google (90) > 其他内置 (100)
+ * 优先级顺序：外部 (1-10) > MCP (50) > Bloomberg (60) > Global Media (65) > Finnhub (80) > Google (90) > 其他内置 (100)
  */
 function getDefaultAdapters(): NewsServiceConfig['adapters'] {
   const mcpServer = process.env.MCP_NEWS_SERVER;
   const mcpTool = process.env.MCP_NEWS_TOOL ?? 'fetch_news';
 
   // Single in-flight + 3-minute cache shared across all 5 markets to prevent Bloomberg 429 storms.
+  // Items retain their accurate classified market and are filtered per requested market.
   let bloombergCache: { items: NewsResult['items']; fetchedAt: number } | null = null;
   let bloombergInFlight: Promise<NewsResult['items']> | null = null;
 
@@ -203,7 +205,7 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
     const now = Date.now();
     if (bloombergCache && now - bloombergCache.fetchedAt < BLOOMBERG_CACHE_TTL_MS) {
       return {
-        items: bloombergCache.items.map(item => ({ ...item, market })),
+        items: bloombergCache.items.filter(item => item.market === market),
         source: 'bloomberg',
         fetchedAt: new Date(bloombergCache.fetchedAt),
       };
@@ -212,7 +214,7 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
     if (!bloombergInFlight) {
       bloombergInFlight = (async () => {
         const { fetchBloombergNews } = await import('../sources/bloomberg');
-        const items = await fetchBloombergNews(market);
+        const items = await fetchBloombergNews();
         bloombergCache = { items, fetchedAt: Date.now() };
         return items;
       })().finally(() => {
@@ -222,7 +224,7 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
 
     const items = await bloombergInFlight;
     return {
-      items: items.map(item => ({ ...item, market })),
+      items: items.filter(item => item.market === market),
       source: 'bloomberg',
       fetchedAt: new Date(bloombergCache?.fetchedAt ?? Date.now()),
     };
@@ -253,6 +255,22 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
       },
       markets: ['us', 'hk', 'a', 'btc', 'macro'],
       priority: 60,
+      enabled: true,
+    },
+    // ─── 国际权威媒体聚合层（WSJ/FT/Reuters/CNBC/Fed/ECB/Nikkei/SCMP/华尔街见闻，优先级 65）─
+    {
+      name: 'global-media',
+      type: 'custom' as const,
+      config: {
+        name: 'global-media',
+        fetchFunction: async (params: NewsFetchParams): Promise<NewsResult> => {
+          const { fetchGlobalMediaNews } = await import('../sources/global-media');
+          const items = await fetchGlobalMediaNews(params.market);
+          return { items, source: 'global_media', fetchedAt: new Date() };
+        },
+      },
+      markets: ['us', 'hk', 'a', 'btc', 'macro'],
+      priority: 65,
       enabled: true,
     },
     {
