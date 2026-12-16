@@ -153,6 +153,71 @@ const MAX_SLICE_DRAWDOWN_PCT = 10;
 const EMA_KDJ_CONFIRMATION_BARS = 5;
 const MEAN_REVERSION_PRESETS = new Set<StrategyPreset>(['rsi_range', 'macd_rsi_or']);
 
+function hasUptrendSlope(
+  index: number,
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  if (index < 119) return false;
+  const ema20 = indicators.ema[20].series[index].value;
+  const prevEma20 = indicators.ema[20].series[index - 1].value;
+  const ema120 = indicators.ema[120].series[index].value;
+  return ema20 > ema120 && ema20 > prevEma20;
+}
+
+function isMacdMomentumEntry(
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const rsi = indicators.rsi.get(window[index].timestamp)?.value;
+  return evaluateCondition({ type: 'macd_cross', direction: 'golden' }, index, window, indicators)
+    && isUptrendRegime(index, window, indicators)
+    && hasUptrendSlope(index, indicators)
+    && window[index].close > indicators.ema[20].series[index].value
+    && indicators.macd[index].dif > 0
+    && (rsi === undefined || rsi < 65);
+}
+
+function isRsiReboundEntry(
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const kdj = indicators.kdj[index];
+  const macdRising = index > 0 && indicators.macd[index].histogram > indicators.macd[index - 1].histogram;
+  const emaAligned = index < 119 || indicators.ema[20].series[index].value > indicators.ema[120].series[index].value;
+  return isRsiTurningUpFromOversold(index, window, indicators, 35)
+    && (index < 1 || window[index].close >= window[index - 1].close)
+    && (kdj.k > kdj.d || macdRising)
+    && (emaAligned || kdj.k > kdj.d);
+}
+
+function isMacdTrendBreakExit(
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const emaBreak = evaluateCondition({ type: 'ema_cross', direction: 'death' }, index, window, indicators);
+  const macdDeath = evaluateCondition({ type: 'macd_cross', direction: 'death' }, index, window, indicators);
+  const belowEma20 = index >= 19 && window[index].close < indicators.ema[20].series[index].value;
+  return emaBreak || (macdDeath && belowEma20 && indicators.macd[index].dif < 0);
+}
+
+function isRsiReboundExit(
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const rsi = indicators.rsi.get(window[index].timestamp)?.value;
+  const kdj = indicators.kdj[index];
+  if (rsi !== undefined && rsi >= 72 && kdj.k < kdj.d) return true;
+  if (index < 119) return false;
+  const belowEma120 = window[index].close < indicators.ema[120].series[index].value;
+  const belowEma20 = window[index].close < indicators.ema[20].series[index].value;
+  return belowEma120 && belowEma20 && evaluateCondition({ type: 'kdj_cross', direction: 'death' }, index, window, indicators);
+}
+
+/** Causal preset entry evaluation using trend, slope, and momentum filters to prevent overbought/whipsaw entries. */
 function evaluatePresetEntry(
   preset: StrategyPreset,
   strategy: ReturnType<typeof strategyPreset>,
@@ -177,19 +242,49 @@ function evaluatePresetEntry(
     const kdjAligned = index >= 8 && indicators.kdj[index].k > indicators.kdj[index].d;
     return triggeredNow && emaAligned && kdjAligned;
   }
-  if (preset === 'kdj_cross' || preset === 'macd_cross') {
-    return evaluateStrategy(strategy, index, window, indicators) && isUptrendRegime(index, window, indicators);
+  if (preset === 'kdj_cross') {
+    const rsi = indicators.rsi.get(window[index].timestamp)?.value;
+    const macdRising = index > 0 && indicators.macd[index].histogram > indicators.macd[index - 1].histogram;
+    return evaluateCondition({ type: 'kdj_cross', direction: 'golden' }, index, window, indicators)
+      && isUptrendRegime(index, window, indicators)
+      && hasUptrendSlope(index, indicators)
+      && indicators.kdj[index].k < 55
+      && (rsi === undefined || rsi < 60)
+      && macdRising;
   }
-  if (preset === 'rsi_range') {
-    return isRsiTurningUpFromOversold(index, window, indicators, 35);
-  }
+  if (preset === 'macd_cross') return isMacdMomentumEntry(index, window, indicators);
+  if (preset === 'rsi_range') return isRsiReboundEntry(index, window, indicators);
   if (preset === 'macd_rsi_or') {
-    const macdTriggered =
-      evaluateCondition({ type: 'macd_cross', direction: 'golden' }, index, window, indicators)
-      && isUptrendRegime(index, window, indicators);
-    return macdTriggered || isRsiTurningUpFromOversold(index, window, indicators, 35);
+    return isMacdMomentumEntry(index, window, indicators) || isRsiReboundEntry(index, window, indicators);
   }
   return evaluateStrategy(strategy, index, window, indicators);
+}
+
+/** Causal preset exit evaluation avoiding premature oscillator whipsaws while price remains above trend support. */
+function evaluatePresetExit(
+  preset: StrategyPreset,
+  strategy: ReturnType<typeof strategyPreset>,
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const belowEma20 = index >= 19 && window[index].close < indicators.ema[20].series[index].value;
+  if (preset === 'ema_kdj_and') {
+    return evaluateCondition({ type: 'ema_cross', direction: 'death' }, index, window, indicators)
+      || (evaluateCondition({ type: 'kdj_cross', direction: 'death' }, index, window, indicators) && belowEma20);
+  }
+  if (preset === 'kdj_cross') {
+    const emaBreak = evaluateCondition({ type: 'ema_cross', direction: 'death' }, index, window, indicators);
+    const kdjDeath = evaluateCondition({ type: 'kdj_cross', direction: 'death' }, index, window, indicators);
+    const emaDowntrend = index >= 119 && indicators.ema[20].series[index].value <= indicators.ema[120].series[index].value;
+    return emaBreak || (kdjDeath && ((belowEma20 && emaDowntrend) || indicators.kdj[index].k >= 80));
+  }
+  if (preset === 'macd_cross') return isMacdTrendBreakExit(index, window, indicators);
+  if (preset === 'rsi_range') return isRsiReboundExit(index, window, indicators);
+  if (preset === 'macd_rsi_or') {
+    return isMacdTrendBreakExit(index, window, indicators) || isRsiReboundExit(index, window, indicators);
+  }
+  return !!strategy.exit && evaluateStrategy(strategy.exit, index, window, indicators);
 }
 
 function positionAllocationFraction(
@@ -282,7 +377,7 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
           previousEquity = account.equity;
           const canEnter = !account.positions.length && index >= cooldownUntilIndex && account.maxDrawdownPct < MAX_SLICE_DRAWDOWN_PCT;
           pendingEntry = canEnter && evaluatePresetEntry(preset, strategy, index, window, indicators);
-          pendingExit = !!account.positions.length && !!strategy.exit && evaluateStrategy(strategy.exit, index, window, indicators);
+          pendingExit = !!account.positions.length && evaluatePresetExit(preset, strategy, index, window, indicators);
         }
         const account = await engine.summary(userId);
         // Check the accounting identity for every complete round, rather than trusting a signal-only backtest.
