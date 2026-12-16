@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { normalizeSymbol } from '../market-data/symbol';
 import type { Candlestick } from '../market-data/types';
+import type { DualSleevePersistedState } from './dual-sleeve-paper';
 
 const positive = z.number().finite().positive().max(1e12);
 const bps = z.number().finite().min(0).lt(10000).default(5);
@@ -38,6 +39,7 @@ export interface PaperAccount {
   userId: string; initialCapital: number; commissionBps: number; slippageBps: number;
   cash: number; equity: number; realizedPnl: number; unrealizedPnl: number;
   peakEquity: number; maxDrawdownPct: number; positions: PaperPosition[]; ledger: PaperTrade[];
+  dualSleeve?: DualSleevePersistedState;
 }
 function createAccount(userId: string, input: z.input<typeof paperResetSchema> = {}): PaperAccount {
   const config = paperResetSchema.parse(input);
@@ -136,7 +138,16 @@ export class PaperTrader {
   }
   async reset(userId: string, input: z.input<typeof paperResetSchema> = {}): Promise<PaperAccount> {
     const fresh = createAccount(userId, input);
-    return this.store.update(userId, account => { Object.assign(account, fresh); return structuredClone(account); });
+    return this.store.update(userId, account => {
+      Object.assign(account, fresh);
+      delete account.dualSleeve;
+      return structuredClone(account);
+    });
+  }
+  async updateDualSleeveState(userId: string, dualSleeve: DualSleevePersistedState): Promise<void> {
+    await this.store.update(userId, account => {
+      account.dualSleeve = structuredClone(dualSleeve);
+    });
   }
   async placeOrder(userId: string, input: PaperOrder, reason: PaperTrade['reason'] = 'manual'): Promise<PaperTrade> {
     const order = normalize(paperOrderSchema.parse(input));

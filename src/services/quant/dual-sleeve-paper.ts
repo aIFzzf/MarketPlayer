@@ -9,7 +9,7 @@ import { getMacroLeiOverview, type MacroLeiOverview, type MacroLeiStatus } from 
 import { candlesticks, quote } from '../market-data/public-fallback';
 import { normalizeSymbol } from '../market-data/symbol';
 import type { Candlestick, Quote } from '../market-data/types';
-import { PaperAccount, PaperTrade, PaperTrader, paperTrader } from './paper-trader';
+import { PaperAccount, PaperPosition, PaperTrade, PaperTrader, paperTrader } from './paper-trader';
 
 export type SleeveId = 'long_term' | 'short_term';
 
@@ -191,7 +191,7 @@ export interface DualSleeveDependencies {
   now: () => Date;
 }
 
-interface InternalPositionMeta {
+export interface InternalPositionMeta {
   sleeve: SleeveId;
   symbol: string;
   market: ChartMarket;
@@ -206,7 +206,21 @@ interface InternalPositionMeta {
   lastSignalReason?: string;
 }
 
+export interface DualSleevePersistedState {
+  version: 1;
+  holdings: Record<SleeveId, InternalPositionMeta[]>;
+  trades: Record<SleeveId, SleevePaperTrade[]>;
+  cooldownUntil: Record<string, number>;
+  lastExitBarTimestamp: Record<string, number>;
+  recentActions: DualSleeveAction[];
+  macroRegime: MacroRegimeSnapshot | null;
+  lastRunAt: string | null;
+  runCount: number;
+  warnings: string[];
+}
+
 interface UserSleeveState {
+  hydrated: boolean;
   running: boolean;
   intervalSeconds: number;
   shortTermIntervalSeconds: number;
@@ -235,6 +249,31 @@ const EXIT_COOLDOWN_MS = 24 * 3600_000;
 
 function instrumentKey(symbol: string, market: ChartMarket): string {
   return `${market}:${normalizeSymbol(symbol, market)}`;
+}
+
+const LONG_TERM_UNIVERSE_KEYS = new Set(
+  LONG_TERM_UNIVERSE.map(item => instrumentKey(item.symbol, item.market)),
+);
+const SHORT_TERM_UNIVERSE_KEYS = new Set(
+  SHORT_TERM_UNIVERSE.map(item => instrumentKey(item.symbol, item.market)),
+);
+
+function inferSleeveForPosition(pos: PaperPosition): SleeveId {
+  if (pos.stopLossPct !== undefined) {
+    const shortDist = Math.abs(pos.stopLossPct - SHORT_TERM_RISK_BANDS.stopLossPct);
+    const longDist = Math.abs(pos.stopLossPct - LONG_TERM_RISK_BANDS.stopLossPct);
+    return shortDist < longDist ? 'short_term' : 'long_term';
+  }
+  if (pos.takeProfitPct !== undefined) {
+    const shortDist = Math.abs(pos.takeProfitPct - SHORT_TERM_RISK_BANDS.takeProfitPct);
+    const longDist = Math.abs(pos.takeProfitPct - LONG_TERM_RISK_BANDS.takeProfitPct);
+    return shortDist < longDist ? 'short_term' : 'long_term';
+  }
+  const key = instrumentKey(pos.symbol, pos.market);
+  const inLong = LONG_TERM_UNIVERSE_KEYS.has(key);
+  const inShort = SHORT_TERM_UNIVERSE_KEYS.has(key);
+  if (inShort && !inLong) return 'short_term';
+  return 'long_term';
 }
 
 function roundQty(quantity: number): number {
@@ -462,6 +501,7 @@ export class DualSleevePaperEngine {
     let state = this.states.get(userId);
     if (!state) {
       state = {
+        hydrated: false,
         running: false,
         intervalSeconds: DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
         shortTermIntervalSeconds: DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
@@ -492,32 +532,219 @@ export class DualSleevePaperEngine {
     return state;
   }
 
-  private reconcileWithAccount(state: UserSleeveState, account: PaperAccount): void {
-    // If the underlying paper account was reset externally, clear stale sleeve holdings.
+  private hydrateFromPersisted(state: UserSleeveState, persisted: DualSleevePersistedState): void {
+    state.holdings.long_term.clear();
+    state.holdings.short_term.clear();
+    for (const sleeve of ['long_term', 'short_term'] as const) {
+      for (const item of persisted.holdings?.[sleeve] ?? []) {
+        if (!item || item.quantity <= 1e-9) continue;
+        const key = instrumentKey(item.symbol, item.market);
+        state.holdings[sleeve].set(key, { ...structuredClone(item), sleeve });
+      }
+    }
+
+    state.trades = {
+      long_term: structuredClone(persisted.trades?.long_term ?? []).slice(0, MAX_SLEEVE_TRADES),
+      short_term: structuredClone(persisted.trades?.short_term ?? []).slice(0, MAX_SLEEVE_TRADES),
+    };
+    state.cooldownUntil = new Map(
+      Object.entries(persisted.cooldownUntil ?? {}).filter(([, v]) => Number.isFinite(v)),
+    );
+    state.lastExitBarTimestamp = new Map(
+      Object.entries(persisted.lastExitBarTimestamp ?? {}).filter(([, v]) => Number.isFinite(v)),
+    );
+    state.recentActions = structuredClone(persisted.recentActions ?? []).slice(0, MAX_RECENT_ACTIONS);
+    state.macroRegime = persisted.macroRegime ? structuredClone(persisted.macroRegime) : null;
+    state.lastRunAt = persisted.lastRunAt ?? null;
+    state.runCount = Number.isFinite(persisted.runCount) ? persisted.runCount : 0;
+    state.warnings = Array.isArray(persisted.warnings) ? [...persisted.warnings] : [];
+  }
+
+  private serializeState(state: UserSleeveState): DualSleevePersistedState {
+    return {
+      version: 1,
+      holdings: {
+        long_term: [...state.holdings.long_term.values()].map(item => structuredClone(item)),
+        short_term: [...state.holdings.short_term.values()].map(item => structuredClone(item)),
+      },
+      trades: {
+        long_term: structuredClone(state.trades.long_term.slice(0, MAX_SLEEVE_TRADES)),
+        short_term: structuredClone(state.trades.short_term.slice(0, MAX_SLEEVE_TRADES)),
+      },
+      cooldownUntil: Object.fromEntries(state.cooldownUntil.entries()),
+      lastExitBarTimestamp: Object.fromEntries(state.lastExitBarTimestamp.entries()),
+      recentActions: structuredClone(state.recentActions.slice(0, MAX_RECENT_ACTIONS)),
+      macroRegime: state.macroRegime ? structuredClone(state.macroRegime) : null,
+      lastRunAt: state.lastRunAt,
+      runCount: state.runCount,
+      warnings: [...state.warnings],
+    };
+  }
+
+  private async persistState(userId: string, state: UserSleeveState): Promise<void> {
+    if (typeof this.deps.trader.updateDualSleeveState === 'function') {
+      await this.deps.trader.updateDualSleeveState(userId, this.serializeState(state));
+    }
+  }
+
+  private async ensureHydrated(userId: string): Promise<{ state: UserSleeveState; account: PaperAccount }> {
+    const state = this.getOrCreateState(userId);
+    const account = await this.deps.trader.summary(userId);
+    if (!state.hydrated) {
+      if (account.dualSleeve) {
+        this.hydrateFromPersisted(state, account.dualSleeve);
+      }
+      state.hydrated = true;
+    }
+    const changed = this.reconcileWithAccount(state, account);
+    if (changed && (account.positions.length > 0 || account.ledger.length > 0 || Boolean(account.dualSleeve))) {
+      await this.persistState(userId, state);
+    }
+    return { state, account };
+  }
+
+  private reconcileWithAccount(state: UserSleeveState, account: PaperAccount): boolean {
+    // If the underlying paper account was reset externally, clear stale sleeve holdings/trades.
     if (account.positions.length === 0 && account.ledger.length === 0) {
+      const hadActivity =
+        state.holdings.long_term.size > 0 ||
+        state.holdings.short_term.size > 0 ||
+        state.trades.long_term.length > 0 ||
+        state.trades.short_term.length > 0 ||
+        state.cooldownUntil.size > 0 ||
+        state.lastExitBarTimestamp.size > 0 ||
+        state.recentActions.length > 0;
+      if (!hadActivity) return false;
       state.holdings.long_term.clear();
       state.holdings.short_term.clear();
-      return;
+      state.trades.long_term = [];
+      state.trades.short_term = [];
+      state.cooldownUntil.clear();
+      state.lastExitBarTimestamp.clear();
+      state.recentActions = [];
+      state.lastRunAt = null;
+      state.runCount = 0;
+      state.macroRegime = null;
+      return true;
     }
 
-    const accountPosByKey = new Map<string, { quantity: number; markPrice: number }>();
+    let changed = false;
+    const accountPosByKey = new Map<string, PaperPosition>();
     for (const pos of account.positions) {
-      accountPosByKey.set(instrumentKey(pos.symbol, pos.market), {
-        quantity: pos.quantity,
-        markPrice: pos.markPrice,
-      });
+      accountPosByKey.set(instrumentKey(pos.symbol, pos.market), pos);
     }
 
+    // 1. Prune holdings no longer present in the underlying paper account and refresh marks.
     for (const sleeve of ['long_term', 'short_term'] as const) {
       for (const [key, meta] of state.holdings[sleeve].entries()) {
         const acctPos = accountPosByKey.get(key);
         if (!acctPos || acctPos.quantity <= 1e-9) {
           state.holdings[sleeve].delete(key);
+          changed = true;
         } else {
           meta.markPrice = acctPos.markPrice;
         }
       }
     }
+
+    // 2. Clamp over-allocated holdings or adopt unattributed positions after restarts / external fills.
+    const latestBuyByKey = new Map<string, PaperTrade>();
+    const latestTradeByKey = new Map<string, PaperTrade>();
+    for (const trade of account.ledger) {
+      const key = instrumentKey(trade.symbol, trade.market);
+      latestTradeByKey.set(key, trade);
+      if (trade.side === 'buy') {
+        latestBuyByKey.set(key, trade);
+      }
+    }
+
+    for (const [key, acctPos] of accountPosByKey.entries()) {
+      const lt = state.holdings.long_term.get(key);
+      const st = state.holdings.short_term.get(key);
+      const trackedQty = (lt?.quantity ?? 0) + (st?.quantity ?? 0);
+
+      if (trackedQty > acctPos.quantity + 1e-6) {
+        const scale = acctPos.quantity / trackedQty;
+        for (const [sleeve, meta] of [['long_term', lt], ['short_term', st]] as const) {
+          if (!meta) continue;
+          meta.quantity = roundQty(meta.quantity * scale);
+          meta.costBasis *= scale;
+          if (meta.quantity <= 1e-9) {
+            state.holdings[sleeve].delete(key);
+          }
+        }
+        changed = true;
+        continue;
+      }
+
+      const missingQty = roundQty(acctPos.quantity - trackedQty);
+      if (missingQty <= 1e-6) continue;
+
+      const inferredSleeve = inferSleeveForPosition(acctPos);
+      const targetSleeve: SleeveId =
+        lt && !st && inferredSleeve === 'long_term'
+          ? 'long_term'
+          : st && !lt && inferredSleeve === 'short_term'
+            ? 'short_term'
+            : inferredSleeve;
+      const defaultBands = targetSleeve === 'long_term' ? LONG_TERM_RISK_BANDS : SHORT_TERM_RISK_BANDS;
+      const latestBuy = latestBuyByKey.get(key);
+      const missingCostBasis = acctPos.quantity > 0 ? acctPos.costBasis * (missingQty / acctPos.quantity) : 0;
+      const existingTarget = state.holdings[targetSleeve].get(key);
+
+      if (existingTarget) {
+        const nextQty = existingTarget.quantity + missingQty;
+        existingTarget.averageCost =
+          (existingTarget.averageCost * existingTarget.quantity + acctPos.averageCost * missingQty) / nextQty;
+        existingTarget.quantity = nextQty;
+        existingTarget.costBasis += missingCostBasis;
+        existingTarget.markPrice = acctPos.markPrice;
+        if (existingTarget.stopLossPct === undefined) {
+          existingTarget.stopLossPct = acctPos.stopLossPct ?? defaultBands.stopLossPct;
+        }
+        if (existingTarget.takeProfitPct === undefined) {
+          existingTarget.takeProfitPct = acctPos.takeProfitPct ?? defaultBands.takeProfitPct;
+        }
+        if (existingTarget.openedBarTimestamp === undefined && latestBuy) {
+          existingTarget.openedBarTimestamp = latestBuy.timestamp;
+        }
+      } else {
+        state.holdings[targetSleeve].set(key, {
+          sleeve: targetSleeve,
+          symbol: acctPos.symbol,
+          market: acctPos.market,
+          quantity: missingQty,
+          averageCost: acctPos.averageCost,
+          costBasis: missingCostBasis,
+          markPrice: acctPos.markPrice,
+          stopLossPct: acctPos.stopLossPct ?? defaultBands.stopLossPct,
+          takeProfitPct: acctPos.takeProfitPct ?? defaultBands.takeProfitPct,
+          openedAt: latestBuy ? new Date(latestBuy.timestamp * 1000).toISOString() : this.deps.now().toISOString(),
+          openedBarTimestamp: latestBuy?.timestamp,
+          lastSignalReason: '重启后从模拟账户持仓恢复归属',
+        });
+      }
+      changed = true;
+    }
+
+    // 3. Rehydrate exit cooldown guards from ledger for closed symbols so restarts cannot re-enter the same bar.
+    const nowMs = this.deps.now().getTime();
+    for (const [key, latestTrade] of latestTradeByKey.entries()) {
+      if (latestTrade.side !== 'sell' || state.holdings.short_term.has(key)) continue;
+      const cdKey = `short_term:${key}`;
+      const prevExitBar = state.lastExitBarTimestamp.get(cdKey);
+      if (prevExitBar === undefined || latestTrade.timestamp > prevExitBar) {
+        state.lastExitBarTimestamp.set(cdKey, latestTrade.timestamp);
+        changed = true;
+      }
+      const inferredCooldownUntil = latestTrade.timestamp * 1000 + EXIT_COOLDOWN_MS;
+      if (inferredCooldownUntil > nowMs && !state.cooldownUntil.has(cdKey)) {
+        state.cooldownUntil.set(cdKey, inferredCooldownUntil);
+        changed = true;
+      }
+    }
+
+    return changed;
   }
 
   private recordFill(
@@ -673,17 +900,14 @@ export class DualSleevePaperEngine {
   }
 
   async getStatus(userId: string): Promise<DualSleeveStatus> {
-    const state = this.getOrCreateState(userId);
-    const account = await this.deps.trader.summary(userId);
+    const { state, account } = await this.ensureHydrated(userId);
     return this.buildStatus(state, account);
   }
 
   async placeSleeveOrder(userId: string, rawInput: SleevePaperOrderInput): Promise<DualSleeveOrderResult> {
     const input = sleevePaperOrderSchema.parse(rawInput);
     const normalizedSymbol = normalizeSymbol(input.symbol, input.market);
-    const state = this.getOrCreateState(userId);
-    const account = await this.deps.trader.summary(userId);
-    this.reconcileWithAccount(state, account);
+    const { state } = await this.ensureHydrated(userId);
 
     let resolvedPrice = input.price;
     if (resolvedPrice === undefined) {
@@ -745,6 +969,7 @@ export class DualSleevePaperEngine {
       stopLossPct,
       takeProfitPct,
     );
+    await this.persistState(userId, state);
 
     const updatedAccount = await this.deps.trader.summary(userId);
     return {
@@ -764,6 +989,7 @@ export class DualSleevePaperEngine {
     const warnings: string[] = [];
 
     try {
+      await this.ensureHydrated(userId);
       // 1. Fetch live macro regime
       let macroRegime: MacroRegimeSnapshot;
       try {
@@ -842,10 +1068,14 @@ export class DualSleevePaperEngine {
       state.lastRunAt = this.deps.now().toISOString();
       state.runCount += 1;
       state.warnings = warnings;
+      await this.persistState(userId, state);
 
       const finalAccount = await this.deps.trader.summary(userId);
       return this.buildStatus(state, finalAccount);
     } finally {
+      if (state.hydrated) {
+        await this.persistState(userId, state).catch(() => undefined);
+      }
       state.inFlight = false;
     }
   }
