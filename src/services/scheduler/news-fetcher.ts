@@ -5,7 +5,7 @@ import { enqueueNewsItem } from '../../queues/news-queue';
 import { newsService } from '../news/adapters/service';
 import { translateNewsItem, translateNewsItemsToChinese } from '../news/translator';
 import { fetchVipSocialNews } from '../news/sources/vip-social';
-import { filterHighSignalNews, isDemoNews } from '../news/quality-filter';
+import { filterHighSignalNews, isDemoNews, scoreNewsImportance } from '../news/quality-filter';
 import { logger } from '../../utils/logger';
 import { getMarketSession } from '../../utils/market-hours';
 import { config } from '../../config';
@@ -105,23 +105,35 @@ async function persistAndQueue(
   let persistedCount = 0;
   const fresh = freshNewsItems(items).filter(item => !isDemoNews(item));
   const eligible = config.NEWS_FILTER_COMMENTARY !== false ? filterHighSignalNews(fresh) : fresh;
+  const createdItems: Array<{ created: NewsItem; item: Partial<NewsItem> }> = [];
   for (const item of await translateNewsItemsToChinese(eligible)) {
     const created = await createNewsItem(item);
     if (created) {
       persistedCount++;
       // Keep every source in the timeline, but notify/analyze a headline revision only once.
       if (created.firstRevision === false) continue;
-      // Capture must not be blocked by signal cooldowns, AI budgets or queue outages.
-      try {
-        if (!config.ENABLE_AI_SIGNAL) {
-          await enqueueNewsItem(created.id);
-          continue;
-        }
-        const eligible = await applyPreFilter([item], market);
-        if (eligible.length) await enqueueNewsItem(created.id);
-      } catch (error) {
-        logger.error(`News ${created.id} persisted but analysis enqueue failed:`, error);
+      createdItems.push({ created, item });
+    }
+  }
+  // Enqueue highest-importance catalysts first so critical shocks are not starved by routine items in the same batch.
+  createdItems.sort((a, b) => {
+    const scoreDiff = scoreNewsImportance(b.created).score - scoreNewsImportance(a.created).score;
+    if (scoreDiff !== 0) return scoreDiff;
+    const ta = a.created.publishedAt ? new Date(a.created.publishedAt).getTime() : 0;
+    const tb = b.created.publishedAt ? new Date(b.created.publishedAt).getTime() : 0;
+    return tb - ta;
+  });
+  for (const { created, item } of createdItems) {
+    // Capture must not be blocked by signal cooldowns, AI budgets or queue outages.
+    try {
+      if (!config.ENABLE_AI_SIGNAL) {
+        await enqueueNewsItem(created.id);
+        continue;
       }
+      const passed = await applyPreFilter([item], market);
+      if (passed.length) await enqueueNewsItem(created.id);
+    } catch (error) {
+      logger.error(`News ${created.id} persisted but analysis enqueue failed:`, error);
     }
   }
   return persistedCount;

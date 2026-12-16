@@ -189,6 +189,38 @@ describe('Strict Institutional Push Gate — Real DB Garbage Blocked', () => {
         market: 'us',
       },
     ],
+    [
+      'Negated non-corporate court ruling (未获批准)',
+      {
+        source: 'wallstreetcn',
+        title: '法国极右翼总统候选人勒庞推动将腐败案裁决推迟至选举后的请求未获批准。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Negated delisting headline (不会退市)',
+      {
+        source: 'nikkei',
+        title: '日本电产不会仅因缺乏廉洁审计而退市：东京证券交易所',
+        market: 'macro',
+      },
+    ],
+    [
+      'Wishful ceasefire headline (希望停火)',
+      {
+        source: 'wallstreetcn',
+        title: '马克龙：希望俄乌节日停火转化为持久休战',
+        market: 'macro',
+      },
+    ],
+    [
+      'Personal finance Q&A advice column (MarketWatch)',
+      {
+        source: 'marketwatch',
+        title: '“我压力很大”：我的妻子想买一套价值 45 万美元的房子，但我们有三个孩子，只有 8 万美元的现金。谁是对的？',
+        market: 'us',
+      },
+    ],
   ];
 
   it.each(realGarbageCases)('blocks %s from push gate and priority alerts', async (_label, item) => {
@@ -406,6 +438,62 @@ describe('Per-User Push Rate Limiter & Structured Formatting', () => {
     await pushRawNewsToSubscribers(critical3); // 6th push in 1h -> blocked even for critical!
 
     expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(5);
+  });
+
+  it('preserves standard slots when critical items arrive first and does not burn quota on failed deliveries', async () => {
+    // 2 critical items arrive first in the hour
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'reuters',
+      title: 'FOMC cuts interest rates by 50 bps in emergency decision',
+      market: 'macro',
+    }));
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'bloomberg',
+      title: 'OPEC+ announces 2 million barrel oil output cut',
+      market: 'macro',
+    }));
+
+    // Next delivery fails on all channels -> must NOT consume standard quota
+    jest.mocked(notificationRegistry.dispatch).mockResolvedValueOnce({
+      email: { status: 'failed', error: 'Delivery failed' },
+    });
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'google_news',
+      title: 'FDA approves new cancer therapy',
+      market: 'us',
+      symbols: ['PFE.US'],
+    }));
+
+    // All 3 standard slots must still remain available
+    const standards = [
+      makeNews({ source: 'google_news', title: 'Apple shares jump 6% after product demand surge', market: 'us', symbols: ['AAPL.US'] }),
+      makeNews({ source: 'google_news', title: 'Company files for bankruptcy after debt default', market: 'us', symbols: ['XYZ.US'] }),
+      makeNews({ source: 'google_news', title: 'GameStop 申请发行 6 亿股新股', market: 'us', symbols: ['GME.US'] }),
+    ];
+    for (const item of standards) {
+      await pushRawNewsToSubscribers(item);
+    }
+
+    // 4th standard item exceeds max 3 standard/h
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'google_news',
+      title: 'Tesla announces $5 billion share buyback',
+      market: 'us',
+      symbols: ['TSLA.US'],
+    }));
+
+    // 2 critical + 1 failed + 3 standard = 6 dispatch attempts, 5 delivered, 4th standard blocked
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(6);
+  });
+
+  it('still allows concrete signed ceasefire agreements through geopolitics_trade', () => {
+    const scored = scoreNewsImportance({
+      source: 'reuters',
+      title: '以色列与哈马斯宣布达成停火协议',
+      market: 'macro',
+    });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
   });
 
   it('formats pushed news body with 【权威来源】【核心事件】【方向与影响】【涉及标的】', () => {
