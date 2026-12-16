@@ -21,6 +21,7 @@ import { analyzeNewsImpact } from '../../services/news/impact-analyzer';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { getBrokerAdapter } from '../../services/broker';
 import { config } from '../../config';
+import { logger } from '../../utils/logger';
 import { translateNewsItemsToChinese } from '../../services/news/translator';
 import { notificationChannelsSchema, notificationSettingsSchema, safeNotificationSettings } from '../../services/notification/settings';
 import { notificationRegistry } from '../../services/notification/registry';
@@ -210,7 +211,19 @@ router.post('/market/news/refresh', endpoint(async (_req, res) => {
 router.get('/trade/overview', endpoint(async (_req, res) => {
   const id = userId(res);
   const [accountSnapshot, signals, deliveries, orders, protections, recentNews] = await Promise.all([
-    getBrokerAdapter(config.PREFERRED_BROKER).getAccountSnapshotForOrder(id),
+    getBrokerAdapter(config.PREFERRED_BROKER).getAccountSnapshotForOrder(id).catch(err => {
+      logger.warn(`Trade overview account snapshot unavailable (${config.PREFERRED_BROKER}): ${err instanceof Error ? err.message : String(err)}`);
+      return {
+        broker: config.PREFERRED_BROKER,
+        totalAssets: 0,
+        availableCash: 0,
+        cashByCurrency: [],
+        positions: [],
+        totalPositionPct: 0,
+        fetchedAt: new Date(),
+        source: 'live' as const,
+      };
+    }),
     query('SELECT s.* FROM signals s WHERE EXISTS (SELECT 1 FROM signal_deliveries d WHERE d.signal_id = s.id AND d.user_id = $1) ORDER BY s.created_at DESC LIMIT 50', [id]),
     query('SELECT * FROM signal_deliveries WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 50', [id]),
     query('SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),

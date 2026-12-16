@@ -273,3 +273,26 @@ it('registers a separate public client for a different callback URL', async () =
     expect(requests.filter(item => item.path === '/register')).toHaveLength(before + 1);
   } finally { delete (config as any).LONGBRIDGE_OAUTH_CALLBACK_URL; }
 });
+
+it.each([
+  { label: 'single balance object', payload: { currency: 'HKD', total_cash: '500', net_assets: '1200', cash_infos: { currency: 'HKD', available_cash: '500' } }, expected: { currency: 'HKD', netAssets: 1200, cashInfos: [{ currency: 'HKD', availableCash: 500, totalCash: undefined }] } },
+  { label: 'nested data.balances envelope', payload: { data: { balances: [{ currency: 'USD', total_cash: '750', net_assets: '1000', cash_infos: [{ currency: 'USD', available_cash: '750' }] }] } }, expected: { currency: 'USD', netAssets: 1000, cashInfos: [{ currency: 'USD', availableCash: 750, totalCash: undefined }] } },
+  { label: 'single balance without cash_infos', payload: { currency: 'USD', total_cash: '400', net_assets: '1000' }, expected: { currency: 'USD', netAssets: 1000, totalCash: 400, cashInfos: [] } },
+])('parses Longbridge MCP account_balance from $label', async ({ payload, expected }) => {
+  const spy = jest.spyOn(LongbridgeMcpClient.prototype, 'callTool').mockResolvedValueOnce(payload);
+  try {
+    const [balance] = await new LongbridgeMcpContext(origin + '/mcp', 'token').accountBalance();
+    expect(balance).toMatchObject(expected);
+  } finally { spy.mockRestore(); }
+});
+
+it('parses Longbridge MCP quote responses wrapped in an object envelope or single record', async () => {
+  const spy = jest.spyOn(LongbridgeMcpClient.prototype, 'callTool')
+    .mockResolvedValueOnce({ quotes: [{ symbol: 'AAPL.US', last_done: '25.5' }] })
+    .mockResolvedValueOnce({ symbol: 'TSLA.US', last_done: '310' });
+  try {
+    const context = new LongbridgeMcpContext(origin + '/mcp', 'token');
+    expect(await context.quotes(['AAPL.US'])).toMatchObject([{ symbol: 'AAPL.US', price: 25.5 }]);
+    expect(await context.quotes(['TSLA.US'])).toMatchObject([{ symbol: 'TSLA.US', price: 310 }]);
+  } finally { spy.mockRestore(); }
+});

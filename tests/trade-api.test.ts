@@ -5,6 +5,7 @@ import { AddressInfo } from 'net';
 import { once } from 'events';
 import { createServer } from 'http';
 import jwt from 'jsonwebtoken';
+import { z } from 'zod';
 import WebSocket from 'ws';
 import { httpServer, webSocketHub } from '../src/api/server';
 import * as db from '../src/db/queries';
@@ -705,4 +706,22 @@ it('authenticates decision history and strictly validates step comments', async 
   for (const invalid of [{ note: ' ' }, { userId: 'other' }, { base: -1 }, { verdict: 'buy' }, { note: 'x'.repeat(1501) }]) {
     expect((await api(url, { ...draft, ...invalid })).status).toBe(400);
   }
+});
+
+it('keeps /trade/overview available when broker snapshot fails with a ZodError or broker error', async () => {
+  const zodFailure = z.array(z.record(z.unknown())).safeParse({});
+  if (zodFailure.success) throw new Error('Expected ZodError');
+  adapter.getAccountSnapshotForOrder.mockRejectedValueOnce(zodFailure.error);
+  jest.mocked(query).mockImplementation(async sql => sql.includes('FROM orders') ? [order] : []);
+  const first = await api('/trade/overview');
+  expect(first.status).toBe(200);
+  expect(first.body).toMatchObject({
+    accountSnapshot: { broker: 'longbridge', totalAssets: 0, availableCash: 0, positions: [], totalPositionPct: 0, source: 'live' },
+    orders: [order],
+  });
+
+  adapter.getAccountSnapshotForOrder.mockRejectedValueOnce(new Error('Longbridge MCP request failed'));
+  const second = await api('/trade/overview');
+  expect(second.status).toBe(200);
+  expect(second.body.accountSnapshot).toMatchObject({ broker: 'longbridge', totalAssets: 0, positions: [] });
 });
