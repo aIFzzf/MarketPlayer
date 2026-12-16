@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
-import { headlineKey, isDemoNews, priorityNews } from '../news/quality-filter';
+import { headlineKey, isDemoNews, scoreNewsImportance, NewsImportanceScore } from '../news/quality-filter';
+import { claimSemanticEvent, resetSemanticDedupCacheForTests } from '../news/event';
 import { analyzeNewsImpact, formatNewsPushBody } from '../news/impact-analyzer';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { getUserById, getOrder, getSignal, getAllUsers } from '../../db/queries';
@@ -103,22 +104,106 @@ export async function pushSignalToUser(
   });
 }
 
+export const NEWS_PUSH_RATE_LIMITS = {
+  maxPerHour: 3,
+  maxPer24h: 12,
+  criticalExtraSlots: 2,
+  criticalMinScore: 90,
+} as const;
+
+const memoryPushTimestampsByUser = new Map<string, number[]>();
+
+export function resetNewsPushGateStateForTests(): void {
+  memoryPushTimestampsByUser.clear();
+  resetSemanticDedupCacheForTests();
+}
+
 // Collapse identical headlines across sources and markets, retaining numeric revisions.
 async function claimHeadline(userId: string, item: NewsItem): Promise<boolean> {
   const title = headlineKey(item);
   const digest = createHash('sha256').update(title).digest('hex');
   try {
-    return !!await redisClient.set(`news:headline:${userId}:${digest}`, '1', { NX: true, EX: 86400 });
+    if (typeof redisClient?.set === 'function') {
+      return !!await redisClient.set(`news:headline:${userId}:${digest}`, '1', { NX: true, EX: 86400 });
+    }
+    return true;
   } catch { return true; } // Best effort when Redis is unavailable.
+}
+
+async function consumeNewsPushQuota(userId: string, importance: NewsImportanceScore): Promise<boolean> {
+  const isCritical = importance.score >= NEWS_PUSH_RATE_LIMITS.criticalMinScore;
+  const hourLimit = NEWS_PUSH_RATE_LIMITS.maxPerHour + (isCritical ? NEWS_PUSH_RATE_LIMITS.criticalExtraSlots : 0);
+  const dayLimit = NEWS_PUSH_RATE_LIMITS.maxPer24h + (isCritical ? NEWS_PUSH_RATE_LIMITS.criticalExtraSlots : 0);
+
+  const hasRedisCounters =
+    typeof redisClient?.get === 'function'
+    && typeof redisClient?.incr === 'function'
+    && typeof redisClient?.expire === 'function';
+
+  if (hasRedisCounters) {
+    try {
+      const now = new Date();
+      const hourBucket = now.toISOString().slice(0, 13); // YYYY-MM-DDTHH
+      const dayBucket = now.toISOString().slice(0, 10);  // YYYY-MM-DD
+      const hourKey = `news:push:rate:1h:${userId}:${hourBucket}`;
+      const dayKey = `news:push:rate:24h:${userId}:${dayBucket}`;
+
+      const [hourRaw, dayRaw] = await Promise.all([redisClient.get(hourKey), redisClient.get(dayKey)]);
+      const hourCount = Number(hourRaw || 0);
+      const dayCount = Number(dayRaw || 0);
+      if (hourCount >= hourLimit || dayCount >= dayLimit) {
+        return false;
+      }
+
+      const nextHour = await redisClient.incr(hourKey);
+      if (nextHour === 1) await redisClient.expire(hourKey, 3600);
+      const nextDay = await redisClient.incr(dayKey);
+      if (nextDay === 1) await redisClient.expire(dayKey, 86400);
+      return true;
+    } catch {
+      // Fall back to in-memory sliding window
+    }
+  }
+
+  const nowMs = Date.now();
+  const oneHourAgo = nowMs - 3600 * 1000;
+  const oneDayAgo = nowMs - 86400 * 1000;
+  const existing = (memoryPushTimestampsByUser.get(userId) || []).filter(ts => ts > oneDayAgo);
+  const lastHourCount = existing.filter(ts => ts > oneHourAgo).length;
+
+  if (lastHourCount >= hourLimit || existing.length >= dayLimit) {
+    memoryPushTimestampsByUser.set(userId, existing);
+    return false;
+  }
+
+  existing.push(nowMs);
+  memoryPushTimestampsByUser.set(userId, existing);
+  return true;
+}
+
+async function authorizeNewsPushForUser(
+  userId: string,
+  newsItem: NewsItem,
+  importance: NewsImportanceScore,
+): Promise<boolean> {
+  if (!await claimHeadline(userId, newsItem)) return false;
+  if (!await claimSemanticEvent(`push:${userId}`, newsItem)) return false;
+  if (!await consumeNewsPushQuota(userId, importance)) {
+    logger.info(`News push rate-limited for user=${userId} (score=${importance.score}, tier=${importance.tier})`);
+    return false;
+  }
+  return true;
 }
 
 export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysis: AnalysisResult): Promise<PushResult> {
   if (isDemoNews(newsItem)) return {};
   const impact = analyzeNewsImpact(newsItem, analysis);
   publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact }, analysis }, user.id);
-  if (!priorityNews(newsItem).pass || !await claimHeadline(user.id, newsItem)) return {};
+  const importance = scoreNewsImportance(newsItem);
+  if (!importance.pushEligible || !await authorizeNewsPushForUser(user.id, newsItem, importance)) return {};
   const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, formatNewsPushBody(newsItem, analysis), {
     market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+    importanceScore: importance.score, importanceTier: importance.tier,
   });
   return pushLegacyCompatible(user, payload, {
     discord: () => user.discordUserId ? sendDiscordMessage(user.discordUserId, buildNewsOnlyMessage(newsItem, analysis)) : Promise.resolve(null),
@@ -128,7 +213,8 @@ export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysi
 }
 
 export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void> {
-  if (!priorityNews(newsItem).pass) return;
+  const importance = scoreNewsImportance(newsItem);
+  if (!importance.pushEligible) return;
   const users = await getAllUsers().catch(() => [] as User[]);
   const targets = users.filter(user =>
     user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
@@ -138,14 +224,16 @@ export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void
   const body = formatNewsPushBody(newsItem);
   const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, body, {
     market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+    importanceScore: importance.score, importanceTier: importance.tier,
   });
   await Promise.allSettled(targets.map(async user => {
-    if (await claimHeadline(user.id, newsItem)) await pushNotification(user, payload);
+    if (await authorizeNewsPushForUser(user.id, newsItem, importance)) await pushNotification(user, payload);
   }));
 }
 
 export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Promise<void> {
-  if (isDemoNews(newsItem) || !priorityNews(newsItem).pass) return;
+  const importance = scoreNewsImportance(newsItem);
+  if (isDemoNews(newsItem) || !importance.pushEligible) return;
   const impact = analyzeNewsImpact(newsItem);
   publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact } });
   const users = await getAllUsers().catch(() => [] as User[]);
@@ -159,11 +247,12 @@ export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Prom
   const payload: NotificationPayload = {
     ...createNotificationPayload('news', title, body, {
       market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url, vip: true,
+      importanceScore: importance.score, importanceTier: importance.tier,
     }),
-    urgency: 'high',
+    urgency: importance.tier === 'critical' ? 'high' : 'high',
   };
   await Promise.allSettled(targets.map(async user => {
-    if (await claimHeadline(user.id, newsItem)) await pushNotification(user, payload);
+    if (await authorizeNewsPushForUser(user.id, newsItem, importance)) await pushNotification(user, payload);
   }));
 }
 

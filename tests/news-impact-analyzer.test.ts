@@ -15,8 +15,9 @@ describe('News impact analyzer & push formatter', () => {
     expect(impact.symbols).toEqual(expect.arrayContaining(['NVDA.US', 'SOXX.US', 'KWEB.US', '9988.HK']));
 
     const body = formatNewsPushBody(item);
-    expect(body).toContain('【事件】');
-    expect(body).toContain('【方向分析】偏空');
+    expect(body).toContain('【权威来源】');
+    expect(body).toContain('【核心事件】');
+    expect(body).toContain('【方向与影响】偏空');
     expect(body).toContain('【涉及标的】');
     expect(body).toContain('NVDA.US');
   });

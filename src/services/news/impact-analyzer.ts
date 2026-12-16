@@ -1,9 +1,11 @@
 import { NewsItem } from '../../models/signal';
 import { AnalysisResult } from '../ai/analyzer';
+import { stripHeadlineDecorations } from './event';
 
 export type ImpactDirection = 'bullish' | 'bearish' | 'two_way';
 
 export interface NewsImpactAnalysis {
+  sourceLabel: string;
   event: string;
   direction: ImpactDirection;
   directionLabel: string;
@@ -47,15 +49,47 @@ const BEARISH_PATTERNS: RegExp[] = [
 ];
 
 const BULLISH_PATTERNS: RegExp[] = [
-  /\b(rate cut|dovish|easing|stimulus|liquidity|qe|lower rate)\b|降息|鸽派|宽松|刺激|放水|降准/i,
+  /\b(rate cut|cuts?\s+(?:interest\s+)?rates?|dovish|easing|stimulus|liquidity|qe|lower rate)\b|降息|鸽派|宽松|刺激|放水|降准/i,
   /\b(beat|beats|surge|rally|soar|record high|upgrade|buyback|approval|approved|deal|agreement|truce|ceasefire|boost|breakthrough|launch)\b|超预期|大涨|飙升|新高|上调|回购|获批|达成协议|缓和|停火|突破|利好/i,
 ];
 
+const AUTHORITY_SOURCE_LABELS: Array<[RegExp, string]> = [
+  [/\breuters\b|路透/i, '路透社 (Reuters)'],
+  [/\bbloomberg\b|彭博/i, '彭博社 (Bloomberg)'],
+  [/\b(?:wsj|wall\s+street\s+journal)\b|华尔街日报/i, '华尔街日报 (WSJ)'],
+  [/\b(?:ft|financial\s+times)\b|金融时报/i, '金融时报 (FT)'],
+  [/\bcnbc\b/i, 'CNBC'],
+  [/\bmarketwatch\b|市场观察/i, 'MarketWatch'],
+  [/\bnikkei\b|日经/i, '日经亚洲 (Nikkei)'],
+  [/\bfed_official\b|federalreserve\.gov/i, '美联储官方 (Fed)'],
+  [/\becb_official\b|ecb\.europa\.eu/i, '欧洲央行官方 (ECB)'],
+  [/\bboj_official\b|boj\.or\.jp/i, '日本央行官方 (BOJ)'],
+  [/\bpboc_official\b/i, '中国央行官方 (PBOC)'],
+  [/\bwallstreetcn\b|华尔街见闻/i, '华尔街见闻'],
+  [/\bcls\b|财联社/i, '财联社'],
+  [/\bscmp\b|南华早报/i, '南华早报 (SCMP)'],
+  [/\bsec_edgar\b|sec\.gov/i, '美国证监会 (SEC)'],
+  [/\bjin10\b|金十/i, '金十数据'],
+  [/\bcaixin\b|财新/i, '财新'],
+  [/\bvip_social\b/i, 'VIP 核心信源'],
+  [/\bcoindesk\b/i, 'CoinDesk'],
+  [/\btheblock\b/i, 'The Block'],
+];
+
+export function formatAuthoritySource(source?: string, url?: string): string {
+  const probe = `${source || ''} ${url || ''}`.trim();
+  for (const [pattern, label] of AUTHORITY_SOURCE_LABELS) {
+    if (pattern.test(probe)) return label;
+  }
+  const cleanSource = (source || '').trim();
+  return cleanSource || '财经快讯';
+}
+
 function cleanEventText(newsItem: Partial<NewsItem>): string {
-  const title = (newsItem.title || '').trim();
-  const source = (newsItem.source || '').trim();
+  const stripped = stripHeadlineDecorations(newsItem.title || '');
+  const title = stripped || (newsItem.title || '').trim();
   if (!title) return '最新市场快讯';
-  return source ? `${title}（来源：${source}）` : title;
+  return title;
 }
 
 function normalizeCandidateSymbol(raw: string): string | null {
@@ -131,6 +165,7 @@ export function analyzeNewsImpact(
   }
 
   return {
+    sourceLabel: formatAuthoritySource(newsItem.source, newsItem.url),
     event: cleanEventText(newsItem),
     direction,
     directionLabel: directionToLabel(direction),
@@ -145,8 +180,9 @@ export function formatNewsPushBody(
 ): string {
   const impact = analyzeNewsImpact(newsItem, aiAnalysis);
   const lines = [
-    `【事件】${impact.event}`,
-    `【方向分析】${impact.directionLabel}｜${impact.analysis}`,
+    `【权威来源】${impact.sourceLabel}`,
+    `【核心事件】${impact.event}`,
+    `【方向与影响】${impact.directionLabel}｜${impact.analysis}`,
     `【涉及标的】${impact.symbols.join(', ')}`,
   ];
   return lines.join('\n');

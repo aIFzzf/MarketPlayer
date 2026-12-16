@@ -302,7 +302,7 @@ describe('VIP Social / Celebrity Tracker', () => {
           eventType: 'news',
           urgency: 'high',
           title: '🔴 [VIP·特朗普] 特朗普宣布对中国进口商品加征60%关税 [偏空 📉]',
-          body: expect.stringMatching(/【事件】.*加征60%关税.*\n【方向分析】偏空.*\n【涉及标的】.*SPY.US/),
+          body: expect.stringMatching(/【权威来源】.*\n【核心事件】.*加征60%关税.*\n【方向与影响】偏空.*\n【涉及标的】.*SPY.US/),
         }),
         {},
       );
@@ -353,12 +353,12 @@ describe('VIP Social / Celebrity Tracker', () => {
     });
   });
 
-  describe('news-quality-filter.js VIP bypass', () => {
-    it('always preserves vip_social items and [VIP·...] headlines even under priority/commentary filter', () => {
+  describe('VIP social strict core-event push gate (no free pass)', () => {
+    it('blocks speculative/commentary VIP posts while allowing concrete policy/tariff statements', () => {
       const speculativeVipBySource = {
         source: 'vip_social',
         title: 'Why Trump might be worried about yields?',
-        content: 'Commentary-like phrasing that would normally be filtered.',
+        content: 'Commentary-like phrasing that must be filtered even for VIP.',
         url: 'https://x.com/realDonaldTrump/status/123',
       };
       const vipByPrefix = {
@@ -367,11 +367,18 @@ describe('VIP Social / Celebrity Tracker', () => {
         content: 'Speculative phrasing.',
         url: 'https://x.com/elonmusk/status/456',
       };
+      const concreteVipTariff = {
+        source: 'vip_social',
+        title: '[VIP·特朗普] 特朗普宣布对中国进口商品加征60%关税',
+        url: 'https://truthsocial.com/@realDonaldTrump/posts/999',
+      };
 
-      expect(isHighSignalNews(speculativeVipBySource)).toEqual({ pass: true, category: 'vip' });
-      expect(priorityNews(speculativeVipBySource)).toEqual({ pass: true, category: 'vip' });
-      expect(isHighSignalNews(vipByPrefix)).toEqual({ pass: true, category: 'vip' });
-      expect(priorityNews(vipByPrefix)).toEqual({ pass: true, category: 'vip' });
+      expect(isHighSignalNews(speculativeVipBySource).pass).toBe(false);
+      expect(priorityNews(speculativeVipBySource).pass).toBe(false);
+      expect(isHighSignalNews(vipByPrefix).pass).toBe(false);
+      expect(priorityNews(vipByPrefix).pass).toBe(false);
+      expect(isHighSignalNews(concreteVipTariff)).toEqual({ pass: true, category: 'vip' });
+      expect(priorityNews(concreteVipTariff)).toEqual({ pass: true, category: 'vip' });
     });
   });
 });
