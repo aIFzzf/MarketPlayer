@@ -101,6 +101,7 @@ it('guards createNewsItem against same-source duplicate event revisions while ke
 
   const [sql, params] = jest.mocked(queryOne).mock.calls[0];
   expect(sql).toContain('existing.source = $1::varchar');
+  expect(sql).toContain('existing.url = $5::text');
   expect(sql).toContain('existing.event_key = $10::text');
   expect(sql).toContain('existing.title = $3::text');
   expect(sql).toContain('r.revision = $11::text');
@@ -108,4 +109,23 @@ it('guards createNewsItem against same-source duplicate event revisions while ke
   expect(params?.[0]).toBe('wsj');
   expect(params?.[9]).toMatch(/^[a-f0-9]{64}$/);
   expect(params?.[10]).toMatch(/^[a-f0-9]{64}$/);
+});
+
+it('canonicalizes tracking params and still guards same-source URL/title duplicates when event_key is null', async () => {
+  await createNewsItem({
+    source: 'eastmoney',
+    externalId: 'https://finance.eastmoney.com/a/202612173958254765.html?utm_source=rss&oc=5',
+    title: '东方财富财经早餐',
+    url: 'https://finance.eastmoney.com/a/202612173958254765.html?utm_source=rss&oc=5',
+    market: 'a',
+    triggerType: 'news',
+  });
+
+  const [sql, params] = jest.mocked(queryOne).mock.calls[0];
+  expect(params?.[1]).toBe('https://finance.eastmoney.com/a/202612173958254765.html');
+  expect(params?.[4]).toBe('https://finance.eastmoney.com/a/202612173958254765.html');
+  expect(params?.[9]).toBeNull();
+  expect(sql).toContain('WHERE NOT EXISTS');
+  expect(sql).toContain('existing.url = $5::text');
+  expect(sql).toContain("existing.created_at >= NOW() - INTERVAL '24 hours'");
 });
