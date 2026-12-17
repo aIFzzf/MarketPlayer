@@ -42,15 +42,30 @@ const ENTITY_RULES: EntityRule[] = [
   { pattern: /\b(hang seng|hkex|hong kong)\b|港股|恒生|港交所/i, symbols: ['3033.HK', '700.HK'], theme: '港股大盘与科技' },
 ];
 
+const RATE_OR_TARIFF_TARGET = '(?:关键利率|基准利率|政策利率|指导利率|存款利率|贷款利率|准备金率|利率|关税|通胀预期|通胀预测)';
+const RATE_ONLY_TARGET = '(?:关键利率|基准利率|政策利率|指导利率|存款利率|贷款利率|准备金率|利率)';
+
 const BEARISH_PATTERNS: RegExp[] = [
-  /\b(hike|rate hike|hawkish|higher for longer|tighten|tightening)\b|加息|鹰派|紧缩|收紧/i,
+  new RegExp(
+    `\\b(?:hikes?|hiked|hiking|rate hike|hawkish|higher for longer|tighten|tightening)\\b|\\b(?:rais(?:e[sd]?|ing)|lift(?:s|ed|ing)?|increas(?:e[sd]?|ing))\\s+(?:the\\s+|its\\s+)?(?:key\\s+|benchmark\\s+|policy\\s+|official\\s+|overnight\\s+|interest\\s+)*rates?\\b|(?:上调|提高|调升)[^，。；\\n]{0,8}${RATE_OR_TARIFF_TARGET}|加息|鹰派|紧缩|收紧`,
+    'i',
+  ),
   /\b(tariff|sanction|ban|restrict|export control|crackdown|probe|lawsuit|antitrust|rocky|tension|escalat|conflict)\b|\b(?:trade|price|tariff|military|nuclear|regional|full-scale)\s+war\b|\bwar\s+(?:in|with|between|breaks?\s+out|escalation|risk)\b|\b(?:air\s*strike|missile\s+strike|drone\s+strike|military\s+strike|labor\s+strike|worker\s+strike|union\s+strike|port\s+strike|factory\s+strike)s?\b|关税|制裁|禁令|管制|调查|反垄断|崎岖|摩擦|升级|冲突|战争|打击/i,
-  /\b(miss|misses|plunge|slump|crash|drop|fell|fall|cut guidance|downgrade|layoff|recession|default|warning|termination|halt)\b|不及预期|暴跌|大跌|下调|裁员|衰退|违约|警告|终止|停产|承压|下跌/i,
+  new RegExp(
+    `\\b(miss|misses|plunge|slump|crash|drop|fell|fall|cut guidance|downgrade|layoff|recession|default|warning|termination|halt)\\b|不及预期|暴跌|大跌|下调(?![^，。；\\n]{0,8}${RATE_ONLY_TARGET})|裁员|衰退|违约|警告|终止|停产|承压|下跌`,
+    'i',
+  ),
 ];
 
 const BULLISH_PATTERNS: RegExp[] = [
-  /\b(rate cut|cuts?\s+(?:interest\s+)?rates?|dovish|easing|stimulus|liquidity|qe|lower rate)\b|降息|鸽派|宽松|刺激|放水|降准/i,
-  /\b(beat|beats|surge|rally|soar|record high|upgrade|buyback|approval|approved|deal|agreement|truce|ceasefire|boost|breakthrough|launch)\b|超预期|大涨|飙升|新高|上调|回购|获批|达成协议|缓和|停火|突破|利好/i,
+  new RegExp(
+    `\\b(rate cut|cuts?\\s+(?:interest\\s+)?rates?|dovish|easing|stimulus|liquidity|qe|lower rate)\\b|(?:下调|调降)[^，。；\\n]{0,8}${RATE_ONLY_TARGET}|降息|鸽派|宽松|刺激|放水|降准`,
+    'i',
+  ),
+  new RegExp(
+    `\\b(beat|beats|surge|rally|soar|record high|upgrade|buyback|approval|approved|deal|agreement|truce|ceasefire|boost|breakthrough|launch)\\b|超预期|大涨|飙升|新高|上调(?![^，。；\\n]{0,8}${RATE_OR_TARIFF_TARGET})|回购|获批|达成协议|缓和|停火|突破|利好`,
+    'i',
+  ),
 ];
 
 const AUTHORITY_SOURCE_LABELS: Array<[RegExp, string]> = [
@@ -105,13 +120,23 @@ function directionToLabel(direction: ImpactDirection): string {
   return '双向波动 ⚖️';
 }
 
+function sanitizeTextForImpact(text: string): string {
+  return text
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/https?:\/\/[^\s<>"')]+/gi, ' ')
+    .replace(/&(?:nbsp|amp|lt|gt|quot|#39|#x27);/gi, ' ')
+    .replace(/\bgoogle\s+news\b|谷歌新闻|原始标题:\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function analyzeNewsImpact(
   newsItem: Partial<NewsItem>,
   aiAnalysis?: Partial<AnalysisResult> | null,
 ): NewsImpactAnalysis {
-  const title = (newsItem.title || '').trim();
-  const content = (newsItem.content || '').trim();
-  const combined = `${title} ${content}`;
+  const title = sanitizeTextForImpact(newsItem.title || '');
+  const content = sanitizeTextForImpact(newsItem.content || '');
+  const combined = `${title} ${content}`.trim();
 
   const matchedSymbols = new Set<string>();
   const matchedThemes: string[] = [];
