@@ -146,6 +146,37 @@ describe('news ingestion and disabled AI', () => {
       expect(createSignalFromAnalysis).not.toHaveBeenCalled();
     } finally { clock.mockRestore(); }
   });
+  it('enqueues higher-importance catalysts before lower-scored newer items in the same batch', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    const newerStandard: Partial<NewsItem> = {
+      ...news('std-newer', 1),
+      source: 'google_news',
+      title: 'Company files for bankruptcy after debt default',
+      symbols: ['XYZ.US'],
+    };
+    const olderCritical: Partial<NewsItem> = {
+      ...news('crit-older', 3),
+      source: 'reuters',
+      title: 'FOMC cuts interest rates by 50 bps in emergency decision',
+      market: 'macro',
+      symbols: [],
+    };
+    jest.mocked(newsService.fetchNews).mockResolvedValue({ items: [newerStandard, olderCritical], source: 'wire', fetchedAt: new Date(now) });
+    jest.mocked(queryOne).mockImplementation(async (sql, args = []) => {
+      if (sql.includes('INSERT INTO news_items')) return { ...[newerStandard, olderCritical].find(row => row.id === args[1]) };
+      if (sql.includes('FROM news_items')) return [newerStandard, olderCritical].find(row => row.id === args[0]);
+      return null;
+    });
+    try {
+      expect(await runUSStockFetch()).toBe(2);
+      const inserts = jest.mocked(queryOne).mock.calls.filter(([sql]) => sql.includes('INSERT INTO news_items'));
+      expect(inserts.map(([, args]) => args![1])).toEqual(['std-newer', 'crit-older']);
+      const broadcastIds = jest.mocked(publishTradingEvent).mock.calls
+        .filter(([event]) => event === 'news')
+        .map(([, payload]) => (payload as { newsItem: NewsItem }).newsItem.id);
+      expect(broadcastIds).toEqual(['crit-older', 'std-newer']);
+    } finally { clock.mockRestore(); }
+  });
   it('broadcasts queued legacy jobs too, without analysis, signals or delivery jobs', async () => {
     const item = news('queued', 1) as NewsItem;
     jest.mocked(queryOne).mockResolvedValue(item);
