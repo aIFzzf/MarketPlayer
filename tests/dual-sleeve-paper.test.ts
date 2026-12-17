@@ -935,6 +935,100 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       }),
     ).resolves.toBeDefined();
   });
+
+  it('reconstructs overlapping cross-sleeve holdings from sleeve trades and recentActions after restart without collapsing sleeves', async () => {
+    const accountStore = new InMemoryPaperAccountStore();
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const trader = new PaperTrader(accountStore);
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    await engine.placeSleeveOrder('user-overlap-restart', {
+      sleeve: 'long_term',
+      symbol: 'AMZN.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 60,
+      price: 240,
+    });
+    await engine.placeSleeveOrder('user-overlap-restart', {
+      sleeve: 'short_term',
+      symbol: 'AMZN.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 40,
+      price: 260,
+    });
+
+    // Case A: Persisted holdings lost (or partially lost) while sleeve trades remain intact
+    const saved = (await stateStore.load('user-overlap-restart'))!;
+    await stateStore.save('user-overlap-restart', {
+      ...saved,
+      holdings: { long_term: [], short_term: [] },
+    });
+
+    const restartedFromTrades = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    const statusFromTrades = await restartedFromTrades.getStatus('user-overlap-restart');
+    const ltFromTrades = statusFromTrades.sleeves.long_term.positions.find(p => p.symbol === 'AMZN.US');
+    const stFromTrades = statusFromTrades.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US');
+    expect(ltFromTrades?.quantity).toBeCloseTo(60, 6);
+    expect(ltFromTrades?.stopLossPct).toBe(8);
+    expect(ltFromTrades?.averageCost).toBeCloseTo(240.12, 1);
+    expect(stFromTrades?.quantity).toBeCloseTo(40, 6);
+    expect(stFromTrades?.stopLossPct).toBe(3.5);
+    expect(stFromTrades?.averageCost).toBeCloseTo(260.13, 1);
+
+    // Case B: One sleeve holding missing while the other remains -> must NOT steal the missing sleeve's shares
+    await stateStore.save('user-overlap-restart', {
+      ...saved,
+      holdings: {
+        long_term: [],
+        short_term: saved.holdings.short_term,
+      },
+    });
+    const restartedPartialHoldings = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+    const statusPartial = await restartedPartialHoldings.getStatus('user-overlap-restart');
+    expect(statusPartial.sleeves.long_term.positions.find(p => p.symbol === 'AMZN.US')?.quantity).toBeCloseTo(60, 6);
+    expect(statusPartial.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US')?.quantity).toBeCloseTo(40, 6);
+
+    // Case C: Both holdings and trades cleared, only recentActions + PaperAccount ledger/positions remain
+    await stateStore.save('user-overlap-restart', {
+      ...saved,
+      holdings: { long_term: [], short_term: [] },
+      trades: { long_term: [], short_term: [] },
+    });
+    const restartedFromActions = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+    const statusFromActions = await restartedFromActions.getStatus('user-overlap-restart');
+    expect(statusFromActions.sleeves.long_term.positions.find(p => p.symbol === 'AMZN.US')?.quantity).toBeCloseTo(60, 6);
+    expect(statusFromActions.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US')?.quantity).toBeCloseTo(40, 6);
+    expect(statusFromActions.sleeves.long_term.trades).toHaveLength(1);
+    expect(statusFromActions.sleeves.short_term.trades).toHaveLength(1);
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
