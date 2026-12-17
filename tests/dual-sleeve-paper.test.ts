@@ -387,6 +387,135 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       jest.useRealTimers();
     }
   });
+
+  it('persists sleeve holdings, trades, cooldowns, and metadata across engine restarts', async () => {
+    const store = new InMemoryPaperAccountStore();
+    const trader1 = new PaperTrader(store);
+    let currentTime = new Date('2026-12-17T04:00:00.000Z');
+    const engine1 = new DualSleevePaperEngine({
+      trader: trader1,
+      fetchMacroOverview: async () => makeMacroOverview(72, 'pos', '扩张占优'),
+      fetchCandlesticks: async (symbol) => (symbol === 'NVDA.US' ? [] : uptrendBars(100)),
+      fetchQuote: async (symbol, market) => ({
+        symbol, market, price: 150, timestamp: 1700000000, open: 149, high: 151, low: 148, volume: 1000,
+      }),
+      now: () => currentTime,
+    });
+
+    // Place overlapping NVDA.US positions in both sleeves and a short-term TSLA.US trade
+    await engine1.placeSleeveOrder('user-restart', {
+      sleeve: 'long_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 80,
+      price: 150,
+    });
+    await engine1.placeSleeveOrder('user-restart', {
+      sleeve: 'short_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 20,
+      price: 150,
+    });
+    await engine1.placeSleeveOrder('user-restart', {
+      sleeve: 'short_term',
+      symbol: 'TSLA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 10,
+      price: 200,
+    });
+    // Exit TSLA.US to record cooldown and lastExitBarTimestamp
+    await engine1.placeSleeveOrder('user-restart', {
+      sleeve: 'short_term',
+      symbol: 'TSLA.US',
+      market: 'us',
+      side: 'sell',
+      quantity: 10,
+      price: 205,
+    });
+    await engine1.runCycle('user-restart', { scope: 'long_term' });
+
+    const beforeRestart = await engine1.getStatus('user-restart');
+    expect((beforeRestart.accountSummary as unknown as Record<string, unknown>).dualSleeve).toBeUndefined();
+    expect(beforeRestart.sleeves.long_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(80, 6);
+    expect(beforeRestart.sleeves.short_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(20, 6);
+
+    // Simulate process restart with a fresh PaperTrader + DualSleevePaperEngine backed by same store
+    const trader2 = new PaperTrader(store);
+    const engine2 = new DualSleevePaperEngine({
+      trader: trader2,
+      fetchMacroOverview: async () => makeMacroOverview(72, 'pos', '扩张占优'),
+      fetchCandlesticks: async (symbol) => (symbol === 'TSLA.US' || symbol === 'AMD.US' ? swingBuyBars() : []),
+      fetchQuote: async () => null,
+      now: () => new Date(currentTime.getTime() + 60_000),
+    });
+
+    const restored = await engine2.getStatus('user-restart');
+    expect(restored.runCount).toBe(beforeRestart.runCount);
+    expect(restored.lastRunAt).toBe(beforeRestart.lastRunAt);
+    expect(restored.macroRegime?.regime).toBe('expansion');
+    expect(restored.recentActions.length).toBe(beforeRestart.recentActions.length);
+    expect(restored.sleeves.long_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(80, 6);
+    expect(restored.sleeves.short_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(20, 6);
+    expect(restored.sleeves.long_term.trades.length).toBe(beforeRestart.sleeves.long_term.trades.length);
+    expect(restored.sleeves.short_term.trades.length).toBe(beforeRestart.sleeves.short_term.trades.length);
+
+    // Short-term cycle right after restart must keep NVDA.US intact, allow AMD.US entry, and block TSLA.US during 24h cooldown
+    currentTime = new Date(currentTime.getTime() + 120_000);
+    const afterShortCycle = await engine2.runCycle('user-restart', { scope: 'short_term' });
+    expect(afterShortCycle.sleeves.short_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(20, 6);
+    expect(afterShortCycle.sleeves.short_term.positions.find(p => p.symbol === 'TSLA.US')).toBeUndefined();
+    expect(afterShortCycle.sleeves.short_term.positions.find(p => p.symbol === 'AMD.US')).toBeDefined();
+
+    // Resetting the paper account clears both positions and persisted dual-sleeve metadata
+    await trader2.reset('user-restart');
+    engine2.clearState('user-restart');
+    const afterReset = await engine2.getStatus('user-restart');
+    expect(afterReset.sleeves.long_term.positions).toEqual([]);
+    expect(afterReset.sleeves.short_term.positions).toEqual([]);
+    expect(afterReset.recentActions).toEqual([]);
+  });
+
+  it('recovers legacy or partially orphaned paper positions back into their sleeves on restart', async () => {
+    const store = new InMemoryPaperAccountStore();
+    const trader = new PaperTrader(store);
+
+    // Populate paper account directly (simulating pre-persistence state where dualSleeve metadata was missing)
+    await trader.placeOrder('user-legacy', { symbol: 'SGOV.US', market: 'us', side: 'buy', quantity: 50, price: 100, stopLossPct: 8, takeProfitPct: 22, timestamp: 1700000000 }, 'signal');
+    await trader.placeOrder('user-legacy', { symbol: 'AAPL.US', market: 'us', side: 'buy', quantity: 30, price: 200, stopLossPct: 8, takeProfitPct: 22, timestamp: 1700000000 }, 'signal');
+    await trader.placeOrder('user-legacy', { symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 20, price: 250, stopLossPct: 8, takeProfitPct: 22, timestamp: 1700000000 }, 'signal');
+    await trader.placeOrder('user-legacy', { symbol: 'AMD.US', market: 'us', side: 'buy', quantity: 25, price: 400, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1700000000 }, 'signal');
+    await trader.placeOrder('user-legacy', { symbol: 'NVDA.US', market: 'us', side: 'buy', quantity: 80, price: 120, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1700000000 }, 'signal');
+    await trader.placeOrder('user-legacy', { symbol: '3033.HK', market: 'hk', side: 'buy', quantity: 1000, price: 3.5, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1700000000 }, 'signal');
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchMacroOverview: async () => makeMacroOverview(70, 'pos'),
+      fetchCandlesticks: async () => [],
+      fetchQuote: async () => null,
+    });
+
+    const recovered = await engine.getStatus('user-legacy');
+    expect(recovered.sleeves.long_term.positions.map(p => p.symbol).sort()).toEqual(['AAPL.US', 'AMZN.US', 'SGOV.US']);
+    expect(recovered.sleeves.short_term.positions.map(p => p.symbol).sort()).toEqual(['3033.HK', 'AMD.US', 'NVDA.US']);
+    expect(recovered.sleeves.long_term.allocatedUsd).toBeGreaterThan(15_000);
+    expect(recovered.sleeves.short_term.allocatedUsd).toBeGreaterThan(20_000);
+
+    // Partial mismatch: simulate a subsequent short-term buy before reconciliation (account holds 120 NVDA, persisted had 40)
+    await trader.placeOrder('user-legacy', { symbol: 'NVDA.US', market: 'us', side: 'buy', quantity: 40, price: 125, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1700086400 }, 'signal');
+    const engineAfterRestart = new DualSleevePaperEngine({
+      trader,
+      fetchMacroOverview: async () => makeMacroOverview(70, 'pos'),
+      fetchCandlesticks: async () => [],
+      fetchQuote: async () => null,
+    });
+    const reconciled = await engineAfterRestart.getStatus('user-legacy');
+    const nvdaShort = reconciled.sleeves.short_term.positions.find(p => p.symbol === 'NVDA.US');
+    expect(nvdaShort?.quantity).toBeCloseTo(120, 6);
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
