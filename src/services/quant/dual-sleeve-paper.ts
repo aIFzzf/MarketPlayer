@@ -481,6 +481,27 @@ function inferDefaultSleeve(symbol: string, market: ChartMarket, stopLossPct?: n
   return 'short_term';
 }
 
+const RESTORED_POSITION_REASON = '从持久化模拟账户自动恢复持仓';
+
+function normalizeCooldownMap(raw?: Record<string, number>): { map: Map<string, number>; normalized: boolean } {
+  const map = new Map<string, number>();
+  let normalized = false;
+  for (const [rawKey, value] of Object.entries(raw ?? {})) {
+    if (!Number.isFinite(value)) continue;
+    let key = rawKey;
+    if (key.startsWith('shortTerm:')) {
+      key = `short_term:${key.slice('shortTerm:'.length)}`;
+      normalized = true;
+    } else if (key.startsWith('longTerm:')) {
+      key = `long_term:${key.slice('longTerm:'.length)}`;
+      normalized = true;
+    }
+    const prev = map.get(key);
+    map.set(key, prev !== undefined ? Math.max(prev, value) : value);
+  }
+  return { map, normalized };
+}
+
 function inferHydratedSignalReason(trade: PaperTrade, sleeve: SleeveId): string {
   const sleeveLabel = sleeve === 'long_term' ? '长线核心仓' : '短线波段仓';
   switch (trade.reason) {
@@ -497,6 +518,98 @@ function inferHydratedSignalReason(trade: PaperTrade, sleeve: SleeveId): string 
         ? `量化策略建仓 (${sleeveLabel})`
         : `量化策略平仓 (${sleeveLabel})`;
   }
+}
+
+function matchLedgerTradeToRecentAction(
+  trade: PaperTrade,
+  actions: readonly DualSleeveAction[],
+  usedIndices: ReadonlySet<number>,
+  options: { preferredSleeve?: SleeveId; requireSleeveMatch?: boolean } = {},
+): { index: number; action: DualSleeveAction } | null {
+  const targetKey = instrumentKey(trade.symbol, trade.market);
+  const tradeMs = trade.timestamp > 1e12 ? trade.timestamp : trade.timestamp * 1000;
+  let best: { index: number; action: DualSleeveAction; sameSleeve: boolean; timeDiff: number } | null = null;
+
+  for (let i = 0; i < actions.length; i += 1) {
+    if (usedIndices.has(i)) continue;
+    const action = actions[i];
+    if (action.action !== trade.side || action.reason !== trade.reason) continue;
+    if (options.requireSleeveMatch && options.preferredSleeve && action.sleeve !== options.preferredSleeve) {
+      continue;
+    }
+    try {
+      if (instrumentKey(action.symbol, action.market) !== targetKey) continue;
+    } catch {
+      continue;
+    }
+    if (Math.abs(action.quantity - trade.quantity) > Math.max(1e-5, trade.quantity * 1e-4)) continue;
+    if (Math.abs(action.price - trade.fillPrice) > Math.max(1e-4, trade.fillPrice * 1e-3)) continue;
+
+    const actionMs = Date.parse(action.timestamp);
+    const timeDiff = Number.isFinite(actionMs) && tradeMs > 0 ? Math.abs(actionMs - tradeMs) : Number.MAX_SAFE_INTEGER;
+    const sameSleeve = options.preferredSleeve !== undefined && action.sleeve === options.preferredSleeve;
+    if (
+      !best
+      || (sameSleeve && !best.sameSleeve)
+      || (sameSleeve === best.sameSleeve && timeDiff < best.timeDiff)
+    ) {
+      best = { index: i, action, sameSleeve, timeDiff };
+    }
+  }
+
+  return best ? { index: best.index, action: best.action } : null;
+}
+
+function deriveOpenPositionsFromTrades(
+  trades: readonly SleevePaperTrade[],
+  sleeve: SleeveId,
+): Map<string, InternalPositionMeta> {
+  const sorted = [...trades].sort((a, b) => (a.timestamp !== b.timestamp ? a.timestamp - b.timestamp : a.id - b.id));
+  const bands = sleeve === 'long_term' ? LONG_TERM_RISK_BANDS : SHORT_TERM_RISK_BANDS;
+  const open = new Map<string, InternalPositionMeta>();
+
+  for (const trade of sorted) {
+    const norm = normalizeSymbol(trade.symbol, trade.market);
+    const key = instrumentKey(norm, trade.market);
+    const existing = open.get(key);
+
+    if (trade.side === 'buy') {
+      const notional = trade.quantity * trade.fillPrice;
+      const cost = notional + trade.commission;
+      if (existing) {
+        const nextQty = existing.quantity + trade.quantity;
+        existing.averageCost = (existing.averageCost * existing.quantity + notional) / nextQty;
+        existing.quantity = nextQty;
+        existing.costBasis += cost;
+        existing.markPrice = trade.referencePrice;
+        if (trade.signalReason) existing.lastSignalReason = trade.signalReason;
+      } else {
+        open.set(key, {
+          sleeve,
+          symbol: norm,
+          market: trade.market,
+          quantity: trade.quantity,
+          averageCost: trade.fillPrice,
+          costBasis: cost,
+          markPrice: trade.referencePrice,
+          stopLossPct: bands.stopLossPct,
+          takeProfitPct: bands.takeProfitPct,
+          openedAt: trade.executedAt || timestampToIso(trade.timestamp),
+          openedBarTimestamp: trade.timestamp,
+          lastSignalReason: trade.signalReason || inferHydratedSignalReason(trade, sleeve),
+        });
+      }
+    } else if (existing) {
+      const ratio = existing.quantity > 0 ? Math.min(1, trade.quantity / existing.quantity) : 1;
+      existing.costBasis = Math.max(0, existing.costBasis * (1 - ratio));
+      existing.quantity = Math.max(0, existing.quantity - trade.quantity);
+      if (existing.quantity <= 1e-9) {
+        open.delete(key);
+      }
+    }
+  }
+
+  return open;
 }
 
 export function deriveMacroAllocation(overview: MacroLeiOverview): MacroRegimeSnapshot {
@@ -893,12 +1006,13 @@ export class DualSleevePaperEngine {
             executedAt: t.executedAt || timestampToIso(t.timestamp),
           }));
         }
-        state.cooldownUntil = new Map(
-          Object.entries(persisted.cooldownUntil ?? {}).filter(([, v]) => Number.isFinite(v)),
-        );
-        state.lastExitBarTimestamp = new Map(
-          Object.entries(persisted.lastExitBarTimestamp ?? {}).filter(([, v]) => Number.isFinite(v)),
-        );
+        const cooldownNorm = normalizeCooldownMap(persisted.cooldownUntil);
+        const exitBarNorm = normalizeCooldownMap(persisted.lastExitBarTimestamp);
+        state.cooldownUntil = cooldownNorm.map;
+        state.lastExitBarTimestamp = exitBarNorm.map;
+        if (cooldownNorm.normalized || exitBarNorm.normalized) {
+          dirty = true;
+        }
         state.runCount = Number.isFinite(persisted.runCount) ? persisted.runCount : 0;
         state.lastRunAt = persisted.lastRunAt ?? null;
         state.macroRegime = persisted.macroRegime ?? null;
@@ -942,9 +1056,12 @@ export class DualSleevePaperEngine {
       return false;
     }
 
-    // 1. Backfill missing trades from account.ledger into state.trades
+    // 1. Reconcile trades against recentActions & backfill missing trades from account.ledger
     const existingTradeIds = new Set<number>();
     const knownSleeveByKey = new Map<string, SleeveId>();
+    const usedActionIndices = new Set<number>();
+    const reattributedKeys = new Set<string>();
+    let tradesNeedSort = false;
 
     for (const sleeve of ['long_term', 'short_term'] as const) {
       for (const [key] of state.holdings[sleeve].entries()) {
@@ -962,6 +1079,65 @@ export class DualSleevePaperEngine {
           trade.executedAt = timestampToIso(trade.timestamp);
           changed = true;
         }
+        // Reserve recentActions already accounted for by non-generic recorded trades first.
+        if (trade.signalReason !== inferHydratedSignalReason(trade, sleeve)) {
+          const matched = matchLedgerTradeToRecentAction(trade, state.recentActions, usedActionIndices, {
+            preferredSleeve: sleeve,
+            requireSleeveMatch: true,
+          });
+          if (matched) usedActionIndices.add(matched.index);
+        }
+      }
+    }
+
+    // Repair previously auto-hydrated trades whose sleeve/signalReason can be recovered from recentActions.
+    if (state.recentActions.length > 0) {
+      const movedTrades: Record<SleeveId, SleevePaperTrade[]> = {
+        long_term: [],
+        short_term: [],
+      };
+      for (const sleeve of ['long_term', 'short_term'] as const) {
+        const remaining: SleevePaperTrade[] = [];
+        for (const trade of state.trades[sleeve]) {
+          if (trade.signalReason !== inferHydratedSignalReason(trade, sleeve)) {
+            remaining.push(trade);
+            continue;
+          }
+          const matched = matchLedgerTradeToRecentAction(trade, state.recentActions, usedActionIndices, {
+            preferredSleeve: sleeve,
+          });
+          if (!matched) {
+            remaining.push(trade);
+            continue;
+          }
+          usedActionIndices.add(matched.index);
+          const targetSleeve = matched.action.sleeve;
+          const nextReason = matched.action.signalReason && matched.action.signalReason !== RESTORED_POSITION_REASON
+            ? matched.action.signalReason
+            : trade.signalReason;
+          if (targetSleeve !== sleeve) {
+            movedTrades[targetSleeve].push({
+              ...trade,
+              sleeve: targetSleeve,
+              signalReason: nextReason,
+            });
+            reattributedKeys.add(instrumentKey(trade.symbol, trade.market));
+            tradesNeedSort = true;
+            changed = true;
+          } else {
+            if (nextReason !== trade.signalReason) {
+              trade.signalReason = nextReason;
+              changed = true;
+            }
+            remaining.push(trade);
+          }
+        }
+        state.trades[sleeve] = remaining;
+      }
+      for (const sleeve of ['long_term', 'short_term'] as const) {
+        if (movedTrades[sleeve].length > 0) {
+          state.trades[sleeve].push(...movedTrades[sleeve]);
+        }
       }
     }
 
@@ -977,27 +1153,33 @@ export class DualSleevePaperEngine {
       }
     }
 
-    let hydratedAnyTrade = false;
     for (const ledgerTrade of account.ledger) {
       if (existingTradeIds.has(ledgerTrade.id)) continue;
       const key = instrumentKey(ledgerTrade.symbol, ledgerTrade.market);
-      const sleeve = knownSleeveByKey.get(key) ?? inferDefaultSleeve(ledgerTrade.symbol, ledgerTrade.market);
+      const matched = matchLedgerTradeToRecentAction(ledgerTrade, state.recentActions, usedActionIndices);
+      if (matched) usedActionIndices.add(matched.index);
+      const sleeve = matched?.action.sleeve
+        ?? knownSleeveByKey.get(key)
+        ?? inferDefaultSleeve(ledgerTrade.symbol, ledgerTrade.market);
       const assetClass = classifyAssetClass(ledgerTrade.symbol, ledgerTrade.market);
+      const signalReason = matched?.action.signalReason && matched.action.signalReason !== RESTORED_POSITION_REASON
+        ? matched.action.signalReason
+        : inferHydratedSignalReason(ledgerTrade, sleeve);
       const sleeveTrade: SleevePaperTrade = {
         ...ledgerTrade,
         sleeve,
         assetClass,
-        signalReason: inferHydratedSignalReason(ledgerTrade, sleeve),
+        signalReason,
         executedAt: timestampToIso(ledgerTrade.timestamp),
       };
       state.trades[sleeve].push(sleeveTrade);
       existingTradeIds.add(ledgerTrade.id);
       knownSleeveByKey.set(key, sleeve);
-      hydratedAnyTrade = true;
+      tradesNeedSort = true;
       changed = true;
     }
 
-    if (hydratedAnyTrade) {
+    if (tradesNeedSort) {
       for (const sleeve of ['long_term', 'short_term'] as const) {
         state.trades[sleeve].sort((a, b) => {
           if (b.timestamp !== a.timestamp) return b.timestamp - a.timestamp;
@@ -1009,11 +1191,16 @@ export class DualSleevePaperEngine {
       }
     }
 
-    // 2. Reconcile positions: prune closed positions, update marks, and restore any missing positions
+    // 2. Reconcile positions: prune closed positions, update marks, and restore/split holdings per sleeve
     const accountPosByKey = new Map<string, PaperAccount['positions'][number]>();
     for (const pos of account.positions) {
       accountPosByKey.set(instrumentKey(pos.symbol, pos.market), pos);
     }
+
+    const derivedBySleeve = {
+      long_term: deriveOpenPositionsFromTrades(state.trades.long_term, 'long_term'),
+      short_term: deriveOpenPositionsFromTrades(state.trades.short_term, 'short_term'),
+    };
 
     for (const sleeve of ['long_term', 'short_term'] as const) {
       for (const [key, meta] of state.holdings[sleeve].entries()) {
@@ -1023,6 +1210,13 @@ export class DualSleevePaperEngine {
           changed = true;
         } else {
           meta.markPrice = acctPos.markPrice;
+          if (meta.lastSignalReason === RESTORED_POSITION_REASON) {
+            const derivedReason = derivedBySleeve[sleeve].get(key)?.lastSignalReason;
+            if (derivedReason && derivedReason !== RESTORED_POSITION_REASON) {
+              meta.lastSignalReason = derivedReason;
+              changed = true;
+            }
+          }
         }
       }
     }
@@ -1031,9 +1225,36 @@ export class DualSleevePaperEngine {
       if (acctPos.quantity <= 1e-9) continue;
       const ltMeta = state.holdings.long_term.get(key);
       const stMeta = state.holdings.short_term.get(key);
+      const ltDerived = derivedBySleeve.long_term.get(key);
+      const stDerived = derivedBySleeve.short_term.get(key);
+      const derivedTotal = (ltDerived?.quantity ?? 0) + (stDerived?.quantity ?? 0);
+      const derivedMatchesAccount = derivedTotal > 1e-9
+        && Math.abs(derivedTotal - acctPos.quantity) <= Math.max(1e-4, acctPos.quantity * 1e-3);
+      const missingSplit = ((!ltMeta && !!stMeta) || (!!ltMeta && !stMeta))
+        && !!ltDerived
+        && !!stDerived
+        && derivedMatchesAccount;
+
+      if ((reattributedKeys.has(key) && derivedTotal > 1e-9) || (!ltMeta && !stMeta && derivedTotal > 1e-9) || missingSplit) {
+        const scale = acctPos.quantity / derivedTotal;
+        for (const [sleeve, derived] of [['long_term', ltDerived], ['short_term', stDerived]] as const) {
+          if (!derived || derived.quantity * scale <= 1e-9) {
+            if (state.holdings[sleeve].delete(key)) changed = true;
+            continue;
+          }
+          state.holdings[sleeve].set(key, {
+            ...derived,
+            quantity: derived.quantity * scale,
+            costBasis: derived.costBasis * scale,
+            markPrice: acctPos.markPrice,
+          });
+        }
+        changed = true;
+        continue;
+      }
 
       if (!ltMeta && !stMeta) {
-        // Position exists in PaperAccount but not in dual-sleeve metadata -> restore it!
+        // Position exists in PaperAccount without per-sleeve trades -> restore using sleeve heuristics
         const inferredSleeve = knownSleeveByKey.get(key)
           ?? inferDefaultSleeve(acctPos.symbol, acctPos.market, acctPos.stopLossPct);
         const defaultBands = inferredSleeve === 'long_term' ? LONG_TERM_RISK_BANDS : SHORT_TERM_RISK_BANDS;
@@ -1060,7 +1281,7 @@ export class DualSleevePaperEngine {
           takeProfitPct: acctPos.takeProfitPct ?? defaultBands.takeProfitPct,
           openedAt: latestBuyTs !== undefined ? timestampToIso(latestBuyTs) : this.deps.now().toISOString(),
           openedBarTimestamp: latestBuyTs,
-          lastSignalReason: '从持久化模拟账户自动恢复持仓',
+          lastSignalReason: RESTORED_POSITION_REASON,
         });
         changed = true;
       } else {
