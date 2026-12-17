@@ -73,7 +73,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['ueda', /\bueda\b|植田和男/i],
 
   // Countries / Regions
-  ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京|中方|中概/i],
+  ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概/i],
   ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美方|华盛顿|白宫/i],
   ['eu', /\b(?:european\s+union|eurozone|eu\b)\b|欧盟|欧元区/i],
   ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
@@ -118,18 +118,18 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
   ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制/i],
-  ['rate_cut', /\b(?:rate\s+cuts?|cuts?\s+(?:interest\s+)?rates?|slashes?\s+rates?|lowers?\s+rates?)\b|降息|下调利率/i],
-  ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?)\b|加息|上调利率/i],
-  ['rate_hold', /\b(?:holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged)\b|维持利率|按兵不动/i],
+  ['rate_cut', /\b(?:rate\s+cuts?|cuts?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|slashes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|lowers?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|降息|下调(?:[\u4e00-\u9fff]{0,4})?利率|将利率下调/i],
+  ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
+  ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged)\b|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
   ['rate', /\b(?:interest\s+rates?|rates?)\b|利率/i],
   ['cpi', /\bcpi\b|消费者物价|通胀/i],
   ['pce', /\bpce\b/i],
   ['nfp', /\b(?:nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|nfp|jobs\s+report)\b|非农/i],
   ['gdp', /\bgdp\b|国内生产总值/i],
   ['pmi', /\bpmi\b|采购经理/i],
-  ['unemployment', /\bunemployment\b|失业率/i],
+  ['unemployment', /\b(?:unemployment|jobless\s+claims|initial\s+claims)\b|失业率|初请失业金|首次申请失业救济|申请失业救济/i],
   ['treasury', /\b(?:treasur(?:y|ies)|bond\s+yields?|yields?|auction)\b|美债|国债|收益率/i],
-  ['earnings', /\b(?:earnings|revenues?|eps|profits?|quarterly\s+results?)\b|财报|营收|利润|净利|业绩/i],
+  ['earnings', /\b(?:earnings|revenues?|eps|profits?|quarterly\s+results?|sales)\b|财报|营收|利润|净利|业绩|销售额|盈利/i],
   ['guidance', /\b(?:guidance|outlook)\b|指引/i],
   ['beat', /\b(?:beats?|tops?|surpasses?|exceeds?)\b|超预期|超出预期/i],
   ['miss', /\b(?:miss(?:es)?|falls?\s+short)\b|不及预期|低于预期/i],
@@ -152,11 +152,15 @@ const STOP_WORDS = new Set([
   'over', 'into', 'about', 'amid', 'new', 'report', 'reports', 'news', 'update',
 ]);
 
+const PREVIEW_OR_REMINDER_RE =
+  /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
+
 export interface SemanticFingerprint {
   normalizedTitle: string;
   canonicalTokens: string[];
   lexicalTokens: string[];
   numericSignatures: string[];
+  isPreview?: boolean;
   fingerprintKey: string | null;
 }
 
@@ -169,6 +173,12 @@ export function extractNumericSignatures(text: string): string[] {
   }
   for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*(?:bps|basis\s+points?|个?基点)/g)) {
     sigs.add(`${Number(m[1])}bps`);
+  }
+  if (/(?:\bquarter[- ]?(?:percentage[- ]?)?point\b|四分之一个百分点)/i.test(normalized)) {
+    sigs.add('25bps');
+  }
+  if (/(?:\bhalf[- ]?(?:a\s+)?(?:percentage[- ]?)?point\b|半个百分点)/i.test(normalized)) {
+    sigs.add('50bps');
   }
   for (const m of normalized.matchAll(/(?:\$|usd\s*)(\d+(?:\.\d+)?)\s*(billion|bn|b|million|mn|m|trillion|tn|t)\b/g)) {
     const unit = m[2].startsWith('t') ? 't' : m[2].startsWith('b') ? 'b' : 'm';
@@ -186,6 +196,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
   const cleaned = stripHeadlineDecorations(item.title || '');
   const normalizedTitle = cleaned.toLowerCase();
   const canonicalSet = new Set<string>();
+  const isPreview = PREVIEW_OR_REMINDER_RE.test(cleaned);
 
   for (const [token, pattern] of BILINGUAL_CONCEPT_RULES) {
     if (pattern.test(cleaned)) {
@@ -215,9 +226,13 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
 
   let fingerprintKey: string | null = null;
   if (canonicalTokens.length >= 3) {
-    fingerprintKey = digest(['sem:v1', canonicalTokens, numericSignatures]);
+    fingerprintKey = isPreview
+      ? digest(['sem:v1', canonicalTokens, numericSignatures, 'preview'])
+      : digest(['sem:v1', canonicalTokens, numericSignatures]);
   } else if (cleaned.length >= 8) {
-    fingerprintKey = digest(['lex:v1', normalizedTitle, numericSignatures]);
+    fingerprintKey = isPreview
+      ? digest(['lex:v1', normalizedTitle, numericSignatures, 'preview'])
+      : digest(['lex:v1', normalizedTitle, numericSignatures]);
   }
 
   return {
@@ -225,6 +240,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
     canonicalTokens,
     lexicalTokens,
     numericSignatures,
+    isPreview,
     fingerprintKey,
   };
 }
@@ -256,12 +272,46 @@ function overlapCoefficient(a: string[], b: string[]): number {
   return intersection / Math.min(setA.size, setB.size);
 }
 
+type FigureUnitFamily = '%' | 'bps' | '$';
+
+function figureUnitFamily(sig: string): FigureUnitFamily {
+  if (sig.endsWith('%')) return '%';
+  if (sig.endsWith('bps')) return 'bps';
+  return '$';
+}
+
+function isSubset(smaller: Set<string>, larger: Set<string>): boolean {
+  for (const value of smaller) {
+    if (!larger.has(value)) return false;
+  }
+  return true;
+}
+
+/**
+ * Checks whether two figure sets genuinely conflict within a shared unit family.
+ * Subset/superset figures (e.g. `['25bps']` vs `['2.75%', '25bps']`) and disjoint
+ * unit families (rate-step `bps` vs rate-level `%`) are treated as compatible.
+ */
+export function areFigureSetsConflicting(sigsA: readonly string[], sigsB: readonly string[]): boolean {
+  if (!sigsA.length || !sigsB.length) return false;
+  const families: FigureUnitFamily[] = ['%', 'bps', '$'];
+  for (const family of families) {
+    const setA = new Set(sigsA.filter(sig => figureUnitFamily(sig) === family));
+    const setB = new Set(sigsB.filter(sig => figureUnitFamily(sig) === family));
+    if (!setA.size || !setB.size) continue;
+    if (!isSubset(setA, setB) && !isSubset(setB, setA)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasConflictingFigures(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
-  if (!a.numericSignatures.length || !b.numericSignatures.length) return false;
-  return a.numericSignatures.join('|') !== b.numericSignatures.join('|');
+  return areFigureSetsConflicting(a.numericSignatures, b.numericSignatures);
 }
 
 export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFingerprint): number {
+  if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return 0;
   if (hasConflictingFigures(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
   const canonicalJaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
@@ -276,6 +326,7 @@ export function areSemanticallyDuplicate(
   const a = 'canonicalTokens' in aInput ? aInput : buildSemanticFingerprint(aInput);
   const b = 'canonicalTokens' in bInput ? bInput : buildSemanticFingerprint(bInput);
 
+  if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
   if (hasConflictingFigures(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
@@ -343,7 +394,7 @@ export async function claimSemanticEvent(
     }
   }
 
-  // 2. Check Redis exact semantic fingerprint / eventKey (12h TTL) when get + setEx are available
+  // 2. Check Redis exact semantic fingerprint / canonical bucket / eventKey (12h TTL) when get + setEx are available
   const hasRedisGetSetEx = typeof redisClient?.get === 'function' && typeof redisClient?.setEx === 'function';
   if (hasRedisGetSetEx) {
     try {
@@ -356,8 +407,35 @@ export async function claimSemanticEvent(
           return false;
         }
       }
+
+      let canonRedisKey: string | null = null;
+      let seenCanonFigures: string[][] = [];
+      if (fp.canonicalTokens.length >= 3) {
+        const canonHash = digest(['sem-canon:v1', fp.canonicalTokens, Boolean(fp.isPreview)]);
+        canonRedisKey = `news:sem:${scope}:c:${canonHash}`;
+        const rawCanon = await redisClient.get(canonRedisKey);
+        if (rawCanon) {
+          try {
+            const parsed = JSON.parse(rawCanon) as unknown;
+            if (Array.isArray(parsed)) {
+              seenCanonFigures = parsed.filter((entry): entry is string[] =>
+                Array.isArray(entry) && entry.every(item => typeof item === 'string'));
+              if (seenCanonFigures.some(prevSigs => !areFigureSetsConflicting(fp.numericSignatures, prevSigs))) {
+                return false;
+              }
+            }
+          } catch {
+            // Ignore malformed Redis entry and overwrite cleanly below.
+          }
+        }
+      }
+
       for (const key of redisKeys) {
         await redisClient.setEx(key, ttlSeconds, '1');
+      }
+      if (canonRedisKey) {
+        const nextCanonFigures = [...seenCanonFigures, fp.numericSignatures].slice(-10);
+        await redisClient.setEx(canonRedisKey, ttlSeconds, JSON.stringify(nextCanonFigures));
       }
     } catch {
       // Fall back to in-memory window when Redis is unavailable
