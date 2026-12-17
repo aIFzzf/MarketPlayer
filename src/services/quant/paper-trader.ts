@@ -39,6 +39,14 @@ export interface PaperAccount {
   cash: number; equity: number; realizedPnl: number; unrealizedPnl: number;
   peakEquity: number; maxDrawdownPct: number; positions: PaperPosition[]; ledger: PaperTrade[];
 }
+interface PaperAccountRecord extends PaperAccount {
+  dualSleeve?: unknown;
+}
+function sanitizeAccount(record: PaperAccountRecord): PaperAccount {
+  const clone = structuredClone(record);
+  delete clone.dualSleeve;
+  return clone;
+}
 function createAccount(userId: string, input: z.input<typeof paperResetSchema> = {}): PaperAccount {
   const config = paperResetSchema.parse(input);
   return { userId, ...config, cash: config.initialCapital, equity: config.initialCapital,
@@ -132,11 +140,30 @@ function fill(account: PaperAccount, order: z.output<typeof paperOrderSchema>, r
 export class PaperTrader {
   constructor(private readonly store: PaperAccountStore = new InMemoryPaperAccountStore()) {}
   async summary(userId: string): Promise<PaperAccount> {
-    return this.store.update(userId, account => { revalue(account); return structuredClone(account); });
+    return this.store.update(userId, account => { revalue(account); return sanitizeAccount(account); });
   }
   async reset(userId: string, input: z.input<typeof paperResetSchema> = {}): Promise<PaperAccount> {
     const fresh = createAccount(userId, input);
-    return this.store.update(userId, account => { Object.assign(account, fresh); return structuredClone(account); });
+    return this.store.update(userId, account => {
+      delete (account as PaperAccountRecord).dualSleeve;
+      Object.assign(account, fresh);
+      return sanitizeAccount(account);
+    });
+  }
+  async getDualSleeveState<T>(userId: string): Promise<{ account: PaperAccount; sleeveState: T | null }> {
+    return this.store.update(userId, account => {
+      revalue(account);
+      const record = account as PaperAccountRecord;
+      return {
+        account: sanitizeAccount(record),
+        sleeveState: record.dualSleeve !== undefined ? structuredClone(record.dualSleeve as T) : null,
+      };
+    });
+  }
+  async saveDualSleeveState<T>(userId: string, sleeveState: T): Promise<void> {
+    await this.store.update(userId, account => {
+      (account as PaperAccountRecord).dualSleeve = structuredClone(sleeveState);
+    });
   }
   async placeOrder(userId: string, input: PaperOrder, reason: PaperTrade['reason'] = 'manual'): Promise<PaperTrade> {
     const order = normalize(paperOrderSchema.parse(input));
@@ -151,7 +178,7 @@ export class PaperTrader {
         if (position) position.markPrice = mark.price;
       }
       revalue(account);
-      return structuredClone(account);
+      return sanitizeAccount(account);
     });
   }
   /** Gap-aware SL/TP. If both intrabar levels are touched, stop loss wins. */
