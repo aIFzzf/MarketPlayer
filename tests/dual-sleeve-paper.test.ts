@@ -788,6 +788,150 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       jest.useRealTimers();
     }
   });
+
+  it('rejects cross-sleeve sell orders when the requested sleeve holds zero shares', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    await engine.placeSleeveOrder('user-cross-sell', {
+      sleeve: 'long_term',
+      symbol: 'AAPL.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 20,
+      price: 200,
+    });
+
+    await expect(
+      engine.placeSleeveOrder('user-cross-sell', {
+        sleeve: 'short_term',
+        symbol: 'AAPL.US',
+        market: 'us',
+        side: 'sell',
+        quantity: 5,
+        price: 210,
+      }),
+    ).rejects.toThrow('Insufficient short_term sleeve position for AAPL.US');
+
+    const status = await engine.getStatus('user-cross-sell');
+    expect(status.sleeves.long_term.positions[0]?.quantity).toBe(20);
+    expect(status.sleeves.short_term.positions).toHaveLength(0);
+  });
+
+  it('isolates sleeve realizedPnl from cross-sleeve blended cost basis on overlapping symbols', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    await engine.placeSleeveOrder('user-pnl-iso', {
+      sleeve: 'long_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 100,
+      price: 100,
+    });
+    await engine.placeSleeveOrder('user-pnl-iso', {
+      sleeve: 'short_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 50,
+      price: 140,
+    });
+
+    // Short-term exits flat at 140; without sleeve-isolated cost basis, blended PaperAccount cost (~113.33)
+    // would falsely attribute +$1,300+ realized profit to the short-term trade.
+    const exitRes = await engine.placeSleeveOrder('user-pnl-iso', {
+      sleeve: 'short_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'sell',
+      quantity: 50,
+      price: 140,
+    });
+
+    expect(exitRes.trade.realizedPnl).toBeLessThan(0);
+    expect(exitRes.trade.realizedPnl).toBeGreaterThan(-25);
+    expect(exitRes.status.recentActions[0]?.realizedPnl).toBeLessThan(0);
+    expect(exitRes.status.sleeves.long_term.positions[0]?.quantity).toBe(100);
+    expect(exitRes.status.sleeves.short_term.positions).toHaveLength(0);
+  });
+
+  it('reconciles combined sleeve quantities proportionally after an external partial sell', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    await engine.placeSleeveOrder('user-partial-ext', {
+      sleeve: 'long_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 100,
+      price: 100,
+    });
+    await engine.placeSleeveOrder('user-partial-ext', {
+      sleeve: 'short_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 50,
+      price: 120,
+    });
+
+    // Simulate external manual sell reducing total NVDA.US from 150 to 75 shares.
+    await trader.placeOrder('user-partial-ext', {
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'sell',
+      quantity: 75,
+      price: 125,
+      timestamp: 1700001000,
+    }, 'manual');
+
+    const reconciled = await engine.getStatus('user-partial-ext');
+    const ltQty = reconciled.sleeves.long_term.positions[0]?.quantity ?? 0;
+    const stQty = reconciled.sleeves.short_term.positions[0]?.quantity ?? 0;
+    expect(ltQty).toBeCloseTo(50, 6);
+    expect(stQty).toBeCloseTo(25, 6);
+    expect(ltQty + stQty).toBeCloseTo(75, 6);
+
+    // Both sleeves can now close cleanly without hitting Insufficient paper position.
+    await expect(
+      engine.placeSleeveOrder('user-partial-ext', {
+        sleeve: 'short_term',
+        symbol: 'NVDA.US',
+        market: 'us',
+        side: 'sell',
+        quantity: stQty,
+        price: 125,
+      }),
+    ).resolves.toBeDefined();
+    await expect(
+      engine.placeSleeveOrder('user-partial-ext', {
+        sleeve: 'long_term',
+        symbol: 'NVDA.US',
+        market: 'us',
+        side: 'sell',
+        quantity: ltQty,
+        price: 125,
+      }),
+    ).resolves.toBeDefined();
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
