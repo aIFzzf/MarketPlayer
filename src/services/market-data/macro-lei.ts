@@ -1,3 +1,4 @@
+import { logger } from '../../utils/logger';
 import { getForwardMacroTimeline, type MacroTimelineEvent } from './macro-timeline';
 
 export type MacroLeiCategory = 'labor' | 'consumption' | 'investment' | 'market' | 'global_liquidity';
@@ -41,7 +42,7 @@ export interface MacroLeiIndicator {
   series: number[];
   dates: string[];
   latestDate: string;
-  source: 'FRED' | 'HKMA' | 'Eastmoney' | 'baseline';
+  source: 'FRED' | 'HKMA' | 'Eastmoney' | 'Yahoo' | 'baseline';
   url: string;
   secondaryUrl?: string;
 }
@@ -65,6 +66,9 @@ export interface MacroLeiOverview {
   source: 'live' | 'partial' | 'fallback';
   liveCount: number;
   totalFredSeries: number;
+  staleCount?: number;
+  degraded?: boolean;
+  cacheTtlSeconds?: number;
   regimeSummary: {
     score: number;
     label: string;
@@ -115,6 +119,9 @@ const FRED_SERIES_IDS = [
 export const HKMA_AGGREGATE_BALANCE_URL =
   'https://api.hkma.gov.hk/public/market-data-and-statistics/daily-monetary-statistics/daily-figures-interbank-liquidity?pagesize=60';
 
+export const YAHOO_USD_JPY_URL =
+  'https://query1.finance.yahoo.com/v8/finance/chart/JPY=X?range=6mo&interval=1d';
+
 export const EASTMONEY_CN10Y_URL =
   'https://datacenter.eastmoney.com/api/data/get?type=RPTA_WEB_TREASURYYIELD&sty=SOLAR_DATE,EMM00166466,EMG00001310&st=SOLAR_DATE&sr=-1&p=1&ps=500';
 
@@ -124,7 +131,12 @@ export const EASTMONEY_ISM_PMI_URL =
 type FredSeriesId = (typeof FRED_SERIES_IDS)[number];
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const FRED_TIMEOUT_MS = 6000;
+const DEGRADED_CACHE_TTL_MS = 30 * 1000;
+const LAST_GOOD_TTL_MS = 24 * 60 * 60 * 1000;
+const FRED_TIMEOUT_MS = 8000;
+const FRED_CONCURRENCY = 4;
+const FRED_FAIL_FAST_THRESHOLD = 3;
+const MIN_RELIABLE_LIVE_COUNT = 10;
 
 const BASELINE_DOT_PLOT: MacroLeiOverview['dotPlot'] = {
   currentFedFunds: 3.75,
@@ -437,6 +449,26 @@ function baselineIndicators(): MacroLeiIndicator[] {
       secondaryUrl: 'https://tradingeconomics.com/united-states/government-bond-yield',
     },
     {
+      id: 'usd_jpy_fx',
+      cat: 'global_liquidity',
+      name: '美日汇率与偏离差（USD/JPY）',
+      en: 'USD/JPY Spot & 60D Deviation · Yen Carry',
+      fredSeries: 'JPY=X',
+      value: '154.50',
+      prev: '前值 153.80 · 较60日均 +1.20 (+0.78%)',
+      numericValue: 154.5,
+      numericPrev: 153.8,
+      status: 'warn',
+      badge: '日元偏弱',
+      note: 'USD/JPY 实时汇率与 60 日均线偏离差，与美日 10Y 利差联动，155–160+ 区间易触发日本财务省/央行干预与套息交易平仓波动。',
+      implication: '美元兑日元大幅升破 158 存在干预急跌风险，跌破 145 且快速升值往往伴随日元套息平仓与纳指回调。',
+      series: [151.2, 152.1, 153.4, 154.0, 152.8, 153.5, 154.2, 155.1, 154.6, 153.9, 153.8, 154.5],
+      dates: [...BASELINE_DATES],
+      latestDate: BASELINE_DATES[BASELINE_DATES.length - 1],
+      source: 'baseline',
+      url: 'https://tradingeconomics.com/japan/currency',
+    },
+    {
       id: 'us_eu_spread',
       cat: 'global_liquidity',
       name: '美欧 10Y 利率差（US - EU）',
@@ -730,19 +762,80 @@ export function parseHkmaAggregateBalance(payload: unknown): FredPoint[] {
     .map(([day, value]) => ({ day, value }));
 }
 
-async function fetchFredSeries(seriesId: FredSeriesId): Promise<FredPoint[] | null> {
-  try {
-    const response = await fetch(
-      `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${seriesId}`,
-      { signal: AbortSignal.timeout(FRED_TIMEOUT_MS) },
-    );
-    if (!response.ok) return null;
-    const csv = await response.text();
-    const parsed = parseFredCsv(csv, seriesId);
-    return parsed.length ? parsed : null;
-  } catch {
-    return null;
+function fredObservationStartDate(): string {
+  const year = new Date().getUTCFullYear() - 6;
+  return `${year}-01-01`;
+}
+
+function isRetryableFetchError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: unknown }).name;
+  return name === 'TimeoutError' || name === 'AbortError';
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const run = async (): Promise<void> => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await worker(items[idx]);
+    }
+  };
+  const poolSize = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(Array.from({ length: poolSize }, () => run()));
+  return results;
+}
+
+interface FredBatchState {
+  successCount: number;
+  timeoutCount: number;
+  aborted: boolean;
+}
+
+async function fetchFredSeries(
+  seriesId: FredSeriesId,
+  batchState?: FredBatchState,
+): Promise<FredPoint[] | null> {
+  if (batchState?.aborted) return null;
+  const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${seriesId}&cosd=${fredObservationStartDate()}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (batchState?.aborted) return null;
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(FRED_TIMEOUT_MS) });
+      if (response.status === 429 && attempt === 0 && !batchState?.aborted) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        continue;
+      }
+      if (!response.ok) return null;
+      const csv = await response.text();
+      const parsed = parseFredCsv(csv, seriesId);
+      if (parsed.length) {
+        if (batchState) batchState.successCount += 1;
+        return parsed;
+      }
+      return null;
+    } catch (err) {
+      const retryable = isRetryableFetchError(err);
+      if (retryable && batchState) {
+        batchState.timeoutCount += 1;
+        if (batchState.successCount === 0 && batchState.timeoutCount >= FRED_FAIL_FAST_THRESHOLD) {
+          batchState.aborted = true;
+          return null;
+        }
+      }
+      if (attempt === 0 && retryable && !batchState?.aborted) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        continue;
+      }
+      return null;
+    }
   }
+  return null;
 }
 
 async function fetchHkmaAggregateBalance(): Promise<FredPoint[] | null> {
@@ -754,6 +847,41 @@ async function fetchHkmaAggregateBalance(): Promise<FredPoint[] | null> {
     const json: unknown = await response.json();
     const parsed = parseHkmaAggregateBalance(json);
     return parsed.length ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseYahooFxChart(payload: unknown): FredPoint[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const chart = (payload as { chart?: { result?: Array<{ timestamp?: unknown; indicators?: { quote?: Array<{ close?: unknown }> } }> } }).chart;
+  const result = Array.isArray(chart?.result) ? chart.result[0] : undefined;
+  const timestamps = Array.isArray(result?.timestamp) ? result.timestamp : [];
+  const closes = Array.isArray(result?.indicators?.quote?.[0]?.close) ? result.indicators.quote[0].close : [];
+  const byDay = new Map<string, number>();
+  const len = Math.min(timestamps.length, closes.length);
+  for (let i = 0; i < len; i++) {
+    const ts = Number(timestamps[i]);
+    const close = Number(closes[i]);
+    if (!Number.isFinite(ts) || !Number.isFinite(close) || close <= 0) continue;
+    const day = new Date(ts * 1000).toISOString().slice(0, 10);
+    byDay.set(day, Number(close.toFixed(2)));
+  }
+  return [...byDay.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, value]) => ({ day, value }));
+}
+
+async function fetchUsdJpyFx(): Promise<FredPoint[] | null> {
+  try {
+    const response = await fetch(YAHOO_USD_JPY_URL, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(FRED_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    const json: unknown = await response.json();
+    const parsed = parseYahooFxChart(json);
+    return parsed.length >= 2 ? parsed : null;
   } catch {
     return null;
   }
@@ -880,6 +1008,8 @@ function buildOverviewFromSeries(
   eastmoneyYield?: { cn10y: FredPoint[]; us10y: FredPoint[] } | null,
   ismPmiPts?: FredPoint[] | null,
   timeline: MacroTimelineEvent[] = [],
+  staleCount = 0,
+  usdJpyPts?: FredPoint[] | null,
 ): MacroLeiOverview {
   const indicators = baselineIndicators();
   const byId = new Map(indicators.map(item => [item.id, item]));
@@ -1198,33 +1328,74 @@ function buildOverviewFromSeries(
     }
   }
 
-  const posCount = indicators.filter(i => i.status === 'pos').length;
-  const warnCount = indicators.filter(i => i.status === 'warn').length;
-  const negCount = indicators.filter(i => i.status === 'neg').length;
-  const score = Math.round(((posCount + 0.5 * warnCount) / indicators.length) * 100);
-  const regimeStatus: MacroLeiStatus = score >= 65 ? 'pos' : score >= 45 ? 'warn' : 'neg';
-  const regimeLabel =
-    score >= 65 ? '扩张占优 · 景气上行' : score >= 45 ? '温和放缓 · 筑底观察' : '收缩警戒 · 防御为主';
+  // 16. USD/JPY FX Spot & 60D Deviation (Yahoo Finance JPY=X)
+  if (usdJpyPts && usdJpyPts.length >= 2) {
+    const t = tail12(usdJpyPts);
+    if (t) {
+      const ind = byId.get('usd_jpy_fx')!;
+      const maWindow = usdJpyPts.slice(-60);
+      const ma60 = maWindow.reduce((sum, p) => sum + p.value, 0) / maWindow.length;
+      const dev = Number((t.latest.value - ma60).toFixed(2));
+      const devPct = ma60 > 0 ? Number(((dev / ma60) * 100).toFixed(2)) : 0;
+      const dayDelta = Number((t.latest.value - t.prev.value).toFixed(2));
+      ind.series = t.series;
+      ind.dates = t.dates;
+      ind.latestDate = t.latest.day;
+      ind.numericValue = t.latest.value;
+      ind.numericPrev = t.prev.value;
+      ind.value = `${t.latest.value.toFixed(2)}`;
+      ind.prev = `前值 ${t.prev.value.toFixed(2)} (${formatSigned(dayDelta, 2)}) · 较60日均 ${formatSigned(dev, 2)} (${formatSigned(devPct, 2, '%')})`;
+      ind.status = t.latest.value >= 158 ? 'neg' : t.latest.value >= 152 || t.latest.value <= 140 ? 'warn' : 'pos';
+      ind.badge = t.latest.value >= 158 ? '干预高危区' : t.latest.value >= 152 ? '日元偏弱' : t.latest.value <= 140 ? '套息平仓压' : '汇率温和';
+      ind.note = `USD/JPY 现报 ${t.latest.value.toFixed(2)}（60日均线 ${ma60.toFixed(2)}，偏离差 ${formatSigned(dev, 2)} / ${formatSigned(devPct, 2, '%')}），与美日 10Y 利差联动，155–160+ 区间易触发日本央行/财务省干预与套息平仓波动。`;
+      ind.source = 'Yahoo';
+    }
+  }
 
-  const weakNames = indicators.filter(i => i.status === 'neg').map(i => i.name.replace(/（.*?）/g, ''));
-  const summaryText = `扩张 ${posCount} 项 · 中性 ${warnCount} 项 · 警戒 ${negCount} 项${
-    weakNames.length ? `（${weakNames.slice(0, 2).join('、')}偏弱）` : ''
-  }`;
+  const liveIndicators = indicators.filter(i => i.source !== 'baseline');
+  const liveCount = liveIndicators.length;
+  const totalSources = indicators.length;
+  const source: MacroLeiOverview['source'] =
+    liveCount === totalSources ? 'live' : liveCount > 0 ? 'partial' : 'fallback';
+  const degraded = liveCount < MIN_RELIABLE_LIVE_COUNT;
+  const isPartialDegraded = liveCount > 0 && degraded;
+
+  const scoringPool = isPartialDegraded ? liveIndicators : indicators;
+  const posCount = scoringPool.filter(i => i.status === 'pos').length;
+  const warnCount = scoringPool.filter(i => i.status === 'warn').length;
+  const negCount = scoringPool.filter(i => i.status === 'neg').length;
+  const rawScore = Math.round(((posCount + 0.5 * warnCount) / scoringPool.length) * 100);
+  const score = isPartialDegraded ? Math.min(rawScore, 58) : rawScore;
+  const regimeStatus: MacroLeiStatus = isPartialDegraded
+    ? (score < 45 ? 'neg' : 'warn')
+    : (score >= 65 ? 'pos' : score >= 45 ? 'warn' : 'neg');
+  const regimeLabel = isPartialDegraded
+    ? '数据缺失 · 降级观察'
+    : (score >= 65 ? '扩张占优 · 景气上行' : score >= 45 ? '温和放缓 · 筑底观察' : '收缩警戒 · 防御为主');
+
+  const weakNames = scoringPool.filter(i => i.status === 'neg').map(i => i.name.replace(/（.*?）/g, ''));
+  const summaryText = isPartialDegraded
+    ? `仅 ${liveCount}/${totalSources} 项实时（FRED 拉取异常，暂停景气上行判定）`
+    : `扩张 ${posCount} 项 · 中性 ${warnCount} 项 · 警戒 ${negCount} 项${
+        weakNames.length ? `（${weakNames.slice(0, 2).join('、')}偏弱）` : ''
+      }`;
 
   const nfpInd = byId.get('nfp')!;
   const claimsInd = byId.get('jobless_claims')!;
   const latestSpreadBp = Math.round((latest10Y - latestFedFunds) * 100);
-
-  const liveCount = indicators.filter(i => i.source !== 'baseline').length;
-  const totalSources = indicators.length;
-  const source: MacroLeiOverview['source'] =
-    liveCount === totalSources ? 'live' : liveCount > 0 ? 'partial' : 'fallback';
+  const cacheTtlSeconds =
+    source === 'fallback'
+      ? 0
+      : Math.round((degraded ? DEGRADED_CACHE_TTL_MS : CACHE_TTL_MS) / 1000);
 
   return {
     fetchedAt: new Date().toISOString(),
     source,
     liveCount,
     totalFredSeries: totalSources,
+    staleCount,
+    degraded,
+    cacheTtlSeconds,
     regimeSummary: {
       score,
       label: regimeLabel,
@@ -1251,12 +1422,30 @@ function buildOverviewFromSeries(
   };
 }
 
+type TimedSnapshot<T> = { value: T; fetchedAt: number };
+
 let cachedOverview: { data: MacroLeiOverview; expiresAt: number } | null = null;
 let inflight: Promise<MacroLeiOverview> | null = null;
+let lastGoodFredSeries: Partial<Record<FredSeriesId, TimedSnapshot<FredPoint[]>>> = {};
+let lastGoodHkmaBalance: TimedSnapshot<FredPoint[]> | null = null;
+let lastGoodEastmoneyYield: TimedSnapshot<{ cn10y: FredPoint[]; us10y: FredPoint[] }> | null = null;
+let lastGoodIsmPmi: TimedSnapshot<FredPoint[]> | null = null;
+let lastGoodUsdJpy: TimedSnapshot<FredPoint[]> | null = null;
+
+function readFreshSnapshot<T>(snap: TimedSnapshot<T> | null | undefined, now: number): T | null {
+  if (!snap) return null;
+  if (now - snap.fetchedAt > LAST_GOOD_TTL_MS) return null;
+  return snap.value;
+}
 
 export function clearMacroLeiCache(): void {
   cachedOverview = null;
   inflight = null;
+  lastGoodFredSeries = {};
+  lastGoodHkmaBalance = null;
+  lastGoodEastmoneyYield = null;
+  lastGoodIsmPmi = null;
+  lastGoodUsdJpy = null;
 }
 
 export async function getMacroLeiOverview(forceRefresh = false): Promise<MacroLeiOverview> {
@@ -1268,22 +1457,111 @@ export async function getMacroLeiOverview(forceRefresh = false): Promise<MacroLe
   }
 
   const task = (async () => {
-    const [entries, hkmaBalancePts, eastmoneyYield, ismPmiPts, timeline] = await Promise.all([
-      Promise.all(
-        FRED_SERIES_IDS.map(async id => [id, await fetchFredSeries(id)] as const),
+    const fredBatchState: FredBatchState = { successCount: 0, timeoutCount: 0, aborted: false };
+    const [entries, hkmaBalancePts, eastmoneyYield, ismPmiPts, usdJpyPts, timeline] = await Promise.all([
+      mapWithConcurrency(
+        FRED_SERIES_IDS,
+        FRED_CONCURRENCY,
+        async id => [id, await fetchFredSeries(id, fredBatchState)] as const,
       ),
       fetchHkmaAggregateBalance(),
       fetchEastmoneyCn10yYield(),
       fetchEastmoneyIsmPmi(),
+      fetchUsdJpyFx(),
       getForwardMacroTimeline(),
     ]);
+
+    const now = Date.now();
     const seriesMap: Partial<Record<FredSeriesId, FredPoint[]>> = {};
+    const failedFredIds: string[] = [];
+    let staleCount = 0;
+
     for (const [id, pts] of entries) {
-      if (pts) seriesMap[id] = pts;
+      if (pts) {
+        seriesMap[id] = pts;
+        lastGoodFredSeries[id] = { value: pts, fetchedAt: now };
+      } else {
+        failedFredIds.push(id);
+        const fallbackPts = readFreshSnapshot(lastGoodFredSeries[id], now);
+        if (fallbackPts) {
+          seriesMap[id] = fallbackPts;
+          staleCount += 1;
+        }
+      }
     }
-    const overview = buildOverviewFromSeries(seriesMap, hkmaBalancePts, eastmoneyYield, ismPmiPts, timeline);
+
+    let resolvedHkma = hkmaBalancePts;
+    if (resolvedHkma) {
+      lastGoodHkmaBalance = { value: resolvedHkma, fetchedAt: now };
+    } else {
+      const snap = readFreshSnapshot(lastGoodHkmaBalance, now);
+      if (snap) {
+        resolvedHkma = snap;
+        staleCount += 1;
+      }
+    }
+
+    let resolvedEastmoneyYield = eastmoneyYield;
+    if (resolvedEastmoneyYield) {
+      lastGoodEastmoneyYield = { value: resolvedEastmoneyYield, fetchedAt: now };
+    } else {
+      const snap = readFreshSnapshot(lastGoodEastmoneyYield, now);
+      if (snap) {
+        resolvedEastmoneyYield = snap;
+        staleCount += 1;
+      }
+    }
+
+    let resolvedIsmPmi = ismPmiPts;
+    if (resolvedIsmPmi) {
+      lastGoodIsmPmi = { value: resolvedIsmPmi, fetchedAt: now };
+    } else {
+      const snap = readFreshSnapshot(lastGoodIsmPmi, now);
+      if (snap) {
+        resolvedIsmPmi = snap;
+        staleCount += 1;
+      }
+    }
+
+    let resolvedUsdJpy = usdJpyPts;
+    if (resolvedUsdJpy) {
+      lastGoodUsdJpy = { value: resolvedUsdJpy, fetchedAt: now };
+    } else {
+      const snap = readFreshSnapshot(lastGoodUsdJpy, now);
+      if (snap) {
+        resolvedUsdJpy = snap;
+        staleCount += 1;
+      }
+    }
+
+    const overview = buildOverviewFromSeries(
+      seriesMap,
+      resolvedHkma,
+      resolvedEastmoneyYield,
+      resolvedIsmPmi,
+      timeline,
+      staleCount,
+      resolvedUsdJpy,
+    );
+
+    if (failedFredIds.length > 0 && failedFredIds.length < FRED_SERIES_IDS.length) {
+      logger.warn('Macro LEI FRED partial fetch failure', {
+        failedFredIds,
+        liveCount: overview.liveCount,
+        staleCount,
+        degraded: overview.degraded,
+      });
+    } else if (failedFredIds.length === FRED_SERIES_IDS.length && overview.source !== 'fallback') {
+      logger.warn('Macro LEI all FRED series failed; serving degraded/cached snapshot', {
+        liveCount: overview.liveCount,
+        staleCount,
+        degraded: overview.degraded,
+      });
+    }
+
     if (overview.source !== 'fallback') {
-      cachedOverview = { data: overview, expiresAt: Date.now() + CACHE_TTL_MS };
+      const ttlMs = overview.degraded ? DEGRADED_CACHE_TTL_MS : CACHE_TTL_MS;
+      cachedOverview = { data: overview, expiresAt: now + ttlMs };
     }
     return overview;
   })().finally(() => {

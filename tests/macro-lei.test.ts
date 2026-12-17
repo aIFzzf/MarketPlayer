@@ -106,13 +106,13 @@ describe('Macro LEI service & route', () => {
     const first = await getMacroLeiOverview();
     expect(first.source).toBe('fallback');
     expect(first.liveCount).toBe(0);
-    expect(first.indicators).toHaveLength(15);
+    expect(first.indicators).toHaveLength(16);
     expect(new Set(first.indicators.map(i => i.cat))).toEqual(
       new Set(['labor', 'consumption', 'investment', 'market', 'global_liquidity']),
     );
     expect(
       first.indicators.filter(i => i.cat === 'global_liquidity').map(i => i.id),
-    ).toEqual(['us_jp_spread', 'us_eu_spread', 'us_cn_spread', 'hk_aggregate_balance']);
+    ).toEqual(['us_jp_spread', 'usd_jpy_fx', 'us_eu_spread', 'us_cn_spread', 'hk_aggregate_balance']);
     expect(MACRO_LEI_CATEGORIES.map(c => c.id)).toContain('global_liquidity');
     expect(first.dotPlot.latest.years).toEqual(['2026', '2027', '2028', '长期']);
     expect(first.spreadSeries['3y'].length).toBeGreaterThan(0);
@@ -120,7 +120,7 @@ describe('Macro LEI service & route', () => {
     expect(first.regimeSummary.score).toBeLessThanOrEqual(100);
 
     const callsAfterFirst = fetchMock.mock.calls.length;
-    expect(callsAfterFirst).toBe(17);
+    expect(callsAfterFirst).toBe(18);
 
     // Fallback overview must NOT be cached so transient network outages recover on the next request
     const second = await getMacroLeiOverview();
@@ -256,7 +256,7 @@ describe('Macro LEI service & route', () => {
       const leiRes = await originalFetch(`http://127.0.0.1:${port}/api/market/macro/lei`);
       expect(leiRes.status).toBe(200);
       const leiBody = (await leiRes.json()) as { indicators: unknown[]; dotPlot: unknown; regimeSummary: unknown };
-      expect(leiBody.indicators).toHaveLength(15);
+      expect(leiBody.indicators).toHaveLength(16);
       expect(leiBody.dotPlot).toBeDefined();
       expect(leiBody.regimeSummary).toBeDefined();
 
@@ -463,5 +463,78 @@ describe('Macro LEI service & route', () => {
     expect(hkAmple.rationale).toContain('流动性充裕');
     expect(hkAmple.rationale).toContain('+1.60%');
     expect(hkAmple.rationale).toContain('利差收窄');
+  });
+
+  it('prevents false expansion regime when only Eastmoney+HKMA succeed (FRED down) and uses short 30s cache', async () => {
+    const hkmaPayload = {
+      result: {
+        records: [
+          { end_of_date: '2026-03-15', closing_balance: 54110 },
+          { end_of_date: '2026-03-14', closing_balance: 54000 },
+        ],
+      },
+    };
+    const eastmoneyCnPayload = {
+      result: {
+        data: [
+          { SOLAR_DATE: '2026-03-15 00:00:00', EMM00166466: 1.75, EMG00001310: 5.16 },
+          { SOLAR_DATE: '2026-02-15 00:00:00', EMM00166466: 1.80, EMG00001310: 4.90 },
+        ],
+      },
+    };
+    const eastmoneyIsmPayload = {
+      result: {
+        data: [
+          { REPORT_DATE: '2026-03-01 00:00:00', VALUE: 55.4 },
+          { REPORT_DATE: '2026-02-01 00:00:00', VALUE: 54.8 },
+        ],
+      },
+    };
+
+    global.fetch = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === HKMA_AGGREGATE_BALANCE_URL) return { ok: true, json: async () => hkmaPayload } as Response;
+      if (url === EASTMONEY_CN10Y_URL) return { ok: true, json: async () => eastmoneyCnPayload } as Response;
+      if (url === EASTMONEY_ISM_PMI_URL) return { ok: true, json: async () => eastmoneyIsmPayload } as Response;
+      return { ok: false, status: 503, text: async () => '' } as Response;
+    }) as unknown as typeof fetch;
+
+    const overview = await getMacroLeiOverview(true);
+    expect(overview.liveCount).toBe(3);
+    expect(overview.source).toBe('partial');
+    expect(overview.degraded).toBe(true);
+    expect(overview.cacheTtlSeconds).toBe(30);
+    expect(overview.regimeSummary.status).not.toBe('pos');
+    expect(overview.regimeSummary.label).toBe('数据缺失 · 降级观察');
+    expect(overview.regimeSummary.score).toBeLessThan(65);
+  });
+
+  it('reuses last-good FRED snapshot on transient FRED outage instead of falling back to baseline', async () => {
+    const csvBySeries: Record<string, string> = {
+      PAYEMS: 'observation_date,PAYEMS\n2026-01-01,158000\n2026-02-01,158050\n2026-03-01,158090',
+      UNRATE: 'observation_date,UNRATE\n2026-02-01,4.4\n2026-03-01,4.6',
+      ICSA: 'observation_date,ICSA\n2026-02-22,285000\n2026-03-01,295000',
+    };
+
+    global.fetch = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      const id = new URL(url).searchParams.get('id') || '';
+      if (csvBySeries[id]) {
+        return { ok: true, text: async () => csvBySeries[id] } as Response;
+      }
+      return { ok: false, status: 503, text: async () => '' } as Response;
+    }) as unknown as typeof fetch;
+
+    const first = await getMacroLeiOverview(true);
+    expect(first.indicators.find(i => i.id === 'nfp')!.value).toBe('+40K');
+    expect(first.indicators.find(i => i.id === 'jobless_claims')!.value).toBe('29.5 万');
+    expect(first.staleCount).toBe(0);
+
+    // Simulate total FRED outage on subsequent refresh
+    global.fetch = jest.fn().mockRejectedValue(new Error('network timeout')) as unknown as typeof fetch;
+    const second = await getMacroLeiOverview(true);
+    expect(second.indicators.find(i => i.id === 'nfp')!.value).toBe('+40K');
+    expect(second.indicators.find(i => i.id === 'jobless_claims')!.value).toBe('29.5 万');
+    expect(second.staleCount).toBeGreaterThanOrEqual(3);
   });
 });
