@@ -2,7 +2,7 @@ import { proxyAwareFetch } from '../../../utils/http';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
-import { parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -294,15 +294,16 @@ export function parseGlobalMediaRssItems(
     }
     if (!title || OPINION_OR_SPAM_PATTERN.test(title)) continue;
 
+    const canonicalUrl = canonicalizeNewsUrl(item.link) || item.link;
     const cleanContent = stripHtml(item.description || '') || undefined;
     const market = classifyGlobalMediaMarket(title, cleanContent || '', feed.defaultMarket);
 
     results.push({
       source: feed.source,
-      externalId: item.link,
+      externalId: canonicalUrl,
       title,
       content: cleanContent,
-      url: item.link,
+      url: canonicalUrl,
       market,
       symbols: extractGlobalMediaSymbols(title, cleanContent),
       triggerType: 'news',
@@ -341,7 +342,8 @@ export function parseWallstreetCNLiveItems(
     const title = rawTitle || rawContent.slice(0, 140);
     if (!title || OPINION_OR_SPAM_PATTERN.test(title)) continue;
 
-    const url = entry.uri?.trim() || `https://wallstreetcn.com/live/global/${entry.id ?? ''}`;
+    const rawUrl = entry.uri?.trim() || `https://wallstreetcn.com/live/global/${entry.id ?? ''}`;
+    const url = canonicalizeNewsUrl(rawUrl) || rawUrl;
     const externalId = entry.id !== undefined ? `wscn:${entry.id}` : url;
     const publishedAt =
       typeof entry.display_time === 'number' && entry.display_time > 0
@@ -491,9 +493,11 @@ export async function fetchGlobalMediaNews(
 
   for (const { item } of tagged) {
     const titleKey = item.title ? normalizeTitleKey(item.title) : '';
+    const canonicalExternalId = item.externalId ? canonicalizeNewsUrl(item.externalId) : '';
+    const canonicalUrl = item.url ? canonicalizeNewsUrl(item.url) : '';
     const keys = [
-      item.externalId ? `id:${item.externalId}` : '',
-      item.url ? `url:${item.url}` : '',
+      canonicalExternalId ? `id:${canonicalExternalId}` : '',
+      canonicalUrl ? `url:${canonicalUrl}` : '',
       titleKey ? `title:${titleKey}` : '',
     ].filter(Boolean);
 

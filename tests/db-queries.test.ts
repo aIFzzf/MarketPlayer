@@ -2,7 +2,7 @@ import { query, queryOne } from '../src/db/postgres';
 import {
   createOrder, createSignal, updateOrder, updateOrderStatus, updateSignal, getActiveSignalForSymbol,
   createPositionProtection, getPositionProtection, getPositionProtectionByEntryOrder,
-  getPositionProtections, updatePositionProtection, deletePositionProtection,
+  getPositionProtections, updatePositionProtection, deletePositionProtection, createNewsItem,
 } from '../src/db/queries';
 
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn() }));
@@ -84,4 +84,28 @@ describe('M1 persistence', () => {
 it('deduplicates only active and unexpired signals', async () => {
   await getActiveSignalForSymbol('AAPL', 'us');
   expect(queryOne).toHaveBeenCalledWith(expect.stringMatching(/expires_at > NOW\(\)[\s\S]*status IN \('generated', 'sent'\)/), ['AAPL', 'us']);
+});
+
+it('guards createNewsItem against same-source duplicate event revisions while keeping cross-source timelines', async () => {
+  const publishedAt = new Date('2026-12-17T12:00:00Z');
+  await createNewsItem({
+    source: 'wsj',
+    externalId: 'https://www.wsj.com/articles/example',
+    title: 'Apple earnings rise 10%',
+    url: 'https://www.wsj.com/articles/example',
+    market: 'us',
+    symbols: ['AAPL'],
+    triggerType: 'news',
+    publishedAt,
+  });
+
+  const [sql, params] = jest.mocked(queryOne).mock.calls[0];
+  expect(sql).toContain('existing.source = $1::varchar');
+  expect(sql).toContain('existing.event_key = $10::text');
+  expect(sql).toContain('existing.title = $3::text');
+  expect(sql).toContain('r.revision = $11::text');
+  expect(sql).toContain('ON CONFLICT (source, external_id) DO NOTHING');
+  expect(params?.[0]).toBe('wsj');
+  expect(params?.[9]).toMatch(/^[a-f0-9]{64}$/);
+  expect(params?.[10]).toMatch(/^[a-f0-9]{64}$/);
 });

@@ -277,7 +277,26 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
     INSERT INTO news_items (
       source, external_id, title, content, url,
       market, symbols, trigger_type, published_at, event_key
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    )
+    SELECT $1::varchar, $2::text, $3::text, $4::text, $5::text, $6::varchar, $7::text[], $8::varchar, $9::timestamptz, $10::text
+    WHERE (
+      $10::text IS NULL
+      OR NOT EXISTS (
+        SELECT 1
+        FROM news_items existing
+        WHERE existing.source = $1::varchar
+          AND existing.event_key = $10::text
+          AND (
+            existing.title = $3::text
+            OR EXISTS (
+              SELECT 1
+              FROM news_event_revisions r
+              WHERE r.news_item_id = existing.id
+                AND r.revision = $11::text
+            )
+          )
+      )
+    )
     ON CONFLICT (source, external_id) DO NOTHING
     RETURNING *
     ), claimed AS (
