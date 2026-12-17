@@ -421,3 +421,106 @@ describe('Per-User Push Rate Limiter & Structured Formatting', () => {
     expect(body).toContain('【涉及标的】SPY.US, TLT.US');
   });
 });
+
+describe('Central Bank Supervision & Minor Regional Central Bank Push Guard', () => {
+  const falsePositiveCentralBankItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Fed routine bank enforcement termination (CN)',
+      {
+        source: 'fed_official',
+        title: '美联储宣布终止与 Peoples-Marion Bancorp, Inc. 和人民银行的执法行动',
+        market: 'macro',
+      },
+    ],
+    [
+      'Fed routine bank enforcement termination (EN)',
+      {
+        source: 'federal_reserve',
+        title: 'Federal Reserve Board announces termination of enforcement action with Peoples-Marion Bancorp, Inc.',
+        market: 'macro',
+      },
+    ],
+    [
+      'Fed former employee enforcement action',
+      {
+        source: 'fed_official',
+        title: '美联储对遗产州立银行前雇员采取执法行动',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor regional CB implied-path commentary (RBNZ CN)',
+      {
+        source: 'bloomberg',
+        title: '新西兰经济缓慢扩张意味着新西兰央行将逐步加息',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor regional CB implied-path commentary (RBNZ EN)',
+      {
+        source: 'bloomberg',
+        title: 'Slow New Zealand Expansion Means RBNZ Will Gradually Hike Rates',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor regional CB decision (Chile)',
+      {
+        source: 'bloomberg',
+        title: '智利央行宣布维持基准利率在5.0%不变',
+        market: 'macro',
+      },
+    ],
+    [
+      'Look-at explainer wrapper on ECB hike (CN)',
+      {
+        source: 'reuters',
+        title: '查看欧洲央行今年第三次加息',
+        market: 'macro',
+      },
+    ],
+    [
+      'Take-a-look-at explainer wrapper (EN)',
+      {
+        source: 'reuters',
+        title: "Take a look at the ECB's third interest rate hike this year",
+        market: 'macro',
+      },
+    ],
+    [
+      'Pundit commentary column attributed with em-dash (Kitco)',
+      {
+        source: 'google_news_macro',
+        title: '美联储在加息的同一周“大幅放松”，通胀“如鱼得水”——Steve Hanke - Kitco',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveCentralBankItems)('blocks %s from critical/high push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine G5 central bank policy decisions (Fed, ECB, BOE, PBOC)', () => {
+    const genuineDecisions: Array<Partial<NewsItem>> = [
+      { source: 'fed_official', title: '美联储宣布降息25个基点', market: 'macro' },
+      { source: 'ft', title: '欧洲央行将利率上调四分之一个百分点至2.75%', market: 'macro' },
+      { source: 'bloomberg', title: '英国央行宣布维持利率不变，令市场大吃一惊，英国国债下跌', market: 'macro' },
+      { source: 'wallstreetcn', title: '中国央行宣布降准50个基点', market: 'macro' },
+    ];
+
+    for (const item of genuineDecisions) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('central_bank');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
