@@ -237,6 +237,19 @@ function instrumentKey(symbol: string, market: ChartMarket): string {
   return `${market}:${normalizeSymbol(symbol, market)}`;
 }
 
+function isSleeveEntryInCooldown(
+  state: UserSleeveState,
+  sleeve: SleeveId,
+  key: string,
+  barTimestamp: number,
+  nowMs: number,
+): boolean {
+  const cdKey = `${sleeve}:${key}`;
+  const cdUntil = state.cooldownUntil.get(cdKey) ?? 0;
+  const lastExitBar = state.lastExitBarTimestamp.get(cdKey);
+  return nowMs < cdUntil || (lastExitBar !== undefined && barTimestamp <= lastExitBar);
+}
+
 function roundQty(quantity: number): number {
   return Math.floor(quantity * 1e6) / 1e6;
 }
@@ -893,6 +906,7 @@ export class DualSleevePaperEngine {
     const longTermBudgetUsd = account.equity * (LONG_TERM_BUDGET_PCT / 100);
     let currentAllocated = this.computeSleeveAllocatedUsd(state, 'long_term');
     let availableCash = account.cash * CASH_BUFFER_FACTOR;
+    const nowMs = this.deps.now().getTime();
 
     // Defensive sleeve targets: SGOV.US and GC=F
     const defensiveTargets: { item: SleeveUniverseInstrument; weightPct: number; requireTrend: boolean }[] = [
@@ -937,6 +951,10 @@ export class DualSleevePaperEngine {
       if (target.requireTrend) {
         const trend = evaluateLongTermTrend(bars);
         if (trend && !trend.trendConfirmed) continue;
+      }
+
+      if (!existing && isSleeveEntryInCooldown(state, 'long_term', key, latestBar.timestamp, nowMs)) {
+        continue;
       }
 
       const neededUsd = targetUsd - currentValue;
@@ -1000,6 +1018,9 @@ export class DualSleevePaperEngine {
       const key = instrumentKey(norm, candidate.item.market);
       const latestBar = candidate.bars[candidate.bars.length - 1];
       const existing = state.holdings.long_term.get(key);
+      if (!existing && isSleeveEntryInCooldown(state, 'long_term', key, latestBar.timestamp, nowMs)) {
+        continue;
+      }
       const currentValue = existing ? existing.quantity * latestBar.close : 0;
 
       const effectiveTargetUsd = candidate.item.market === 'us'
@@ -1095,11 +1116,8 @@ export class DualSleevePaperEngine {
       if (!bars || bars.length < 16) continue;
 
       const latestBar = bars[bars.length - 1];
-      const cdKey = `short_term:${key}`;
       const nowMs = this.deps.now().getTime();
-      const cdUntil = state.cooldownUntil.get(cdKey) ?? 0;
-      const lastExitBar = state.lastExitBarTimestamp.get(cdKey);
-      if (nowMs < cdUntil || (lastExitBar !== undefined && latestBar.timestamp <= lastExitBar)) {
+      if (isSleeveEntryInCooldown(state, 'short_term', key, latestBar.timestamp, nowMs)) {
         continue;
       }
 

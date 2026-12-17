@@ -387,6 +387,77 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       jest.useRealTimers();
     }
   });
+
+  it('prevents same-bar and 24h re-entry after long-term stop-loss on both core and defensive positions', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    let nowMs = 1_700_000_000_000;
+    const baseUptrend = uptrendBars(100, 140, 0.5);
+    const lastBar = baseUptrend.at(-1)!;
+    let barOffsetDays = 0;
+
+    // Neutral macro regime so GC=F does not require trend confirmation (`requireTrend: false`)
+    // and AAPL.US remains trend-confirmed (`close > ema120`) even after an 8% stop-loss drop.
+    let stopTriggered = false;
+    const engine = new DualSleevePaperEngine({
+      trader,
+      now: () => new Date(nowMs),
+      fetchMacroOverview: async () => makeMacroOverview(52, 'warn', '宏观中性'),
+      fetchCandlesticks: async (symbol, market) => {
+        if ((market === 'us' && symbol === 'AAPL.US') || (market === 'commodity' && symbol === 'GC=F')) {
+          if (!stopTriggered) return baseUptrend;
+          const dropPrice = Number((lastBar.close * 0.90).toFixed(2));
+          return [
+            ...baseUptrend.slice(0, -1),
+            {
+              ...lastBar,
+              timestamp: lastBar.timestamp + barOffsetDays * 86400,
+              open: lastBar.close,
+              high: lastBar.close,
+              low: dropPrice,
+              close: Number((lastBar.close * 0.95).toFixed(2)),
+            },
+          ];
+        }
+        if (market === 'us' && symbol === 'SGOV.US') {
+          return makeBars(Array.from({ length: 140 }, () => 100));
+        }
+        return downtrendBars(100);
+      },
+      fetchQuote: async () => null,
+    });
+
+    // Cycle 1: long-term opens AAPL.US and GC=F
+    const opened = await engine.runCycle('user-lt-cd', { scope: 'long_term' });
+    expect(opened.sleeves.long_term.positions.map(p => p.symbol)).toEqual(
+      expect.arrayContaining(['AAPL.US', 'GC=F']),
+    );
+
+    // Advance 1 day to next bar so intrabar low triggers 8% stop-loss; verify no same-bar re-entry
+    nowMs += 25 * 3600_000;
+    barOffsetDays = 1;
+    stopTriggered = true;
+    const afterStop = await engine.runCycle('user-lt-cd', { scope: 'long_term' });
+
+    const ltSymbolsAfterStop = afterStop.sleeves.long_term.positions.map(p => p.symbol);
+    expect(ltSymbolsAfterStop).not.toContain('AAPL.US');
+    expect(ltSymbolsAfterStop).not.toContain('GC=F');
+    expect(afterStop.sleeves.long_term.trades.filter(t => t.symbol === 'AAPL.US' && t.side === 'sell')[0]?.reason).toBe('stop_loss');
+    expect(afterStop.sleeves.long_term.trades.filter(t => t.symbol === 'GC=F' && t.side === 'sell')[0]?.reason).toBe('stop_loss');
+
+    // Another run 1 hour later on the same bar must still remain in cooldown
+    nowMs += 3600_000;
+    const stillCooling = await engine.runCycle('user-lt-cd', { scope: 'long_term' });
+    expect(stillCooling.sleeves.long_term.positions.map(p => p.symbol)).not.toContain('AAPL.US');
+    expect(stillCooling.sleeves.long_term.positions.map(p => p.symbol)).not.toContain('GC=F');
+
+    // After 24h cooldown expires on a newer bar, trend-confirmed AAPL.US and GC=F may re-enter
+    nowMs += 24 * 3600_000;
+    barOffsetDays = 2;
+    const afterCooldown = await engine.runCycle('user-lt-cd', { scope: 'long_term' });
+    expect(afterCooldown.sleeves.long_term.positions.map(p => p.symbol)).toEqual(
+      expect.arrayContaining(['AAPL.US', 'GC=F']),
+    );
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
