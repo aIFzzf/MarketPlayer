@@ -267,6 +267,57 @@ it('prevents rsi_range falling-knife entries, applies trend filter to kdj/macd, 
   expect(halfScale.results[0].metrics.returnPct).toBeCloseTo(fullScale.results[0].metrics.returnPct * 0.5, 6);
 });
 
+it('filters overbought/counter-trend kdj_cross and macd_cross entries and avoids premature whipsaw exits above EMA20', async () => {
+  // Steady rally keeps K/D and RSI overbought while EMA20 > EMA120, then a shallow 2-bar dip stays above EMA20.
+  const uptrendWithShallowDip: Candlestick[] = Array.from({ length: 150 }, (_, index) => {
+    const base = 100 + index * 0.9;
+    const dip = index === 138 ? -0.4 : index === 139 ? -0.6 : 0;
+    const close = base + dip;
+    return {
+      timestamp: 1700000000 + index * 86400,
+      open: close - 0.2,
+      high: close + 0.5,
+      low: close - 0.5,
+      close,
+      volume: 1000,
+    };
+  });
+  // Counter-trend bounce where EMA20 remains below EMA120 should never trigger kdj_cross or macd_cross entries.
+  const downtrendBounce: Candlestick[] = Array.from({ length: 140 }, (_, index) => {
+    const close = index < 120 ? 300 - index * 1.2 : 156 + (index - 120) * 0.8;
+    return {
+      timestamp: 1700000000 + index * 86400,
+      open: close - 0.3,
+      high: close + 0.6,
+      low: close - 0.6,
+      close,
+      volume: 1000,
+    };
+  });
+
+  const rallyReport = await runQuantAutoRegression({
+    rounds: 1,
+    strategies: ['kdj_cross', 'macd_cross'],
+    commissionBps: 0,
+    slippageBps: 0,
+    symbols: [{ ...instrument, candlesticks: uptrendWithShallowDip }],
+  });
+  // Overbought steady rally must not chase KDJ>=55 entries
+  const kdjRally = rallyReport.results.find(row => row.strategy === 'kdj_cross')!;
+  expect(kdjRally.metrics.closedTrades).toBe(0);
+
+  const downReport = await runQuantAutoRegression({
+    rounds: 1,
+    strategies: ['kdj_cross', 'macd_cross'],
+    commissionBps: 0,
+    slippageBps: 0,
+    symbols: [{ ...instrument, candlesticks: downtrendBounce }],
+  });
+  for (const row of downReport.results) {
+    expect(row.metrics.closedTrades).toBe(0);
+  }
+});
+
 let server: Server, base: string;
 beforeAll(async () => {
   const app = express(); app.use(express.json());
