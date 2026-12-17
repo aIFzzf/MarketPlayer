@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { logger } from '../../utils/logger';
 import { getForwardMacroTimeline, type MacroTimelineEvent } from './macro-timeline';
 
@@ -878,9 +879,21 @@ async function fetchUsdJpyFx(): Promise<FredPoint[] | null> {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(FRED_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
-    const json: unknown = await response.json();
-    const parsed = parseYahooFxChart(json);
+    if (response.ok) {
+      const json: unknown = await response.json();
+      const parsed = parseYahooFxChart(json);
+      if (parsed.length >= 2) return parsed;
+    }
+  } catch {
+    // fall through to proxy-aware axios fetch
+  }
+  if (process.env.JEST_WORKER_ID) return null;
+  try {
+    const { data } = await axios.get(YAHOO_USD_JPY_URL, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      timeout: FRED_TIMEOUT_MS,
+    });
+    const parsed = parseYahooFxChart(data);
     return parsed.length >= 2 ? parsed : null;
   } catch {
     return null;
