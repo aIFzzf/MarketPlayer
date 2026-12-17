@@ -60,6 +60,7 @@ import {
   fetchVipSocialNews,
   getVipAccounts,
   isMarketMovingVipPost,
+  resetVipSocialCacheForTests,
   setVipAccounts,
 } from '../src/services/news/sources/vip-social';
 import { runVipSocialFetch, startVipSocialFetcher } from '../src/services/scheduler/news-fetcher';
@@ -67,10 +68,11 @@ import { isHighSignalNews, priorityNews } from '../src/services/news/quality-fil
 import type { NewsItem } from '../src/models/signal';
 import type { User } from '../src/models/user';
 
-function makeResponse(body: string, status = 200) {
+function makeResponse(body: string, status = 200, headers?: Record<string, string>) {
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: new Headers(headers),
     text: async () => body,
     json: async () => JSON.parse(body),
   } as unknown as Response;
@@ -80,8 +82,10 @@ describe('VIP Social / Celebrity Tracker', () => {
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
+    jest.useRealTimers();
     jest.clearAllMocks();
     jest.mocked(createNewsItem).mockReset();
+    resetVipSocialCacheForTests();
     process.env = { ...originalEnv };
     delete process.env.X_BEARER_TOKEN;
     delete process.env.RSSHUB_BASE_URL;
@@ -379,6 +383,103 @@ describe('VIP Social / Celebrity Tracker', () => {
       expect(priorityNews(vipByPrefix).pass).toBe(false);
       expect(isHighSignalNews(concreteVipTariff)).toEqual({ pass: true, category: 'vip' });
       expect(priorityNews(concreteVipTariff)).toEqual({ pass: true, category: 'vip' });
+    });
+  });
+
+  describe('TTL cache, in-flight coalescing, and 429 rate-limit cooldown', () => {
+    it('serves fresh TTL cache within 2m and coalesces concurrent fetchVipSocialNews calls', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-17T02:00:00.000Z'));
+
+      const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>Trump announces 60% tariff on China imports</title>
+            <link>https://news.example.com/trump-cache-1</link>
+            <pubDate>${new Date().toUTCString()}</pubDate>
+          </item>
+        </channel></rss>`;
+
+      jest.mocked(proxyAwareFetch).mockImplementation(async () => makeResponse(rssXml));
+
+      const [first, second] = await Promise.all([
+        fetchVipSocialNews([DEFAULT_VIP_ACCOUNTS[0]]),
+        fetchVipSocialNews([DEFAULT_VIP_ACCOUNTS[0]]),
+      ]);
+      expect(first).toHaveLength(1);
+      expect(second).toHaveLength(1);
+      expect(proxyAwareFetch).toHaveBeenCalledTimes(1);
+
+      // Subsequent call within 2-minute TTL returns cached data without network I/O
+      jest.advanceTimersByTime(90_000);
+      const third = await fetchVipSocialNews([DEFAULT_VIP_ACCOUNTS[0]]);
+      expect(third).toHaveLength(1);
+      expect(proxyAwareFetch).toHaveBeenCalledTimes(1);
+
+      // After 2-minute TTL expires, refreshes from upstream
+      jest.advanceTimersByTime(40_000);
+      const fourth = await fetchVipSocialNews([DEFAULT_VIP_ACCOUNTS[0]]);
+      expect(fourth).toHaveLength(1);
+      expect(proxyAwareFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('applies shared Google News 429 cooldown across accounts, preserves stale cache, and recovers after backoff', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-17T02:00:00.000Z'));
+
+      const trumpXml = `<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>Trump announces 25% tariff on imports</title>
+            <link>https://news.example.com/trump-stale-1</link>
+            <pubDate>${new Date().toUTCString()}</pubDate>
+          </item>
+        </channel></rss>`;
+
+      // Seed fresh cache for account 0
+      jest.mocked(proxyAwareFetch).mockResolvedValueOnce(makeResponse(trumpXml));
+      const seeded = await fetchVipSocialNews([DEFAULT_VIP_ACCOUNTS[0]]);
+      expect(seeded).toHaveLength(1);
+
+      // Advance past 2m TTL so next fetch hits upstream, then return HTTP 429
+      jest.advanceTimersByTime(130_000);
+      jest.mocked(proxyAwareFetch).mockResolvedValue(makeResponse('Too Many Requests', 429, { 'Retry-After': '240' }));
+
+      // Fetch across all 4 accounts: once first batch hits 429 on Google News,
+      // shared Google News cooldown blocks remaining accounts from piling on,
+      // and stale cached items for account 0 are preserved!
+      const during429 = await fetchVipSocialNews(DEFAULT_VIP_ACCOUNTS);
+      expect(during429).toHaveLength(1);
+      expect(during429[0].externalId).toBe('https://news.example.com/trump-stale-1');
+      const callsAfterFirst429 = jest.mocked(proxyAwareFetch).mock.calls.length;
+      expect(callsAfterFirst429).toBeLessThanOrEqual(3); // 1 seed + at most 2 in first concurrency batch
+
+      // Calling again during cooldown makes zero additional HTTP requests
+      jest.advanceTimersByTime(60_000);
+      const stillCoolingDown = await fetchVipSocialNews(DEFAULT_VIP_ACCOUNTS);
+      expect(stillCoolingDown).toHaveLength(1);
+      expect(proxyAwareFetch).toHaveBeenCalledTimes(callsAfterFirst429);
+
+      // Once 5-minute backoff expires, Google News recovers and fetches fresh items
+      jest.advanceTimersByTime(5 * 60_000);
+      const fedXml = `<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <item>
+            <title>Powell signals Fed rate cut of 25 bps</title>
+            <link>https://news.example.com/fed-recovered-1</link>
+            <pubDate>${new Date().toUTCString()}</pubDate>
+          </item>
+        </channel></rss>`;
+      jest.mocked(proxyAwareFetch).mockImplementation(async url => {
+        if (String(url).includes('Federal%20Reserve')) return makeResponse(fedXml);
+        return makeResponse(trumpXml);
+      });
+
+      const recovered = await fetchVipSocialNews([DEFAULT_VIP_ACCOUNTS[0], DEFAULT_VIP_ACCOUNTS[2]]);
+      expect(recovered.map(item => item.externalId)).toEqual(
+        expect.arrayContaining(['https://news.example.com/trump-stale-1', 'https://news.example.com/fed-recovered-1']),
+      );
+      expect(jest.mocked(proxyAwareFetch).mock.calls.length).toBeGreaterThan(callsAfterFirst429);
     });
   });
 });

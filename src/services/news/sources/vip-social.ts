@@ -32,6 +32,12 @@ interface RawVipPost {
 
 const FETCH_TIMEOUT_MS = 5_000;
 const USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+const VIP_FEED_CACHE_TTL_MS = 2 * 60 * 1000;
+const VIP_ERROR_BACKOFF_MS = 3 * 60 * 1000;
+const VIP_RATE_LIMIT_BASE_BACKOFF_MS = 5 * 60 * 1000;
+const VIP_RATE_LIMIT_MAX_BACKOFF_MS = 30 * 60 * 1000;
+const GOOGLE_NEWS_SHARED_BACKOFF_BASE_MS = 3 * 60 * 1000;
+const VIP_ACCOUNT_FETCH_CONCURRENCY = 2;
 
 export const DEFAULT_VIP_ACCOUNTS: VipAccount[] = [
   {
@@ -428,10 +434,139 @@ interface XRecentSearchResponse {
   }>;
 }
 
+interface VipFeedCacheEntry {
+  items: RawVipPost[];
+  fetchedAt: number;
+  backoffUntil: number;
+  consecutiveRateLimits: number;
+}
+
+class VipRateLimitError extends Error {
+  constructor(
+    readonly status: number,
+    readonly retryAfterMs?: number,
+  ) {
+    super(`HTTP ${status}`);
+  }
+}
+
+const vipFeedCache = new Map<string, VipFeedCacheEntry>();
+const vipFeedInFlight = new Map<string, Promise<RawVipPost[]>>();
+let googleNewsSharedBackoffUntil = 0;
+let googleNewsConsecutiveRateLimits = 0;
+
+export function resetVipSocialCacheForTests(): void {
+  vipFeedCache.clear();
+  vipFeedInFlight.clear();
+  googleNewsSharedBackoffUntil = 0;
+  googleNewsConsecutiveRateLimits = 0;
+}
+
+function parseRetryAfterMs(headerValue: string | null | undefined): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) && seconds > 0
+      ? Math.min(VIP_RATE_LIMIT_MAX_BACKOFF_MS, Math.max(10_000, seconds * 1000))
+      : undefined;
+  }
+  const targetMs = Date.parse(trimmed);
+  if (Number.isFinite(targetMs)) {
+    const delta = targetMs - Date.now();
+    if (delta > 0) {
+      return Math.min(VIP_RATE_LIMIT_MAX_BACKOFF_MS, Math.max(10_000, delta));
+    }
+  }
+  return undefined;
+}
+
+async function fetchCachedVipSource(
+  cacheKey: string,
+  logPrefix: string,
+  isGoogleNews: boolean,
+  fetcher: () => Promise<RawVipPost[]>,
+): Promise<RawVipPost[]> {
+  const now = Date.now();
+  const cached = vipFeedCache.get(cacheKey);
+  const sharedBackoffUntil = isGoogleNews ? googleNewsSharedBackoffUntil : 0;
+  const effectiveBackoffUntil = Math.max(cached?.backoffUntil ?? 0, sharedBackoffUntil);
+
+  if (effectiveBackoffUntil > now) {
+    return cached?.items ?? [];
+  }
+
+  if (cached && cached.fetchedAt > 0 && now - cached.fetchedAt < VIP_FEED_CACHE_TTL_MS) {
+    return cached.items;
+  }
+
+  const pending = vipFeedInFlight.get(cacheKey);
+  if (pending) return pending;
+
+  const task = (async () => {
+    try {
+      const items = await fetcher();
+      vipFeedCache.set(cacheKey, {
+        items,
+        fetchedAt: Date.now(),
+        backoffUntil: 0,
+        consecutiveRateLimits: 0,
+      });
+      if (isGoogleNews) {
+        googleNewsSharedBackoffUntil = 0;
+        googleNewsConsecutiveRateLimits = 0;
+      }
+      return items;
+    } catch (error: unknown) {
+      const prev = vipFeedCache.get(cacheKey);
+      if (error instanceof VipRateLimitError) {
+        const nextStreak = (prev?.consecutiveRateLimits ?? 0) + 1;
+        const expBackoff = Math.min(
+          VIP_RATE_LIMIT_MAX_BACKOFF_MS,
+          VIP_RATE_LIMIT_BASE_BACKOFF_MS * Math.pow(2, nextStreak - 1),
+        );
+        const backoffMs = Math.max(error.retryAfterMs ?? 0, expBackoff);
+        const completedAt = Date.now();
+        vipFeedCache.set(cacheKey, {
+          items: prev?.items ?? [],
+          fetchedAt: prev?.fetchedAt ?? 0,
+          backoffUntil: completedAt + backoffMs,
+          consecutiveRateLimits: nextStreak,
+        });
+        if (isGoogleNews) {
+          googleNewsConsecutiveRateLimits += 1;
+          const sharedExpBackoff = Math.min(
+            VIP_RATE_LIMIT_MAX_BACKOFF_MS,
+            GOOGLE_NEWS_SHARED_BACKOFF_BASE_MS * Math.pow(2, googleNewsConsecutiveRateLimits - 1),
+          );
+          const sharedMs = Math.max(error.retryAfterMs ?? 0, sharedExpBackoff);
+          googleNewsSharedBackoffUntil = Math.max(googleNewsSharedBackoffUntil, completedAt + sharedMs);
+        }
+        logger.warn(`${logPrefix}: ${error.message}, cooling down ${Math.round(backoffMs / 1000)}s`);
+      } else {
+        const msg = error instanceof Error ? error.message : String(error);
+        vipFeedCache.set(cacheKey, {
+          items: prev?.items ?? [],
+          fetchedAt: prev?.fetchedAt ?? 0,
+          backoffUntil: Date.now() + VIP_ERROR_BACKOFF_MS,
+          consecutiveRateLimits: prev?.consecutiveRateLimits ?? 0,
+        });
+        logger.warn(`${logPrefix}: ${msg}`);
+      }
+      return prev?.items ?? [];
+    } finally {
+      vipFeedInFlight.delete(cacheKey);
+    }
+  })();
+
+  vipFeedInFlight.set(cacheKey, task);
+  return task;
+}
+
 async function fetchFromXApi(account: VipAccount, bearerToken: string): Promise<RawVipPost[]> {
   const query = `from:${account.handle} -is:retweet`;
   const url = `https://api.twitter.com/2/tweets/search/recent?query=${encodeURIComponent(query)}&max_results=10&tweet.fields=created_at`;
-  try {
+  return fetchCachedVipSource(`x:${account.handle}`, `VIP X API fetch failed for @${account.handle}`, false, async () => {
     const res = await proxyAwareFetch(url, {
       headers: {
         Authorization: `Bearer ${bearerToken}`,
@@ -439,7 +574,12 @@ async function fetchFromXApi(account: VipAccount, bearerToken: string): Promise<
       },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 429 || res.status === 403) {
+        throw new VipRateLimitError(res.status, parseRetryAfterMs(res.headers?.get?.('retry-after')));
+      }
+      throw new Error(`HTTP ${res.status}`);
+    }
     const data = await res.json() as XRecentSearchResponse;
     const tweets = Array.isArray(data?.data) ? data.data : [];
     return tweets
@@ -455,11 +595,7 @@ async function fetchFromXApi(account: VipAccount, bearerToken: string): Promise<
           publishedAt: Number.isNaN(publishedAt.getTime()) ? new Date() : publishedAt,
         };
       });
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.warn(`VIP X API fetch failed for @${account.handle}: ${msg}`);
-    return [];
-  }
+  });
 }
 
 function extractRssSourceMetadata(xml: string): Map<string, { publisherName?: string; publisherDomain?: string }> {
@@ -485,7 +621,8 @@ function extractRssSourceMetadata(xml: string): Map<string, { publisherName?: st
 }
 
 async function fetchRssFeed(url: string, label: string, limit = 10): Promise<RawVipPost[]> {
-  try {
+  const isGoogleNews = label.startsWith('google_news:');
+  return fetchCachedVipSource(`rss:${label}:${url}`, `VIP RSS fetch failed (${label})`, isGoogleNews, async () => {
     const res = await proxyAwareFetch(url, {
       headers: {
         'User-Agent': USER_AGENT,
@@ -493,10 +630,14 @@ async function fetchRssFeed(url: string, label: string, limit = 10): Promise<Raw
       },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 429 || res.status === 403) {
+        throw new VipRateLimitError(res.status, parseRetryAfterMs(res.headers?.get?.('retry-after')));
+      }
+      throw new Error(`HTTP ${res.status}`);
+    }
     const xml = await res.text();
     const sourceMeta = extractRssSourceMetadata(xml);
-    const isGoogleNews = label.startsWith('google_news:');
     return parseRSSItems(xml, limit).map(item => {
       const meta = sourceMeta.get(item.link);
       return {
@@ -510,11 +651,7 @@ async function fetchRssFeed(url: string, label: string, limit = 10): Promise<Raw
         isGoogleNews,
       };
     });
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.warn(`VIP RSS fetch failed (${label}): ${msg}`);
-    return [];
-  }
+  });
 }
 
 async function fetchAccountPosts(account: VipAccount): Promise<Array<{ account: VipAccount; post: RawVipPost }>> {
@@ -554,13 +691,29 @@ export async function fetchVipSocialNews(accounts?: VipAccount[]): Promise<Parti
   const targets = accounts ?? getVipAccounts();
   if (!targets.length) return [];
 
-  const batches = await Promise.allSettled(targets.map(account => fetchAccountPosts(account)));
+  // Stagger VIP account fetches with bounded concurrency so Google News RSS does not get burst-429'd.
+  const batches: Array<Array<{ account: VipAccount; post: RawVipPost }>> = new Array(targets.length);
+  let cursor = 0;
+  const workerCount = Math.min(VIP_ACCOUNT_FETCH_CONCURRENCY, targets.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < targets.length) {
+        const idx = cursor++;
+        try {
+          batches[idx] = await fetchAccountPosts(targets[idx]);
+        } catch {
+          batches[idx] = [];
+        }
+      }
+    }),
+  );
+
   const seen = new Set<string>();
   const items: Partial<NewsItem>[] = [];
 
   for (const batch of batches) {
-    if (batch.status !== 'fulfilled') continue;
-    for (const { account, post } of batch.value) {
+    if (!batch?.length) continue;
+    for (const { account, post } of batch) {
       if (!isReputableVipSource(post)) continue;
 
       const { cleanTitle } = stripPublisherSuffix(post.title);

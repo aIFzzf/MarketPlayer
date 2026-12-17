@@ -12,6 +12,7 @@ import {
   DEFAULT_VIP_ACCOUNTS,
   fetchVipSocialNews,
   isReputableVipSource,
+  resetVipSocialCacheForTests,
   stripPublisherSuffix,
 } from '../src/services/news/sources/vip-social';
 import {
@@ -232,6 +233,7 @@ describe('VIP Social Allowlist Hardening & Deduplication', () => {
   let fetchMock: jest.SpiedFunction<typeof fetch>;
 
   beforeEach(() => {
+    resetVipSocialCacheForTests();
     fetchMock = jest.spyOn(globalThis, 'fetch');
   });
 
@@ -371,6 +373,7 @@ describe('Bloomberg Market Classification Fix', () => {
   let fetchMock: jest.SpiedFunction<typeof fetch>;
 
   beforeEach(() => {
+    resetVipSocialCacheForTests();
     fetchMock = jest.spyOn(globalThis, 'fetch');
   });
 
