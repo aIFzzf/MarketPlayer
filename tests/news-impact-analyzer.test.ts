@@ -89,4 +89,81 @@ describe('News impact analyzer & push formatter', () => {
     expect(airstrike.symbols).toContain('CL=F');
     expect(airstrike.direction).toBe('bearish');
   });
+
+  it('ignores Google News RSS HTML URLs and aggregator labels so macro/commodity news is not tagged GOOGL.US', () => {
+    const fedImpact = analyzeNewsImpact({
+      title: '美联储威廉姆斯表示需要进一步加息以抑制通胀 - 雅虎财经',
+      content: '<a href="https://news.google.com/rss/articles/CBMilwFBVV?oc=5" target="_blank">Fed’s Williams Says More Rate Hikes Needed to Curb Inflation</a>&nbsp;&nbsp;<font color="#6f6f6f">Yahoo Finance</font>\n\n原始标题: Fed’s Williams Says More Rate Hikes Needed to Curb Inflation - Yahoo Finance',
+      source: 'google_news_macro',
+      market: 'macro',
+      symbols: [],
+    });
+    expect(fedImpact.symbols).not.toContain('GOOGL.US');
+    expect(fedImpact.symbols).toEqual(expect.arrayContaining(['TLT.US', 'SPY.US', 'QQQ.US', 'GC=F']));
+    expect(fedImpact.direction).toBe('bearish');
+
+    const commodityImpact = analyzeNewsImpact({
+      title: '巴西商品贸易商获得新工具来抵御农场违约 - Google News',
+      content: '<a href="https://news.google.com/rss/articles/CBMitAFBVV?oc=5" target="_blank">Brazil Commodity Traders Get New Tool to Fend Off Farm Defaults</a>&nbsp;&nbsp;<font color="#6f6f6f">Bloomberg.com</font>',
+      source: 'bloomberg',
+      market: 'macro',
+      symbols: [],
+    });
+    expect(commodityImpact.symbols).not.toContain('GOOGL.US');
+    expect(commodityImpact.symbols).toEqual(expect.arrayContaining(['SPY.US', 'QQQ.US', 'GC=F']));
+
+    const realGoogleImpact = analyzeNewsImpact({
+      title: 'Alphabet beats quarterly earnings on strong Google Cloud growth',
+      content: '<a href="https://news.google.com/rss/articles/CBMi123?oc=5">Alphabet beats earnings</a>',
+      source: 'google_news',
+      market: 'us',
+      symbols: [],
+    });
+    expect(realGoogleImpact.symbols).toContain('GOOGL.US');
+    expect(realGoogleImpact.direction).toBe('bullish');
+  });
+
+  it('classifies rate and tariff hikes as bearish while keeping rate cuts and target upgrades bullish', () => {
+    const cnRateHike = analyzeNewsImpact({
+      title: '菲律宾央行上调关键利率25个基点至5.750%，符合市场预期。',
+      source: 'wallstreetcn',
+      market: 'macro',
+      symbols: [],
+    });
+    expect(cnRateHike.direction).toBe('bearish');
+    expect(cnRateHike.directionLabel).toContain('偏空');
+
+    const enRateHike = analyzeNewsImpact({
+      title: 'Central bank raises key interest rate by 25 bps to curb inflation',
+      source: 'reuters',
+      market: 'macro',
+      symbols: [],
+    });
+    expect(enRateHike.direction).toBe('bearish');
+
+    const tariffHike = analyzeNewsImpact({
+      title: '美国宣布上调部分进口商品关税',
+      source: 'wsj',
+      market: 'macro',
+      symbols: [],
+    });
+    expect(tariffHike.direction).toBe('bearish');
+
+    const cnRateCut = analyzeNewsImpact({
+      title: '央行宣布下调基准利率25个基点',
+      source: 'wallstreetcn',
+      market: 'macro',
+      symbols: [],
+    });
+    expect(cnRateCut.direction).toBe('bullish');
+
+    const analystUpgrade = analyzeNewsImpact({
+      title: '高盛上调英伟达目标价至160美元',
+      source: 'bloomberg',
+      market: 'us',
+      symbols: [],
+    });
+    expect(analystUpgrade.direction).toBe('bullish');
+    expect(analystUpgrade.symbols).toContain('NVDA.US');
+  });
 });
