@@ -149,6 +149,37 @@ export function weightedWinRatePct(rows: readonly RegressionRound[]): number {
   return totalClosed > 0 ? (totalWins / totalClosed) * 100 : 0;
 }
 
+/**
+ * Rank best strategy per market by mean out-of-sample alpha, excluding zero-trade
+ * strategies whenever at least one strategy actually traded in that market so an
+ * idle preset cannot win solely because the benchmark declined.
+ */
+export function selectBestStrategyByMarket(
+  eligible: readonly RegressionRound[],
+  strategies: readonly StrategyPreset[],
+): Partial<Record<ChartMarket, StrategyPreset>> {
+  const bestStrategyByMarket: Partial<Record<ChartMarket, StrategyPreset>> = {};
+  for (const market of new Set(eligible.map(result => result.market))) {
+    const ranked = strategies
+      .map(strategy => {
+        const slices = eligible.filter(result => result.market === market && result.strategy === strategy);
+        if (!slices.length) return null;
+        return {
+          strategy,
+          alpha: average(slices.map(result => result.metrics.alphaPct)),
+          totalTrades: slices.reduce((sum, result) => sum + result.metrics.paperTrades, 0),
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    if (!ranked.length) continue;
+    const active = ranked.filter(entry => entry.totalTrades > 0);
+    const candidates = active.length > 0 ? active : ranked;
+    candidates.sort((a, b) => (b.alpha - a.alpha) || (b.totalTrades - a.totalTrades));
+    bestStrategyByMarket[market] = candidates[0].strategy;
+  }
+  return bestStrategyByMarket;
+}
+
 const MAX_SLICE_DRAWDOWN_PCT = 10;
 const EMA_KDJ_CONFIRMATION_BARS = 5;
 const MEAN_REVERSION_PRESETS = new Set<StrategyPreset>(['rsi_range', 'macd_rsi_or']);
@@ -410,13 +441,7 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
       avgReturnPct: null, avgAlphaPct: null, avgSharpe: null, avgWinRatePct: null, worstMaxDrawdownPct: null,
     } };
   }
-  const bestStrategyByMarket: RegressionReport['summary']['bestStrategyByMarket'] = {};
-  for (const market of new Set(eligible.map(result => result.market))) {
-    const ranked = request.strategies.map(strategy => ({ strategy,
-      alpha: average(eligible.filter(result => result.market === market && result.strategy === strategy).map(result => result.metrics.alphaPct)) }));
-    ranked.sort((a, b) => b.alpha - a.alpha);
-    bestStrategyByMarket[market] = ranked[0].strategy;
-  }
+  const bestStrategyByMarket = selectBestStrategyByMarket(eligible, request.strategies);
   return { rounds: request.rounds, results, warnings, summary: { hasSamples: true, sampleCount: eligible.length, excludedSynthetic,
     avgReturnPct: average(eligible.map(result => result.metrics.returnPct)), avgAlphaPct: average(eligible.map(result => result.metrics.alphaPct)),
     avgSharpe: average(eligible.map(result => result.metrics.sharpe)), avgWinRatePct: weightedWinRatePct(eligible),
@@ -432,7 +457,7 @@ export function regressionMarkdown(report: RegressionReport): string {
   return [...header,
     'Historical or synthetic verification only; figures are not forecasts. GC=F uses fractional spot equivalents.',
     'Each round starts with fresh capital. Fixed presets use in-sample bars for indicator warm-up; test slices do not overlap.',
-    'Best strategy is ranked retrospectively by mean out-of-sample alpha; averages weight each symbol/strategy/round equally.', '',
+    'Best strategy is ranked retrospectively by mean out-of-sample alpha among active strategies (falling back to all strategies only when none traded); averages weight each symbol/strategy/round equally.', '',
     '| Mean return | Mean alpha | Mean Sharpe | Mean win rate | Worst drawdown | Paper fills |',
     '| ---: | ---: | ---: | ---: | ---: | ---: |',
     `| ${s.avgReturnPct.toFixed(2)}% | ${s.avgAlphaPct.toFixed(2)}% | ${s.avgSharpe.toFixed(3)} | ${s.avgWinRatePct.toFixed(2)}% | ${s.worstMaxDrawdownPct.toFixed(2)}% | ${s.totalPaperTrades} |`, '',
