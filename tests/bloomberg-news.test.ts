@@ -1,4 +1,9 @@
-import { extractBloombergSymbols, fetchBloombergNews } from '../src/services/news/sources/bloomberg';
+import {
+  canonicalizeBloombergUrl,
+  extractBloombergSymbols,
+  fetchBloombergNews,
+  resetBloombergFeedCache,
+} from '../src/services/news/sources/bloomberg';
 import { createNewsService, NewsService } from '../src/services/news/adapters/service';
 import { NewsResult } from '../src/services/news/adapters/base';
 
@@ -12,7 +17,10 @@ const article = (title: string, link: string, date = 'Sun, 06 Dec 2026 10:00:00 
 const response = (xml: string, status = 200) => new Response(xml, { status });
 let fetchMock: jest.SpiedFunction<typeof fetch>;
 
-beforeEach(() => { fetchMock = jest.spyOn(globalThis, 'fetch'); });
+beforeEach(() => {
+  resetBloombergFeedCache();
+  fetchMock = jest.spyOn(globalThis, 'fetch');
+});
 afterEach(() => { jest.restoreAllMocks(); });
 
 describe('Bloomberg RSS', () => {
@@ -94,6 +102,75 @@ describe('Bloomberg RSS', () => {
     fetchMock.mockRejectedValue(new Error('Network unavailable'));
     await expect(fetchBloombergNews()).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it('backs off rate-limited (429) and failing (502) feeds across repeated calls', async () => {
+    fetchMock.mockImplementation(async url => {
+      if (String(url).startsWith('https://feeds.bloomberg.com/')) return response('Bad Gateway', 502);
+      return response('Too Many Requests', 429);
+    });
+
+    await expect(fetchBloombergNews()).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+
+    // Subsequent call within cooldown window should not hit either failing direct RSS or 429 Google fallback.
+    await expect(fetchBloombergNews()).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it('strips tracking query params from externalId/url and removes Google News HTML stub descriptions', async () => {
+    expect(canonicalizeBloombergUrl('https://news.google.com/rss/articles/CBMi123?oc=5&utm_source=rss')).toBe(
+      'https://news.google.com/rss/articles/CBMi123',
+    );
+    expect(canonicalizeBloombergUrl('https://www.bloomberg.com/news/articles/2026-12-17/story?srnd=markets-vp&mod=rss')).toBe(
+      'https://www.bloomberg.com/news/articles/2026-12-17/story',
+    );
+
+    fetchMock.mockImplementation(async url => {
+      if (String(url).includes('/markets/')) {
+        return response(feed(article(
+          'Gold rebounds on dip buying',
+          'https://www.bloomberg.com/news/articles/2026-12-17/gold?srnd=markets-vp&utm_medium=rss',
+          'Sun, 06 Dec 2026 10:00:00 GMT',
+          'Gold rose after dollar pullback.',
+        )));
+      }
+      if (String(url).includes('/economics/')) return response('Bad Gateway', 502);
+      if (String(url).includes('news.google.com')) {
+        return response(feed(
+          article(
+            'Gold rebounds on dip buying - Bloomberg',
+            'https://news.google.com/rss/articles/CBMiGold?oc=5',
+            'Sun, 06 Dec 2026 10:05:00 GMT',
+            '<a href="https://news.google.com/rss/articles/CBMiGold?oc=5">Gold rebounds on dip buying</a>&nbsp;&nbsp;<font color="#6f6f6f">Bloomberg.com</font>',
+          ),
+          article(
+            'PBOC fixes yuan stronger - Bloomberg',
+            'https://news.google.com/rss/articles/CBMiPboc?oc=5',
+            'Sun, 06 Dec 2026 09:30:00 GMT',
+            '<a href="https://news.google.com/rss/articles/CBMiPboc?oc=5">PBOC fixes yuan stronger</a>&nbsp;&nbsp;<font color="#6f6f6f">Bloomberg.com</font>',
+          ),
+        ));
+      }
+      return response(feed());
+    });
+
+    const items = await fetchBloombergNews();
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      title: 'Gold rebounds on dip buying',
+      externalId: 'https://www.bloomberg.com/news/articles/2026-12-17/gold',
+      url: 'https://www.bloomberg.com/news/articles/2026-12-17/gold',
+      content: 'Gold rose after dollar pullback.',
+      market: 'macro',
+    });
+    expect(items[1]).toMatchObject({
+      title: 'PBOC fixes yuan stronger',
+      externalId: 'https://news.google.com/rss/articles/CBMiPboc',
+      url: 'https://news.google.com/rss/articles/CBMiPboc',
+      content: undefined,
+      market: 'macro',
+    });
   });
 });
 
