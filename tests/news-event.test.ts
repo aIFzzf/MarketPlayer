@@ -16,3 +16,12 @@ it.each([{ market: 'hk' as const }, { symbols: ['MSFT'] }, { title: 'Apple earni
 it('leaves ambiguous short titles ungrouped', () => {
   expect(newsIdentity({ ...item, title: '快讯' })).toBeNull();
 });
+it('collapses CJK punctuation/spacing variants and distinguishes revised RMB amounts', () => {
+  const base = { market: 'a' as const, symbols: [], publishedAt: new Date('2026-12-17T10:05:00Z') };
+  const first = newsIdentity({ ...base, title: '涉“幽灵外卖”，快手平台被罚没4.17亿元' })!;
+  const variant = newsIdentity({ ...base, title: '涉“幽灵外卖” 快手平台被罚没4.17亿元' })!;
+  const revised = newsIdentity({ ...base, title: '涉“幽灵外卖”，快手平台被罚没5.20亿元' })!;
+  expect(variant).toEqual(first);
+  expect(revised.key).toBe(first.key);
+  expect(revised.revision).not.toBe(first.revision);
+});

@@ -12,7 +12,7 @@ const BRACKET_TAG_RE = /^(?:【(?:快讯|突发|独家|重磅|财联社|华尔�
 // Trailing outlet/publisher suffixes common in Google News, Yahoo, and syndicated RSS feeds.
 const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo\s+finance|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|wral|fx\s*news\s*group|路透社?|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|密苏里州)\s*$/iu;
 const PIPE_COMMENT_TAIL_RE = /\s*[|｜]\s*(?:通过\s+ANC\s*24\/7.*|links?\s+to\s+full\s+story.*|[^|｜]{2,60})$/iu;
-const GENERIC_PUBLISHER_DASH_RE = /\s+[-–—]\s+([A-Za-z0-9\u4e00-\u9fff.'&/ ]{2,42})$/u;
+const GENERIC_PUBLISHER_DASH_RE = /\s+[-–—]\s+([A-Za-z0-9\u4e00-\u9fff.'&/《》()（）!！· ]{2,42})$/u;
 const BY_AUTHOR_TAIL_RE = /\s+by\s+[A-Za-z0-9_.-]{2,32}\s*$/i;
 
 export function stripHeadlineDecorations(rawTitle: string): string {
@@ -160,6 +160,29 @@ export interface SemanticFingerprint {
   fingerprintKey: string | null;
 }
 
+const CJK_YI_CURRENCY_CODES: Record<string, string> = {
+  '港元': 'hkd',
+  '英镑': 'gbp',
+  '欧元': 'eur',
+  '日元': 'jpy',
+};
+
+function addHundredMillionSignature(sigs: Set<string>, prefix: string, num: number): void {
+  if (num >= 10) sigs.add(`${prefix}${Number((num / 10).toFixed(2))}b`);
+  else sigs.add(`${prefix}${Math.round(num * 100)}m`);
+}
+
+function normalizeHeadlineForComparison(cleaned: string): string {
+  return cleaned
+    .toLowerCase()
+    // Strip punctuation/symbols while preserving decimal dots inside numbers (e.g. 4.17).
+    .replace(/(?<!\d)\.(?!\d)|[^\p{L}\p{N}.%\s]/gu, ' ')
+    // Collapse spacing adjacent to CJK characters so Chinese punctuation/spacing edits match.
+    .replace(/(?<=[\u4e00-\u9fff])\s+|\s+(?=[\u4e00-\u9fff])/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
 export function extractNumericSignatures(text: string): string[] {
   const normalized = (text || '').normalize('NFKC').toLowerCase();
   const sigs = new Set<string>();
@@ -174,10 +197,24 @@ export function extractNumericSignatures(text: string): string[] {
     const unit = m[2].startsWith('t') ? 't' : m[2].startsWith('b') ? 'b' : 'm';
     sigs.add(`$${Number(m[1])}${unit}`);
   }
-  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿美元/g)) {
-    const num = Number(m[1]);
-    if (num >= 10) sigs.add(`$${Number((num / 10).toFixed(2))}b`);
-    else sigs.add(`$${Math.round(num * 100)}m`);
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万亿美元/g)) {
+    sigs.add(`$${Number(m[1])}t`);
+  }
+  for (const m of normalized.matchAll(/(?<!万)(\d+(?:\.\d+)?)\s*亿美元/g)) {
+    addHundredMillionSignature(sigs, '$', Number(m[1]));
+  }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万亿元/g)) {
+    sigs.add(`¥${Number(m[1])}t`);
+  }
+  for (const m of normalized.matchAll(/(?<!万)(\d+(?:\.\d+)?)\s*亿元/g)) {
+    addHundredMillionSignature(sigs, '¥', Number(m[1]));
+  }
+  for (const m of normalized.matchAll(/(?<![亿万])(\d+(?:\.\d+)?)\s*万元/g)) {
+    sigs.add(`¥${Number(m[1])}w`);
+  }
+  for (const m of normalized.matchAll(/(?<!万)(\d+(?:\.\d+)?)\s*亿(港元|英镑|欧元|日元)/g)) {
+    const code = CJK_YI_CURRENCY_CODES[m[2]];
+    if (code) sigs.add(`${code}:${Number(m[1])}yi`);
   }
   return [...sigs].sort();
 }
@@ -185,6 +222,7 @@ export function extractNumericSignatures(text: string): string[] {
 export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFingerprint {
   const cleaned = stripHeadlineDecorations(item.title || '');
   const normalizedTitle = cleaned.toLowerCase();
+  const lexicalTitle = normalizeHeadlineForComparison(cleaned);
   const canonicalSet = new Set<string>();
 
   for (const [token, pattern] of BILINGUAL_CONCEPT_RULES) {
@@ -216,8 +254,8 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
   let fingerprintKey: string | null = null;
   if (canonicalTokens.length >= 3) {
     fingerprintKey = digest(['sem:v1', canonicalTokens, numericSignatures]);
-  } else if (cleaned.length >= 8) {
-    fingerprintKey = digest(['lex:v1', normalizedTitle, numericSignatures]);
+  } else if (lexicalTitle.length >= 8) {
+    fingerprintKey = digest(['lex:v1', lexicalTitle, numericSignatures]);
   }
 
   return {
@@ -379,9 +417,9 @@ export function newsIdentity(item: Partial<NewsItem>) {
   const time = item.publishedAt && new Date(item.publishedAt);
   if (!time || !Number.isFinite(time.getTime()) || !item.market || !item.title) return null;
   const symbols = [...new Set((item.symbols ?? []).map(s => s.trim().toUpperCase()).filter(Boolean))].sort();
-  const title = stripHeadlineDecorations(item.title).toLowerCase();
+  const title = normalizeHeadlineForComparison(stripHeadlineDecorations(item.title));
   if (title.length < 8) return null;
-  const topic = title.replace(/\d+(?:\.\d+)?(?=\s*(?:%|亿元|亿美元|万美元|million\b|billion\b|bps\b))/gu, '#');
+  const topic = title.replace(/\d+(?:\.\d+)?(?=\s*(?:%|％|万亿元|亿元|万亿美元|亿美元|万元|万美元|亿港元|亿英镑|亿欧元|亿日元|million\b|billion\b|trillion\b|bps\b))/gu, '#');
   const key = digest([item.market, symbols, time.toISOString().slice(0, 10), topic]);
   return { key, revision: digest([key, title]) };
 }

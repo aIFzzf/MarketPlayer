@@ -51,6 +51,8 @@ import { scoreNewsImportance, priorityNews, isHighSignalNews } from '../src/serv
 import {
   areSemanticallyDuplicate,
   buildSemanticFingerprint,
+  claimSemanticEvent,
+  extractNumericSignatures,
   stripHeadlineDecorations,
 } from '../src/services/news/event';
 import { formatNewsPushBody } from '../src/services/news/impact-analyzer';
@@ -419,5 +421,60 @@ describe('Per-User Push Rate Limiter & Structured Formatting', () => {
     expect(body).toContain('【核心事件】FOMC cuts interest rates by 25 bps');
     expect(body).toContain('【方向与影响】偏多');
     expect(body).toContain('【涉及标的】SPY.US, TLT.US');
+  });
+});
+
+describe('CJK Punctuation Normalization & Domestic Currency Magnitude Signatures', () => {
+  it('strips bracketed/CJK syndicated publisher tails such as 《杰克逊维尔信使报》 and 雅虎！加拿大金融', () => {
+    expect(stripHeadlineDecorations(
+      '[VIP·特朗普] 中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片 - 《杰克逊维尔信使报》',
+    )).toBe('中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片');
+    expect(stripHeadlineDecorations(
+      '[VIP·特朗普] 中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片 - 雅虎！加拿大金融',
+    )).toBe('中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片');
+  });
+
+  it('extracts 亿元, 万亿元, 万元, 万亿美元, and 亿港元/英镑/欧元 without double-matching 万亿美元 as 亿美元', () => {
+    expect(extractNumericSignatures('涉“幽灵外卖”，快手平台被罚没4.17亿元')).toEqual(['¥417m']);
+    expect(extractNumericSignatures('2026年全球并购价值将飙升至 5.6 万亿美元')).toEqual(['$5.6t']);
+    expect(extractNumericSignatures('Global M&A surges to $5.6 trillion in 2026')).toEqual(['$5.6t']);
+    expect(extractNumericSignatures('帝国品牌拒绝竞争对手 288 亿英镑的收购报价')).toEqual(['gbp:288yi']);
+    expect(extractNumericSignatures('增持金额合计不低于5000万元')).toEqual(['¥5000w']);
+  });
+
+  it('deduplicates CJK punctuation/spacing variants in Redis lex:v1 while preserving revised RMB amounts', async () => {
+    const first = makeNews({
+      id: 'cjk-1',
+      source: 'wallstreetcn',
+      market: 'macro',
+      title: '涉“幽灵外卖” 快手平台被罚没4.17亿元',
+    });
+    const punctuationVariant = makeNews({
+      id: 'cjk-2',
+      source: 'wallstreetcn',
+      market: 'a',
+      title: '涉“幽灵外卖”，快手平台被罚没4.17亿元',
+    });
+    const revisedAmount = makeNews({
+      id: 'cjk-3',
+      source: 'wallstreetcn',
+      market: 'a',
+      title: '涉“幽灵外卖”，快手平台被罚没5.20亿元',
+    });
+
+    const fp1 = buildSemanticFingerprint(first);
+    const fp2 = buildSemanticFingerprint(punctuationVariant);
+    const fp3 = buildSemanticFingerprint(revisedAmount);
+    expect(fp1.fingerprintKey).toBe(fp2.fingerprintKey);
+    expect(fp3.fingerprintKey).not.toBe(fp1.fingerprintKey);
+    expect(areSemanticallyDuplicate(fp1, fp3)).toBe(false);
+
+    // Simulate separate worker/restart Redis-backed semantic claims
+    resetNewsPushGateStateForTests();
+    expect(await claimSemanticEvent('queue', first)).toBe(true);
+    resetNewsPushGateStateForTests();
+    expect(await claimSemanticEvent('queue', punctuationVariant)).toBe(false);
+    resetNewsPushGateStateForTests();
+    expect(await claimSemanticEvent('queue', revisedAmount)).toBe(true);
   });
 });
