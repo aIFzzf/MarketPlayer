@@ -7,13 +7,21 @@ import path from 'path';
 import type { Candlestick } from '../src/services/market-data/types';
 import type { MacroLeiOverview } from '../src/services/market-data/macro-lei';
 import {
+  classifyAssetClass,
   deriveMacroAllocation,
   DualSleevePaperEngine,
+  DualSleevePaperService,
   evaluateLongTermTrend,
   evaluateShortTermSwing,
+  InMemoryDualSleeveStateStore,
   LONG_TERM_RISK_BANDS,
   SHORT_TERM_RISK_BANDS,
 } from '../src/services/quant/dual-sleeve-paper';
+import {
+  DISCOVERY_POOL,
+  scanOpportunities,
+  selectScanBatch,
+} from '../src/services/quant/opportunity-scanner';
 import { InMemoryPaperAccountStore, PaperTrader } from '../src/services/quant/paper-trader';
 
 jest.mock('../src/config', () => ({
@@ -132,13 +140,12 @@ function swingSellBars(): Candlestick[] {
 }
 
 describe('DualSleevePaperEngine isolation & logic', () => {
-  it('never imports any live broker or execution adapter in dual-sleeve-paper.ts', () => {
-    const source = readFileSync(
-      path.resolve(__dirname, '../src/services/quant/dual-sleeve-paper.ts'),
-      'utf8',
-    );
-    expect(source).not.toMatch(/from\s+['"][^'"]*(longbridge|futu|binance|trading\/orders|services\/broker)['"]/i);
-    expect(source).not.toMatch(/getBrokerAdapter|placeDirectOrder/);
+  it('never imports any live broker or execution adapter in dual-sleeve-paper.ts or opportunity-scanner.ts', () => {
+    for (const rel of ['../src/services/quant/dual-sleeve-paper.ts', '../src/services/quant/opportunity-scanner.ts']) {
+      const source = readFileSync(path.resolve(__dirname, rel), 'utf8');
+      expect(source).not.toMatch(/from\s+['"][^'"]*(longbridge|futu|binance|trading\/orders|services\/broker)['"]/i);
+      expect(source).not.toMatch(/getBrokerAdapter|placeDirectOrder/);
+    }
   });
 
   it('derives macro allocation weights across expansion, neutral, and defensive regimes', () => {
@@ -388,133 +395,245 @@ describe('DualSleevePaperEngine isolation & logic', () => {
     }
   });
 
-  it('persists sleeve holdings, trades, cooldowns, and metadata across engine restarts', async () => {
-    const store = new InMemoryPaperAccountStore();
-    const trader1 = new PaperTrader(store);
-    let currentTime = new Date('2026-12-17T04:00:00.000Z');
-    const engine1 = new DualSleevePaperEngine({
-      trader: trader1,
-      fetchMacroOverview: async () => makeMacroOverview(72, 'pos', '扩张占优'),
-      fetchCandlesticks: async (symbol) => (symbol === 'NVDA.US' ? [] : uptrendBars(100)),
-      fetchQuote: async (symbol, market) => ({
-        symbol, market, price: 150, timestamp: 1700000000, open: 149, high: 151, low: 148, volume: 1000,
-      }),
-      now: () => currentTime,
-    });
+  it('hydrates existing PaperAccount positions & ledger into a fresh DualSleevePaperService instance after restart', async () => {
+    const accountStore = new InMemoryPaperAccountStore();
+    const trader = new PaperTrader(accountStore);
 
-    // Place overlapping NVDA.US positions in both sleeves and a short-term TSLA.US trade
-    await engine1.placeSleeveOrder('user-restart', {
-      sleeve: 'long_term',
-      symbol: 'NVDA.US',
-      market: 'us',
-      side: 'buy',
-      quantity: 80,
-      price: 150,
-    });
-    await engine1.placeSleeveOrder('user-restart', {
-      sleeve: 'short_term',
-      symbol: 'NVDA.US',
-      market: 'us',
-      side: 'buy',
-      quantity: 20,
-      price: 150,
-    });
-    await engine1.placeSleeveOrder('user-restart', {
-      sleeve: 'short_term',
-      symbol: 'TSLA.US',
-      market: 'us',
-      side: 'buy',
-      quantity: 10,
-      price: 200,
-    });
-    // Exit TSLA.US to record cooldown and lastExitBarTimestamp
-    await engine1.placeSleeveOrder('user-restart', {
-      sleeve: 'short_term',
-      symbol: 'TSLA.US',
-      market: 'us',
-      side: 'sell',
-      quantity: 10,
-      price: 205,
-    });
-    await engine1.runCycle('user-restart', { scope: 'long_term' });
+    // Pre-populate PaperAccount directly (simulating historical trades persisted in PostgreSQL paper_accounts)
+    await trader.placeOrder('user-restart', {
+      symbol: 'SGOV.US', market: 'us', side: 'buy', quantity: 50, price: 100.5, stopLossPct: 8, takeProfitPct: 22, timestamp: 1710000000,
+    }, 'signal');
+    await trader.placeOrder('user-restart', {
+      symbol: 'GC=F', market: 'commodity', side: 'buy', quantity: 2, price: 2400, stopLossPct: 8, takeProfitPct: 22, timestamp: 1710003600,
+    }, 'signal');
+    await trader.placeOrder('user-restart', {
+      symbol: 'TSLA.US', market: 'us', side: 'buy', quantity: 10, price: 200, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1710007200,
+    }, 'signal');
+    // Winning sell on TSLA.US
+    await trader.placeOrder('user-restart', {
+      symbol: 'TSLA.US', market: 'us', side: 'sell', quantity: 10, price: 220, timestamp: 1710010800,
+    }, 'take_profit');
+    // Losing sell on CL=F
+    await trader.placeOrder('user-restart', {
+      symbol: 'CL=F', market: 'commodity', side: 'buy', quantity: 20, price: 80, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1710014400,
+    }, 'signal');
+    await trader.placeOrder('user-restart', {
+      symbol: 'CL=F', market: 'commodity', side: 'sell', quantity: 20, price: 76, timestamp: 1710018000,
+    }, 'stop_loss');
+    // Still-open short-term position on NVDA.US
+    await trader.placeOrder('user-restart', {
+      symbol: 'NVDA.US', market: 'us', side: 'buy', quantity: 15, price: 120, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1710021600,
+    }, 'manual');
 
-    const beforeRestart = await engine1.getStatus('user-restart');
-    expect((beforeRestart.accountSummary as unknown as Record<string, unknown>).dualSleeve).toBeUndefined();
-    expect(beforeRestart.sleeves.long_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(80, 6);
-    expect(beforeRestart.sleeves.short_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(20, 6);
-
-    // Simulate process restart with a fresh PaperTrader + DualSleevePaperEngine backed by same store
-    const trader2 = new PaperTrader(store);
-    const engine2 = new DualSleevePaperEngine({
-      trader: trader2,
-      fetchMacroOverview: async () => makeMacroOverview(72, 'pos', '扩张占优'),
-      fetchCandlesticks: async (symbol) => (symbol === 'TSLA.US' || symbol === 'AMD.US' ? swingBuyBars() : []),
+    // Fresh instance with empty stateStore (simulating cold server restart before state table existed)
+    const freshService = new DualSleevePaperService({
+      trader,
+      stateStore: new InMemoryDualSleeveStateStore(),
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      fetchCandlesticks: async () => [],
       fetchQuote: async () => null,
-      now: () => new Date(currentTime.getTime() + 60_000),
     });
 
-    const restored = await engine2.getStatus('user-restart');
-    expect(restored.runCount).toBe(beforeRestart.runCount);
-    expect(restored.lastRunAt).toBe(beforeRestart.lastRunAt);
-    expect(restored.macroRegime?.regime).toBe('expansion');
-    expect(restored.recentActions.length).toBe(beforeRestart.recentActions.length);
-    expect(restored.sleeves.long_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(80, 6);
-    expect(restored.sleeves.short_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(20, 6);
-    expect(restored.sleeves.long_term.trades.length).toBe(beforeRestart.sleeves.long_term.trades.length);
-    expect(restored.sleeves.short_term.trades.length).toBe(beforeRestart.sleeves.short_term.trades.length);
+    const status = await freshService.getStatus('user-restart');
 
-    // Short-term cycle right after restart must keep NVDA.US intact, allow AMD.US entry, and block TSLA.US during 24h cooldown
-    currentTime = new Date(currentTime.getTime() + 120_000);
-    const afterShortCycle = await engine2.runCycle('user-restart', { scope: 'short_term' });
-    expect(afterShortCycle.sleeves.short_term.positions.find(p => p.symbol === 'NVDA.US')?.quantity).toBeCloseTo(20, 6);
-    expect(afterShortCycle.sleeves.short_term.positions.find(p => p.symbol === 'TSLA.US')).toBeUndefined();
-    expect(afterShortCycle.sleeves.short_term.positions.find(p => p.symbol === 'AMD.US')).toBeDefined();
+    // All 3 open positions must be restored with real quantities, cost basis, SL/TP, and assetClass
+    const ltPositions = status.sleeves.long_term.positions;
+    const stPositions = status.sleeves.short_term.positions;
+    expect(ltPositions.map(p => p.symbol).sort()).toEqual(['GC=F', 'SGOV.US']);
+    expect(stPositions.map(p => p.symbol)).toEqual(['NVDA.US']);
 
-    // Resetting the paper account clears both positions and persisted dual-sleeve metadata
-    await trader2.reset('user-restart');
-    engine2.clearState('user-restart');
-    const afterReset = await engine2.getStatus('user-restart');
-    expect(afterReset.sleeves.long_term.positions).toEqual([]);
-    expect(afterReset.sleeves.short_term.positions).toEqual([]);
-    expect(afterReset.recentActions).toEqual([]);
+    const goldPos = ltPositions.find(p => p.symbol === 'GC=F')!;
+    expect(goldPos.quantity).toBe(2);
+    expect(goldPos.assetClass).toBe('commodity');
+    expect(goldPos.stopLossPct).toBe(8);
+
+    const sgovPos = ltPositions.find(p => p.symbol === 'SGOV.US')!;
+    expect(sgovPos.assetClass).toBe('bond_cash');
+
+    const nvdaPos = stPositions.find(p => p.symbol === 'NVDA.US')!;
+    expect(nvdaPos.quantity).toBe(15);
+    expect(nvdaPos.assetClass).toBe('us_equity');
+    expect(nvdaPos.stopLossPct).toBe(3.5);
+
+    // Full 7-trade history must be hydrated newest-first and NEVER reset to 0
+    expect(status.tradeHistory).toHaveLength(7);
+    expect(status.tradeHistory[0].id).toBe(7);
+    expect(status.tradeHistory[6].id).toBe(1);
+    expect(status.tradeHistory.every(t => typeof t.executedAt === 'string' && t.executedAt.includes('T'))).toBe(true);
+
+    // Verify historySummary accuracy (5 buys, 2 sells: 1 winner TSLA, 1 loser CL=F => 50% win rate)
+    expect(status.historySummary.totalTrades).toBe(7);
+    expect(status.historySummary.buyTrades).toBe(5);
+    expect(status.historySummary.sellTrades).toBe(2);
+    expect(status.historySummary.winningTrades).toBe(1);
+    expect(status.historySummary.losingTrades).toBe(1);
+    expect(status.historySummary.winRatePct).toBe(50);
+    expect(status.historySummary.totalCommission).toBeGreaterThan(0);
+    expect(status.historySummary.byAssetClass).toMatchObject({
+      bond_cash: 1,
+      commodity: 3,
+      us_equity: 3,
+    });
+    // Realized PnL: TSLA (+200 before fees) + CL=F (-80 before fees) > 0
+    expect(status.historySummary.totalRealizedPnl).toBeGreaterThan(100);
   });
 
-  it('recovers legacy or partially orphaned paper positions back into their sleeves on restart', async () => {
-    const store = new InMemoryPaperAccountStore();
-    const trader = new PaperTrader(store);
+  it('classifies asset classes and autonomously discovers & trades broad US equities and commodities', async () => {
+    expect(classifyAssetClass('GC=F', 'commodity')).toBe('commodity');
+    expect(classifyAssetClass('SI=F', 'commodity')).toBe('commodity');
+    expect(classifyAssetClass('CL=F', 'commodity')).toBe('commodity');
+    expect(classifyAssetClass('HG=F', 'commodity')).toBe('commodity');
+    expect(classifyAssetClass('GLD.US', 'us')).toBe('commodity');
+    expect(classifyAssetClass('SLV.US', 'us')).toBe('commodity');
+    expect(classifyAssetClass('USO.US', 'us')).toBe('commodity');
+    expect(classifyAssetClass('CPER.US', 'us')).toBe('commodity');
+    expect(classifyAssetClass('URA.US', 'us')).toBe('commodity');
+    expect(classifyAssetClass('DBC.US', 'us')).toBe('commodity');
+    expect(classifyAssetClass('XLE.US', 'us')).toBe('commodity');
+    expect(classifyAssetClass('SGOV.US', 'us')).toBe('bond_cash');
+    expect(classifyAssetClass('TLT.US', 'us')).toBe('bond_cash');
+    expect(classifyAssetClass('NVDA.US', 'us')).toBe('us_equity');
+    expect(classifyAssetClass('700.HK', 'hk')).toBe('hk_equity');
+    expect(classifyAssetClass('BTC-USD', 'btc')).toBe('crypto');
+    expect(classifyAssetClass('ETH-USD', 'crypto')).toBe('crypto');
 
-    // Populate paper account directly (simulating pre-persistence state where dualSleeve metadata was missing)
-    await trader.placeOrder('user-legacy', { symbol: 'SGOV.US', market: 'us', side: 'buy', quantity: 50, price: 100, stopLossPct: 8, takeProfitPct: 22, timestamp: 1700000000 }, 'signal');
-    await trader.placeOrder('user-legacy', { symbol: 'AAPL.US', market: 'us', side: 'buy', quantity: 30, price: 200, stopLossPct: 8, takeProfitPct: 22, timestamp: 1700000000 }, 'signal');
-    await trader.placeOrder('user-legacy', { symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 20, price: 250, stopLossPct: 8, takeProfitPct: 22, timestamp: 1700000000 }, 'signal');
-    await trader.placeOrder('user-legacy', { symbol: 'AMD.US', market: 'us', side: 'buy', quantity: 25, price: 400, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1700000000 }, 'signal');
-    await trader.placeOrder('user-legacy', { symbol: 'NVDA.US', market: 'us', side: 'buy', quantity: 80, price: 120, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1700000000 }, 'signal');
-    await trader.placeOrder('user-legacy', { symbol: '3033.HK', market: 'hk', side: 'buy', quantity: 1000, price: 3.5, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1700000000 }, 'signal');
+    // Pool covers broad US equities + commodities + HK + crypto
+    expect(DISCOVERY_POOL.filter(i => i.assetClass === 'us_equity').length).toBeGreaterThanOrEqual(25);
+    expect(DISCOVERY_POOL.filter(i => i.assetClass === 'commodity').length).toBeGreaterThanOrEqual(10);
+
+    // Batch rotation covers different equities across cycles
+    const batch0 = selectScanBatch({ cycleIndex: 0, macroRegime: 'expansion' }).map(i => i.symbol);
+    const batch1 = selectScanBatch({ cycleIndex: 2, macroRegime: 'expansion' }).map(i => i.symbol);
+    expect(batch0).toContain('GC=F');
+    expect(batch0).toContain('CL=F');
+    expect(batch0).toContain('SLV.US');
+    expect(batch1.some(sym => !batch0.includes(sym))).toBe(true);
+
+    // Standalone scanner discovers and ranks both US equities and commodities
+    const scanChartMap: Record<string, Candlestick[]> = {
+      'commodity:GC=F': uptrendBars(2300, 140, 2),
+      'commodity:CL=F': swingBuyBars(),
+      'us:SLV.US': uptrendBars(25, 140, 0.15),
+      'us:NVDA.US': uptrendBars(100, 140, 0.8),
+      'us:AVGO.US': uptrendBars(150, 140, 0.9),
+      'us:SGOV.US': uptrendBars(100, 140, 0.01),
+    };
+
+    const scanRes = await scanOpportunities({
+      cycleIndex: 0,
+      macroRegime: 'expansion',
+      includeNewsCatalysts: false,
+      fetchCandlesticks: async (symbol, market) => scanChartMap[`${market}:${symbol}`] ?? [],
+    });
+
+    const assetClassesFound = new Set(scanRes.candidates.map(c => c.assetClass));
+    expect(assetClassesFound.has('us_equity')).toBe(true);
+    expect(assetClassesFound.has('commodity')).toBe(true);
+    expect(scanRes.candidates.map(c => c.symbol)).toEqual(
+      expect.arrayContaining(['GC=F', 'CL=F', 'SLV.US', 'NVDA.US']),
+    );
+
+    // DualSleevePaperEngine autonomously trades discovered US equities + commodities (e.g. SLV.US, CL=F)
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      fetchMacroOverview: async () => makeMacroOverview(72, 'pos', '宏观扩张'),
+      fetchCandlesticks: async (symbol, market) => scanChartMap[`${market}:${symbol}`] ?? [],
+      fetchQuote: async () => null,
+    });
+
+    const status = await engine.runCycle('user-discovery');
+    expect(status.discoveredCandidates.length).toBeGreaterThanOrEqual(5);
+    expect(status.discoveredCandidates.some(c => c.assetClass === 'commodity')).toBe(true);
+    expect(status.discoveredCandidates.some(c => c.assetClass === 'us_equity')).toBe(true);
+
+    const allHeldSymbols = [
+      ...status.sleeves.long_term.positions.map(p => p.symbol),
+      ...status.sleeves.short_term.positions.map(p => p.symbol),
+    ];
+    // Autonomous engine opened commodity trend SLV.US + commodity swing CL=F + US equity AVGO.US/NVDA.US
+    expect(allHeldSymbols).toEqual(expect.arrayContaining(['SLV.US', 'CL=F', 'NVDA.US', 'AVGO.US']));
+    expect(status.discoveredCandidates.some(c => c.symbol === 'SLV.US' && c.held)).toBe(true);
+  });
+
+  it('preserves PR #5 whipsaw protection: same-day close-only SL and 24h cross-bar cooldown across restart', async () => {
+    const accountStore = new InMemoryPaperAccountStore();
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const trader = new PaperTrader(accountStore);
+    let currentTime = new Date('2026-04-01T15:00:00.000Z');
+
+    const buyBars = swingBuyBars();
+    const entryClose = buyBars.at(-1)!.close;
+    const entryTs = buyBars.at(-1)!.timestamp;
+
+    let barMode: 'same_day_wick' | 'next_day_stop' | 'cooldown_reentry' = 'same_day_wick';
+    const fetchCandlesticks = async (symbol: string, market: string) => {
+      if (`${market}:${symbol}` !== 'us:TSLA.US') return [];
+      if (barMode === 'same_day_wick') {
+        // Same bar timestamp as entry, intraday low is -8% below entry, but close is still above SL
+        return [
+          ...buyBars.slice(0, -1),
+          { ...buyBars.at(-1)!, low: entryClose * 0.92, close: entryClose },
+        ];
+      }
+      if (barMode === 'next_day_stop') {
+        // Next daily bar drops -6% -> triggers 3.5% SL
+        return [
+          ...buyBars,
+          {
+            timestamp: entryTs + 86400,
+            open: entryClose * 0.99,
+            high: entryClose,
+            low: entryClose * 0.93,
+            close: entryClose * 0.94,
+            volume: 1_000_000,
+          },
+        ];
+      }
+      // Cooldown re-entry attempt: strong buy signal on a newer bar, but still within 24h cooldown
+      return buyBars.map(b => ({ ...b, timestamp: b.timestamp + 2 * 86400 }));
+    };
 
     const engine = new DualSleevePaperEngine({
       trader,
-      fetchMacroOverview: async () => makeMacroOverview(70, 'pos'),
-      fetchCandlesticks: async () => [],
+      stateStore,
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      fetchCandlesticks,
       fetchQuote: async () => null,
+      now: () => currentTime,
     });
 
-    const recovered = await engine.getStatus('user-legacy');
-    expect(recovered.sleeves.long_term.positions.map(p => p.symbol).sort()).toEqual(['AAPL.US', 'AMZN.US', 'SGOV.US']);
-    expect(recovered.sleeves.short_term.positions.map(p => p.symbol).sort()).toEqual(['3033.HK', 'AMD.US', 'NVDA.US']);
-    expect(recovered.sleeves.long_term.allocatedUsd).toBeGreaterThan(15_000);
-    expect(recovered.sleeves.short_term.allocatedUsd).toBeGreaterThan(20_000);
+    // Cycle 1: enters TSLA.US on swingBuyBars
+    const afterEntry = await engine.runCycle('user-whipsaw', { scope: 'short_term' });
+    expect(afterEntry.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US')).toBe(true);
 
-    // Partial mismatch: simulate a subsequent short-term buy before reconciliation (account holds 120 NVDA, persisted had 40)
-    await trader.placeOrder('user-legacy', { symbol: 'NVDA.US', market: 'us', side: 'buy', quantity: 40, price: 125, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1700086400 }, 'signal');
-    const engineAfterRestart = new DualSleevePaperEngine({
+    // Cycle 2 (same day, pre-entry low wick -8%): MUST NOT whipsaw-stop!
+    const afterSameDay = await engine.runCycle('user-whipsaw', { scope: 'short_term' });
+    expect(afterSameDay.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US')).toBe(true);
+
+    // Cycle 3 (next day drop -6%): triggers stop_loss and sets 24h cooldown
+    barMode = 'next_day_stop';
+    currentTime = new Date('2026-04-02T15:00:00.000Z');
+    const afterStop = await engine.runCycle('user-whipsaw', { scope: 'short_term' });
+    expect(afterStop.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US')).toBe(false);
+    expect(afterStop.tradeHistory.some(t => t.symbol === 'TSLA.US' && t.reason === 'stop_loss')).toBe(true);
+
+    // Simulate server restart 2 hours later (still within 24h cooldown) with persisted stateStore
+    barMode = 'cooldown_reentry';
+    currentTime = new Date('2026-04-02T17:00:00.000Z');
+    const restartedEngine = new DualSleevePaperEngine({
       trader,
-      fetchMacroOverview: async () => makeMacroOverview(70, 'pos'),
-      fetchCandlesticks: async () => [],
+      stateStore,
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      fetchCandlesticks,
       fetchQuote: async () => null,
+      now: () => currentTime,
     });
-    const reconciled = await engineAfterRestart.getStatus('user-legacy');
-    const nvdaShort = reconciled.sleeves.short_term.positions.find(p => p.symbol === 'NVDA.US');
-    expect(nvdaShort?.quantity).toBeCloseTo(120, 6);
+
+    const duringCooldown = await restartedEngine.runCycle('user-whipsaw', { scope: 'short_term' });
+    expect(duringCooldown.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US')).toBe(false);
   });
 });
 

@@ -33,6 +33,7 @@ import { previewOrder } from '../../services/trading/order-preview';
 import { resolveReconciliationOrder } from '../../services/trading/orders';
 import {
   dualSleeveAutoStartSchema,
+  dualSleeveRunSchema,
   getDualSleeveStatus,
   placeSleevePaperOrder,
   runDualSleevePaperCycle,
@@ -282,8 +283,9 @@ const paperEndpoint = (handler: (req: Request, res: Response) => Promise<void>) 
 router.get('/trade/paper/dual-sleeve/status', paperEndpoint(async (_req, res) => {
   res.set('Cache-Control', 'no-store').json(await getDualSleeveStatus(userId(res)));
 }));
-router.post('/trade/paper/dual-sleeve/run', paperEndpoint(async (_req, res) => {
-  res.set('Cache-Control', 'no-store').json(await runDualSleevePaperCycle(userId(res)));
+router.post('/trade/paper/dual-sleeve/run', paperEndpoint(async (req, res) => {
+  const options = dualSleeveRunSchema.parse(req.body ?? {});
+  res.set('Cache-Control', 'no-store').json(await runDualSleevePaperCycle(userId(res), options));
 }));
 router.post('/trade/paper/dual-sleeve/order', paperEndpoint(async (req, res) => {
   const input = sleevePaperOrderSchema.parse(req.body ?? {});
