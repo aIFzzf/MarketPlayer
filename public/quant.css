@@ -1100,6 +1100,253 @@ tr:last-child td {
   white-space: nowrap;
 }
 
+/* Asset-Class Badges (Positions, Discovery Radar, Trade History) */
+.ds-asset-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+}
+.ds-asset-commodity {
+  background: rgba(245, 195, 104, 0.14);
+  border-color: rgba(245, 195, 104, 0.42);
+  color: #f6c972;
+}
+.ds-asset-us_equity {
+  background: rgba(130, 173, 255, 0.14);
+  border-color: rgba(130, 173, 255, 0.4);
+  color: #8ab5ff;
+}
+.ds-asset-hk_equity {
+  background: rgba(192, 132, 252, 0.14);
+  border-color: rgba(192, 132, 252, 0.42);
+  color: #cfa0ff;
+}
+.ds-asset-crypto {
+  background: rgba(251, 146, 60, 0.15);
+  border-color: rgba(251, 146, 60, 0.42);
+  color: #fba863;
+}
+.ds-asset-bond_cash {
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.4);
+  color: #cbd5e1;
+}
+.ds-sym-meta-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+/* Autonomous Multi-Asset Discovery Panel */
+.ds-discovery-panel {
+  background: var(--surface);
+  border: 1px solid rgba(130, 173, 255, 0.24);
+  border-radius: 9px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ds-discovery-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ds-discovery-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ds-discovery-title-wrap h3 {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.ds-discovery-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(130, 173, 255, 0.12);
+  border: 1px solid rgba(130, 173, 255, 0.34);
+  color: var(--blue);
+}
+.ds-discovery-table-wrap {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.ds-discovery-table th,
+.ds-discovery-table td {
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.ds-discovery-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.ds-discovery-table td.ds-disc-reason {
+  text-align: left;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.ds-score-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+.ds-score-high {
+  background: rgba(75, 217, 172, 0.14);
+  border-color: rgba(75, 217, 172, 0.42);
+  color: var(--green);
+}
+.ds-score-mid {
+  background: rgba(130, 173, 255, 0.14);
+  border-color: rgba(130, 173, 255, 0.38);
+  color: var(--blue);
+}
+.ds-score-low {
+  background: rgba(148, 163, 184, 0.1);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: var(--muted);
+}
+.ds-held-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  background: rgba(75, 217, 172, 0.14);
+  border: 1px solid rgba(75, 217, 172, 0.4);
+  color: var(--green);
+  vertical-align: middle;
+}
+.ds-sleeve-badge-both {
+  background: rgba(75, 217, 172, 0.12);
+  border: 1px solid rgba(75, 217, 172, 0.32);
+  color: var(--green);
+}
+.ds-sleeve-badge-neutral {
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: var(--muted);
+}
+
+/* Complete Persistent Trade History Controls & Table */
+.ds-actions-head {
+  flex-wrap: wrap;
+}
+.ds-actions-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.ds-history-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.ds-hist-stat strong {
+  color: var(--text);
+  font-weight: 650;
+  margin-left: 2px;
+}
+.ds-hist-stat strong.positive { color: var(--green); }
+.ds-hist-stat strong.negative { color: var(--red); }
+.ds-hist-stat-sep {
+  color: var(--border-strong);
+}
+.ds-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ds-filter-pills button {
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  background: var(--panel);
+  color: var(--muted);
+}
+.ds-filter-pills button[aria-pressed="true"] {
+  background: rgba(130, 173, 255, 0.16);
+  border-color: rgba(130, 173, 255, 0.5);
+  color: var(--blue);
+  font-weight: 650;
+}
+.ds-history-table-wrap {
+  max-height: 360px;
+  overflow-y: auto;
+}
+.ds-history-table th,
+.ds-history-table td {
+  padding: 7px 9px;
+  font-size: 12px;
+}
+.ds-history-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.ds-history-table td.ds-hist-time {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.ds-history-table td.ds-hist-reason {
+  text-align: left;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.ds-history-table th.col-left,
+.ds-history-table td.col-left,
+.ds-discovery-table th.col-left,
+.ds-discovery-table td.col-left {
+  text-align: left;
+}
+
 @media (max-width: 1100px) {
   .paper-metrics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .controls-grid { grid-template-columns: 1fr; }

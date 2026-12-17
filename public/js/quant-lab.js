@@ -28,6 +28,7 @@
     bgPollTimer: null,
     bgPollInFlight: false,
     dsStatus: null,
+    dsHistoryFilter: 'all',
     dsBusy: false,
     dsPollTimer: null,
     dsPollInFlight: false,
@@ -1089,6 +1090,70 @@
     }, 15000);
   }
 
+  const COMMODITY_SYMBOLS = new Set([
+    'GC=F', 'SI=F', 'CL=F', 'HG=F',
+    'GLD', 'SLV', 'USO', 'CPER', 'URA', 'DBC', 'XLE', 'UNG', 'PPLT', 'PALL',
+  ]);
+  const BOND_CASH_SYMBOLS = new Set(['SGOV', 'TLT', 'SHY', 'IEF', 'BIL', 'BND', 'TIP']);
+  const ASSET_CLASS_META = {
+    us_equity: { label: '美股', cls: 'ds-asset-us_equity' },
+    commodity: { label: '大宗商品', cls: 'ds-asset-commodity' },
+    hk_equity: { label: '港股', cls: 'ds-asset-hk_equity' },
+    crypto: { label: '加密', cls: 'ds-asset-crypto' },
+    bond_cash: { label: '美债', cls: 'ds-asset-bond_cash' },
+  };
+
+  function inferAssetClass(symbol, market, explicitAssetClass) {
+    if (explicitAssetClass && ASSET_CLASS_META[explicitAssetClass]) {
+      return explicitAssetClass;
+    }
+    const upper = String(symbol || '').trim().toUpperCase();
+    const base = upper.replace(/\.(US|HK|SS|SZ)$/i, '');
+    const mkt = String(market || '').trim().toLowerCase();
+    if (mkt === 'commodity' || upper.endsWith('=F') || COMMODITY_SYMBOLS.has(upper) || COMMODITY_SYMBOLS.has(base)) {
+      return 'commodity';
+    }
+    if (BOND_CASH_SYMBOLS.has(upper) || BOND_CASH_SYMBOLS.has(base)) {
+      return 'bond_cash';
+    }
+    if (mkt === 'crypto' || mkt === 'btc' || upper.endsWith('-USD') || /^(BTC|ETH|SOL|XRP|DOGE)/.test(base)) {
+      return 'crypto';
+    }
+    if (mkt === 'hk' || upper.endsWith('.HK')) {
+      return 'hk_equity';
+    }
+    return 'us_equity';
+  }
+
+  function renderAssetClassBadge(symbol, market, explicitAssetClass) {
+    const clsKey = inferAssetClass(symbol, market, explicitAssetClass);
+    const meta = ASSET_CLASS_META[clsKey] || ASSET_CLASS_META.us_equity;
+    return `<span class="ds-asset-badge ${meta.cls}">${escapeHtml(meta.label)}</span>`;
+  }
+
+  function parseTimestampMs(value) {
+    if (value == null || value === '') return 0;
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value > 1e12 ? value : value * 1000;
+    }
+    const ms = Date.parse(String(value));
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function formatHistoryTimestamp(value) {
+    const ms = parseTimestampMs(value);
+    if (!ms) return value ? String(value) : '—';
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '—';
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function formatQty(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    return Number(value.toFixed(4)).toString();
+  }
+
   function renderSleevePositionsTable(containerId, positions, emptyText) {
     const container = $(containerId);
     if (!container) return;
@@ -1100,7 +1165,7 @@
 
     let html = '<table class="ds-positions-table"><thead><tr><th>标的</th><th>数量</th><th>成本价</th><th>现价</th><th>浮盈亏</th><th>SL / TP</th><th>策略理由</th></tr></thead><tbody>';
     for (const pos of list) {
-      const marketLabel = MARKET_LABELS[(pos.market || '').toLowerCase()] || (pos.market || '').toUpperCase();
+      const assetBadge = renderAssetClassBadge(pos.symbol, pos.market, pos.assetClass);
       const pnl = typeof pos.unrealizedPnl === 'number' ? pos.unrealizedPnl : null;
       const pnlPct = typeof pos.unrealizedPnlPct === 'number' ? pos.unrealizedPnlPct : null;
       const pnlClass = (pnlPct != null ? pnlPct : (pnl ?? 0)) >= 0 ? 'positive' : 'negative';
@@ -1116,9 +1181,9 @@
       html += `<tr>
         <td>
           <div class="ds-sym-code">${escapeHtml(pos.symbol)}</div>
-          ${marketLabel ? `<span class="ds-market-pill">${escapeHtml(marketLabel)}</span>` : ''}
+          <div class="ds-sym-meta-row">${assetBadge}</div>
         </td>
-        <td>${escapeHtml(formatNum(pos.quantity, 4))}</td>
+        <td>${escapeHtml(formatQty(pos.quantity))}</td>
         <td>${escapeHtml(formatNum(avgPrice, 2))}</td>
         <td>${escapeHtml(formatNum(lastPrice, 2))}</td>
         <td class="${pnlClass}"><strong>${pnlText}</strong></td>
@@ -1130,38 +1195,266 @@
     container.innerHTML = html;
   }
 
-  function renderDualSleeveRecentActions(actions) {
-    const listEl = $('ds-recent-actions');
-    const countEl = $('ds-actions-count');
-    const list = Array.isArray(actions) ? actions : [];
-    if (countEl) countEl.textContent = `共 ${list.length} 条`;
-    if (!listEl) return;
+  function renderDiscoveryRadar(candidates) {
+    const bodyEl = $('ds-discovery-body');
+    const metaEl = $('ds-discovery-meta');
+    if (!bodyEl) return;
+
+    const list = Array.isArray(candidates)
+      ? [...candidates].sort((a, b) => (Number(b?.score) || 0) - (Number(a?.score) || 0))
+      : [];
 
     if (list.length === 0) {
-      listEl.innerHTML = '<div class="ds-empty">暂无模拟成交记录，点击上方按钮执行双轨交易或手动提交模拟单。</div>';
+      if (metaEl) metaEl.textContent = '候选 0 个';
+      bodyEl.innerHTML = '<div class="ds-empty">等待自主全市场扫描，点击上方「立即执行一轮」触发美股、大宗商品、港股与加密资产评分。</div>';
       return;
     }
 
-    listEl.innerHTML = list.map(act => {
-      const isLong = act.sleeve === 'long_term';
-      const sleeveLabel = isLong ? '长线' : '短线';
-      const sleeveCls = isLong ? 'ds-sleeve-badge-long' : 'ds-sleeve-badge-short';
-      const side = String(act.action || act.side || '').toLowerCase();
-      const isBuy = side === 'buy';
-      const sideLabel = isBuy ? '买入' : side === 'sell' ? '卖出' : side.toUpperCase();
-      const sideCls = isBuy ? 'ds-side-buy' : 'ds-side-sell';
-      const reasonText = act.signalReason || act.reason || '—';
+    const counts = {};
+    for (const item of list) {
+      const cls = inferAssetClass(item.symbol, item.market, item.assetClass);
+      counts[cls] = (counts[cls] || 0) + 1;
+    }
+    if (metaEl) {
+      const breakdown = Object.entries(counts)
+        .map(([k, v]) => `${(ASSET_CLASS_META[k] || ASSET_CLASS_META.us_equity).label} ${v}`)
+        .join(' · ');
+      metaEl.textContent = `候选 ${list.length} 个${breakdown ? ` · ${breakdown}` : ''}`;
+    }
 
-      return `<div class="ds-action-row">
-        <span class="ds-action-time">${escapeHtml(formatActionTimestamp(act.timestamp))}</span>
-        <span class="ds-sleeve-badge ${sleeveCls}">${escapeHtml(sleeveLabel)}</span>
-        <strong class="ds-action-symbol">${escapeHtml(act.symbol || '—')}</strong>
-        <span class="ds-side-badge ${sideCls}">${escapeHtml(sideLabel)}</span>
-        <span class="ds-action-qty">${escapeHtml(formatNum(act.quantity, 4))} 股</span>
-        <span class="ds-action-price">@ ${escapeHtml(formatNum(act.price, 2))}</span>
-        <span class="ds-action-reason" title="${escapeHtml(reasonText)}">${escapeHtml(reasonText)}</span>
-      </div>`;
-    }).join('');
+    let html = '<table class="ds-discovery-table"><thead><tr><th class="col-left">标的</th><th class="col-left">资产类型</th><th>综合评分</th><th>最新价</th><th>涨跌幅</th><th>适配仓位</th><th class="col-left">扫描信号原因</th></tr></thead><tbody>';
+    for (const item of list) {
+      const score = typeof item.score === 'number' && Number.isFinite(item.score) ? Math.round(item.score) : null;
+      const scoreCls = score == null ? 'ds-score-low' : score >= 75 ? 'ds-score-high' : score >= 50 ? 'ds-score-mid' : 'ds-score-low';
+      const assetBadge = renderAssetClassBadge(item.symbol, item.market, item.assetClass);
+      const fitRaw = String(item.sleeveFit || '').toLowerCase();
+      let fitBadge = '<span class="ds-sleeve-badge ds-sleeve-badge-neutral">—</span>';
+      if (fitRaw === 'long_term' || fitRaw === 'long') {
+        fitBadge = '<span class="ds-sleeve-badge ds-sleeve-badge-long">长线</span>';
+      } else if (fitRaw === 'short_term' || fitRaw === 'short') {
+        fitBadge = '<span class="ds-sleeve-badge ds-sleeve-badge-short">短线</span>';
+      } else if (fitRaw === 'both' || fitRaw === 'dual') {
+        fitBadge = '<span class="ds-sleeve-badge ds-sleeve-badge-both">长短双轨</span>';
+      } else if (item.sleeveFit) {
+        fitBadge = `<span class="ds-sleeve-badge ds-sleeve-badge-neutral">${escapeHtml(item.sleeveFit)}</span>`;
+      }
+      const chg = typeof item.changePct === 'number' && Number.isFinite(item.changePct) ? item.changePct : null;
+      const chgCls = chg == null ? 'muted' : chg >= 0 ? 'positive' : 'negative';
+      const reasonText = item.reason || '—';
+
+      html += `<tr>
+        <td class="col-left">
+          <strong class="ds-sym-code">${escapeHtml(item.symbol || '—')}</strong>
+          ${item.held ? '<span class="ds-held-badge">已持仓</span>' : ''}
+        </td>
+        <td class="col-left">${assetBadge}</td>
+        <td><span class="ds-score-pill ${scoreCls}">${score != null ? escapeHtml(String(score)) : '—'}</span></td>
+        <td>${typeof item.price === 'number' && Number.isFinite(item.price) ? escapeHtml(formatNum(item.price, 2)) : '—'}</td>
+        <td class="${chgCls}">${chg != null ? escapeHtml(formatSignedPct(chg)) : '—'}</td>
+        <td>${fitBadge}</td>
+        <td class="ds-disc-reason" title="${escapeHtml(reasonText)}">${escapeHtml(reasonText)}</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    bodyEl.innerHTML = html;
+  }
+
+  function normalizeTradeRecord(raw, defaultSleeve = null) {
+    if (!raw || typeof raw !== 'object') return null;
+    const symbol = String(raw.symbol || '').trim();
+    const market = String(raw.market || '').trim().toLowerCase();
+    const side = String(raw.side || raw.action || '').trim().toLowerCase();
+    const sleeve = raw.sleeve || defaultSleeve || null;
+    const fillPrice = typeof raw.fillPrice === 'number'
+      ? raw.fillPrice
+      : (typeof raw.price === 'number' ? raw.price : (typeof raw.referencePrice === 'number' ? raw.referencePrice : null));
+    const quantity = typeof raw.quantity === 'number' ? raw.quantity : null;
+    const commission = typeof raw.commission === 'number' && Number.isFinite(raw.commission) ? raw.commission : 0;
+    const realizedPnl = typeof raw.realizedPnl === 'number' && Number.isFinite(raw.realizedPnl) ? raw.realizedPnl : null;
+    const rawTime = raw.executedAt || raw.timestamp || null;
+    const timestampMs = parseTimestampMs(rawTime);
+    const reason = raw.signalReason || raw.reason || '';
+    const assetClass = inferAssetClass(symbol, market, raw.assetClass);
+    const dedupeKey = raw.id
+      ? `id:${raw.id}`
+      : `k:${symbol}|${side}|${timestampMs}|${fillPrice ?? ''}|${quantity ?? ''}`;
+
+    return {
+      id: raw.id || null,
+      dedupeKey,
+      symbol,
+      market,
+      assetClass,
+      sleeve,
+      side,
+      quantity,
+      fillPrice,
+      referencePrice: typeof raw.referencePrice === 'number' ? raw.referencePrice : null,
+      commission,
+      realizedPnl,
+      timestamp: rawTime,
+      timestampMs,
+      reason,
+    };
+  }
+
+  function buildTradeHistory(data) {
+    if (!data || typeof data !== 'object') return [];
+    const seen = new Set();
+    const out = [];
+    const pushList = (list, defaultSleeve = null) => {
+      if (!Array.isArray(list)) return;
+      for (const item of list) {
+        const norm = normalizeTradeRecord(item, defaultSleeve);
+        if (!norm || seen.has(norm.dedupeKey)) continue;
+        seen.add(norm.dedupeKey);
+        out.push(norm);
+      }
+    };
+
+    if (Array.isArray(data.tradeHistory) && data.tradeHistory.length > 0) {
+      pushList(data.tradeHistory, null);
+    } else {
+      pushList(data.sleeves?.long_term?.trades, 'long_term');
+      pushList(data.sleeves?.short_term?.trades, 'short_term');
+      pushList(data.accountSummary?.ledger, null);
+      if (out.length === 0) {
+        pushList(data.recentActions, null);
+      }
+    }
+
+    out.sort((a, b) => b.timestampMs - a.timestampMs);
+    return out;
+  }
+
+  function resolveHistorySummary(data, trades) {
+    const srv = data?.historySummary;
+    if (srv && typeof srv === 'object' && (Number(srv.totalTrades) > 0 || trades.length === 0)) {
+      const sellTrades = Number(srv.sellTrades) || 0;
+      const winningTrades = Number(srv.winningTrades) || 0;
+      const losingTrades = Number(srv.losingTrades) || 0;
+      const hasClosed = sellTrades > 0 || (winningTrades + losingTrades) > 0;
+      return {
+        totalTrades: Number(srv.totalTrades) || trades.length,
+        totalRealizedPnl: typeof srv.totalRealizedPnl === 'number' && Number.isFinite(srv.totalRealizedPnl) ? srv.totalRealizedPnl : 0,
+        winRatePct: hasClosed && typeof srv.winRatePct === 'number' && Number.isFinite(srv.winRatePct) ? srv.winRatePct : null,
+        totalCommission: typeof srv.totalCommission === 'number' && Number.isFinite(srv.totalCommission) ? srv.totalCommission : 0,
+      };
+    }
+
+    let sellTrades = 0;
+    let winningTrades = 0;
+    let losingTrades = 0;
+    let totalRealizedPnl = 0;
+    let totalCommission = 0;
+    for (const t of trades) {
+      totalCommission += t.commission || 0;
+      if (typeof t.realizedPnl === 'number' && Number.isFinite(t.realizedPnl)) {
+        totalRealizedPnl += t.realizedPnl;
+      }
+      if (t.side === 'sell') {
+        sellTrades += 1;
+        if (typeof t.realizedPnl === 'number') {
+          if (t.realizedPnl > 0) winningTrades += 1;
+          else if (t.realizedPnl < 0) losingTrades += 1;
+        }
+      }
+    }
+    const decided = winningTrades + losingTrades;
+    const winRatePct = decided > 0 ? (winningTrades / decided) * 100 : (sellTrades > 0 ? 0 : null);
+    return {
+      totalTrades: trades.length,
+      totalRealizedPnl,
+      winRatePct,
+      totalCommission,
+    };
+  }
+
+  function matchesHistoryFilter(trade, filter) {
+    if (filter === 'all') return true;
+    if (filter === 'long_term') return trade.sleeve === 'long_term';
+    if (filter === 'short_term') return trade.sleeve === 'short_term';
+    if (filter === 'us_equity') return trade.assetClass === 'us_equity';
+    if (filter === 'commodity') return trade.assetClass === 'commodity';
+    if (filter === 'hk_crypto') return trade.assetClass === 'hk_equity' || trade.assetClass === 'crypto';
+    return true;
+  }
+
+  function renderDualSleeveTradeHistory(data) {
+    const listEl = $('ds-recent-actions');
+    const countEl = $('ds-actions-count');
+    const allTrades = buildTradeHistory(data);
+    const summary = resolveHistorySummary(data, allTrades);
+
+    const totalEl = $('ds-hist-total');
+    const pnlEl = $('ds-hist-pnl');
+    const winRateEl = $('ds-hist-winrate');
+    const commEl = $('ds-hist-commission');
+
+    if (totalEl) totalEl.textContent = String(summary.totalTrades);
+    if (pnlEl) {
+      const pnlVal = summary.totalRealizedPnl;
+      pnlEl.textContent = `${pnlVal >= 0 ? '+' : ''}${formatCurrency(pnlVal)}`;
+      pnlEl.className = pnlVal > 0 ? 'positive' : pnlVal < 0 ? 'negative' : '';
+    }
+    if (winRateEl) {
+      winRateEl.textContent = summary.winRatePct != null ? formatPct(summary.winRatePct, 1) : '—';
+      winRateEl.className = summary.winRatePct != null ? (summary.winRatePct >= 50 ? 'positive' : 'negative') : '';
+    }
+    if (commEl) commEl.textContent = formatCurrency(summary.totalCommission);
+
+    const filter = state.dsHistoryFilter || 'all';
+    const filtered = allTrades.filter(t => matchesHistoryFilter(t, filter));
+    const shown = filtered.slice(0, 100);
+
+    if (countEl) {
+      countEl.textContent = filter === 'all'
+        ? `共 ${allTrades.length} 笔${allTrades.length > 100 ? '（展示最新 100 笔）' : ''}`
+        : `筛选 ${filtered.length} / 共 ${allTrades.length} 笔`;
+    }
+    if (!listEl) return;
+
+    if (allTrades.length === 0) {
+      listEl.innerHTML = '<div class="ds-empty">暂无模拟成交记录，点击上方按钮执行双轨交易或手动提交模拟单。</div>';
+      return;
+    }
+    if (shown.length === 0) {
+      listEl.innerHTML = '<div class="ds-empty">当前筛选条件下暂无成交记录，请切换上方筛选标签。</div>';
+      return;
+    }
+
+    let html = '<table class="ds-history-table"><thead><tr><th class="col-left">时间</th><th class="col-left">仓位</th><th class="col-left">资产</th><th class="col-left">标的</th><th class="col-left">方向</th><th>数量</th><th>成交价</th><th>已实现盈亏</th><th class="col-left">策略 / 触发原因</th></tr></thead><tbody>';
+    for (const trade of shown) {
+      let sleeveBadge = '<span class="ds-sleeve-badge ds-sleeve-badge-neutral">模拟盘</span>';
+      if (trade.sleeve === 'long_term') {
+        sleeveBadge = '<span class="ds-sleeve-badge ds-sleeve-badge-long">长线</span>';
+      } else if (trade.sleeve === 'short_term') {
+        sleeveBadge = '<span class="ds-sleeve-badge ds-sleeve-badge-short">短线</span>';
+      }
+      const assetBadge = renderAssetClassBadge(trade.symbol, trade.market, trade.assetClass);
+      const isBuy = trade.side === 'buy';
+      const isSell = trade.side === 'sell';
+      const sideLabel = isBuy ? '买入' : isSell ? '卖出' : (trade.side || '—').toUpperCase();
+      const sideCls = isBuy ? 'ds-side-buy' : 'ds-side-sell';
+      const showPnl = (isSell || (trade.realizedPnl != null && trade.realizedPnl !== 0)) && trade.realizedPnl != null;
+      const pnlCls = showPnl ? (trade.realizedPnl >= 0 ? 'positive' : 'negative') : 'muted';
+      const pnlStr = showPnl ? `${trade.realizedPnl >= 0 ? '+' : ''}${formatCurrency(trade.realizedPnl)}` : '—';
+      const reasonText = trade.reason || '—';
+
+      html += `<tr>
+        <td class="col-left ds-hist-time">${escapeHtml(formatHistoryTimestamp(trade.timestamp))}</td>
+        <td class="col-left">${sleeveBadge}</td>
+        <td class="col-left">${assetBadge}</td>
+        <td class="col-left"><strong class="ds-sym-code">${escapeHtml(trade.symbol || '—')}</strong></td>
+        <td class="col-left"><span class="ds-side-badge ${sideCls}">${escapeHtml(sideLabel)}</span></td>
+        <td>${escapeHtml(formatQty(trade.quantity))}</td>
+        <td>${escapeHtml(formatNum(trade.fillPrice, 2))}</td>
+        <td class="${pnlCls}"><strong>${escapeHtml(pnlStr)}</strong></td>
+        <td class="col-left ds-hist-reason" title="${escapeHtml(reasonText)}">${escapeHtml(reasonText)}</td>
+      </tr>`;
+    }
+    html += '</tbody></table>';
+    listEl.innerHTML = html;
   }
 
   function renderDualSleeveStatus(data) {
@@ -1236,7 +1529,8 @@
 
     renderSleevePositionsTable('ds-long-positions', longSleeve.positions, '暂无长线模拟持仓');
     renderSleevePositionsTable('ds-short-positions', shortSleeve.positions, '暂无短线模拟持仓');
-    renderDualSleeveRecentActions(data.recentActions);
+    renderDiscoveryRadar(data.discoveredCandidates);
+    renderDualSleeveTradeHistory(data);
     renderDsWarnings(data.warnings);
 
     if (data.accountSummary && typeof data.accountSummary === 'object') {
@@ -1301,7 +1595,7 @@
       });
       renderDualSleeveStatus(data);
       await refreshPaperAccount();
-      setDsStatus(`后台自动模拟交易已开启（每 ${Math.round(intervalSeconds / 60)} 分钟自动运行一次）。`, 'success');
+      setDsStatus(`后台自动模拟交易已开启（短线每 ${Math.round(shortTermIntervalSeconds / 60)} 分钟 · 长线每 ${Math.round(longTermIntervalSeconds / 60)} 分钟）。`, 'success');
     } catch (error) {
       setDsStatus(`开启后台自动模拟交易失败：${error.message}`, 'error');
     } finally {
@@ -1347,7 +1641,7 @@
     const takeProfitPct = Number($('ds-order-tp')?.value);
 
     if (!symbol) {
-      setDsStatus('请输入要模拟下单的标的代码（如 AAPL.US / 700.HK）。', 'error');
+      setDsStatus('请输入要模拟下单的标的代码（如 AAPL.US / GC=F / CL=F / SLV.US）。', 'error');
       symbolInput?.focus();
       return;
     }
@@ -1496,6 +1790,16 @@
       const inferred = inferMarketFromSymbol(event.target.value);
       const marketSel = $('ds-order-market');
       if (inferred && marketSel) marketSel.value = inferred;
+    });
+
+    $('ds-history-filters')?.addEventListener('click', event => {
+      const btn = event.target.closest('button[data-filter]');
+      if (!btn) return;
+      state.dsHistoryFilter = btn.dataset.filter || 'all';
+      document.querySelectorAll('#ds-history-filters button[data-filter]').forEach(item => {
+        item.setAttribute('aria-pressed', String(item === btn));
+      });
+      renderDualSleeveTradeHistory(state.dsStatus);
     });
 
     window.addEventListener('beforeunload', () => {

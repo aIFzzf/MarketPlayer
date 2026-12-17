@@ -181,6 +181,20 @@
         </div>
       </div>
 
+      <!-- Autonomous Multi-Asset Discovery Panel -->
+      <div id="ds-discovery-panel" class="ds-discovery-panel" aria-label="自主全市场扫描：股票与大宗商品">
+        <div class="ds-discovery-head">
+          <div class="ds-discovery-title-wrap">
+            <h3>📡 自主全市场扫描：股票 + 大宗商品</h3>
+            <span class="ds-discovery-badge">自主选股与大宗扫描已启用 · 不限于自选股</span>
+          </div>
+          <span id="ds-discovery-meta" class="meta-chip">候选 0 个</span>
+        </div>
+        <div id="ds-discovery-body" class="table-wrap ds-discovery-table-wrap">
+          <div class="ds-empty">等待自主全市场扫描，点击上方「立即执行一轮」触发美股、大宗商品、港股与加密资产评分。</div>
+        </div>
+      </div>
+
       <!-- Compact Manual Paper Order Bar -->
       <form id="ds-manual-order-form" class="ds-order-bar" autocomplete="off">
         <span class="ds-order-title">🎯 手动模拟下单</span>
@@ -188,7 +202,7 @@
           <option value="long_term">🏛️ 长线核心仓</option>
           <option value="short_term">⚡ 短线波段仓</option>
         </select>
-        <input id="ds-order-symbol" type="text" maxlength="24" placeholder="标的代码，如 AAPL.US / 700.HK" required aria-label="标的代码">
+        <input id="ds-order-symbol" type="text" maxlength="24" placeholder="如 AAPL.US / GC=F / CL=F / SLV.US" required aria-label="标的代码">
         <select id="ds-order-market" aria-label="市场">
           <option value="us">美股 (US)</option>
           <option value="hk">港股 (HK)</option>
@@ -215,13 +229,32 @@
         <button id="btn-ds-order-submit" type="submit" class="primary">提交模拟单</button>
       </form>
 
-      <!-- Recent Simulated Actions -->
+      <!-- Complete Persistent Trade History -->
       <div class="ds-actions-section">
         <div class="ds-actions-head">
-          <h3>📜 最近模拟成交记录</h3>
-          <span id="ds-actions-count" class="muted">共 0 条</span>
+          <div class="ds-actions-title-wrap">
+            <h3>📜 完整模拟成交历史</h3>
+            <span id="ds-actions-count" class="muted">共 0 条</span>
+          </div>
+          <div id="ds-history-stats" class="ds-history-stats" aria-label="成交历史统计">
+            <span class="ds-hist-stat">累计成交 <strong id="ds-hist-total">0</strong> 笔</span>
+            <span class="ds-hist-stat-sep" aria-hidden="true">|</span>
+            <span class="ds-hist-stat">已实现盈亏 <strong id="ds-hist-pnl">$0.00</strong></span>
+            <span class="ds-hist-stat-sep" aria-hidden="true">|</span>
+            <span class="ds-hist-stat">平仓胜率 <strong id="ds-hist-winrate">—</strong></span>
+            <span class="ds-hist-stat-sep" aria-hidden="true">|</span>
+            <span class="ds-hist-stat">累计手续费 <strong id="ds-hist-commission">$0.00</strong></span>
+          </div>
         </div>
-        <div id="ds-recent-actions" class="ds-actions-list">
+        <div id="ds-history-filters" class="ds-filter-pills" role="group" aria-label="筛选模拟成交记录">
+          <button type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" data-filter="long_term" aria-pressed="false">长线</button>
+          <button type="button" data-filter="short_term" aria-pressed="false">短线</button>
+          <button type="button" data-filter="us_equity" aria-pressed="false">美股</button>
+          <button type="button" data-filter="commodity" aria-pressed="false">大宗商品</button>
+          <button type="button" data-filter="hk_crypto" aria-pressed="false">港股与加密</button>
+        </div>
+        <div id="ds-recent-actions" class="table-wrap ds-history-table-wrap">
           <div class="ds-empty">暂无模拟成交记录，点击上方按钮执行双轨交易或手动提交模拟单。</div>
         </div>
       </div>
