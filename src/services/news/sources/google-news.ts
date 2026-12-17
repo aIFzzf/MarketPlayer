@@ -1,5 +1,4 @@
-import { proxyAwareFetch } from '../../../utils/http';
-import { parseRSSItems } from '../utils/rss';
+import { RssFeedCache } from '../utils/rss-feed-cache';
 /**
  * Google News RSS 数据源
  *
@@ -13,6 +12,12 @@ import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 
+const googleNewsFeedCache = new RssFeedCache();
+
+export function resetGoogleNewsCacheForTests(): void {
+  googleNewsFeedCache.clear();
+}
+
 async function fetchGoogleNewsRSS(
   query: string,
   market: Market,
@@ -22,39 +27,34 @@ async function fetchGoogleNewsRSS(
   limit: number = 15,
 ): Promise<Partial<NewsItem>[]> {
   const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=${hl}&gl=${gl}&ceid=${gl}:${hl.split('-')[0]}`;
-  try {
-    const res = await proxyAwareFetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': 'application/rss+xml, application/xml, text/xml, */*',
-      },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const cacheKey = `${market}:${gl}:${hl}:${query}`;
 
-    const xml = await res.text();
-    const results: Partial<NewsItem>[] = [];
-    for (const { title, link, description, publishedAt } of parseRSSItems(xml, limit)) {
-      results.push({
-        source: 'google_news',
-        externalId: link,
-        title,
-        content: description || undefined,
-        url: link,
-        market,
-        symbols,
-        triggerType: 'news',
-        aiProcessed: false,
-        publishedAt,
-      });
-    }
+  const rssItems = await googleNewsFeedCache.getOrFetch(cacheKey, url, {
+    limit,
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+    },
+    timeoutMs: 12_000,
+    onFailure: ({ message, cooldownMs, newlyEntered }) => {
+      if (newlyEntered) {
+        logger.warn(`fetchGoogleNewsRSS(${query.slice(0, 40)}) failed: ${message} (cooling down ${Math.round(cooldownMs / 1000)}s)`);
+      }
+    },
+  });
 
-    return results;
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.warn(`fetchGoogleNewsRSS(${query.slice(0, 40)}) failed: ${msg}`);
-    return [];
-  }
+  return rssItems.map(({ title, link, description, publishedAt }) => ({
+    source: 'google_news',
+    externalId: link,
+    title,
+    content: description || undefined,
+    url: link,
+    market,
+    symbols,
+    triggerType: 'news',
+    aiProcessed: false,
+    publishedAt,
+  }));
 }
 
 // ─── 美股：聚合 Reuters/CNBC/Bloomberg/MarketWatch via Google News ─────────────
