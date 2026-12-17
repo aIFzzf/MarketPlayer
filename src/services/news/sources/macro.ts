@@ -1,17 +1,22 @@
-import { proxyAwareFetch } from '../../../utils/http';
-import { parseRSSItems } from '../utils/rss';
+import { RssFeedCache } from '../utils/rss-feed-cache';
 /**
  * 宏观经济数据源（新市场分类：'macro'）
  *
  * 来源：
  * - 美联储新闻稿 RSS
  * - ECB（欧央行）新闻稿 RSS
- * - IMF 博客 RSS
+ * - IMF 新闻聚合 RSS
  * - Google News 宏观主题聚合
  */
 
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
+
+const macroFeedCache = new RssFeedCache();
+
+export function resetMacroNewsCacheForTests(): void {
+  macroFeedCache.clear();
+}
 
 async function fetchMacroRSS(
   feedUrl: string,
@@ -19,39 +24,32 @@ async function fetchMacroRSS(
   symbols: string[],
   limit: number = 15,
 ): Promise<Partial<NewsItem>[]> {
-  try {
-    const res = await proxyAwareFetch(feedUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0',
-        'Accept': 'application/rss+xml, application/xml, text/xml, */*',
-      },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const rssItems = await macroFeedCache.getOrFetch(sourceName, feedUrl, {
+    limit,
+    headers: {
+      'User-Agent': 'Mozilla/5.0',
+      'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+    },
+    timeoutMs: 12_000,
+    onFailure: ({ message, cooldownMs, newlyEntered }) => {
+      if (newlyEntered) {
+        logger.warn(`fetchMacroRSS(${sourceName}) failed: ${message} (cooling down ${Math.round(cooldownMs / 1000)}s)`);
+      }
+    },
+  });
 
-    const xml = await res.text();
-    const results: Partial<NewsItem>[] = [];
-    for (const { title, link, description, publishedAt } of parseRSSItems(xml, limit)) {
-      results.push({
-        source: sourceName,
-        externalId: link,
-        title,
-        content: description || undefined,
-        url: link,
-        market: 'macro',
-        symbols,
-        triggerType: 'news',
-        aiProcessed: false,
-        publishedAt,
-      });
-    }
-
-    return results;
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.warn(`fetchMacroRSS(${sourceName}) failed: ${msg}`);
-    return [];
-  }
+  return rssItems.map(({ title, link, description, publishedAt }) => ({
+    source: sourceName,
+    externalId: link,
+    title,
+    content: description || undefined,
+    url: link,
+    market: 'macro',
+    symbols,
+    triggerType: 'news',
+    aiProcessed: false,
+    publishedAt,
+  }));
 }
 
 const MACRO_SOURCES = [
@@ -62,13 +60,13 @@ const MACRO_SOURCES = [
     limit: 10,
   },
   {
-    url: 'https://www.ecb.europa.eu/rss/pressrelease.en.rss',
+    url: 'https://www.ecb.europa.eu/rss/press.html',
     name: 'ecb',
     symbols: ['EUR'],
     limit: 10,
   },
   {
-    url: 'https://www.imf.org/en/News/rss',
+    url: 'https://news.google.com/rss/search?q=site:imf.org+when:7d&hl=en-US&gl=US&ceid=US:en',
     name: 'imf',
     symbols: [],
     limit: 8,
