@@ -24,7 +24,7 @@
     ['catalyst', /\b(acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?|deals?|stakes?)\b|交易|收购|并购/i],
     ['macro', /\b(fomc|fed|ecb|boj|pboc|cpi|ppi|gdp|payrolls?|rate cuts?|rate hikes?|treasur(?:y|ies)|yields?|tariffs?|sanctions?)\b|美联储|央行|降息|加息|通胀|关税|国债/i],
     ['catalyst', /\b(sec|fda|doj|antitrust|approvals?|bans?|banned)\b|监管|获批/i],
-    ['market', /\b(ipo|buybacks?|dividends?|bankruptcy|halted|surges|plunges)\b|亿美元|亿元/i],
+    ['market', /\b(ipo|buybacks?|dividends?|bankruptcy|halted|surges|plunges)\b|回购|亿美元|亿元/i],
   ];
 
   // The bundled MCP demo cycles through fixed example.com/news/<number> records.
