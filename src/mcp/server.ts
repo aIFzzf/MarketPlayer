@@ -9,7 +9,7 @@
  * 调用格式（与现有 callMCP 兼容）：
  *   POST http://localhost:{MCP_SERVER_PORT}/tools/{toolName}
  *   Content-Type: application/json
- *   Body: { ...params }
+ *   Body: { ...params } 或 { arguments: { ...params } }
  */
 
 import crypto from 'crypto';
@@ -87,6 +87,26 @@ app.get('/tools', requireMcpAuth, (_req, res) => {
   });
 });
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Unwrap MCP `{ arguments: { ...params } }` envelopes (such as `MCPClient.callTool`)
+ * while preserving direct flat `{ ...params }` request bodies.
+ */
+export function extractToolParams(body: unknown): unknown {
+  if (
+    isPlainObject(body) &&
+    Object.keys(body).length === 1 &&
+    Object.hasOwn(body, 'arguments') &&
+    isPlainObject(body.arguments)
+  ) {
+    return body.arguments;
+  }
+  return body ?? {};
+}
+
 /** 调用工具 */
 app.post('/tools/:name', requireMcpAuth, async (req, res) => {
   const { name } = req.params;
@@ -96,7 +116,7 @@ app.post('/tools/:name', requireMcpAuth, async (req, res) => {
     return;
   }
   try {
-    const result = await handler(req.body ?? {});
+    const result = await handler(extractToolParams(req.body));
     res.json(result);
   } catch (err: unknown) {
     if (err instanceof z.ZodError) { res.status(400).json({ error: 'Invalid request', details: err.issues }); return; }

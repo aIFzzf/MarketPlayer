@@ -23,6 +23,40 @@ interface NewsServiceConfig {
 }
 
 /**
+ * 资讯服务 fetchNews 过滤选项
+ */
+export interface NewsFetchOptions {
+  excludeAdapterTypes?: Array<NewsAdapter['getType'] extends () => infer T ? T : never>;
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
+
+/**
+ * Returns true when `MCP_NEWS_SERVER` points at this process's own MCP `fetch_news` endpoint,
+ * which would otherwise cause recursive HTTP self-calls and duplicate upstream fetches.
+ */
+export function isSelfMcpNewsServer(
+  mcpServer: string,
+  mcpTool = 'fetch_news',
+  mcpPortRaw = process.env.MCP_SERVER_PORT,
+  mcpHostRaw = process.env.MCP_HOST,
+): boolean {
+  if (mcpTool !== 'fetch_news') return false;
+  const mcpPort = mcpPortRaw ? Number.parseInt(mcpPortRaw, 10) : NaN;
+  if (!Number.isInteger(mcpPort) || mcpPort <= 0) return false;
+  try {
+    const parsed = new URL(mcpServer);
+    const urlPort = parsed.port ? Number.parseInt(parsed.port, 10) : (parsed.protocol === 'https:' ? 443 : 80);
+    if (urlPort !== mcpPort) return false;
+    const host = parsed.hostname.toLowerCase();
+    const configuredHost = mcpHostRaw?.trim().toLowerCase();
+    return LOOPBACK_HOSTS.has(host) || (configuredHost ? host === configuredHost : false);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 统一资讯获取服务
  */
 export class NewsService {
@@ -67,10 +101,12 @@ export class NewsService {
   /**
    * 获取资讯
    */
-  async fetchNews(params: NewsFetchParams): Promise<NewsResult> {
-    const adapters = this.marketAdapters.get(params.market);
+  async fetchNews(params: NewsFetchParams, options?: NewsFetchOptions): Promise<NewsResult> {
+    const excludedTypes = options?.excludeAdapterTypes;
+    const adapters = (this.marketAdapters.get(params.market) ?? [])
+      .filter(adapter => !excludedTypes?.includes(adapter.getType()));
     
-    if (!adapters || adapters.length === 0) {
+    if (adapters.length === 0) {
       logger.warn(`No adapters configured for market: ${params.market}`);
       return {
         items: [],
@@ -230,7 +266,12 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
     };
   };
 
-  const mcpAdapter: NewsServiceConfig['adapters'] = mcpServer ? [
+  const selfLoopMcp = mcpServer ? isSelfMcpNewsServer(mcpServer, mcpTool) : false;
+  if (selfLoopMcp) {
+    logger.warn(`Skipping self-referential MCP_NEWS_SERVER (${mcpServer}) to avoid recursive fetch_news calls`);
+  }
+
+  const mcpAdapter: NewsServiceConfig['adapters'] = mcpServer && !selfLoopMcp ? [
     {
       name: 'mcp-news-source',
       type: 'mcp' as const,
