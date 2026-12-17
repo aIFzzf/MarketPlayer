@@ -57,6 +57,107 @@ describe('Eastmoney A-stock deterministic unique externalId', () => {
       buildEastMoneyExternalId('600519', '2026-12-14 09:30:00', '贵州茅台(600519)发布一季度业绩快报'),
     );
   });
+
+  it('parses Eastmoney np-listapi fastNewsList with A-share stockList codes and CST timestamps', async () => {
+    const payload = {
+      code: '1',
+      message: 'success',
+      data: {
+        fastNewsList: [
+          {
+            code: '202612173957498975',
+            title: '加强IPO逆周期调节：下半年受理骤降95%',
+            summary: '涉及中信建投(601066)等券商项目。',
+            showTime: '2026-12-17 09:00:15',
+            stockList: ['1.601066', '0.000001', '116.06066'],
+          },
+        ],
+      },
+    };
+
+    jest.mocked(proxyAwareFetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(payload),
+    } as unknown as Response);
+
+    const items = await fetchAStockNews();
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      source: 'eastmoney',
+      market: 'a',
+      title: '加强IPO逆周期调节：下半年受理骤降95%',
+      content: '涉及中信建投(601066)等券商项目。',
+      url: 'https://finance.eastmoney.com/a/202612173957498975.html',
+      symbols: ['601066', '000001'],
+      externalId: buildEastMoneyExternalId('601066', '2026-12-17 09:00:15', '加强IPO逆周期调节：下半年受理骤降95%'),
+    });
+    expect(items[0].publishedAt?.toISOString()).toBe('2026-12-17T01:00:15.000Z');
+  });
+
+  it('falls back to Eastmoney kuaixunLivesList when primary returns API error payload (success=false)', async () => {
+    const brokenPrimary = {
+      version: null,
+      result: null,
+      success: false,
+      message: '报表配置不存在,RPT_KUAIBAO_NEWS',
+      code: 9501,
+    };
+    const kuaixunJs = `var ajaxResult=${JSON.stringify({
+      rc: 1,
+      me: '',
+      LivesList: [
+        {
+          id: '202612173957498975',
+          newsid: '202612173957498975',
+          url_unique: 'https://finance.eastmoney.com/a/202612173957498975.html',
+          title: '富时中国A50指数期货开盘涨0.23%',
+          digest: '盘初上涨。',
+          showtime: '2026-12-17 09:00:15',
+        },
+      ],
+    })};`;
+
+    jest.mocked(proxyAwareFetch)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(brokenPrimary),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => kuaixunJs,
+      } as unknown as Response);
+
+    const items = await fetchAStockNews();
+    expect(proxyAwareFetch).toHaveBeenCalledTimes(2);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      source: 'eastmoney',
+      market: 'a',
+      title: '富时中国A50指数期货开盘涨0.23%',
+      content: '盘初上涨。',
+      url: 'https://finance.eastmoney.com/a/202612173957498975.html',
+    });
+  });
+
+  it('returns empty array when both primary and fallback endpoints fail', async () => {
+    jest.mocked(proxyAwareFetch)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ code: '0', message: 'error', data: null }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => '<!DOCTYPE html><html></html>',
+      } as unknown as Response);
+
+    const items = await fetchAStockNews();
+    expect(items).toEqual([]);
+  });
 });
 
 describe('Email HTML formatter escaping and URL validation', () => {
