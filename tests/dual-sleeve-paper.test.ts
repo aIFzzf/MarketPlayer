@@ -935,6 +935,215 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       }),
     ).resolves.toBeDefined();
   });
+
+  it('recovers split cross-sleeve holdings and closed trade attribution from recentActions after restart', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const engine1 = new DualSleevePaperService({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    // Long-term buys 60 AMZN.US (8% SL / 22% TP)
+    await engine1.placeSleeveOrder('user-cross-restart', {
+      sleeve: 'long_term',
+      symbol: 'AMZN.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 60,
+      price: 250,
+    });
+    // Short-term buys & closes NVDA.US
+    await engine1.placeSleeveOrder('user-cross-restart', {
+      sleeve: 'short_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 50,
+      price: 120,
+    });
+    await engine1.placeSleeveOrder('user-cross-restart', {
+      sleeve: 'short_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'sell',
+      quantity: 50,
+      price: 132,
+    });
+    // Short-term buys 40 AMZN.US (overwrites PaperPosition.stopLossPct to 3.5)
+    await engine1.placeSleeveOrder('user-cross-restart', {
+      sleeve: 'short_term',
+      symbol: 'AMZN.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 40,
+      price: 260,
+    });
+
+    // Simulate restart where holdings & trades metadata were dropped while recentActions persisted
+    const persisted = await stateStore.load('user-cross-restart');
+    expect(persisted).not.toBeNull();
+    await stateStore.save('user-cross-restart', {
+      ...persisted!,
+      holdings: { long_term: [], short_term: [] },
+      trades: { long_term: [], short_term: [] },
+    });
+
+    const engine2 = new DualSleevePaperService({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    const status = await engine2.getStatus('user-cross-restart');
+    const ltAmzn = status.sleeves.long_term.positions.find(p => p.symbol === 'AMZN.US');
+    const stAmzn = status.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US');
+
+    expect(ltAmzn?.quantity).toBeCloseTo(60, 6);
+    expect(ltAmzn?.stopLossPct).toBe(8);
+    expect(ltAmzn?.takeProfitPct).toBe(22);
+
+    expect(stAmzn?.quantity).toBeCloseTo(40, 6);
+    expect(stAmzn?.stopLossPct).toBe(3.5);
+    expect(stAmzn?.takeProfitPct).toBe(7.5);
+    expect(status.sleeves.short_term.utilizationPct).toBeLessThan(35);
+
+    // Closed NVDA.US trades must remain attributed to short_term rather than defaulting to long_term
+    expect(status.sleeves.long_term.trades.some(t => t.symbol === 'NVDA.US')).toBe(false);
+    expect(status.sleeves.short_term.trades.filter(t => t.symbol === 'NVDA.US')).toHaveLength(2);
+  });
+
+  it('repairs previously auto-recovered holdings and mis-attributed trades using recentActions', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+
+    // Populate backing PaperAccount directly: LT 60 AMZN + ST 40 AMZN (last SL=3.5), plus closed ST NVDA
+    const ltAmznTrade = await trader.placeOrder('user-repair', {
+      symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 60, price: 250, stopLossPct: 8, takeProfitPct: 22, timestamp: 1710000000,
+    }, 'signal');
+    const stNvdaBuy = await trader.placeOrder('user-repair', {
+      symbol: 'NVDA.US', market: 'us', side: 'buy', quantity: 50, price: 120, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1710003600,
+    }, 'signal');
+    const stNvdaSell = await trader.placeOrder('user-repair', {
+      symbol: 'NVDA.US', market: 'us', side: 'sell', quantity: 50, price: 132, timestamp: 1710007200,
+    }, 'take_profit');
+    const stAmznTrade = await trader.placeOrder('user-repair', {
+      symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 40, price: 260, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1710010800,
+    }, 'signal');
+
+    // Seed corrupted persisted state (all 100 AMZN auto-recovered into short_term, NVDA trades mis-attributed to long_term)
+    await stateStore.save('user-repair', {
+      holdings: {
+        long_term: [],
+        short_term: [{
+          sleeve: 'short_term',
+          symbol: 'AMZN.US',
+          market: 'us',
+          quantity: 100,
+          averageCost: 254,
+          costBasis: 25412.7,
+          markPrice: 260,
+          stopLossPct: 3.5,
+          takeProfitPct: 7.5,
+          openedAt: '2026-12-17T14:30:00.000Z',
+          lastSignalReason: '从持久化模拟账户自动恢复持仓',
+        }],
+      },
+      trades: {
+        long_term: [
+          { ...stNvdaSell, sleeve: 'long_term', assetClass: 'us_equity', signalReason: '止盈触发平仓 (长线核心仓)', executedAt: '2026-12-16T14:30:00.000Z' },
+          { ...stNvdaBuy, sleeve: 'long_term', assetClass: 'us_equity', signalReason: '量化策略建仓 (长线核心仓)', executedAt: '2026-12-16T14:30:00.000Z' },
+        ],
+        short_term: [
+          { ...stAmznTrade, sleeve: 'short_term', assetClass: 'us_equity', signalReason: '量化策略建仓 (短线波段仓)', executedAt: '2026-12-17T14:30:00.000Z' },
+          { ...ltAmznTrade, sleeve: 'short_term', assetClass: 'us_equity', signalReason: '量化策略建仓 (短线波段仓)', executedAt: '2026-12-15T14:30:00.000Z' },
+        ],
+      },
+      cooldownUntil: {},
+      lastExitBarTimestamp: {},
+      runCount: 10,
+      lastRunAt: '2026-12-17T21:00:00.000Z',
+      macroRegime: null,
+      lastDiscovered: [],
+      recentActions: [
+        { timestamp: '2026-12-17T14:30:00.000Z', sleeve: 'short_term', symbol: 'AMZN.US', market: 'us', action: 'buy', quantity: 40, price: stAmznTrade.fillPrice, reason: 'signal', signalReason: '短线波段入场: KDJ金叉' },
+        { timestamp: '2026-12-17T14:30:00.000Z', sleeve: 'short_term', symbol: 'NVDA.US', market: 'us', action: 'sell', quantity: 50, price: stNvdaSell.fillPrice, reason: 'take_profit', signalReason: '跳空止盈触发 (7.5%)', realizedPnl: stNvdaSell.realizedPnl },
+        { timestamp: '2026-12-16T14:30:00.000Z', sleeve: 'short_term', symbol: 'NVDA.US', market: 'us', action: 'buy', quantity: 50, price: stNvdaBuy.fillPrice, reason: 'signal', signalReason: '量化策略建仓 (短线波段仓)' },
+        { timestamp: '2026-12-15T14:30:00.000Z', sleeve: 'long_term', symbol: 'AMZN.US', market: 'us', action: 'buy', quantity: 60, price: ltAmznTrade.fillPrice, reason: 'signal', signalReason: '量化策略建仓 (长线核心仓)' },
+      ],
+    });
+
+    const engine = new DualSleevePaperService({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    const status = await engine.getStatus('user-repair');
+    expect(status.sleeves.long_term.positions.find(p => p.symbol === 'AMZN.US')?.quantity).toBeCloseTo(60, 6);
+    expect(status.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US')?.quantity).toBeCloseTo(40, 6);
+    expect(status.sleeves.long_term.trades.map(t => t.symbol)).toEqual(['AMZN.US']);
+    expect(status.sleeves.short_term.trades.map(t => t.symbol)).toEqual(['AMZN.US', 'NVDA.US', 'NVDA.US']);
+    expect(status.sleeves.short_term.trades.find(t => t.reason === 'take_profit')?.signalReason).toBe('跳空止盈触发 (7.5%)');
+  });
+
+  it('restores missing sleeve holding from trade history instead of absorbing shares into the remaining sleeve', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const engine1 = new DualSleevePaperService({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    await engine1.placeSleeveOrder('user-one-missing', {
+      sleeve: 'long_term',
+      symbol: 'MSFT.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 30,
+      price: 400,
+    });
+    await engine1.placeSleeveOrder('user-one-missing', {
+      sleeve: 'short_term',
+      symbol: 'MSFT.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 20,
+      price: 410,
+    });
+
+    // Drop only long_term holding metadata while trades remain intact
+    const persisted = await stateStore.load('user-one-missing');
+    await stateStore.save('user-one-missing', {
+      ...persisted!,
+      holdings: {
+        long_term: [],
+        short_term: persisted!.holdings.short_term,
+      },
+    });
+
+    const engine2 = new DualSleevePaperService({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    const status = await engine2.getStatus('user-one-missing');
+    expect(status.sleeves.long_term.positions.find(p => p.symbol === 'MSFT.US')?.quantity).toBeCloseTo(30, 6);
+    expect(status.sleeves.short_term.positions.find(p => p.symbol === 'MSFT.US')?.quantity).toBeCloseTo(20, 6);
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
