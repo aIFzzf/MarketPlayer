@@ -12,7 +12,7 @@ import { getBrokerAdapter } from '../src/services/broker';
 import { placeDirectOrder } from '../src/services/trading/orders';
 import { getCandlesticks } from '../src/services/market-data';
 import { PaperAccount, PaperTrader, PostgresPaperAccountStore } from '../src/services/quant/paper-trader';
-import { regressionMarkdown, runQuantAutoRegression, syntheticCandlesticks, weightedWinRatePct } from '../src/services/quant/regression';
+import { regressionMarkdown, runQuantAutoRegression, selectBestStrategyByMarket, syntheticCandlesticks, weightedWinRatePct } from '../src/services/quant/regression';
 import type { Candlestick } from '../src/services/market-data/types';
 
 jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'paper-test-secret-at-least-32-characters' } }));
@@ -328,4 +328,55 @@ it('fetches public historical candles without app/provider initialization and fa
     expect(fallback.results.every(row => row.dataSource === 'synthetic')).toBe(true);
     expect(fallback.warnings).toEqual([expect.stringContaining('historical data unavailable'), expect.stringContaining('No eligible research samples')]);
   } finally { fetchMock.mockRestore(); }
+});
+
+it('excludes zero-trade strategies from bestStrategyByMarket when active strategies exist', async () => {
+  const baseSlice = {
+    round: 1, symbol: '700.HK', market: 'hk' as const, dataSource: 'fetched' as const,
+    inSample: { start: 0, end: 120 }, outOfSample: { start: 120, end: 140 }, testStartTime: 1, testEndTime: 2,
+    ledger: [],
+  };
+  const idleWinner = {
+    ...baseSlice, strategy: 'ema_kdj_and' as const,
+    metrics: { returnPct: 0, benchmarkReturnPct: -5, alphaPct: 5, sharpe: 0, winRatePct: 0, maxDrawdownPct: 0, paperTrades: 0, closedTrades: 0, finalEquity: 100000 },
+  };
+  const activeRunner = {
+    ...baseSlice, strategy: 'rsi_range' as const,
+    metrics: { returnPct: -1, benchmarkReturnPct: -5, alphaPct: 4, sharpe: 0.4, winRatePct: 50, maxDrawdownPct: 2, paperTrades: 4, closedTrades: 2, finalEquity: 99000 },
+  };
+  const weakerActive = {
+    ...baseSlice, strategy: 'kdj_cross' as const,
+    metrics: { returnPct: -2.5, benchmarkReturnPct: -5, alphaPct: 2.5, sharpe: 0.1, winRatePct: 33, maxDrawdownPct: 3, paperTrades: 6, closedTrades: 3, finalEquity: 97500 },
+  };
+
+  expect(selectBestStrategyByMarket([idleWinner, activeRunner, weakerActive], ['ema_kdj_and', 'rsi_range', 'kdj_cross'])).toEqual({
+    hk: 'rsi_range',
+  });
+  expect(selectBestStrategyByMarket([idleWinner, { ...idleWinner, strategy: 'ema_cross' }], ['ema_kdj_and', 'ema_cross'])).toEqual({
+    hk: 'ema_kdj_and',
+  });
+
+  // End-to-end check: declining HK series where ema_kdj_and stays idle (0 trades, positive passive alpha)
+  // while rsi_range executes trades; bestStrategyByMarket.hk must select the active strategy.
+  const warmup = Array.from({ length: 120 }, (_, index) => {
+    const price = index === 119 ? 105 : 220 - index;
+    return { timestamp: 1700000000 + index * 86400, open: price, high: price, low: price, close: price, volume: 100 };
+  });
+  const testBars = [
+    { timestamp: 1700000000 + 120 * 86400, open: 100, high: 101, low: 98, close: 99, volume: 100 },
+    { timestamp: 1700000000 + 121 * 86400, open: 99, high: 100, low: 96, close: 97, volume: 100 },
+    { timestamp: 1700000000 + 122 * 86400, open: 97, high: 98, low: 92, close: 93, volume: 100 },
+  ];
+  const report = await runQuantAutoRegression({
+    rounds: 1,
+    strategies: ['ema_kdj_and', 'rsi_range'],
+    commissionBps: 0,
+    slippageBps: 0,
+    symbols: [{ symbol: '700.HK', market: 'hk', candlesticks: [...warmup, ...testBars] }],
+  });
+  const emaKdjRow = report.results.find(r => r.strategy === 'ema_kdj_and')!;
+  const rsiRow = report.results.find(r => r.strategy === 'rsi_range')!;
+  expect(emaKdjRow.metrics.paperTrades).toBe(0);
+  expect(rsiRow.metrics.paperTrades).toBeGreaterThan(0);
+  expect(report.summary.bestStrategyByMarket.hk).toBe('rsi_range');
 });
