@@ -8,6 +8,7 @@ import {
   resetGlobalMediaCache,
   type GlobalMediaFeedConfig,
 } from '../src/services/news/sources/global-media';
+import { canonicalizeNewsUrl } from '../src/services/news/utils/rss';
 import {
   DEFAULT_VIP_ACCOUNTS,
   fetchVipSocialNews,
@@ -521,5 +522,101 @@ describe('Bloomberg Market Classification Fix', () => {
     );
     expect(btcRes.items.some(i => i.url === 'https://bloomberg.com/ukraine-cb')).toBe(false);
     expect(hkRes.items.some(i => i.url === 'https://bloomberg.com/us-treasuries')).toBe(false);
+  });
+
+  it('canonicalizes tracking and syndication query params across WSJ, FT, and WallstreetCN URLs', async () => {
+    expect(
+      canonicalizeNewsUrl('https://www.wsj.com/business/deals/aubay-1b?mod=rss_markets_main&utm_source=feed'),
+    ).toBe('https://www.wsj.com/business/deals/aubay-1b');
+    expect(
+      canonicalizeNewsUrl('https://www.ft.com/content/37b6cf99-d475-418b-acdf-57400f3a30b0?syn-25a6b1a6=1'),
+    ).toBe('https://www.ft.com/content/37b6cf99-d475-418b-acdf-57400f3a30b0');
+    expect(
+      canonicalizeNewsUrl('https://news.google.com/rss/search?q=fed+rates&oc=5'),
+    ).toBe('https://news.google.com/rss/search?q=fed+rates');
+
+    const testFeeds: GlobalMediaFeedConfig[] = [
+      {
+        id: 'wsj_markets_test',
+        source: 'wsj',
+        sourceTier: 'tier1',
+        url: 'https://feeds.example.com/wsj-markets',
+        format: 'rss',
+        defaultMarket: 'us',
+        limit: 10,
+      },
+      {
+        id: 'wsj_business_test',
+        source: 'wsj',
+        sourceTier: 'tier1',
+        url: 'https://feeds.example.com/wsj-business',
+        format: 'rss',
+        defaultMarket: 'us',
+        limit: 10,
+      },
+      {
+        id: 'ft_markets_test',
+        source: 'ft',
+        sourceTier: 'tier1',
+        url: 'https://feeds.example.com/ft-markets',
+        format: 'rss',
+        defaultMarket: 'macro',
+        limit: 10,
+      },
+    ];
+
+    fetchMock.mockImplementation(async url => {
+      const s = String(url);
+      if (s.includes('wsj-markets')) {
+        return new Response(
+          rssDoc(rssItem('CGI Agrees to Buy Aubay in $1B Deal', 'https://www.wsj.com/business/deals/aubay?mod=rss_markets_main')),
+          { status: 200 },
+        );
+      }
+      if (s.includes('wsj-business')) {
+        return new Response(
+          rssDoc(rssItem('CGI Agrees to Buy Aubay in $1B Deal', 'https://www.wsj.com/business/deals/aubay?mod=pls_whats_news_us_business_f')),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        rssDoc(rssItem('Imperial Brands Rejects $28.8B Bid', 'https://www.ft.com/content/37b6cf99?syn-25a6b1a6=1')),
+        { status: 200 },
+      );
+    });
+
+    const items = await fetchGlobalMediaNews(undefined, testFeeds);
+    expect(items).toHaveLength(2);
+    const wsjItem = items.find(i => i.source === 'wsj');
+    const ftItem = items.find(i => i.source === 'ft');
+    expect(wsjItem?.externalId).toBe('https://www.wsj.com/business/deals/aubay');
+    expect(wsjItem?.url).toBe('https://www.wsj.com/business/deals/aubay');
+    expect(ftItem?.externalId).toBe('https://www.ft.com/content/37b6cf99');
+    expect(ftItem?.url).toBe('https://www.ft.com/content/37b6cf99');
+
+    const wscnItems = parseWallstreetCNLiveItems(
+      {
+        data: {
+          items: [
+            {
+              id: 2001,
+              title: '央行维持利率不变',
+              uri: 'https://wallstreetcn.com/livenews/2001?utm_medium=rss&sref=share',
+              display_time: 1797439000,
+            },
+          ],
+        },
+      },
+      {
+        id: 'wscn_test',
+        source: 'wallstreetcn',
+        sourceTier: 'tier1',
+        url: 'https://api.example.com/wscn',
+        format: 'wscn_json',
+        defaultMarket: 'macro',
+        limit: 10,
+      },
+    );
+    expect(wscnItems[0]?.url).toBe('https://wallstreetcn.com/livenews/2001');
   });
 });
