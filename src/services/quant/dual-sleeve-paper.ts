@@ -518,6 +518,25 @@ export class DualSleevePaperEngine {
         }
       }
     }
+
+    // Ensure combined tracked sleeve quantities never exceed the backing PaperAccount position
+    // (e.g. after an external partial sell), so sleeve exits never get stuck on Insufficient paper position.
+    for (const [key, acctPos] of accountPosByKey.entries()) {
+      const lt = state.holdings.long_term.get(key);
+      const st = state.holdings.short_term.get(key);
+      const trackedTotal = (lt?.quantity ?? 0) + (st?.quantity ?? 0);
+      if (trackedTotal > acctPos.quantity + 1e-9) {
+        const scale = acctPos.quantity / trackedTotal;
+        for (const [sleeve, meta] of [['long_term', lt], ['short_term', st]] as const) {
+          if (!meta) continue;
+          meta.quantity *= scale;
+          meta.costBasis *= scale;
+          if (meta.quantity <= 1e-9) {
+            state.holdings[sleeve].delete(key);
+          }
+        }
+      }
+    }
   }
 
   private recordFill(
@@ -532,6 +551,7 @@ export class DualSleevePaperEngine {
     const map = state.holdings[sleeve];
     const existing = map.get(key);
     const nowIso = this.deps.now().toISOString();
+    let sleeveRealizedPnl = trade.realizedPnl;
 
     if (trade.side === 'buy') {
       const notional = trade.quantity * trade.fillPrice;
@@ -562,8 +582,12 @@ export class DualSleevePaperEngine {
         });
       }
     } else if (existing) {
-      const ratio = Math.min(1, trade.quantity / existing.quantity);
-      existing.costBasis = Math.max(0, existing.costBasis * (1 - ratio));
+      const ratio = existing.quantity > 0 ? Math.min(1, trade.quantity / existing.quantity) : 1;
+      const soldCostBasis = existing.costBasis * ratio;
+      // Compute realized PnL against this sleeve's own cost basis rather than the shared
+      // PaperAccount's blended position cost when both sleeves hold the same symbol.
+      sleeveRealizedPnl = trade.quantity * trade.fillPrice - trade.commission - soldCostBasis;
+      existing.costBasis = Math.max(0, existing.costBasis - soldCostBasis);
       existing.quantity = Math.max(0, existing.quantity - trade.quantity);
       existing.markPrice = trade.referencePrice;
       existing.lastSignalReason = signalReason;
@@ -577,6 +601,7 @@ export class DualSleevePaperEngine {
 
     const sleeveTrade: SleevePaperTrade = {
       ...trade,
+      realizedPnl: sleeveRealizedPnl,
       sleeve,
       signalReason,
     };
@@ -595,7 +620,7 @@ export class DualSleevePaperEngine {
       price: trade.fillPrice,
       reason: trade.reason,
       signalReason,
-      ...(trade.side === 'sell' ? { realizedPnl: roundMoney(trade.realizedPnl) } : {}),
+      ...(trade.side === 'sell' ? { realizedPnl: roundMoney(sleeveRealizedPnl) } : {}),
     });
     if (state.recentActions.length > MAX_RECENT_ACTIONS) {
       state.recentActions.length = MAX_RECENT_ACTIONS;
@@ -711,11 +736,13 @@ export class DualSleevePaperEngine {
     }
 
     const key = instrumentKey(normalizedSymbol, input.market);
+    let orderQuantity = quantity;
     if (input.side === 'sell') {
       const holding = state.holdings[input.sleeve].get(key);
-      if (holding && quantity > holding.quantity + 1e-9) {
+      if (!holding || holding.quantity <= 1e-9 || quantity > holding.quantity + 1e-9) {
         throw new RangeError(`Insufficient ${input.sleeve} sleeve position for ${normalizedSymbol}`);
       }
+      orderQuantity = Math.min(quantity, holding.quantity);
     }
 
     const defaultBands = input.sleeve === 'long_term' ? LONG_TERM_RISK_BANDS : SHORT_TERM_RISK_BANDS;
@@ -728,7 +755,7 @@ export class DualSleevePaperEngine {
         symbol: normalizedSymbol,
         market: input.market,
         side: input.side,
-        quantity,
+        quantity: orderQuantity,
         price: resolvedPrice,
         ...(stopLossPct !== undefined ? { stopLossPct } : {}),
         ...(takeProfitPct !== undefined ? { takeProfitPct } : {}),
@@ -1195,6 +1222,8 @@ export class DualSleevePaperEngine {
     timestamp: number,
     warnings: string[],
   ): Promise<boolean> {
+    const sellQty = Math.min(quantity, holding.quantity);
+    if (sellQty <= 1e-9) return false;
     try {
       const trade = await this.deps.trader.placeOrder(
         userId,
@@ -1202,7 +1231,7 @@ export class DualSleevePaperEngine {
           symbol: holding.symbol,
           market: holding.market,
           side: 'sell',
-          quantity,
+          quantity: sellQty,
           price,
           timestamp,
         },
