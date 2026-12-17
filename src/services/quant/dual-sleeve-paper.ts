@@ -379,6 +379,9 @@ interface UserSleeveState {
   inFlightScope: DualSleeveCycleScope | null;
   pendingScope: DualSleeveCycleScope | null;
   inFlightPromise: Promise<DualSleeveStatus> | null;
+  manualOrderInFlight: boolean;
+  mutationLock: Promise<void>;
+  accountLock: Promise<void>;
   lastRunAt: string | null;
   runCount: number;
   macroRegime: MacroRegimeSnapshot | null;
@@ -809,6 +812,9 @@ export class DualSleevePaperEngine {
         inFlightScope: null,
         pendingScope: null,
         inFlightPromise: null,
+        manualOrderInFlight: false,
+        mutationLock: Promise.resolve(),
+        accountLock: Promise.resolve(),
         lastRunAt: null,
         runCount: 0,
         macroRegime: null,
@@ -859,6 +865,25 @@ export class DualSleevePaperEngine {
     }
   }
 
+  private async withLock<T>(
+    state: UserSleeveState,
+    lockField: 'mutationLock' | 'accountLock',
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const prev = state[lockField];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    state[lockField] = gate;
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
   /**
    * Hydrates persisted dual-sleeve metadata from PostgreSQL (or configured stateStore)
    * AND reconciles 100% of `PaperAccount.positions` and `PaperAccount.ledger` so
@@ -866,6 +891,15 @@ export class DualSleevePaperEngine {
    */
   async hydrateUserState(userId: string): Promise<{ state: UserSleeveState; account: PaperAccount }> {
     const state = this.getOrCreateState(userId);
+    const account = await this.withLock(state, 'accountLock', () => this.hydrateUserStateLocked(userId, state));
+    return { state, account };
+  }
+
+  private async hydrateUserStateLocked(
+    userId: string,
+    state: UserSleeveState,
+    options: { reconcile?: boolean } = {},
+  ): Promise<PaperAccount> {
     let dirty = false;
 
     if (!state.hydrated) {
@@ -909,16 +943,17 @@ export class DualSleevePaperEngine {
     }
 
     const account = await this.deps.trader.summary(userId);
-    const reconciledChanges = this.reconcileWithAccount(state, account);
-    if (reconciledChanges) {
-      dirty = true;
+    if (options.reconcile !== false) {
+      const reconciledChanges = this.reconcileWithAccount(state, account);
+      if (reconciledChanges) {
+        dirty = true;
+      }
+      if (dirty) {
+        await this.persistUserState(userId, state);
+      }
     }
 
-    if (dirty) {
-      await this.persistUserState(userId, state);
-    }
-
-    return { state, account };
+    return account;
   }
 
   private reconcileWithAccount(state: UserSleeveState, account: PaperAccount): boolean {
@@ -1274,8 +1309,14 @@ export class DualSleevePaperEngine {
     };
   }
 
-  private buildStatus(state: UserSleeveState, account: PaperAccount): DualSleeveStatus {
-    this.reconcileWithAccount(state, account);
+  private buildStatus(
+    state: UserSleeveState,
+    account: PaperAccount,
+    options: { reconcile?: boolean } = {},
+  ): DualSleeveStatus {
+    if (options.reconcile !== false) {
+      this.reconcileWithAccount(state, account);
+    }
 
     const heldKeys = new Set<string>([
       ...state.holdings.long_term.keys(),
@@ -1313,84 +1354,99 @@ export class DualSleevePaperEngine {
   }
 
   async getStatus(userId: string): Promise<DualSleeveStatus> {
-    const { state, account } = await this.hydrateUserState(userId);
-    return this.buildStatus(state, account);
+    const state = this.getOrCreateState(userId);
+    return this.withLock(state, 'accountLock', async () => {
+      const mutating = state.inFlight || state.manualOrderInFlight;
+      const account = await this.hydrateUserStateLocked(userId, state, { reconcile: !mutating });
+      return this.buildStatus(state, account, { reconcile: !mutating });
+    });
   }
 
   async placeSleeveOrder(userId: string, rawInput: SleevePaperOrderInput): Promise<DualSleeveOrderResult> {
     const input = sleevePaperOrderSchema.parse(rawInput);
     const normalizedSymbol = normalizeSymbol(input.symbol, input.market);
-    const { state } = await this.hydrateUserState(userId);
+    const state = this.getOrCreateState(userId);
 
-    let resolvedPrice = input.price;
-    if (resolvedPrice === undefined) {
-      const liveQuote = await this.deps.fetchQuote(normalizedSymbol, input.market).catch(() => null);
-      if (liveQuote && Number.isFinite(liveQuote.price) && liveQuote.price > 0) {
-        resolvedPrice = liveQuote.price;
-      } else {
-        const bars = await this.deps.fetchCandlesticks(normalizedSymbol, input.market, '1d').catch(() => []);
-        const latestClose = bars.at(-1)?.close;
-        if (latestClose && Number.isFinite(latestClose) && latestClose > 0) {
-          resolvedPrice = latestClose;
+    return this.withLock(state, 'mutationLock', async () => {
+      state.manualOrderInFlight = true;
+      try {
+        await this.withLock(state, 'accountLock', () => this.hydrateUserStateLocked(userId, state));
+
+        let resolvedPrice = input.price;
+        if (resolvedPrice === undefined) {
+          const liveQuote = await this.deps.fetchQuote(normalizedSymbol, input.market).catch(() => null);
+          if (liveQuote && Number.isFinite(liveQuote.price) && liveQuote.price > 0) {
+            resolvedPrice = liveQuote.price;
+          } else {
+            const bars = await this.deps.fetchCandlesticks(normalizedSymbol, input.market, '1d').catch(() => []);
+            const latestClose = bars.at(-1)?.close;
+            if (latestClose && Number.isFinite(latestClose) && latestClose > 0) {
+              resolvedPrice = latestClose;
+            }
+          }
         }
+
+        if (resolvedPrice === undefined || !Number.isFinite(resolvedPrice) || resolvedPrice <= 0) {
+          throw new RangeError(`Unable to resolve market price for ${normalizedSymbol}`);
+        }
+
+        const quantity = input.quantity !== undefined
+          ? input.quantity
+          : roundQty(input.notionalUsd! / resolvedPrice);
+        if (!Number.isFinite(quantity) || quantity <= 0) {
+          throw new RangeError('Computed paper order quantity must be positive');
+        }
+
+        const key = instrumentKey(normalizedSymbol, input.market);
+        const defaultBands = input.sleeve === 'long_term' ? LONG_TERM_RISK_BANDS : SHORT_TERM_RISK_BANDS;
+        const stopLossPct = input.side === 'buy' ? (input.stopLossPct ?? defaultBands.stopLossPct) : undefined;
+        const takeProfitPct = input.side === 'buy' ? (input.takeProfitPct ?? defaultBands.takeProfitPct) : undefined;
+
+        return await this.withLock(state, 'accountLock', async () => {
+          let orderQuantity = quantity;
+          if (input.side === 'sell') {
+            const holding = state.holdings[input.sleeve].get(key);
+            if (!holding || holding.quantity <= 1e-9 || quantity > holding.quantity + 1e-9) {
+              throw new RangeError(`Insufficient ${input.sleeve} sleeve position for ${normalizedSymbol}`);
+            }
+            orderQuantity = Math.min(quantity, holding.quantity);
+          }
+
+          const trade = await this.deps.trader.placeOrder(
+            userId,
+            {
+              symbol: normalizedSymbol,
+              market: input.market,
+              side: input.side,
+              quantity: orderQuantity,
+              price: resolvedPrice,
+              ...(stopLossPct !== undefined ? { stopLossPct } : {}),
+              ...(takeProfitPct !== undefined ? { takeProfitPct } : {}),
+              timestamp: Math.floor(this.deps.now().getTime() / 1000),
+            },
+            'manual',
+          );
+
+          const sleeveTrade = this.recordFill(
+            state,
+            input.sleeve,
+            trade,
+            `手动模拟下单 (${input.sleeve === 'long_term' ? '长线核心仓' : '短线波段仓'})`,
+            stopLossPct,
+            takeProfitPct,
+          );
+
+          await this.persistUserState(userId, state);
+          const updatedAccount = await this.deps.trader.summary(userId);
+          return {
+            trade: sleeveTrade,
+            status: this.buildStatus(state, updatedAccount),
+          };
+        });
+      } finally {
+        state.manualOrderInFlight = false;
       }
-    }
-
-    if (resolvedPrice === undefined || !Number.isFinite(resolvedPrice) || resolvedPrice <= 0) {
-      throw new RangeError(`Unable to resolve market price for ${normalizedSymbol}`);
-    }
-
-    const quantity = input.quantity !== undefined
-      ? input.quantity
-      : roundQty(input.notionalUsd! / resolvedPrice);
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      throw new RangeError('Computed paper order quantity must be positive');
-    }
-
-    const key = instrumentKey(normalizedSymbol, input.market);
-    let orderQuantity = quantity;
-    if (input.side === 'sell') {
-      const holding = state.holdings[input.sleeve].get(key);
-      if (!holding || holding.quantity <= 1e-9 || quantity > holding.quantity + 1e-9) {
-        throw new RangeError(`Insufficient ${input.sleeve} sleeve position for ${normalizedSymbol}`);
-      }
-      orderQuantity = Math.min(quantity, holding.quantity);
-    }
-
-    const defaultBands = input.sleeve === 'long_term' ? LONG_TERM_RISK_BANDS : SHORT_TERM_RISK_BANDS;
-    const stopLossPct = input.side === 'buy' ? (input.stopLossPct ?? defaultBands.stopLossPct) : undefined;
-    const takeProfitPct = input.side === 'buy' ? (input.takeProfitPct ?? defaultBands.takeProfitPct) : undefined;
-
-    const trade = await this.deps.trader.placeOrder(
-      userId,
-      {
-        symbol: normalizedSymbol,
-        market: input.market,
-        side: input.side,
-        quantity: orderQuantity,
-        price: resolvedPrice,
-        ...(stopLossPct !== undefined ? { stopLossPct } : {}),
-        ...(takeProfitPct !== undefined ? { takeProfitPct } : {}),
-        timestamp: Math.floor(this.deps.now().getTime() / 1000),
-      },
-      'manual',
-    );
-
-    const sleeveTrade = this.recordFill(
-      state,
-      input.sleeve,
-      trade,
-      `手动模拟下单 (${input.sleeve === 'long_term' ? '长线核心仓' : '短线波段仓'})`,
-      stopLossPct,
-      takeProfitPct,
-    );
-
-    await this.persistUserState(userId, state);
-    const updatedAccount = await this.deps.trader.summary(userId);
-    return {
-      trade: sleeveTrade,
-      status: this.buildStatus(state, updatedAccount),
-    };
+    });
   }
 
   async runCycle(userId: string, options: { scope?: DualSleeveCycleScope } = {}): Promise<DualSleeveStatus> {
@@ -1407,18 +1463,20 @@ export class DualSleevePaperEngine {
     state.inFlight = true;
     state.inFlightScope = scope;
     const runPromise = (async () => {
-      let nextScope: DualSleeveCycleScope | null = scope;
-      let latestStatus: DualSleeveStatus | null = null;
       try {
-        await this.hydrateUserState(userId);
-        while (nextScope) {
-          const currentScope: DualSleeveCycleScope = nextScope;
-          state.inFlightScope = currentScope;
-          latestStatus = await this.executeSingleCycle(userId, state, currentScope);
-          nextScope = state.pendingScope;
-          state.pendingScope = null;
-        }
-        return latestStatus!;
+        return await this.withLock(state, 'mutationLock', async () => {
+          let nextScope: DualSleeveCycleScope | null = scope;
+          let latestStatus: DualSleeveStatus | null = null;
+          await this.withLock(state, 'accountLock', () => this.hydrateUserStateLocked(userId, state));
+          while (nextScope) {
+            const currentScope: DualSleeveCycleScope = nextScope;
+            state.inFlightScope = currentScope;
+            latestStatus = await this.executeSingleCycle(userId, state, currentScope);
+            nextScope = state.pendingScope;
+            state.pendingScope = null;
+          }
+          return latestStatus!;
+        });
       } finally {
         state.inFlight = false;
         state.inFlightScope = null;
@@ -1499,12 +1557,14 @@ export class DualSleevePaperEngine {
       }
     }
 
-    if (marks.length > 0) {
-      await this.deps.trader.markToMarket(userId, marks);
-    }
-
-    let account = await this.deps.trader.summary(userId);
-    this.reconcileWithAccount(state, account);
+    let account = await this.withLock(state, 'accountLock', async () => {
+      if (marks.length > 0) {
+        await this.deps.trader.markToMarket(userId, marks);
+      }
+      const summary = await this.deps.trader.summary(userId);
+      this.reconcileWithAccount(state, summary);
+      return summary;
+    });
 
     // 3. Process exits first across ALL held positions in both sleeves (frees cash and enforces SL/TP)
     await this.processLongTermExits(userId, state, barsByKey, warnings);
@@ -1512,24 +1572,32 @@ export class DualSleevePaperEngine {
 
     // 4. Refresh account after exits, then process entries / macro allocations by scope
     if (scope === 'both' || scope === 'long_term') {
-      account = await this.deps.trader.summary(userId);
-      this.reconcileWithAccount(state, account);
+      account = await this.withLock(state, 'accountLock', async () => {
+        const summary = await this.deps.trader.summary(userId);
+        this.reconcileWithAccount(state, summary);
+        return summary;
+      });
       await this.processLongTermEntries(userId, state, account, macroRegime, batch, barsByKey, scoreByKey, warnings);
     }
 
     if (scope === 'both' || scope === 'short_term') {
-      account = await this.deps.trader.summary(userId);
-      this.reconcileWithAccount(state, account);
+      account = await this.withLock(state, 'accountLock', async () => {
+        const summary = await this.deps.trader.summary(userId);
+        this.reconcileWithAccount(state, summary);
+        return summary;
+      });
       await this.processShortTermEntries(userId, state, account, batch, barsByKey, scoreByKey, warnings);
     }
 
-    state.lastRunAt = this.deps.now().toISOString();
-    state.runCount += 1;
-    state.warnings = warnings;
+    return this.withLock(state, 'accountLock', async () => {
+      state.lastRunAt = this.deps.now().toISOString();
+      state.runCount += 1;
+      state.warnings = warnings;
 
-    await this.persistUserState(userId, state);
-    const finalAccount = await this.deps.trader.summary(userId);
-    return this.buildStatus(state, finalAccount);
+      await this.persistUserState(userId, state);
+      const finalAccount = await this.deps.trader.summary(userId);
+      return this.buildStatus(state, finalAccount);
+    });
   }
 
   private async processLongTermExits(
@@ -1875,22 +1943,24 @@ export class DualSleevePaperEngine {
     warnings: string[],
   ): Promise<boolean> {
     try {
-      const trade = await this.deps.trader.placeOrder(
-        userId,
-        {
-          symbol,
-          market,
-          side: 'buy',
-          quantity,
-          price,
-          stopLossPct,
-          takeProfitPct,
-          timestamp,
-        },
-        'signal',
-      );
-      this.recordFill(state, sleeve, trade, signalReason, stopLossPct, takeProfitPct);
-      return true;
+      return await this.withLock(state, 'accountLock', async () => {
+        const trade = await this.deps.trader.placeOrder(
+          userId,
+          {
+            symbol,
+            market,
+            side: 'buy',
+            quantity,
+            price,
+            stopLossPct,
+            takeProfitPct,
+            timestamp,
+          },
+          'signal',
+        );
+        this.recordFill(state, sleeve, trade, signalReason, stopLossPct, takeProfitPct);
+        return true;
+      });
     } catch (error) {
       warnings.push(`买入 ${symbol} (${sleeve}) 跳过: ${error instanceof Error ? error.message : 'order failed'}`);
       return false;
@@ -1912,20 +1982,22 @@ export class DualSleevePaperEngine {
     const sellQty = Math.min(quantity, holding.quantity);
     if (sellQty <= 1e-9) return false;
     try {
-      const trade = await this.deps.trader.placeOrder(
-        userId,
-        {
-          symbol: holding.symbol,
-          market: holding.market,
-          side: 'sell',
-          quantity: sellQty,
-          price,
-          timestamp,
-        },
-        reason,
-      );
-      this.recordFill(state, sleeve, trade, signalReason);
-      return true;
+      return await this.withLock(state, 'accountLock', async () => {
+        const trade = await this.deps.trader.placeOrder(
+          userId,
+          {
+            symbol: holding.symbol,
+            market: holding.market,
+            side: 'sell',
+            quantity: sellQty,
+            price,
+            timestamp,
+          },
+          reason,
+        );
+        this.recordFill(state, sleeve, trade, signalReason);
+        return true;
+      });
     } catch (error) {
       warnings.push(`卖出 ${holding.symbol} (${sleeve}) 跳过: ${error instanceof Error ? error.message : 'order failed'}`);
       return false;
