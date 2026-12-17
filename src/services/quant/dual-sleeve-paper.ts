@@ -30,6 +30,7 @@ export {
 };
 
 export type SleeveId = 'long_term' | 'short_term';
+export type DualSleeveCycleScope = 'both' | 'short_term' | 'long_term';
 
 export interface SleeveUniverseInstrument {
   symbol: string;
@@ -375,6 +376,9 @@ interface UserSleeveState {
   timer: ReturnType<typeof setInterval> | null;
   longTermTimer: ReturnType<typeof setInterval> | null;
   inFlight: boolean;
+  inFlightScope: DualSleeveCycleScope | null;
+  pendingScope: DualSleeveCycleScope | null;
+  inFlightPromise: Promise<DualSleeveStatus> | null;
   lastRunAt: string | null;
   runCount: number;
   macroRegime: MacroRegimeSnapshot | null;
@@ -434,6 +438,14 @@ function isSleeveEntryInCooldown(
   const cdUntil = state.cooldownUntil.get(cdKey) ?? 0;
   const lastExitBar = state.lastExitBarTimestamp.get(cdKey);
   return nowMs < cdUntil || (lastExitBar !== undefined && barTimestamp <= lastExitBar);
+}
+
+function mergeCycleScopes(a: DualSleeveCycleScope, b: DualSleeveCycleScope): DualSleeveCycleScope {
+  return a === b ? a : 'both';
+}
+
+function cycleScopeCovers(active: DualSleeveCycleScope, requested: DualSleeveCycleScope): boolean {
+  return active === 'both' || active === requested;
 }
 
 function roundQty(quantity: number): number {
@@ -794,6 +806,9 @@ export class DualSleevePaperEngine {
         timer: null,
         longTermTimer: null,
         inFlight: false,
+        inFlightScope: null,
+        pendingScope: null,
+        inFlightPromise: null,
         lastRunAt: null,
         runCount: 0,
         macroRegime: null,
@@ -1350,112 +1365,141 @@ export class DualSleevePaperEngine {
     };
   }
 
-  async runCycle(userId: string, options: { scope?: 'both' | 'short_term' | 'long_term' } = {}): Promise<DualSleeveStatus> {
-    const scope = options.scope ?? 'both';
+  async runCycle(userId: string, options: { scope?: DualSleeveCycleScope } = {}): Promise<DualSleeveStatus> {
+    const scope: DualSleeveCycleScope = options.scope ?? 'both';
     const { state } = await this.hydrateUserState(userId);
-    if (state.inFlight) {
-      return this.getStatus(userId);
+    if (state.inFlightPromise) {
+      // Queue/coalesce non-covered scopes (e.g. hourly long_term firing during 5m short_term).
+      if (!state.inFlightScope || !cycleScopeCovers(state.inFlightScope, scope)) {
+        state.pendingScope = state.pendingScope ? mergeCycleScopes(state.pendingScope, scope) : scope;
+      }
+      return state.inFlightPromise;
     }
 
     state.inFlight = true;
+    const runPromise = (async () => {
+      let nextScope: DualSleeveCycleScope | null = scope;
+      let latestStatus: DualSleeveStatus | null = null;
+      try {
+        while (nextScope) {
+          const currentScope: DualSleeveCycleScope = nextScope;
+          state.inFlightScope = currentScope;
+          latestStatus = await this.executeSingleCycle(userId, state, currentScope);
+          nextScope = state.pendingScope;
+          state.pendingScope = null;
+        }
+        return latestStatus!;
+      } finally {
+        state.inFlight = false;
+        state.inFlightScope = null;
+        state.pendingScope = null;
+        state.inFlightPromise = null;
+      }
+    })();
+
+    state.inFlightPromise = runPromise;
+    return runPromise;
+  }
+
+  private async executeSingleCycle(
+    userId: string,
+    state: UserSleeveState,
+    scope: DualSleeveCycleScope,
+  ): Promise<DualSleeveStatus> {
     const warnings: string[] = [];
 
+    // 1. Fetch live macro regime
+    let macroRegime: MacroRegimeSnapshot;
     try {
-      // 1. Fetch live macro regime
-      let macroRegime: MacroRegimeSnapshot;
-      try {
-        const overview = await this.deps.fetchMacroOverview();
-        macroRegime = deriveMacroAllocation(overview);
-      } catch (error) {
-        warnings.push(`宏观 LEI 数据获取失败，已回退至中性配置: ${error instanceof Error ? error.message : 'unknown error'}`);
-        macroRegime = {
-          regime: 'neutral',
-          label: '宏观中性（回退）',
-          score: 50,
-          status: 'warn',
-          defensiveTargetPct: 35,
-          sgovWeightPct: 20,
-          goldWeightPct: 15,
-          source: 'fallback',
-          fetchedAt: null,
-        };
-      }
-      state.macroRegime = macroRegime;
-
-      // 2. Run autonomous multi-asset opportunity scan (held positions + commodities + broad US equities + HK/crypto + news)
-      const heldInstruments: { symbol: string; market: ChartMarket }[] = [];
-      for (const sleeve of ['long_term', 'short_term'] as const) {
-        for (const pos of state.holdings[sleeve].values()) {
-          heldInstruments.push({ symbol: pos.symbol, market: pos.market });
-        }
-      }
-
-      const scanResult = await scanOpportunities({
-        heldInstruments,
-        macroRegime: macroRegime.regime,
-        cycleIndex: state.runCount,
-        fetchCandlesticks: this.deps.fetchCandlesticks,
-        cacheTtlMs: this.deps.klineCacheTtlMs,
-        includeNewsCatalysts: this.deps.includeNewsCatalysts,
-        nowMs: this.deps.now().getTime(),
-        topN: 15,
-      });
-
-      const { batch, barsByKey, candidates } = scanResult;
-      warnings.push(...scanResult.warnings);
-      state.lastDiscovered = candidates;
-
-      // Build score map for ranking entries across sleeves
-      const scoreByKey = new Map<string, number>();
-      for (const c of candidates) {
-        scoreByKey.set(instrumentKey(c.symbol, c.market), c.score);
-      }
-
-      // Mark existing positions to market first
-      const marks: { symbol: string; market: ChartMarket; price: number }[] = [];
-      for (const item of batch) {
-        const key = instrumentKey(item.symbol, item.market);
-        const bars = barsByKey.get(key);
-        const latestClose = bars?.at(-1)?.close;
-        if (latestClose && Number.isFinite(latestClose) && latestClose > 0) {
-          marks.push({ symbol: item.symbol, market: item.market, price: latestClose });
-        }
-      }
-
-      if (marks.length > 0) {
-        await this.deps.trader.markToMarket(userId, marks);
-      }
-
-      let account = await this.deps.trader.summary(userId);
-      this.reconcileWithAccount(state, account);
-
-      // 3. Process exits first across ALL held positions in both sleeves (frees cash and enforces SL/TP)
-      await this.processLongTermExits(userId, state, barsByKey, warnings);
-      await this.processShortTermExits(userId, state, barsByKey, warnings);
-
-      // 4. Refresh account after exits, then process entries / macro allocations by scope
-      if (scope === 'both' || scope === 'long_term') {
-        account = await this.deps.trader.summary(userId);
-        this.reconcileWithAccount(state, account);
-        await this.processLongTermEntries(userId, state, account, macroRegime, batch, barsByKey, scoreByKey, warnings);
-      }
-
-      if (scope === 'both' || scope === 'short_term') {
-        account = await this.deps.trader.summary(userId);
-        this.reconcileWithAccount(state, account);
-        await this.processShortTermEntries(userId, state, account, batch, barsByKey, scoreByKey, warnings);
-      }
-
-      state.lastRunAt = this.deps.now().toISOString();
-      state.runCount += 1;
-      state.warnings = warnings;
-
-      await this.persistUserState(userId, state);
-      const finalAccount = await this.deps.trader.summary(userId);
-      return this.buildStatus(state, finalAccount);
-    } finally {
-      state.inFlight = false;
+      const overview = await this.deps.fetchMacroOverview();
+      macroRegime = deriveMacroAllocation(overview);
+    } catch (error) {
+      warnings.push(`宏观 LEI 数据获取失败，已回退至中性配置: ${error instanceof Error ? error.message : 'unknown error'}`);
+      macroRegime = {
+        regime: 'neutral',
+        label: '宏观中性（回退）',
+        score: 50,
+        status: 'warn',
+        defensiveTargetPct: 35,
+        sgovWeightPct: 20,
+        goldWeightPct: 15,
+        source: 'fallback',
+        fetchedAt: null,
+      };
     }
+    state.macroRegime = macroRegime;
+
+    // 2. Run autonomous multi-asset opportunity scan (held positions + commodities + broad US equities + HK/crypto + news)
+    const heldInstruments: { symbol: string; market: ChartMarket }[] = [];
+    for (const sleeve of ['long_term', 'short_term'] as const) {
+      for (const pos of state.holdings[sleeve].values()) {
+        heldInstruments.push({ symbol: pos.symbol, market: pos.market });
+      }
+    }
+
+    const scanResult = await scanOpportunities({
+      heldInstruments,
+      macroRegime: macroRegime.regime,
+      cycleIndex: state.runCount,
+      fetchCandlesticks: this.deps.fetchCandlesticks,
+      cacheTtlMs: this.deps.klineCacheTtlMs,
+      includeNewsCatalysts: this.deps.includeNewsCatalysts,
+      nowMs: this.deps.now().getTime(),
+      topN: 15,
+    });
+
+    const { batch, barsByKey, candidates } = scanResult;
+    warnings.push(...scanResult.warnings);
+    state.lastDiscovered = candidates;
+
+    // Build score map for ranking entries across sleeves
+    const scoreByKey = new Map<string, number>();
+    for (const c of candidates) {
+      scoreByKey.set(instrumentKey(c.symbol, c.market), c.score);
+    }
+
+    // Mark existing positions to market first
+    const marks: { symbol: string; market: ChartMarket; price: number }[] = [];
+    for (const item of batch) {
+      const key = instrumentKey(item.symbol, item.market);
+      const bars = barsByKey.get(key);
+      const latestClose = bars?.at(-1)?.close;
+      if (latestClose && Number.isFinite(latestClose) && latestClose > 0) {
+        marks.push({ symbol: item.symbol, market: item.market, price: latestClose });
+      }
+    }
+
+    if (marks.length > 0) {
+      await this.deps.trader.markToMarket(userId, marks);
+    }
+
+    let account = await this.deps.trader.summary(userId);
+    this.reconcileWithAccount(state, account);
+
+    // 3. Process exits first across ALL held positions in both sleeves (frees cash and enforces SL/TP)
+    await this.processLongTermExits(userId, state, barsByKey, warnings);
+    await this.processShortTermExits(userId, state, barsByKey, warnings);
+
+    // 4. Refresh account after exits, then process entries / macro allocations by scope
+    if (scope === 'both' || scope === 'long_term') {
+      account = await this.deps.trader.summary(userId);
+      this.reconcileWithAccount(state, account);
+      await this.processLongTermEntries(userId, state, account, macroRegime, batch, barsByKey, scoreByKey, warnings);
+    }
+
+    if (scope === 'both' || scope === 'short_term') {
+      account = await this.deps.trader.summary(userId);
+      this.reconcileWithAccount(state, account);
+      await this.processShortTermEntries(userId, state, account, batch, barsByKey, scoreByKey, warnings);
+    }
+
+    state.lastRunAt = this.deps.now().toISOString();
+    state.runCount += 1;
+    state.warnings = warnings;
+
+    await this.persistUserState(userId, state);
+    const finalAccount = await this.deps.trader.summary(userId);
+    return this.buildStatus(state, finalAccount);
   }
 
   private async processLongTermExits(
@@ -1856,6 +1900,21 @@ export class DualSleevePaperEngine {
     }
   }
 
+  private clearAutoTimers(state: UserSleeveState): void {
+    if (state.timer) {
+      clearInterval(state.timer);
+      state.timer = null;
+    }
+    if (state.longTermTimer) {
+      clearInterval(state.longTermTimer);
+      state.longTermTimer = null;
+    }
+    state.pendingScope = null;
+    state.running = false;
+    state.nextShortTermRunAt = null;
+    state.nextLongTermRunAt = null;
+  }
+
   async startAuto(
     userId: string,
     intervalOrOptions: number | DualSleeveAutoStartInput = DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
@@ -1868,14 +1927,7 @@ export class DualSleevePaperEngine {
     const longTermSeconds = parsed.longTermIntervalSeconds ?? Math.max(shortTermSeconds, DEFAULT_LONG_TERM_INTERVAL_SECONDS);
 
     const { state } = await this.hydrateUserState(userId);
-    if (state.timer) {
-      clearInterval(state.timer);
-      state.timer = null;
-    }
-    if (state.longTermTimer) {
-      clearInterval(state.longTermTimer);
-      state.longTermTimer = null;
-    }
+    this.clearAutoTimers(state);
     const nowMs = this.deps.now().getTime();
     state.running = true;
     state.intervalSeconds = shortTermSeconds;
@@ -1905,41 +1957,20 @@ export class DualSleevePaperEngine {
 
   async stopAuto(userId: string): Promise<DualSleeveStatus> {
     const { state } = await this.hydrateUserState(userId);
-    if (state.timer) {
-      clearInterval(state.timer);
-      state.timer = null;
-    }
-    if (state.longTermTimer) {
-      clearInterval(state.longTermTimer);
-      state.longTermTimer = null;
-    }
-    state.running = false;
-    state.nextShortTermRunAt = null;
-    state.nextLongTermRunAt = null;
+    this.clearAutoTimers(state);
     return this.getStatus(userId);
   }
 
   stopAll(): void {
     for (const state of this.states.values()) {
-      if (state.timer) {
-        clearInterval(state.timer);
-        state.timer = null;
-      }
-      if (state.longTermTimer) {
-        clearInterval(state.longTermTimer);
-        state.longTermTimer = null;
-      }
-      state.running = false;
-      state.nextShortTermRunAt = null;
-      state.nextLongTermRunAt = null;
+      this.clearAutoTimers(state);
     }
   }
 
   clearState(userId?: string): void {
     if (userId) {
       const state = this.states.get(userId);
-      if (state?.timer) clearInterval(state.timer);
-      if (state?.longTermTimer) clearInterval(state.longTermTimer);
+      if (state) this.clearAutoTimers(state);
       this.states.delete(userId);
       return;
     }

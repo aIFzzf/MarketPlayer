@@ -706,6 +706,88 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       expect.arrayContaining(['AAPL.US', 'GC=F']),
     );
   });
+
+  it('queues and runs overlapping long_term cycle instead of dropping it when short_term is in-flight', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    let releaseMacro!: () => void;
+    let macroCalls = 0;
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchMacroOverview: async () => {
+        macroCalls += 1;
+        if (macroCalls === 1) {
+          await new Promise<void>(resolve => { releaseMacro = resolve; });
+        }
+        return makeMacroOverview(72, 'pos', '宏观扩张');
+      },
+      fetchCandlesticks: async (symbol, market) => {
+        if (symbol === 'TSLA.US' && market === 'us') return swingBuyBars();
+        if (symbol === 'SPY.US' && market === 'us') return uptrendBars(500);
+        if (symbol === 'SGOV.US' && market === 'us') return uptrendBars(100, 140, 0.01);
+        return [];
+      },
+      fetchQuote: async () => null,
+    });
+
+    const shortPromise = engine.runCycle('user-overlap', { scope: 'short_term' });
+    // Let short_term enter fetchMacroOverview and set inFlight
+    await Promise.resolve();
+
+    // Overlapping duplicate short_term should coalesce into the active run;
+    // overlapping long_term must NOT be dropped and must execute immediately afterward.
+    const dupShortPromise = engine.runCycle('user-overlap', { scope: 'short_term' });
+    const longPromise = engine.runCycle('user-overlap', { scope: 'long_term' });
+
+    releaseMacro();
+
+    const [shortRes, dupShortRes, longRes] = await Promise.all([shortPromise, dupShortPromise, longPromise]);
+    expect(macroCalls).toBe(2);
+    expect(longRes.runCount).toBe(2);
+    expect(shortRes.runCount).toBe(2);
+    expect(dupShortRes.runCount).toBe(2);
+    expect(longRes.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US')).toBe(true);
+    expect(longRes.sleeves.long_term.positions.some(p => p.symbol === 'SPY.US')).toBe(true);
+  });
+
+  it('does not starve hourly long_term rebalance when 5m and 60m timers align at 3600s', async () => {
+    jest.useFakeTimers();
+    try {
+      const trader = new PaperTrader(new InMemoryPaperAccountStore());
+      const engine = new DualSleevePaperEngine({
+        trader,
+        fetchMacroOverview: async () => makeMacroOverview(70, 'pos', '宏观扩张'),
+        fetchCandlesticks: async (symbol, market) => {
+          if (symbol === 'SPY.US' && market === 'us') return uptrendBars(500);
+          if (symbol === 'SGOV.US' && market === 'us') return uptrendBars(100, 140, 0.01);
+          if (symbol === 'TSLA.US' && market === 'us') return swingBuyBars();
+          return [];
+        },
+        fetchQuote: async () => null,
+      });
+
+      await engine.startAuto('user-aligned', {
+        shortTermIntervalSeconds: 300,
+        longTermIntervalSeconds: 3600,
+      });
+
+      // Advance 11 short-term intervals (3300s): only short_term should have run
+      await jest.advanceTimersByTimeAsync(3_300_000);
+      const beforeHour = await engine.getStatus('user-aligned');
+      expect(beforeHour.runCount).toBe(11);
+      expect(beforeHour.sleeves.long_term.positions).toHaveLength(0);
+
+      // Advance final 300s to 3600s where both 5m short_term and 60m long_term timers fire together
+      await jest.advanceTimersByTimeAsync(300_000);
+      const atHour = await engine.getStatus('user-aligned');
+      expect(atHour.runCount).toBe(13);
+      expect(atHour.sleeves.long_term.positions.some(p => p.symbol === 'SPY.US')).toBe(true);
+
+      await engine.stopAuto('user-aligned');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
