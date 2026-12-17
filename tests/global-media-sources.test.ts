@@ -216,6 +216,70 @@ describe('Global Authoritative Media Sources', () => {
     expect(classifyGlobalMediaMarket('Tencent and Alibaba boost Hang Seng Index', '', 'macro')).toBe('hk');
     expect(classifyGlobalMediaMarket('CSI 300 and Shanghai Composite gain on stimulus hopes', '', 'macro')).toBe('a');
     expect(classifyGlobalMediaMarket('S&P 500 and Nasdaq hit record highs led by Nvidia', '', 'macro')).toBe('us');
+    expect(classifyGlobalMediaMarket('零售股震荡拉升，新华百货涨停，上海九百涨幅居前', '', 'macro')).toBe('a');
+    expect(classifyGlobalMediaMarket('沪指早间震荡翻绿，深成指冲高回落', '', 'macro')).toBe('a');
+    expect(classifyGlobalMediaMarket('马斯克否认了SpaceX与博通合作研发自有芯片的报道。', '', 'macro')).toBe('us');
+  });
+
+  it('deduplicates cross-channel stories before filtering by market so overlapping feeds never emit duplicates', async () => {
+    const dualChannelFeeds: GlobalMediaFeedConfig[] = [
+      {
+        id: 'wallstreetcn_global',
+        source: 'wallstreetcn',
+        sourceTier: 'tier1',
+        url: 'https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&limit=15',
+        format: 'wscn_json',
+        defaultMarket: 'macro',
+        limit: 15,
+      },
+      {
+        id: 'wallstreetcn_a_stock',
+        source: 'wallstreetcn',
+        sourceTier: 'tier1',
+        url: 'https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=a-stock-channel&limit=10',
+        format: 'wscn_json',
+        defaultMarket: 'a',
+        limit: 10,
+      },
+    ];
+
+    fetchMock.mockImplementation(async url => {
+      if (String(url).includes('global-channel')) {
+        return new Response(JSON.stringify({
+          data: {
+            items: [
+              {
+                id: 3216573,
+                title: '某行业协会发布最新季度行业运行监测简报。',
+                content_text: '某行业协会发布最新季度行业运行监测简报。',
+                uri: 'https://wallstreetcn.com/livenews/3216573',
+                display_time: 1797475164,
+              },
+            ],
+          },
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        data: {
+          items: [
+            {
+              id: 3216576,
+              title: '某行业协会发布最新季度行业运行监测简报。',
+              content_text: '某行业协会发布最新季度行业运行监测简报。',
+              uri: 'https://wallstreetcn.com/livenews/3216576',
+              display_time: 1797475606, // reposted 7 minutes later on a-stock-channel
+            },
+          ],
+        },
+      }), { status: 200 });
+    });
+
+    const macroItems = await fetchGlobalMediaNews('macro', dualChannelFeeds);
+    const aItems = await fetchGlobalMediaNews('a', dualChannelFeeds);
+
+    expect(macroItems).toHaveLength(1);
+    expect(macroItems[0].externalId).toBe('wscn:3216573');
+    expect(aItems).toHaveLength(0);
   });
 
   it('wires global-media adapter into NewsService at priority 65 across all 5 markets', () => {
