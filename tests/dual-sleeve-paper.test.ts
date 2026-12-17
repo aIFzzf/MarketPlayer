@@ -935,6 +935,185 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       }),
     ).resolves.toBeDefined();
   });
+
+  it('prevents getStatus from mis-attributing or double-counting an in-flight short_term buy on AMZN.US', async () => {
+    const accountStore = new InMemoryPaperAccountStore();
+    const trader = new PaperTrader(accountStore);
+    let releaseSummaryAfterBuy!: () => void;
+    let markBuyCommitted!: () => void;
+    const buyCommitted = new Promise<void>(resolve => { markBuyCommitted = resolve; });
+
+    const origPlaceOrder = trader.placeOrder.bind(trader);
+    jest.spyOn(trader, 'placeOrder').mockImplementation(async (uid, input, reason) => {
+      const trade = await origPlaceOrder(uid, input, reason);
+      if (input.symbol === 'AMZN.US' && input.side === 'buy') {
+        markBuyCommitted();
+        await new Promise<void>(resolve => { releaseSummaryAfterBuy = resolve; });
+      }
+      return trade;
+    });
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      fetchCandlesticks: async (symbol, market) => {
+        if (market === 'us' && symbol === 'AMZN.US') return swingBuyBars();
+        return [];
+      },
+      fetchQuote: async () => null,
+    });
+
+    const cyclePromise = engine.runCycle('user-race-buy', { scope: 'short_term' });
+    await buyCommitted;
+
+    // Concurrent getStatus while PaperAccount already has AMZN.US but recordFill has not yet run
+    const statusPromise = engine.getStatus('user-race-buy');
+    releaseSummaryAfterBuy();
+
+    const [cycleStatus, concurrentStatus] = await Promise.all([cyclePromise, statusPromise]);
+    for (const status of [cycleStatus, concurrentStatus]) {
+      expect(status.sleeves.long_term.positions.some(p => p.symbol === 'AMZN.US')).toBe(false);
+      const stAmzn = status.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US');
+      expect(stAmzn).toBeDefined();
+      expect(stAmzn?.lastSignalReason).not.toBe('从持久化模拟账户自动恢复持仓');
+      const acctAmzn = status.accountSummary.positions.find(p => p.symbol === 'AMZN.US');
+      expect(stAmzn?.quantity).toBeCloseTo(acctAmzn?.quantity ?? -1, 6);
+    }
+  });
+
+  it('prevents getStatus from dropping an in-flight sell before recordFill sets realizedPnl and cooldown', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    let currentTime = new Date('2026-04-01T15:00:00.000Z');
+    const buyBars = swingBuyBars();
+    const entryClose = buyBars.at(-1)!.close;
+    const entryTs = buyBars.at(-1)!.timestamp;
+
+    let releaseSell!: () => void;
+    let markSellCommitted!: () => void;
+    const sellCommitted = new Promise<void>(resolve => { markSellCommitted = resolve; });
+    let barMode: 'entry' | 'stop' | 'reentry' = 'entry';
+
+    const origPlaceOrder = trader.placeOrder.bind(trader);
+    jest.spyOn(trader, 'placeOrder').mockImplementation(async (uid, input, reason) => {
+      const trade = await origPlaceOrder(uid, input, reason);
+      if (input.symbol === 'TSLA.US' && input.side === 'sell') {
+        markSellCommitted();
+        await new Promise<void>(resolve => { releaseSell = resolve; });
+      }
+      return trade;
+    });
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      fetchCandlesticks: async (symbol, market) => {
+        if (`${market}:${symbol}` !== 'us:TSLA.US') return [];
+        if (barMode === 'entry') return buyBars;
+        if (barMode === 'stop') {
+          return [
+            ...buyBars,
+            {
+              timestamp: entryTs + 86400,
+              open: entryClose * 0.99,
+              high: entryClose,
+              low: entryClose * 0.93,
+              close: entryClose * 0.94,
+              volume: 1_000_000,
+            },
+          ];
+        }
+        return buyBars.map(b => ({ ...b, timestamp: b.timestamp + 2 * 86400 }));
+      },
+      fetchQuote: async () => null,
+      now: () => currentTime,
+    });
+
+    await engine.runCycle('user-race-sell', { scope: 'short_term' });
+
+    barMode = 'stop';
+    currentTime = new Date('2026-04-02T15:00:00.000Z');
+    const stopPromise = engine.runCycle('user-race-sell', { scope: 'short_term' });
+    await sellCommitted;
+
+    const statusPromise = engine.getStatus('user-race-sell');
+    releaseSell();
+    const [afterStop] = await Promise.all([stopPromise, statusPromise]);
+
+    const sellTrade = afterStop.sleeves.short_term.trades.find(t => t.symbol === 'TSLA.US' && t.side === 'sell');
+    expect(sellTrade?.reason).toBe('stop_loss');
+    expect(sellTrade?.realizedPnl).toBeLessThan(0);
+
+    // Cooldown must still block re-entry 2 hours later
+    barMode = 'reentry';
+    currentTime = new Date('2026-04-02T17:00:00.000Z');
+    const duringCooldown = await engine.runCycle('user-race-sell', { scope: 'short_term' });
+    expect(duringCooldown.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US')).toBe(false);
+  });
+
+  it('serializes concurrent placeSleeveOrder and runCycle without losing manual orders or cash consistency', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    let releaseQuote!: () => void;
+    let markQuoteEntered!: () => void;
+    const quoteEntered = new Promise<void>(resolve => { markQuoteEntered = resolve; });
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchMacroOverview: async () => makeMacroOverview(70, 'pos', '宏观扩张'),
+      fetchCandlesticks: async (symbol, market) => {
+        if (market === 'us' && symbol === 'SPY.US') return uptrendBars(500);
+        if (market === 'us' && symbol === 'SGOV.US') return uptrendBars(100, 140, 0.01);
+        return [];
+      },
+      fetchQuote: async (symbol, market) => {
+        markQuoteEntered();
+        await new Promise<void>(resolve => { releaseQuote = resolve; });
+        return { symbol, market, price: 200, timestamp: 1700000000, open: 199, high: 201, low: 198, volume: 1000 };
+      },
+    });
+
+    const manualOrderPromise = engine.placeSleeveOrder('user-manual-cycle-race', {
+      sleeve: 'short_term',
+      symbol: 'TSLA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 20,
+    });
+    await quoteEntered;
+
+    // runCycle starts while manualOrderPromise is awaiting fetchQuote
+    const cyclePromise = engine.runCycle('user-manual-cycle-race', { scope: 'long_term' });
+    releaseQuote();
+
+    const [manualRes, cycleRes] = await Promise.all([manualOrderPromise, cyclePromise]);
+    expect(manualRes.trade.symbol).toBe('TSLA.US');
+    expect(cycleRes.runCount).toBe(1);
+    expect(cycleRes.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US' && p.quantity === 20)).toBe(true);
+    expect(cycleRes.sleeves.long_term.positions.some(p => p.symbol === 'SPY.US')).toBe(true);
+    expect(cycleRes.warnings.some(w => w.includes('跳过'))).toBe(false);
+    expect(cycleRes.tradeHistory).toHaveLength(3); // TSLA.US + SGOV.US + SPY.US
+  });
+
+  it('coalesces concurrent cold-start hydrateUserState / getStatus calls to a single stateStore load', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const loadSpy = jest.spyOn(stateStore, 'load');
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      fetchCandlesticks: async () => [],
+      fetchQuote: async () => null,
+    });
+
+    await Promise.all([
+      engine.getStatus('user-cold-concurrent'),
+      engine.getStatus('user-cold-concurrent'),
+      engine.getStatus('user-cold-concurrent'),
+    ]);
+
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
