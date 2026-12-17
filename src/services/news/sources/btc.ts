@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
 import { SourceCooldownStore, TtlSingleFlightCache } from '../utils/cooldown';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
@@ -88,18 +88,21 @@ async function fetchFromCoinGecko(): Promise<Partial<NewsItem>[]> {
     const json = await res.json() as CoinGeckoNewsResponse;
     const items: CoinGeckoNewsItem[] = json.data ?? json.news ?? [];
 
-    const results = items.slice(0, 10).map((item): Partial<NewsItem> => ({
-      source: 'coingecko',
-      externalId: item.id ?? item.slug ?? item.url ?? item.title,
-      title: item.title ?? '',
-      content: item.description ?? undefined,
-      url: item.url ?? undefined,
-      market: 'btc',
-      symbols: ['BTC'],
-      triggerType: 'news',
-      aiProcessed: false,
-      publishedAt: item.updated_at ? new Date(item.updated_at * 1000) : new Date(),
-    }));
+    const results = items.slice(0, 10).map((item): Partial<NewsItem> => {
+      const canonicalUrl = item.url ? (canonicalizeNewsUrl(item.url) || item.url) : undefined;
+      return {
+        source: 'coingecko',
+        externalId: item.id ?? item.slug ?? canonicalUrl ?? item.title,
+        title: item.title ?? '',
+        content: item.description ?? undefined,
+        url: canonicalUrl,
+        market: 'btc',
+        symbols: ['BTC'],
+        triggerType: 'news',
+        aiProcessed: false,
+        publishedAt: item.updated_at ? new Date(item.updated_at * 1000) : new Date(),
+      };
+    });
 
     cooldowns.markSuccess('coingecko_news');
     logger.info(`Fetched ${results.length} BTC news items from CoinGecko`);
@@ -151,12 +154,13 @@ async function fetchRSSFeed(
     const xml = await res.text();
     const results: Partial<NewsItem>[] = [];
     for (const { title, link, description, publishedAt } of parseRSSItems(xml, 10, requireLink)) {
+      const canonicalUrl = link ? (canonicalizeNewsUrl(link) || link) : '';
       results.push({
         source,
-        externalId: link || title,
+        externalId: canonicalUrl || title,
         title,
         content: description || undefined,
-        url: link || undefined,
+        url: canonicalUrl || undefined,
         market: 'btc',
         symbols: ['BTC'],
         triggerType: 'news',

@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
 /**
  * 加密货币扩展数据源
  *
@@ -24,12 +24,13 @@ async function fetchCryptoRSS(
     const xml = await res.text();
     const results: Partial<NewsItem>[] = [];
     for (const { title, link, description, publishedAt } of parseRSSItems(xml, limit)) {
+      const canonicalUrl = canonicalizeNewsUrl(link) || link;
       results.push({
         source: sourceName,
-        externalId: link,
+        externalId: canonicalUrl,
         title,
         content: description || undefined,
-        url: link,
+        url: canonicalUrl,
         market: 'btc',
         symbols: ['BTC'],
         triggerType: 'news',

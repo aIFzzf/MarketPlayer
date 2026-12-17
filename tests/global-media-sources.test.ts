@@ -618,5 +618,8 @@ describe('Bloomberg Market Classification Fix', () => {
       },
     );
     expect(wscnItems[0]?.url).toBe('https://wallstreetcn.com/livenews/2001');
+    expect(
+      canonicalizeNewsUrl('https://finance.yahoo.com/news/fed-cut-123456.html?.tsrc=rss&guccounter=1&guce_referrer=abc'),
+    ).toBe('https://finance.yahoo.com/news/fed-cut-123456.html');
   });
 });

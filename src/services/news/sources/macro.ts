@@ -1,4 +1,5 @@
 import { RssFeedCache } from '../utils/rss-feed-cache';
+import { canonicalizeNewsUrl } from '../utils/rss';
 /**
  * 宏观经济数据源（新市场分类：'macro'）
  *
@@ -38,18 +39,21 @@ async function fetchMacroRSS(
     },
   });
 
-  return rssItems.map(({ title, link, description, publishedAt }) => ({
-    source: sourceName,
-    externalId: link,
-    title,
-    content: description || undefined,
-    url: link,
-    market: 'macro',
-    symbols,
-    triggerType: 'news',
-    aiProcessed: false,
-    publishedAt,
-  }));
+  return rssItems.map(({ title, link, description, publishedAt }) => {
+    const canonicalUrl = canonicalizeNewsUrl(link) || link;
+    return {
+      source: sourceName,
+      externalId: canonicalUrl,
+      title,
+      content: description || undefined,
+      url: canonicalUrl,
+      market: 'macro',
+      symbols,
+      triggerType: 'news',
+      aiProcessed: false,
+      publishedAt,
+    };
+  });
 }
 
 const MACRO_SOURCES = [

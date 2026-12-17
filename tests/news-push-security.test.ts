@@ -158,6 +158,37 @@ describe('Eastmoney A-stock deterministic unique externalId', () => {
     const items = await fetchAStockNews();
     expect(items).toEqual([]);
   });
+
+  it('canonicalizes Eastmoney article URLs and includes URL in fallback externalId', async () => {
+    const payload = {
+      data: {
+        list: [
+          {
+            Title: '东方财富财经早餐',
+            ShowTime: '2026-12-18 06:00:00',
+            Url: 'https://finance.eastmoney.com/a/202612173958254765.html?utm_source=feed&oc=5',
+          },
+        ],
+      },
+    };
+
+    jest.mocked(proxyAwareFetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(payload),
+    } as unknown as Response);
+
+    const items = await fetchAStockNews();
+    expect(items).toHaveLength(1);
+    expect(items[0].url).toBe('https://finance.eastmoney.com/a/202612173958254765.html');
+    expect(items[0].externalId).toBe(
+      buildEastMoneyExternalId(
+        'https://finance.eastmoney.com/a/202612173958254765.html',
+        '2026-12-18 06:00:00',
+        '东方财富财经早餐',
+      ),
+    );
+  });
 });
 
 describe('Email HTML formatter escaping and URL validation', () => {
