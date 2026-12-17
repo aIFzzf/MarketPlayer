@@ -364,27 +364,6 @@ interface InternalPositionMeta {
   lastSignalReason?: string;
 }
 
-interface PersistedDualSleeveState {
-  version: 1;
-  shortTermIntervalSeconds: number;
-  longTermIntervalSeconds: number;
-  lastRunAt: string | null;
-  runCount: number;
-  macroRegime: MacroRegimeSnapshot | null;
-  holdings: {
-    long_term: InternalPositionMeta[];
-    short_term: InternalPositionMeta[];
-  };
-  trades: {
-    long_term: SleevePaperTrade[];
-    short_term: SleevePaperTrade[];
-  };
-  cooldownUntil: [string, number][];
-  lastExitBarTimestamp: [string, number][];
-  recentActions: DualSleeveAction[];
-  warnings: string[];
-}
-
 interface UserSleeveState {
   hydrated: boolean;
   running: boolean;
@@ -442,71 +421,6 @@ const DEFAULT_LONG_TERM_SYMBOLS = new Set([
 
 function instrumentKey(symbol: string, market: ChartMarket): string {
   return `${market}:${normalizeSymbol(symbol, market)}`;
-}
-
-const LONG_TERM_KEYS = new Set(LONG_TERM_UNIVERSE.map(item => instrumentKey(item.symbol, item.market)));
-const SHORT_TERM_KEYS = new Set(SHORT_TERM_UNIVERSE.map(item => instrumentKey(item.symbol, item.market)));
-
-function inferSleeveForOrphanedPosition(
-  pos: PaperPosition,
-  key: string,
-  lt: InternalPositionMeta | undefined,
-  st: InternalPositionMeta | undefined,
-): SleeveId {
-  if (pos.stopLossPct !== undefined && pos.takeProfitPct !== undefined) {
-    if (
-      Math.abs(pos.stopLossPct - LONG_TERM_RISK_BANDS.stopLossPct) < 1e-6 &&
-      Math.abs(pos.takeProfitPct - LONG_TERM_RISK_BANDS.takeProfitPct) < 1e-6
-    ) {
-      return 'long_term';
-    }
-    if (
-      Math.abs(pos.stopLossPct - SHORT_TERM_RISK_BANDS.stopLossPct) < 1e-6 &&
-      Math.abs(pos.takeProfitPct - SHORT_TERM_RISK_BANDS.takeProfitPct) < 1e-6
-    ) {
-      return 'short_term';
-    }
-  }
-  if (pos.stopLossPct !== undefined) {
-    if (pos.stopLossPct >= 6) return 'long_term';
-    if (pos.stopLossPct <= 5) return 'short_term';
-  }
-  const inLong = LONG_TERM_KEYS.has(key);
-  const inShort = SHORT_TERM_KEYS.has(key);
-  if (inLong && !inShort) return 'long_term';
-  if (inShort && !inLong) return 'short_term';
-  if (st && !lt) return 'short_term';
-  return 'long_term';
-}
-
-function findOpenCycleTimestamps(
-  ledger: readonly PaperTrade[],
-  symbol: string,
-  market: ChartMarket,
-): { openedAtTs?: number; latestBuyTs?: number } {
-  const targetKey = instrumentKey(symbol, market);
-  let runningQty = 0;
-  let openedAtTs: number | undefined;
-  let latestBuyTs: number | undefined;
-
-  for (const trade of ledger) {
-    if (instrumentKey(trade.symbol, trade.market) !== targetKey) continue;
-    if (trade.side === 'buy') {
-      if (runningQty <= 1e-9) {
-        openedAtTs = trade.timestamp;
-      }
-      runningQty += trade.quantity;
-      latestBuyTs = trade.timestamp;
-    } else {
-      runningQty = Math.max(0, runningQty - trade.quantity);
-      if (runningQty <= 1e-9) {
-        runningQty = 0;
-        openedAtTs = undefined;
-        latestBuyTs = undefined;
-      }
-    }
-  }
-  return { openedAtTs, latestBuyTs };
 }
 
 function roundQty(quantity: number): number {
@@ -1072,40 +986,6 @@ export class DualSleevePaperEngine {
     for (const pos of account.positions) {
       accountPosByKey.set(instrumentKey(pos.symbol, pos.market), pos);
     }
-    const account = await state.hydrating;
-    return { state, account };
-  }
-
-  private reconcileWithAccount(state: UserSleeveState, account: PaperAccount): boolean {
-    let mutated = false;
-
-    // If the underlying paper account was reset externally, clear stale sleeve state.
-    if (account.positions.length === 0 && account.ledger.length === 0) {
-      if (
-        state.holdings.long_term.size > 0 ||
-        state.holdings.short_term.size > 0 ||
-        state.trades.long_term.length > 0 ||
-        state.trades.short_term.length > 0 ||
-        state.recentActions.length > 0 ||
-        state.cooldownUntil.size > 0 ||
-        state.lastExitBarTimestamp.size > 0
-      ) {
-        mutated = true;
-      }
-      state.holdings.long_term.clear();
-      state.holdings.short_term.clear();
-      state.trades.long_term = [];
-      state.trades.short_term = [];
-      state.recentActions = [];
-      state.cooldownUntil.clear();
-      state.lastExitBarTimestamp.clear();
-      return mutated;
-    }
-
-    const accountPosByKey = new Map<string, PaperPosition>();
-    for (const pos of account.positions) {
-      accountPosByKey.set(instrumentKey(pos.symbol, pos.market), pos);
-    }
 
     for (const sleeve of ['long_term', 'short_term'] as const) {
       for (const [key, meta] of state.holdings[sleeve].entries()) {
@@ -1448,7 +1328,6 @@ export class DualSleevePaperEngine {
       stopLossPct,
       takeProfitPct,
     );
-    await this.persistState(userId, state);
 
     await this.persistUserState(userId, state);
     const updatedAccount = await this.deps.trader.summary(userId);
@@ -1467,11 +1346,8 @@ export class DualSleevePaperEngine {
 
     state.inFlight = true;
     const warnings: string[] = [];
-    let hydratedOk = false;
 
     try {
-      await this.hydrateAndFetchAccount(userId);
-      hydratedOk = true;
       // 1. Fetch live macro regime
       let macroRegime: MacroRegimeSnapshot;
       try {
@@ -1564,11 +1440,6 @@ export class DualSleevePaperEngine {
       await this.persistUserState(userId, state);
       const finalAccount = await this.deps.trader.summary(userId);
       return this.buildStatus(state, finalAccount);
-    } catch (error) {
-      if (hydratedOk) {
-        await this.persistState(userId, state).catch(() => {});
-      }
-      throw error;
     } finally {
       state.inFlight = false;
     }
@@ -2012,7 +1883,6 @@ export class DualSleevePaperEngine {
     }, longTermSeconds * 1000);
     state.longTermTimer.unref?.();
 
-    await this.persistState(userId, state);
     return this.getStatus(userId);
   }
 
@@ -2029,7 +1899,6 @@ export class DualSleevePaperEngine {
     state.running = false;
     state.nextShortTermRunAt = null;
     state.nextLongTermRunAt = null;
-    await this.persistState(userId, state);
     return this.getStatus(userId);
   }
 
