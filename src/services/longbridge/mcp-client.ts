@@ -16,6 +16,14 @@ const record = z.record(z.unknown());
 const numeric = z.coerce.number().finite();
 function optionalNumber(value: unknown): number | undefined { return value == null ? undefined : numeric.parse(value); }
 function rows(value: unknown): Record<string, unknown>[] { return z.array(record).parse(value); }
+function unwrapRows(value: unknown, keys: string[] = ['items', 'list']): Record<string, unknown>[] {
+  if (Array.isArray(value)) return rows(value);
+  const obj = record.parse(value);
+  for (const key of keys) {
+    if (obj[key] !== undefined) return rows(obj[key]);
+  }
+  return rows(value);
+}
 
 /** Streamable HTTP supports both JSON responses and SSE POST responses, with per-session headers. */
 export class LongbridgeMcpClient {
@@ -118,7 +126,19 @@ export class LongbridgeMcpContext implements LongbridgeTradeContext {
   constructor(mcpUrl: string, accessToken: string, private readonly userId?: string) { this.client = new LongbridgeMcpClient(mcpUrl, accessToken); }
   async accountBalance(currency?: string): Promise<LongbridgeFundsInfo[]> {
     const raw = await this.client.callTool('account_balance', currency ? { currency } : {});
-    return rows(raw).map(item => ({ currency: z.string().parse(item.currency), netAssets: numeric.parse(item.net_assets ?? item.netAssets),
+    const list = Array.isArray(raw)
+      ? rows(raw)
+      : (() => {
+        const obj = record.parse(raw);
+        if (obj.items !== undefined || obj.list !== undefined || obj.balances !== undefined || obj.accounts !== undefined) {
+          return unwrapRows(obj, ['items', 'list', 'balances', 'accounts']);
+        }
+        if (obj.currency !== undefined && (obj.net_assets !== undefined || obj.netAssets !== undefined)) {
+          return [obj];
+        }
+        return rows(raw);
+      })();
+    return list.map(item => ({ currency: z.string().parse(item.currency), netAssets: numeric.parse(item.net_assets ?? item.netAssets),
       totalCash: optionalNumber(item.total_cash ?? item.totalCash), maxFinanceAmount: optionalNumber(item.max_finance_amount ?? item.maxFinanceAmount),
       cashInfos: rows(item.cash_infos ?? item.cashInfos ?? []).map(cash => ({ currency: z.string().parse(cash.currency),
         availableCash: numeric.parse(cash.available_cash ?? cash.availableCash),
@@ -126,9 +146,8 @@ export class LongbridgeMcpContext implements LongbridgeTradeContext {
   }
   async stockPositions(symbols?: string[]): Promise<LongbridgePositionItem[]> {
     const raw = await this.client.callTool('stock_positions');
-    const data = Array.isArray(raw) ? raw : record.parse(raw);
-    const items = Array.isArray(data) ? data : data.list ?? data.channels ?? data.positions;
-    const holdings = rows(items).flatMap(item => item.stock_info || item.positions ? rows(item.stock_info ?? item.positions) : [item]);
+    const items = unwrapRows(raw, ['list', 'items', 'channels', 'positions']);
+    const holdings = items.flatMap(item => item.stock_info || item.positions ? rows(item.stock_info ?? item.positions) : [item]);
     return holdings.map(item => ({ symbol: z.string().min(1).parse(item.symbol), quantity: numeric.parse(item.quantity),
       costPrice: optionalNumber(item.cost_price ?? item.costPrice), currentPrice: optionalNumber(item.current_price ?? item.currentPrice ?? item.last_done ?? item.market_price),
       marketValue: optionalNumber(item.market_value ?? item.marketValue), unrealizedPnl: optionalNumber(item.unrealized_pnl ?? item.unrealizedPnl),
@@ -136,7 +155,7 @@ export class LongbridgeMcpContext implements LongbridgeTradeContext {
       .filter(item => !symbols || symbols.includes(item.symbol));
   }
   async quotes(symbols: string[]): Promise<Quote[]> {
-    return rows(await this.client.callTool('quote', { symbols })).map(item => ({
+    return unwrapRows(await this.client.callTool('quote', { symbols }), ['items', 'list', 'quotes']).map(item => ({
       symbol: z.string().parse(item.symbol), market: marketFromSymbol(String(item.symbol)),
       price: numeric.parse(item.last_done ?? item.price), timestamp: Date.now(),
       open: optionalNumber(item.open) ?? 0, high: optionalNumber(item.high) ?? 0, low: optionalNumber(item.low) ?? 0, volume: optionalNumber(item.volume) ?? 0,
@@ -174,7 +193,7 @@ export class LongbridgeMcpContext implements LongbridgeTradeContext {
     const result = await this.client.callTool('today_orders', opts?.symbol ? { symbol: opts.symbol } : {});
     if (Array.isArray(result)) return rows(result);
     const payload = orderPayload(result);
-    return rows(payload.orders ?? payload.list);
+    return rows(payload.orders ?? payload.items ?? payload.list);
   }
   async orderDetail(id: string): Promise<BrokerOrderUpdate> {
     const item = orderPayload(await this.client.callTool('order_detail', { order_id: z.string().min(1).parse(id) }));

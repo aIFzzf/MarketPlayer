@@ -458,7 +458,7 @@ it('rejects unknown/inactive emails, ambiguous identities and invalid email addr
 
 const expectedImpact = (title: string, symbols: string[]) => ({
   event: expect.stringContaining(title), direction: expect.stringMatching(/^(bullish|bearish|two_way)$/),
-  directionLabel: expect.any(String), analysis: expect.any(String), symbols,
+  directionLabel: expect.any(String), analysis: expect.any(String), symbols, sourceLabel: expect.any(String),
 });
 
 it('translates existing English news in both overview and manual refresh using the shared cache', async () => {
