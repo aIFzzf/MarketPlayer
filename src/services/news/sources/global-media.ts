@@ -249,13 +249,13 @@ const HK_MARKET_PATTERN =
   /\b(?:hang\s+seng|hkex|hong\s+kong\s+(?:stocks?|shares?|equit(?:y|ies)|ipo|market)|tencent|alibaba|meituan|jd\.com|xiaomi|byd|0?700\.hk|9988\.hk|3690\.hk)\b|港股|恒生|恒指|港交所|腾讯|阿里巴巴|美团/i;
 
 const A_SHARE_MARKET_PATTERN =
-  /\b(?:csi\s*300|shanghai\s+composite|shenzhen\s+(?:component|stocks?|shares?)|a-shares?|chinext|star\s+market|onshore\s+china\s+stocks?)\b|A股|沪深|上证|深证|创业板|科创板|北交所|茅台|宁德时代/i;
+  /\b(?:csi\s*300|shanghai\s+composite|shenzhen\s+(?:component|stocks?|shares?)|a-shares?|chinext|star\s+market|onshore\s+china\s+stocks?)\b|A股|沪深京?|沪指|深成指|上证|深证|创业板|科创板|科创50|北交所|两市|涨停|跌停|北向资金|中证|茅台|宁德时代/i;
 
 const MACRO_MARKET_PATTERN =
   /\b(?:central\s+bank|federal\s+reserve|\bfed\b|fomc|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|bank\s+of\s+england|boe|imf|world\s+bank|treasur(?:y|ies)|sovereign\s+debt|bond\s+yields?|yield\s+curve|interest\s+rates?|rate\s+(?:cut|cuts|hike|hikes|decision|hold)|inflation|cpi|ppi|pce|gdp|payrolls?|unemployment|jobless\s+claims|recession|tariffs?|trade\s+war|sanctions?|crude\s+oil|oil\s+prices?|brent|wti|opec\+?|gold\s+prices?|bullion|hormuz|ukraine|russia|iran|middle\s+east|geopolit|currency|dollar|yen|euro|pound|yuan|renminbi|g20|g7)\b|美联储|欧央行|日本央行|央行|降息|加息|利率|通胀|非农|失业率|关税|贸易战|制裁|原油|油价|黄金|金价|美债|国债|收益率|汇率|美元|日元|欧元|人民币/i;
 
 const US_MARKET_PATTERN =
-  /\b(?:s&p\s*500|nasdaq|dow\s+jones|wall\s+street|nyse|u\.s\.\s+stocks?|us\s+stocks?|apple|aapl|nvidia|nvda|tesla|tsla|microsoft|msft|amazon|amzn|alphabet|google|meta\s+platforms|earnings|guidance|ipo|sec\b)\b|美股|纳斯达克|标普|道指|华尔街|英伟达|苹果|特斯拉|微软/i;
+  /\b(?:s&p\s*500|nasdaq|dow\s+jones|wall\s+street|nyse|u\.s\.\s+stocks?|us\s+stocks?|apple|aapl|nvidia|nvda|tesla|tsla|microsoft|msft|amazon|amzn|alphabet|google|meta\s+platforms|spacex|broadcom|anthropic|openai|qualcomm|amd|oracle|palantir|earnings|guidance|ipo|sec\b)\b|美股|纳斯达克|标普|道指|华尔街|英伟达|苹果|特斯拉|微软|马斯克|博通|高通|甲骨文/i;
 
 function stripHtml(text: string): string {
   return text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -467,29 +467,32 @@ export async function fetchGlobalMediaNews(
 ): Promise<Partial<NewsItem>[]> {
   const settled = await Promise.allSettled(feeds.map(feed => fetchSingleFeed(feed)));
 
-  const tagged: Array<{ item: Partial<NewsItem>; tierRank: number }> = [];
+  const tagged: Array<{ item: Partial<NewsItem>; tierRank: number; feedIndex: number; publishedMs: number }> = [];
   for (let i = 0; i < settled.length; i++) {
     const result = settled[i];
     if (result.status !== 'fulfilled') continue;
     const tierRank = TIER_RANK[feeds[i].sourceTier];
     for (const item of result.value) {
-      if (market && item.market !== market) continue;
-      tagged.push({ item, tierRank });
+      const publishedMs = item.publishedAt ? new Date(item.publishedAt).getTime() : 0;
+      tagged.push({ item, tierRank, feedIndex: i, publishedMs: Number.isFinite(publishedMs) ? publishedMs : 0 });
     }
   }
 
-  // Sort by newest first, breaking ties by source tier (official > tier1 > tier2).
+  // Deduplicate across ALL feeds before filtering by market so overlapping channels
+  // (e.g. wallstreetcn_global + wallstreetcn_a_stock, wsj_markets + wsj_world) collapse
+  // deterministically to a single canonical market and externalId. Prefer higher source
+  // tier, then earliest publication so delayed cross-channel reposts never flip winners.
   tagged.sort((a, b) => {
-    const tb = b.item.publishedAt ? new Date(b.item.publishedAt).getTime() : 0;
-    const ta = a.item.publishedAt ? new Date(a.item.publishedAt).getTime() : 0;
-    if (tb !== ta) return tb - ta;
-    return a.tierRank - b.tierRank;
+    if (a.tierRank !== b.tierRank) return a.tierRank - b.tierRank;
+    if (a.publishedMs !== b.publishedMs) return a.publishedMs - b.publishedMs;
+    return a.feedIndex - b.feedIndex;
   });
 
   const seen = new Set<string>();
-  const deduped: Partial<NewsItem>[] = [];
+  const deduped: Array<{ item: Partial<NewsItem>; tierRank: number; publishedMs: number }> = [];
 
-  for (const { item } of tagged) {
+  for (const entry of tagged) {
+    const { item } = entry;
     const titleKey = item.title ? normalizeTitleKey(item.title) : '';
     const keys = [
       item.externalId ? `id:${item.externalId}` : '',
@@ -499,8 +502,18 @@ export async function fetchGlobalMediaNews(
 
     if (keys.length === 0 || keys.some(k => seen.has(k))) continue;
     for (const k of keys) seen.add(k);
-    deduped.push(item);
+    deduped.push(entry);
   }
 
-  return market ? deduped.slice(0, GLOBAL_MEDIA_CONFIG.maxItemsPerMarket) : deduped;
+  // Sort final output newest first, breaking ties by source tier (official > tier1 > tier2).
+  deduped.sort((a, b) => {
+    if (b.publishedMs !== a.publishedMs) return b.publishedMs - a.publishedMs;
+    return a.tierRank - b.tierRank;
+  });
+
+  const filtered = market
+    ? deduped.filter(({ item }) => item.market === market).map(({ item }) => item)
+    : deduped.map(({ item }) => item);
+
+  return market ? filtered.slice(0, GLOBAL_MEDIA_CONFIG.maxItemsPerMarket) : filtered;
 }
