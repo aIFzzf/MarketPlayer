@@ -221,6 +221,22 @@ describe('Strict Institutional Push Gate — Real DB Garbage Blocked', () => {
         market: 'us',
       },
     ],
+    [
+      'Analyst target cut and options implied move commentary (Chinese)',
+      {
+        source: 'seekingalpha',
+        title: '美光科技的期权价格在财报发布后波动 6.8%；富国银行下调目标',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst target raise and options implied move commentary (English)',
+      {
+        source: 'seekingalpha',
+        title: 'Micron options pricing a 6.8% move after earnings; Wells Fargo lowers target',
+        market: 'us',
+      },
+    ],
   ];
 
   it.each(realGarbageCases)('blocks %s from push gate and priority alerts', async (_label, item) => {
@@ -273,6 +289,71 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
       '$780M Bitcoin spot ETF outflow',
       { source: 'coindesk', title: 'Bitcoin spot ETF sees $780 million single-day outflow', market: 'btc', symbols: ['BTC-USD'] },
       'crypto_shock',
+    ],
+    [
+      'US Pending Home Sales macro release (not corporate earnings)',
+      {
+        source: 'bloomberg',
+        title: '由于高利率，美国待售房屋销售量跌至历史新低',
+        content: '原始标题: US Pending Home Sales Fall to Fresh Record Low on High Rates',
+        market: 'macro',
+      },
+      'macro_data',
+    ],
+    [
+      'China/US Pending Home Sales Index YoY release',
+      {
+        source: 'wallstreetcn',
+        title: '美国11月成屋签约销售指数同比 -16.4%，预期 -16.3%，前值 -17.1%。',
+        market: 'macro',
+      },
+      'macro_data',
+    ],
+    [
+      'Semiconductor index >=5% surge with bare Chinese verb',
+      {
+        source: 'wallstreetcn',
+        title: '标普500指数涨超2%，道指涨超1%，纳指涨2.8%，纳斯达克100指数涨2.8%，半导体指数涨5.7%。',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Senate Banking Committee subpoena on Nvidia',
+      {
+        source: 'wallstreetcn',
+        title: '美国参议院银行委员会将传唤英伟达总法律顾问及董事会成员',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Micron $25B NY CapEx commitment',
+      {
+        source: 'wsj',
+        title: 'Micron to Invest $25B in Advanced Packing Site in New York',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'ExxonMobil $14.5B investment in PNG',
+      {
+        source: 'wallstreetcn',
+        title: '埃克森美孚向巴布亚新几内亚投资145亿美元，该国瞄准亚洲能源市场',
+        market: 'macro',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Allstate $5B share buyback authorization',
+      {
+        source: 'seekingalpha',
+        title: 'Allstate 董事会授权 5B 美元回购股票',
+        market: 'us',
+      },
+      'corporate_catalyst',
     ],
   ];
 
