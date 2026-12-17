@@ -48,6 +48,7 @@ function chartResponse() {
 beforeEach(() => {
   jest.restoreAllMocks();
   jest.resetAllMocks();
+  publicFallback.resetPublicFallbackCooldownsForTests();
   entries.clear();
   jest.mocked(redisClient.get).mockImplementation(async (...args: unknown[]) => entries.get(String(args[0])) ?? null);
   jest.mocked(redisClient.setEx).mockImplementation(async (...args: unknown[]) => {
@@ -85,6 +86,47 @@ describe('Yahoo chart adapter', () => {
     jest.mocked(axios.get).mockClear().mockResolvedValue({ data: { chart: { result: null } } });
     expect(await publicFallback.quote('^HSTECH', 'index')).toBeNull();
     expect(axios.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('cools down ^HSTECH after HTTP 404 and falls back to 3033.HK for quote, candlesticks, and 5m bars', async () => {
+    jest.mocked(axios.get).mockImplementation(async url => {
+      if (String(url).endsWith('%5EHSTECH')) {
+        throw Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } });
+      }
+      const data = chartResponse();
+      Object.assign(data.chart.result[0].meta, { regularMarketPrice: 5.5, chartPreviousClose: 5 });
+      return { data };
+    });
+
+    // First call hits ^HSTECH (404), enters 60m cooldown, and falls back to 3033.HK
+    const firstQuote = await publicFallback.quote('^HSTECH', 'index');
+    expect(firstQuote).toMatchObject({ symbol: '^HSTECH', sourceSymbol: '3033.HK', price: 5.5 });
+    expect(axios.get).toHaveBeenCalledTimes(2);
+
+    // Subsequent calls during cooldown skip ^HSTECH completely and fetch 3033.HK directly
+    jest.mocked(axios.get).mockClear();
+    const secondQuote = await publicFallback.quote('^HSTECH', 'index');
+    expect(secondQuote).toMatchObject({ symbol: '^HSTECH', sourceSymbol: '3033.HK', price: 5.5 });
+    expect(await publicFallback.candlesticks('^HSTECH', 'index', '1d')).toEqual(expectedBars);
+    expect(await publicFallback.fiveMinuteBars('^HSTECH', 'index')).toEqual(expectedBars);
+    expect(axios.get).toHaveBeenCalledTimes(3);
+    for (const [url] of jest.mocked(axios.get).mock.calls) {
+      expect(String(url)).toContain('/3033.HK');
+      expect(String(url)).not.toContain('%5EHSTECH');
+    }
+  });
+
+  it('falls back to 3033.HK for ^HSTECH candlesticks when Yahoo returns empty bars', async () => {
+    jest.mocked(axios.get).mockImplementation(async url => {
+      if (String(url).endsWith('%5EHSTECH')) {
+        return { data: { chart: { result: [] } } };
+      }
+      return { data: chartResponse() };
+    });
+    const analysis = await getMarketAnalysis('^HSTECH', 'index', '1d');
+    expect(analysis.candlesticks).toEqual(expectedBars);
+    expect(analysis.quote).toMatchObject({ symbol: '^HSTECH', sourceSymbol: '3033.HK' });
+    expect(analysis.macd).toBeDefined();
   });
 
   it.each(['1d', '1m'] as const)('deduplicates unsorted %s sessions using the last valid revision', async timeframe => {
