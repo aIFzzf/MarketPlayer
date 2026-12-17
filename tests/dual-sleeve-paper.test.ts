@@ -935,6 +935,187 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       }),
     ).resolves.toBeDefined();
   });
+
+  it('repairs misattributed split holdings and closed trades from recentActions across restart', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const userId = 'user-split-reconcile';
+
+    // Simulate PaperAccount ledger/positions after:
+    // 1) long_term buys 60 AMZN.US @ 250 (SL=8%)
+    // 2) short_term buys 50 NVDA.US @ 120 (SL=3.5%) and closes at 130 (take_profit)
+    // 3) short_term buys 40 AMZN.US @ 260 (overwriting shared PaperAccount position SL to 3.5%)
+    const t1 = await trader.placeOrder(userId, {
+      symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 60, price: 250, stopLossPct: 8, takeProfitPct: 22, timestamp: 1710000000,
+    }, 'signal');
+    const t2 = await trader.placeOrder(userId, {
+      symbol: 'NVDA.US', market: 'us', side: 'buy', quantity: 50, price: 120, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1710010000,
+    }, 'signal');
+    const t3 = await trader.placeOrder(userId, {
+      symbol: 'NVDA.US', market: 'us', side: 'sell', quantity: 50, price: 130, timestamp: 1710020000,
+    }, 'take_profit');
+    const t4 = await trader.placeOrder(userId, {
+      symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 40, price: 260, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1710030000,
+    }, 'signal');
+
+    // Seed corrupted state (mirrors pre-fix hydration):
+    // - All 100 AMZN.US shares and t1 wrongly attributed to short_term
+    // - Closed NVDA.US trades t2/t3 wrongly attributed to long_term
+    // - recentActions preserves the true sleeve + signalReason for all 4 trades
+    // - legacy camelCase cooldown key present
+    await stateStore.save(userId, {
+      holdings: {
+        long_term: [],
+        short_term: [
+          {
+            sleeve: 'short_term',
+            symbol: 'AMZN.US',
+            market: 'us',
+            quantity: 100,
+            averageCost: 254,
+            costBasis: 25413,
+            markPrice: 260,
+            stopLossPct: 3.5,
+            takeProfitPct: 7.5,
+            openedAt: '2024-03-09T16:00:00.000Z',
+            lastSignalReason: '从持久化模拟账户自动恢复持仓',
+          },
+        ],
+      },
+      trades: {
+        long_term: [
+          { ...t3, sleeve: 'long_term', assetClass: 'us_equity', signalReason: '止盈触发平仓 (长线核心仓)', executedAt: '2024-03-09T21:33:20.000Z' },
+          { ...t2, sleeve: 'long_term', assetClass: 'us_equity', signalReason: '量化策略建仓 (长线核心仓)', executedAt: '2024-03-09T18:46:40.000Z' },
+        ],
+        short_term: [
+          { ...t4, sleeve: 'short_term', assetClass: 'us_equity', signalReason: '量化策略建仓 (短线波段仓)', executedAt: '2024-03-10T00:20:00.000Z' },
+          { ...t1, sleeve: 'short_term', assetClass: 'us_equity', signalReason: '量化策略建仓 (短线波段仓)', executedAt: '2024-03-09T16:00:00.000Z' },
+        ],
+      },
+      cooldownUntil: { 'shortTerm:us:NVDA.US': 1710106400000 },
+      lastExitBarTimestamp: { 'shortTerm:us:NVDA.US': 1710020000 },
+      runCount: 4,
+      lastRunAt: '2024-03-10T00:20:00.000Z',
+      macroRegime: null,
+      lastDiscovered: [],
+      recentActions: [
+        {
+          timestamp: '2024-03-10T00:25:00.000Z',
+          sleeve: 'short_term',
+          symbol: 'AMZN.US',
+          market: 'us',
+          action: 'buy',
+          quantity: t4.quantity,
+          price: t4.fillPrice,
+          reason: 'signal',
+          signalReason: '短线波段入场: KDJ金叉(K=44.8>D=36.8)',
+        },
+        {
+          timestamp: '2024-03-09T21:35:00.000Z',
+          sleeve: 'short_term',
+          symbol: 'NVDA.US',
+          market: 'us',
+          action: 'sell',
+          quantity: t3.quantity,
+          price: t3.fillPrice,
+          reason: 'take_profit',
+          signalReason: '跳空止盈触发 (7.5%)',
+        },
+        {
+          timestamp: '2024-03-09T18:50:00.000Z',
+          sleeve: 'short_term',
+          symbol: 'NVDA.US',
+          market: 'us',
+          action: 'buy',
+          quantity: t2.quantity,
+          price: t2.fillPrice,
+          reason: 'signal',
+          signalReason: '短线波段入场: RSI超卖拐头',
+        },
+        {
+          timestamp: '2024-03-09T16:00:00.000Z',
+          sleeve: 'long_term',
+          symbol: 'AMZN.US',
+          market: 'us',
+          action: 'buy',
+          quantity: t1.quantity,
+          price: t1.fillPrice,
+          reason: 'signal',
+          signalReason: '长线核心建仓: EMA趋势确认',
+        },
+      ],
+    });
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      now: () => new Date('2024-03-10T01:00:00.000Z'),
+    });
+
+    const status = await engine.getStatus(userId);
+    const ltAmzn = status.sleeves.long_term.positions.find(p => p.symbol === 'AMZN.US');
+    const stAmzn = status.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US');
+    expect(ltAmzn?.quantity).toBeCloseTo(60, 6);
+    expect(ltAmzn?.stopLossPct).toBe(LONG_TERM_RISK_BANDS.stopLossPct);
+    expect(ltAmzn?.lastSignalReason).toBe('长线核心建仓: EMA趋势确认');
+    expect(stAmzn?.quantity).toBeCloseTo(40, 6);
+    expect(stAmzn?.stopLossPct).toBe(SHORT_TERM_RISK_BANDS.stopLossPct);
+    expect(stAmzn?.lastSignalReason).toBe('短线波段入场: KDJ金叉(K=44.8>D=36.8)');
+
+    expect(status.sleeves.long_term.trades.map(t => t.id)).toEqual([t1.id]);
+    expect(status.sleeves.short_term.trades.map(t => t.id)).toEqual([t4.id, t3.id, t2.id]);
+    expect(status.sleeves.short_term.trades.find(t => t.id === t3.id)?.signalReason).toBe('跳空止盈触发 (7.5%)');
+
+    // Persisted state should now contain normalized snake_case cooldown keys and repaired split holdings
+    const persisted = await stateStore.load(userId);
+    expect(persisted?.cooldownUntil['short_term:us:NVDA.US']).toBe(1710106400000);
+    expect(persisted?.lastExitBarTimestamp['short_term:us:NVDA.US']).toBe(1710020000);
+    expect(persisted?.holdings.long_term).toHaveLength(1);
+    expect(persisted?.holdings.short_term).toHaveLength(1);
+  });
+
+  it('restores split dual-sleeve holdings when holdings metadata is empty on restart', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const userId = 'user-empty-holdings-split';
+
+    const t1 = await trader.placeOrder(userId, {
+      symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 60, price: 250, stopLossPct: 8, takeProfitPct: 22, timestamp: 1710000000,
+    }, 'signal');
+    const t2 = await trader.placeOrder(userId, {
+      symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 40, price: 260, stopLossPct: 3.5, takeProfitPct: 7.5, timestamp: 1710030000,
+    }, 'signal');
+
+    await stateStore.save(userId, {
+      holdings: { long_term: [], short_term: [] },
+      trades: {
+        long_term: [{ ...t1, sleeve: 'long_term', assetClass: 'us_equity', signalReason: '长线核心建仓', executedAt: '2024-03-09T16:00:00.000Z' }],
+        short_term: [{ ...t2, sleeve: 'short_term', assetClass: 'us_equity', signalReason: '短线波段入场', executedAt: '2024-03-10T00:20:00.000Z' }],
+      },
+      cooldownUntil: {},
+      lastExitBarTimestamp: {},
+      runCount: 2,
+      lastRunAt: '2024-03-10T00:20:00.000Z',
+      macroRegime: null,
+      lastDiscovered: [],
+      recentActions: [],
+    });
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    const status = await engine.getStatus(userId);
+    expect(status.sleeves.long_term.positions[0]?.quantity).toBeCloseTo(60, 6);
+    expect(status.sleeves.short_term.positions[0]?.quantity).toBeCloseTo(40, 6);
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
