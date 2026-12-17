@@ -18,6 +18,7 @@ import {
 import {
   classifyBloombergMarket,
   fetchBloombergNews,
+  resetBloombergFeedCache,
 } from '../src/services/news/sources/bloomberg';
 import { createNewsService } from '../src/services/news/adapters/service';
 
@@ -50,6 +51,7 @@ describe('Global Authoritative Media Sources', () => {
 
   beforeEach(() => {
     resetGlobalMediaCache();
+    resetBloombergFeedCache();
     fetchMock = jest.spyOn(globalThis, 'fetch');
   });
 
