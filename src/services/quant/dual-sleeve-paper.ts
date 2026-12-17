@@ -1395,7 +1395,7 @@ export class DualSleevePaperEngine {
 
   async runCycle(userId: string, options: { scope?: DualSleeveCycleScope } = {}): Promise<DualSleeveStatus> {
     const scope: DualSleeveCycleScope = options.scope ?? 'both';
-    const { state } = await this.hydrateUserState(userId);
+    const state = this.getOrCreateState(userId);
     if (state.inFlightPromise) {
       // Queue/coalesce non-covered scopes (e.g. hourly long_term firing during 5m short_term).
       if (!state.inFlightScope || !cycleScopeCovers(state.inFlightScope, scope)) {
@@ -1405,10 +1405,12 @@ export class DualSleevePaperEngine {
     }
 
     state.inFlight = true;
+    state.inFlightScope = scope;
     const runPromise = (async () => {
       let nextScope: DualSleeveCycleScope | null = scope;
       let latestStatus: DualSleeveStatus | null = null;
       try {
+        await this.hydrateUserState(userId);
         while (nextScope) {
           const currentScope: DualSleeveCycleScope = nextScope;
           state.inFlightScope = currentScope;

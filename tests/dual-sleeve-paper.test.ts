@@ -710,6 +710,8 @@ describe('DualSleevePaperEngine isolation & logic', () => {
   it('queues and runs overlapping long_term cycle instead of dropping it when short_term is in-flight', async () => {
     const trader = new PaperTrader(new InMemoryPaperAccountStore());
     let releaseMacro!: () => void;
+    let markMacroEntered!: () => void;
+    const macroEntered = new Promise<void>(resolve => { markMacroEntered = resolve; });
     let macroCalls = 0;
 
     const engine = new DualSleevePaperEngine({
@@ -717,6 +719,7 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       fetchMacroOverview: async () => {
         macroCalls += 1;
         if (macroCalls === 1) {
+          markMacroEntered();
           await new Promise<void>(resolve => { releaseMacro = resolve; });
         }
         return makeMacroOverview(72, 'pos', '宏观扩张');
@@ -732,7 +735,7 @@ describe('DualSleevePaperEngine isolation & logic', () => {
 
     const shortPromise = engine.runCycle('user-overlap', { scope: 'short_term' });
     // Let short_term enter fetchMacroOverview and set inFlight
-    await Promise.resolve();
+    await macroEntered;
 
     // Overlapping duplicate short_term should coalesce into the active run;
     // overlapping long_term must NOT be dropped and must execute immediately afterward.
@@ -747,7 +750,7 @@ describe('DualSleevePaperEngine isolation & logic', () => {
     expect(shortRes.runCount).toBe(2);
     expect(dupShortRes.runCount).toBe(2);
     expect(longRes.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US')).toBe(true);
-    expect(longRes.sleeves.long_term.positions.some(p => p.symbol === 'SPY.US')).toBe(true);
+    expect(longRes.sleeves.long_term.positions.some(p => p.symbol === 'SGOV.US')).toBe(true);
   });
 
   it('does not starve hourly long_term rebalance when 5m and 60m timers align at 3600s', async () => {
