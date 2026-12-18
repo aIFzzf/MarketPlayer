@@ -77,6 +77,14 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     'personal_finance_advice',
     /(?:我的(?:妻子|丈夫|老公|老婆|父母|孩子)|我压力很大|谁是对的|该怎么办[？?]?$)|\b(?:my\s+(?:wife|husband|partner|fianc[eé]e?|kids)\s+wants?\s+to\s+buy|who['’]?s\s+right\??|dear\s+(?:penny|moneyist)|the\s+moneyist)\b/iu,
   ],
+  [
+    'market_pundit_warning',
+    /\b(?:flashing\s+warning\s+signs?|leading\s+indicator\s+of\s+leading\s+indicators)\b|先行指标中的先行指标|发出警告信号/i,
+  ],
+  [
+    'speech_outlook_wrap',
+    /\b(?:policy\s+outlook|discusses?\s+(?:policy\s+)?outlook)\b|(?:讨论|探讨|评估).{0,20}(?:政策前景|前景)/i,
+  ],
 ];
 
 // Routine daily price recaps without concrete major catalyst (>=5% move, earnings, rate decision, etc.)
@@ -101,7 +109,7 @@ const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4
 const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+selling|considers?\s+selling|weighs?\s+sale\s+of).{0,50}(?:资产支持债券|asset[- ]backed\s+(?:bonds?|securities|debt)|\babs\b|私募债|债券)/i;
 
 // Speculation patterns that disqualify push unless it's a direct major policy/leader statement
-const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:its\s+)?(?:price\s+)?targets?|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|(?:下调|上调|调降|调升|维持|重申).{0,8}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/i;
+const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|may\s+(?:not\s+)?be|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|expected\s+(?:interest\s+)?rate\s+(?:hike|cut)|policy\s+outlook|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?)\b|\bper\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:its\s+)?(?:price\s+)?targets?|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|政策前景|(?:加息|降息)预期|(?:预计|料将|预计将|预计于).{0,16}(?:停止|暂停|开始|继续|维持)?(?:加息|降息|降准|维持利率)|可能还不够|可能不会|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|(?:下调|上调|调降|调升|维持|重申).{0,8}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/i;
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
@@ -228,7 +236,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const dollarMillions = parseDollarSizeMillions(text);
 
   // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
-  const cbText = text.replace(MINOR_REGIONAL_CB_RE, ' ');
+  const cbText = text
+    .replace(MINOR_REGIONAL_CB_RE, ' ')
+    .replace(/(?:加息|降息)预期|停止加息|\bexpected\s+(?:interest\s+)?rate\s+(?:hike|cut)\b/gi, ' ');
   const majorCB = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|央行|鲍威尔|拉加德|植田和男/i;
   const cbAction = /\b(?:cuts?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?|hikes?\s+(?:interest\s+)?rates?|holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged|rate\s+cut|rate\s+hike|rate\s+decision|emergency|quantitative\s+(?:tightening|easing)|\bqt\b|\bqe\b|signals?\s+(?:fed\s+)?rate|announces?\s+rate|basis\s+points?|\bbps\b)\b|加息|降息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|按兵不动|利率决议|紧急|缩表|扩表|量化宽松|量化紧缩|宣布|基点/i;
   if (!ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && cbAction.test(cbText)) {
@@ -283,11 +293,16 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 5. Mega-Cap / Major Corporate Catalysts (earnings, guidance, M&A, buyback, antitrust/SEC/FDA, bankruptcy, >=5% move)
-  // Exclude macro aggregate sales releases (home/retail/auto sales) from corporate earnings matching.
-  const corpEarningsText = text.replace(
-    /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售/gi,
-    ' ',
-  );
+  // Exclude macro aggregate sales releases (home/retail/auto sales) and routine contract-impact disclaimers from corporate earnings matching.
+  const corpEarningsText = text
+    .replace(
+      /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售/gi,
+      ' ',
+    )
+    .replace(
+      /(?:预计|预期|有望)(?:将)?对.{0,24}(?:公司)?(?:未来|后续|\d{4}年(?:度)?)?(?:经营)?业绩产生.{0,12}影响|\bexpected\s+to\s+(?:positively\s+)?impact\s+(?:future\s+)?(?:earnings|results|revenue)\b/gi,
+      ' ',
+    );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量|收入目标/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
   if (earningsSubject.test(corpEarningsText) && earningsEvidence.test(corpEarningsText)) {
@@ -326,7 +341,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
-  const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|获得|达成|启动|终止|取消|披露|申请/i;
+  const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
   if (dealSubject.test(text) && dealEvidence.test(text)) {
     if (hasBigSize || MEGA_CAP_RE.test(text)) {
       return {

@@ -693,3 +693,98 @@ describe('Central Bank Supervision & Minor Regional Central Bank Push Guard', ()
     }
   });
 });
+
+describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Strategist Fed rate-pause forecast (Yardeni)',
+      {
+        source: 'wallstreetcn',
+        title: 'Yardeni：美联储预计1月后停止加息，5%美债收益率是常态',
+        market: 'macro',
+      },
+    ],
+    [
+      'BoJ governor speech outlook wrap (FXStreet)',
+      {
+        source: 'google_news_macro',
+        title: '上田讲话：日本央行行长讨论加息预期后的政策前景 - FXStreet',
+        content: '原始标题: Ueda Speech: BoJ Governor discusses policy outlook after the expected interest rate hike - FXStreet',
+        market: 'macro',
+      },
+    ],
+    [
+      'MarketWatch leading-indicator profit warning commentary',
+      {
+        source: 'marketwatch',
+        title: '“先行指标中的先行指标”正在为明年的利润增长发出警告信号',
+        content: '原始标题: The ‘leading indicator of leading indicators’ is flashing warning signs for profit growth next year',
+        market: 'us',
+      },
+    ],
+    [
+      'Commentator earnings speculation (per Mike Santoli)',
+      {
+        source: 'yahoo_finance_us',
+        title: '迈克·桑托利表示，“三个盈利季的惊人盈利”并没有得到回报。美光今晚的表现可能还不够',
+        content: '原始标题: “Three Earnings Seasons of Amazing Earnings” Went Unrewarded, per Mike Santoli. Micron’s Beat Tonight May Not Be Enough',
+        market: 'us',
+        symbols: ['MU'],
+      },
+    ],
+    [
+      'Small non-mega-cap contract with earnings-impact boilerplate',
+      {
+        source: 'wallstreetcn',
+        title: '东威科技：签订销售合同，金额1.24亿元（含税），标的为垂直连续电镀机、垂直连续脉冲电镀机及其配套软件，合同自双方盖章之日起生效，预计对2027年经营业绩产生积极影响。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine trading halts, G5 decisions, and >=$1B contracts', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '君亭酒店：控股股东吴启元正在筹划公司控制权变更相关事宜，可能导致公司控股股东及实际控制人发生变更。公司股票自2026年12月21日开市起停牌，预计停牌时间不超过2个交易日。',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'google_news_macro',
+          title: '英国央行暂停利率，欧洲央行加息，为美联储可能出现的政策分歧敞开大门',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '宁德时代：签订锂电设备采购合同，金额120亿元，预计对2027年经营业绩产生积极影响',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
