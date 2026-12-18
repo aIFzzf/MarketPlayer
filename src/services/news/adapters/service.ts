@@ -6,7 +6,37 @@
 import { NewsAdapter, NewsAdapterFactory, NewsFetchParams, NewsResult } from './base';
 import { logger } from '../../../utils/logger';
 import { isDemoNews } from '../quality-filter';
+import { stripHeadlineDecorations } from '../event';
+import { canonicalizeNewsUrl } from '../utils/rss';
 import { SidecarUnavailableError } from './sidecar';
+
+const EXTRA_TRACKING_PARAMS = new Set(['.tsrc', 'guccounter', 'guce_referrer', 'guce_referrer_sig']);
+
+function canonicalizeHttpUrl(raw?: string): string {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return '';
+  if (!/^https?:\/\//i.test(trimmed)) return trimmed;
+  const baseCanonical = canonicalizeNewsUrl(trimmed);
+  try {
+    const parsed = new URL(baseCanonical);
+    let mutated = false;
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (EXTRA_TRACKING_PARAMS.has(key.toLowerCase())) {
+        parsed.searchParams.delete(key);
+        mutated = true;
+      }
+    }
+    return mutated ? parsed.toString() : baseCanonical;
+  } catch {
+    return baseCanonical;
+  }
+}
+
+function normalizeCrossAdapterTitle(rawTitle?: string): string {
+  if (!rawTitle) return '';
+  const stripped = stripHeadlineDecorations(rawTitle);
+  return (stripped || rawTitle).toLowerCase().replace(/\s+/g, ' ').trim();
+}
 
 /**
  * 资讯服务配置
@@ -134,18 +164,28 @@ export class NewsService {
         sources.push(result.value.source);
         for (const item of result.value.items) {
           if (isDemoNews(item)) continue;
-          const title = item.title
-            ?.replace(/\s+[-–—]\s+(?:Bloomberg(?:\.com)?|Reuters|CNBC|(?:The\s+)?Wall\s+Street\s+Journal|WSJ|Financial\s+Times|MarketWatch|Nikkei\s+Asia|South\s+China\s+Morning\s+Post|SCMP|Seeking\s+Alpha)\s*$/i, '')
-            .toLowerCase().replace(/\s+/g, ' ').trim();
+          const canonicalExternalId = canonicalizeHttpUrl(item.externalId);
+          const canonicalUrl = canonicalizeHttpUrl(item.url);
+          const title = normalizeCrossAdapterTitle(item.title);
           const keys = [
-            item.externalId ? `id:${item.externalId}` : '',
-            item.url ? `url:${item.url}` : '',
+            canonicalExternalId ? `id:${canonicalExternalId}` : '',
+            canonicalUrl ? `url:${canonicalUrl}` : '',
             title ? `title:${title}` : '',
           ].filter(Boolean);
           const duplicate = keys.some(key => seen.has(key));
           keys.forEach(key => seen.add(key));
           if (keys.length > 0 && !duplicate) {
-            allItems.push(item);
+            const externalIdChanged = Boolean(item.externalId && canonicalExternalId !== item.externalId.trim());
+            const urlChanged = Boolean(item.url && canonicalUrl !== item.url.trim());
+            allItems.push(
+              externalIdChanged || urlChanged
+                ? {
+                    ...item,
+                    ...(externalIdChanged ? { externalId: canonicalExternalId } : {}),
+                    ...(urlChanged ? { url: canonicalUrl } : {}),
+                  }
+                : item,
+            );
           }
         }
       } else if (result.status === 'rejected') {
