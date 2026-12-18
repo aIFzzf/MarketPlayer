@@ -54,6 +54,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:社论|评论|观点|专栏|解读|科普|盘点|深度|视频|直播|为什么|为何|如何|查看|一览|一图看懂|图解)[:：\s]?/u,
   ],
   [
+    'commentary_or_explainer',
+    /\b(?:here['’]?s\s+what\s+to\s+expect|what\s+to\s+expect)\b|这是值得期待的|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
+  ],
+  [
     'markets_pulse_or_poll',
     /\bmarkets?\s+pulse\b|市场脉搏|问卷调查|民意调查/i,
   ],
@@ -67,7 +71,11 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus)\b|午评|早评|收评|盘前必读|早报|晚报|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|午评|早评|收评|盘前必读|早报|晚报|今日股市|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+  ],
+  [
+    'newsletter_or_digest',
+    /\/(?:newsletters?|magazine)\//i,
   ],
   [
     'editorial_bluster',
@@ -101,7 +109,7 @@ const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4
 const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+selling|considers?\s+selling|weighs?\s+sale\s+of).{0,50}(?:资产支持债券|asset[- ]backed\s+(?:bonds?|securities|debt)|\babs\b|私募债|债券)/i;
 
 // Speculation patterns that disqualify push unless it's a direct major policy/leader statement
-const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:its\s+)?(?:price\s+)?targets?|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|(?:下调|上调|调降|调升|维持|重申).{0,8}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/i;
+const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|is\s+set\s+to\s+report\s+earnings|reports?\s+earnings\s+(?:today|tonight|after\s+the\s+bell|before\s+the\s+bell|after\s+hours)|(?:hours|days)\s+before\s+earnings|ahead\s+of\s+earnings)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9&.'-]+\s+){0,4}(?:price\s+)?targets?|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|(?:将于|定于|拟于).{0,12}(?:盘后|盘前|今日|今晚|明晨).{0,6}(?:公布|发布)财报|在财报(?:发布|公布)前|(?:下调|上调|调降|调升|削减|维持|重申).{0,16}(?:目标价?|评级)|将.{0,20}(?:目标价?|评级)(?:削减|下调|上调|调降|调升)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/i;
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
@@ -187,7 +195,7 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
     if (headlines.some(h => pattern.test(h)) || cleanedHeadlines.some(h => pattern.test(h))) {
       return reason;
     }
-    if ((reason === 'retail_tutorial_or_idea' || reason === 'social_spam_link') && pattern.test(rawCombined)) {
+    if ((reason === 'retail_tutorial_or_idea' || reason === 'social_spam_link' || reason === 'newsletter_or_digest') && pattern.test(rawCombined)) {
       return reason;
     }
   }
@@ -283,15 +291,19 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 5. Mega-Cap / Major Corporate Catalysts (earnings, guidance, M&A, buyback, antitrust/SEC/FDA, bankruptcy, >=5% move)
-  // Exclude macro aggregate sales releases (home/retail/auto sales) from corporate earnings matching.
+  // Exclude macro aggregate sales releases (home/retail/auto sales) and third-party industry shipment trackers.
+  const isIndustryResearchTracker = /^(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|dell['’]?oro|rho\s*motion|sne\s*research|wood\s*mackenzie|statista)\s*[:：]|^(?:据|根据)\s*(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower)/i.test(text);
+  const isIndustryAggregateShipments = /(?:全球|中国|国内|欧洲|北美|亚太|全行业|行业)\s*(?:[a-z0-9\u4e00-\u9fff-]{1,20})?(?:出货量|销量|销售额|装机量)\s*(?:同比|环比|增长|下滑|下降)|\bglobal\s+(?:[a-z0-9-]+\s+){1,4}(?:shipments?|deliveries|sales)\b/i.test(text);
   const corpEarningsText = text.replace(
     /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售/gi,
     ' ',
   );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量|收入目标/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
-  if (earningsSubject.test(corpEarningsText) && earningsEvidence.test(corpEarningsText)) {
-    const isMegaCap = MEGA_CAP_RE.test(text);
+  const isMegaCap = MEGA_CAP_RE.test(text);
+  if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
+    && earningsSubject.test(corpEarningsText)
+    && earningsEvidence.test(corpEarningsText)) {
     return {
       category: 'corporate_catalyst',
       baseScore: isMegaCap ? 82 : 76,
