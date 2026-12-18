@@ -1,4 +1,5 @@
 import { newsIdentity, recentEventsSql } from '../services/news/event';
+import { canonicalizeOptionalNewsUrl } from '../services/news/utils/rss';
 import { query, queryOne } from '../db/postgres';
 import { User, BrokerAccount, ManualPosition, NotificationSettings, RiskSettings, WatchlistItem, TradingRule } from '../models/user';
 import { Signal, SignalDelivery, NewsItem } from '../models/signal';
@@ -271,7 +272,9 @@ export async function getRecentNews(limit = 30): Promise<NewsItem[]> {
 export const getRecentNewsItems = getRecentNews;
 
 export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem | null> {
-  const identity = newsIdentity(data);
+  const externalId = canonicalizeOptionalNewsUrl(data.externalId) ?? data.externalId;
+  const url = canonicalizeOptionalNewsUrl(data.url) ?? data.url;
+  const identity = newsIdentity({ ...data, externalId, url });
   return queryOne<NewsItem>(`
     WITH inserted AS (
     INSERT INTO news_items (
@@ -279,23 +282,31 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
       market, symbols, trigger_type, published_at, event_key
     )
     SELECT $1::varchar, $2::text, $3::text, $4::text, $5::text, $6::varchar, $7::text[], $8::varchar, $9::timestamptz, $10::text
-    WHERE (
-      $10::text IS NULL
-      OR NOT EXISTS (
-        SELECT 1
-        FROM news_items existing
-        WHERE existing.source = $1::varchar
-          AND existing.event_key = $10::text
-          AND (
-            existing.title = $3::text
-            OR EXISTS (
-              SELECT 1
-              FROM news_event_revisions r
-              WHERE r.news_item_id = existing.id
-                AND r.revision = $11::text
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM news_items existing
+      WHERE existing.source = $1::varchar
+        AND (
+          ($5::text IS NOT NULL AND $5::text <> '' AND existing.url = $5::text)
+          OR (
+            $3::text IS NOT NULL
+            AND existing.title = $3::text
+            AND existing.created_at >= NOW() - INTERVAL '24 hours'
+          )
+          OR (
+            $10::text IS NOT NULL
+            AND existing.event_key = $10::text
+            AND (
+              existing.title = $3::text
+              OR EXISTS (
+                SELECT 1
+                FROM news_event_revisions r
+                WHERE r.news_item_id = existing.id
+                  AND r.revision = $11::text
+              )
             )
           )
-      )
+        )
     )
     ON CONFLICT (source, external_id) DO NOTHING
     RETURNING *
@@ -308,10 +319,10 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
     FROM inserted
   `, [
     data.source,
-    data.externalId,
+    externalId,
     data.title,
     data.content,
-    data.url,
+    url,
     data.market,
     data.symbols,
     data.triggerType,

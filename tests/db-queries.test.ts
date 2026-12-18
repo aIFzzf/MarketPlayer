@@ -90,9 +90,9 @@ it('guards createNewsItem against same-source duplicate event revisions while ke
   const publishedAt = new Date('2026-12-17T12:00:00Z');
   await createNewsItem({
     source: 'wsj',
-    externalId: 'https://www.wsj.com/articles/example',
+    externalId: 'https://www.wsj.com/articles/example?mod=rss_markets_main',
     title: 'Apple earnings rise 10%',
-    url: 'https://www.wsj.com/articles/example',
+    url: 'https://www.wsj.com/articles/example?utm_source=rss&mod=rss_markets_main',
     market: 'us',
     symbols: ['AAPL'],
     triggerType: 'news',
@@ -101,11 +101,34 @@ it('guards createNewsItem against same-source duplicate event revisions while ke
 
   const [sql, params] = jest.mocked(queryOne).mock.calls[0];
   expect(sql).toContain('existing.source = $1::varchar');
+  expect(sql).toContain('existing.url = $5::text');
+  expect(sql).toContain("existing.created_at >= NOW() - INTERVAL '24 hours'");
   expect(sql).toContain('existing.event_key = $10::text');
   expect(sql).toContain('existing.title = $3::text');
   expect(sql).toContain('r.revision = $11::text');
   expect(sql).toContain('ON CONFLICT (source, external_id) DO NOTHING');
   expect(params?.[0]).toBe('wsj');
+  expect(params?.[1]).toBe('https://www.wsj.com/articles/example');
+  expect(params?.[4]).toBe('https://www.wsj.com/articles/example');
   expect(params?.[9]).toMatch(/^[a-f0-9]{64}$/);
   expect(params?.[10]).toMatch(/^[a-f0-9]{64}$/);
+});
+
+it('preserves non-URL externalId such as wscn:<id> while canonicalizing URL field in createNewsItem', async () => {
+  const publishedAt = new Date('2026-12-18T13:00:32Z');
+  await createNewsItem({
+    source: 'wallstreetcn',
+    externalId: 'wscn:3217665',
+    title: '夜盘期货开盘，聚丙烯、聚乙烯跌近2%',
+    url: 'https://wallstreetcn.com/livenews/3217665?utm_source=app',
+    market: 'macro',
+    symbols: [],
+    triggerType: 'news',
+    publishedAt,
+  });
+
+  const [sql, params] = jest.mocked(queryOne).mock.calls[0];
+  expect(sql).toContain('existing.title = $3::text');
+  expect(params?.[1]).toBe('wscn:3217665');
+  expect(params?.[4]).toBe('https://wallstreetcn.com/livenews/3217665');
 });

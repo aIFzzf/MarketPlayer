@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
 import { SourceCooldownStore, TtlSingleFlightCache } from '../utils/cooldown';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
@@ -96,14 +96,15 @@ async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
         sawOk = true;
         const xml = await res.text();
         for (const { title, link, description, publishedAt } of parseRSSItems(xml)) {
-          if (seen.has(link)) continue;
-          seen.add(link);
+          const canonicalUrl = canonicalizeNewsUrl(link) || link;
+          if (seen.has(canonicalUrl)) continue;
+          seen.add(canonicalUrl);
           results.push({
             source: 'yahoo_finance_us',
-            externalId: link,
+            externalId: canonicalUrl,
             title,
             content: description || undefined,
-            url: link,
+            url: canonicalUrl,
             market: 'us',
             symbols: [symbol],
             triggerType: 'news',

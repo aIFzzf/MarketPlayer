@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { config } from '../../../config';
@@ -9,12 +9,13 @@ const HK_SYMBOLS = config.NEWS_SYMBOLS_HK;
 function parseSymbolRSS(xml: string, symbol: string): Partial<NewsItem>[] {
   const results: Partial<NewsItem>[] = [];
   for (const { title, link, description, publishedAt } of parseRSSItems(xml)) {
+    const canonicalUrl = canonicalizeNewsUrl(link) || link;
     results.push({
       source: 'yahoo_finance_hk',
-      externalId: link,
+      externalId: canonicalUrl,
       title,
       content: description || undefined,
-      url: link,
+      url: canonicalUrl,
       market: 'hk',
       symbols: [symbol.replace('.HK', '')],
       triggerType: 'news',
