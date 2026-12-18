@@ -693,3 +693,89 @@ describe('Central Bank Supervision & Minor Regional Central Bank Push Guard', ()
     }
   });
 });
+
+describe('Macro Acronym Boundary, Outlook & Aspirational Plan Guards', () => {
+  const falsePositiveItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Substring "ppi" inside "Philippine" must not trigger macro_data',
+      {
+        source: 'bloomberg',
+        title: '菲律宾短期债券将因油价下跌而追赶反弹',
+        content: 'Shorter-dated Philippine government bonds are primed to catch up.\n\n原始标题: Philippine Short-End Bonds Set for Catch-Up Rally as Oil Falls',
+        market: 'macro',
+      },
+    ],
+    [
+      'Substring "ppi" inside "Topping" must not trigger macro_data',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管在高预期下轻松超出预期，但美光股价仍下跌',
+        content: '原始标题: Micron Stock Falls Despite Easily Topping High Expectations',
+        market: 'us',
+      },
+    ],
+    [
+      'Substring "ppi" inside "Shipping" must not trigger macro_data',
+      {
+        source: 'bloomberg',
+        title: '假日季临近，全球航运运价下跌',
+        content: '原始标题: Global Shipping Rates Drop Ahead of Holiday Season',
+        market: 'macro',
+      },
+    ],
+    [
+      'BOJ rate hike outlook weighing on Tokyo condos must not trigger critical central_bank alert',
+      {
+        source: 'bloomberg',
+        title: '由于日本央行加息前景不佳，东京优质公寓价格下跌',
+        content: '原始标题: Prime Tokyo Condo Prices Fall as BOJ Rate Hike Outlook Weighs',
+        market: 'macro',
+      },
+    ],
+    [
+      'Small-cap aspirational multi-year sales plan must not pass corporate_catalyst gate',
+      {
+        source: 'eastmoney',
+        title: '方盛制药：将着力打造多个年销售额达3亿元—5亿元的产品矩阵',
+        content: '方盛制药近日接受机构调研时表示，未来三年，公司将着力打造多个年销售额达3亿元—5亿元的产品矩阵。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('never classifies "Shopping" as macro_data via substring "ppi"', () => {
+    const currys = scoreNewsImportance({
+      source: 'bloomberg',
+      title: '节日购物热潮来临之前，销售增长放缓，Currys 股价暴跌',
+      content: '原始标题: Currys Shares Tumble as Sales Growth Slows Ahead of Festive Shopping Rush',
+      market: 'us',
+    });
+    expect(currys.coreEventCategory).not.toBe('macro_data');
+  });
+
+  it('still scores genuine CJK-adjacent macro acronym releases and BOJ rate decisions as pushEligible', () => {
+    const genuineCases: Array<[Partial<NewsItem>, string]> = [
+      [{ source: 'wallstreetcn', title: '日本11月CPI同比 2.5%，预期 2.5%，前值 2.3%。', market: 'macro' }, 'macro_data'],
+      [{ source: 'wallstreetcn', title: '中国Q3GDP增长5.2%，高于预期', market: 'macro' }, 'macro_data'],
+      [{ source: 'wallstreetcn', title: '美国12月PMI超预期升至53.1%', market: 'macro' }, 'macro_data'],
+      [{ source: 'wallstreetcn', title: '日本央行将基准利率上调25个基点至1.5%，符合预期。', market: 'macro' }, 'central_bank'],
+    ];
+
+    for (const [item, expectedCategory] of genuineCases) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
