@@ -693,3 +693,98 @@ describe('Central Bank Supervision & Minor Regional Central Bank Push Guard', ()
     }
   });
 });
+
+describe('Push Gate Noise Leaks Guard (Regional CB Suffix, Jawboning, Listicles, Routine Index Open)', () => {
+  const realLeakCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Taiwan central bank rate hike with region in trailing dash suffix',
+      {
+        source: 'google_news_macro',
+        title: '央行加息12.5个基点 - 聚焦台湾',
+        market: 'macro',
+      },
+    ],
+    [
+      'Philippines rate hike with generic inflation-growth phrase',
+      {
+        source: 'bloomberg',
+        title: '通胀战胜疲弱增长，菲律宾再次上调关键利率',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political jawboning attacking Fed Chair over not cutting rates (CN)',
+      {
+        source: 'google_news_macro',
+        title: '特朗普首次抨击美联储主席凯文·沃什不降息：“失望”——《纽约邮报》',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political disappointment commentary on Fed rate cuts (Reuters)',
+      {
+        source: 'reuters',
+        title: '特朗普对美联储沃什“到目前为止感到失望”，称降息可能有助于偿还债务',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political jawboning slamming Fed Chair (EN)',
+      {
+        source: 'reuters',
+        title: 'Trump slams Fed Chair Warsh over rates, says disappointed by lack of cuts',
+        market: 'macro',
+      },
+    ],
+    [
+      'Eastmoney retail concept-stock listicle with earnings buzzwords',
+      {
+        source: 'eastmoney',
+        title: '机器人产业利好不断 业绩高增长概念股出炉',
+        market: 'a',
+      },
+    ],
+    [
+      'Mid-headline clickbait listicle ("3 reasons why") after crypto move',
+      {
+        source: 'yahoo_finance_btc',
+        title: '比特币上涨 8%，今日加密货币上涨背后的 3 个原因',
+        market: 'btc',
+      },
+    ],
+    [
+      'Routine Hang Seng open flash (<1% index move) paired with single stock >5% move',
+      {
+        source: 'wallstreetcn',
+        title: '香港恒生指数开盘涨0.78%，报22043.61点；恒生科技指数涨0.92%。禾赛涨超7%，万国数据涨超5%。',
+        market: 'hk',
+      },
+    ],
+  ];
+
+  it.each(realLeakCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine inflation prints, Fed policy, and mega-cap/index >=5% moves', () => {
+    const validCases: Array<[Partial<NewsItem>, string]> = [
+      [{ source: 'bloomberg', title: 'US inflation rises 3.5% YoY, beating estimates', market: 'macro' }, 'macro_data'],
+      [{ source: 'bloomberg', title: '瑞士央行降息后美联储仍按兵不动', market: 'macro' }, 'central_bank'],
+      [{ source: 'wallstreetcn', title: '英伟达股价暴涨7.2%，市值突破新高', market: 'us', symbols: ['NVDA.US'] }, 'corporate_catalyst'],
+      [{ source: 'wallstreetcn', title: '恒生科技指数暴涨5.4%', market: 'hk' }, 'corporate_catalyst'],
+    ];
+
+    for (const [item, expectedCategory] of validCases) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
