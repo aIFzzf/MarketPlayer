@@ -101,7 +101,7 @@ const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4
 const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+selling|considers?\s+selling|weighs?\s+sale\s+of).{0,50}(?:资产支持债券|asset[- ]backed\s+(?:bonds?|securities|debt)|\babs\b|私募债|债券)/i;
 
 // Speculation patterns that disqualify push unless it's a direct major policy/leader statement
-const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:its\s+)?(?:price\s+)?targets?|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|(?:下调|上调|调降|调升|维持|重申).{0,8}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/i;
+const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:its\s+)?(?:price\s+)?targets?|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|(?:将)?着力打造|力争实现|计划打造|(?:下调|上调|调降|调升|维持|重申).{0,8}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/i;
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
@@ -228,7 +228,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const dollarMillions = parseDollarSizeMillions(text);
 
   // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
-  const cbText = text.replace(MINOR_REGIONAL_CB_RE, ' ');
+  const cbText = text
+    .replace(MINOR_REGIONAL_CB_RE, ' ')
+    .replace(/\b(?:interest\s+)?rate\s+(?:hike|cut)\s+outlook\b|(?:加息|降息)前景/gi, ' ');
   const majorCB = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|央行|鲍威尔|拉加德|植田和男/i;
   const cbAction = /\b(?:cuts?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?|hikes?\s+(?:interest\s+)?rates?|holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged|rate\s+cut|rate\s+hike|rate\s+decision|emergency|quantitative\s+(?:tightening|easing)|\bqt\b|\bqe\b|signals?\s+(?:fed\s+)?rate|announces?\s+rate|basis\s+points?|\bbps\b)\b|加息|降息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|按兵不动|利率决议|紧急|缩表|扩表|量化宽松|量化紧缩|宣布|基点/i;
   if (!ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && cbAction.test(cbText)) {
@@ -241,10 +243,11 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 2. Major Macro Data Releases / Surprises
-  const macroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction|inflation)\b|CPI|PCE|PPI|非农|失业率|通胀|GDP|PMI|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
+  // Guard English macro acronyms against substring matches inside unrelated words (e.g. "Philippine", "topping", "shopping").
+  const macroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction|inflation)\b|(?<![A-Za-z])(?:CPI|PCE|PPI|GDP|PMI)(?![A-Za-z])|非农|失业率|通胀|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
   const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
   if (macroMetric.test(text) && macroEvidence.test(text)) {
-    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|CPI|PCE|非农|GDP|美债拍卖/i.test(text);
+    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|(?<![A-Za-z])(?:CPI|PCE|GDP)(?![A-Za-z])|非农|美债拍卖/i.test(text);
     return {
       category: 'macro_data',
       baseScore: isTopTierData ? 82 : 76,
