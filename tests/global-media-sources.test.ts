@@ -21,7 +21,7 @@ import {
   fetchBloombergNews,
   resetBloombergFeedCache,
 } from '../src/services/news/sources/bloomberg';
-import { createNewsService } from '../src/services/news/adapters/service';
+import { createNewsService, NewsService } from '../src/services/news/adapters/service';
 
 jest.mock('../src/utils/logger', () => ({
   logger: {
@@ -618,5 +618,64 @@ describe('Bloomberg Market Classification Fix', () => {
       },
     );
     expect(wscnItems[0]?.url).toBe('https://wallstreetcn.com/livenews/2001');
+  });
+
+  it('deduplicates cross-adapter items by canonical URL and decorated headline in NewsService.fetchNews', async () => {
+    const service = new NewsService({
+      adapters: [
+        {
+          name: 'mcp-adapter',
+          type: 'custom',
+          markets: ['a'],
+          priority: 50,
+          enabled: true,
+          config: {
+            fetchFunction: async () => ({
+              items: [
+                {
+                  source: 'eastmoney',
+                  externalId: 'mcp-id-1',
+                  title: 'BREAKING: 12月18日涨停复盘：57只股涨停 国光电器9天5板',
+                  url: 'https://finance.eastmoney.com/a/202612183959010779.html?utm_source=mcp',
+                  market: 'a',
+                },
+              ],
+              source: 'mcp',
+              fetchedAt: new Date(),
+            }),
+          },
+        },
+        {
+          name: 'builtin-eastmoney',
+          type: 'custom',
+          markets: ['a'],
+          priority: 100,
+          enabled: true,
+          config: {
+            fetchFunction: async () => ({
+              items: [
+                {
+                  source: 'eastmoney',
+                  externalId: 'builtin-id-2',
+                  title: '12月18日涨停复盘：57只股涨停 国光电器9天5板',
+                  url: 'https://finance.eastmoney.com/a/202612183959010779.html',
+                  market: 'a',
+                  symbols: ['002045'],
+                },
+              ],
+              source: 'eastmoney',
+              fetchedAt: new Date(),
+            }),
+          },
+        },
+      ],
+    });
+
+    const result = await service.fetchNews({ market: 'a' });
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]).toMatchObject({
+      externalId: 'mcp-id-1',
+      url: 'https://finance.eastmoney.com/a/202612183959010779.html',
+    });
   });
 });
