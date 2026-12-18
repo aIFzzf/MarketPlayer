@@ -67,7 +67,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus)\b|午评|早评|收评|盘前必读|早报|晚报|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
   ],
   [
     'editorial_bluster',
@@ -95,13 +95,13 @@ const MINOR_REGIONAL_CB_RE = /(?:新西兰|澳大利亚|澳洲|加拿大|瑞士|
 const MACRO_COMMENTARY_SPECULATION_RE = /意味着.{0,24}(?:将|会)(?:逐步|继续|开始|放缓|暂停)?(?:加息|降息)|\bmeans\s+.{0,40}\bwill\s+(?:gradually\s+|continue\s+to\s+)?(?:hike|cut|raise|lower)\b|——\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s*$/u;
 
 // Generic long-horizon macro opinion / punditry without concrete data release or policy action
-const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4})|将无法在\s*\d{4}\s*年重回|或将持续至|\b(?:slump|slowdown|weakness)\s+(?:to|will)\s+(?:persist|last|continue)\s+(?:until|through)\b|\bwill\s+fail\s+to\s+reclaim\b/i;
+const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4})|将无法在\s*\d{4}\s*年重回|或将持续至|但\s*\d{4}\s*年看起来(?:有所不同|不同)|\b(?:slump|slowdown|weakness)\s+(?:to|will)\s+(?:persist|last|continue)\s+(?:until|through)\b|\bwill\s+fail\s+to\s+reclaim\b|\b\d{4}\s+looks\s+(?:very\s+)?different\b/i;
 
 // Minor private / speculative corporate bond or asset-backed debt deals without mega-cap or >=$1B size
 const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+selling|considers?\s+selling|weighs?\s+sale\s+of).{0,50}(?:资产支持债券|asset[- ]backed\s+(?:bonds?|securities|debt)|\babs\b|私募债|债券)/i;
 
 // Speculation patterns that disqualify push unless it's a direct major policy/leader statement
-const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:its\s+)?(?:price\s+)?targets?|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|(?:下调|上调|调降|调升|维持|重申).{0,8}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/i;
+const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?)\b|\b(?:sees?|predicts?|projects?|expects?|forecasts?)\s+(?:an?\s+)?\d+(?:\.\d+)?%\s+(?:upside|downside|gain|drop|fall|decline|rally|jump|surge|pullback|correction)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:its\s+)?(?:price\s+)?targets?|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|预计.{0,24}(?:将|会)?(?:上涨|下跌|涨幅|跌幅|飙升|暴跌|回调)\s*\d+(?:\.\d+)?[%％]|(?:下调|上调|调降|调升|维持|重申).{0,8}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/i;
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
