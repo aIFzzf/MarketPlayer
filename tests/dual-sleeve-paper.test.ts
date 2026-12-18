@@ -935,6 +935,110 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       }),
     ).resolves.toBeDefined();
   });
+
+  it('ignores lagging pre-entry bars so stale fallback quotes never trigger false stop-loss or mark regression', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const buyBars = swingBuyBars();
+    const prevBar = buyBars.at(-2)!;
+    const entryBar = buyBars.at(-1)!;
+    // Ensure prior bar's close is >5% below the entry bar's close (would trip 3.5% short-term SL if evaluated)
+    const prevClose = Number((entryBar.close * 0.90).toFixed(2));
+    const adjustedBuyBars: Candlestick[] = [
+      ...buyBars.slice(0, -2),
+      {
+        ...prevBar,
+        low: Math.min(prevBar.low, prevClose),
+        high: Math.max(prevBar.high, prevClose),
+        close: prevClose,
+      },
+      entryBar,
+    ];
+
+    const ltBars = uptrendBars(100, 140, 0.5);
+    const ltEntryBar = ltBars.at(-1)!;
+    const ltPrevBar = ltBars.at(-2)!;
+    const ltPrevClose = Number((ltEntryBar.close * 0.85).toFixed(2));
+    const adjustedLtBars: Candlestick[] = [
+      ...ltBars.slice(0, -2),
+      {
+        ...ltPrevBar,
+        low: Math.min(ltPrevBar.low, ltPrevClose),
+        high: Math.max(ltPrevBar.high, ltPrevClose),
+        close: ltPrevClose,
+      },
+      ltEntryBar,
+    ];
+
+    let returnLaggingBars = false;
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchMacroOverview: async () => makeMacroOverview(68, 'pos', '宏观扩张'),
+      fetchCandlesticks: async (symbol, market) => {
+        if (market === 'us' && symbol === 'TSLA.US') {
+          return returnLaggingBars ? adjustedBuyBars.slice(0, -1) : adjustedBuyBars;
+        }
+        if (market === 'us' && symbol === 'AAPL.US') {
+          return returnLaggingBars ? adjustedLtBars.slice(0, -1) : adjustedLtBars;
+        }
+        if (market === 'us' && symbol === 'SGOV.US') {
+          return makeBars(Array.from({ length: 140 }, () => 100));
+        }
+        return [];
+      },
+      fetchQuote: async () => null,
+    });
+
+    // Cycle 1: enters TSLA.US (short_term) and AAPL.US (long_term) on entryBar
+    const afterEntry = await engine.runCycle('user-stale-bar', { scope: 'both' });
+    const tslaBefore = afterEntry.sleeves.short_term.positions.find(p => p.symbol === 'TSLA.US');
+    const aaplBefore = afterEntry.sleeves.long_term.positions.find(p => p.symbol === 'AAPL.US');
+    expect(tslaBefore).toBeDefined();
+    expect(aaplBefore).toBeDefined();
+
+    // Cycle 2: lagging fallback returns bars ending one day BEFORE entryBar
+    returnLaggingBars = true;
+    const afterLagging = await engine.runCycle('user-stale-bar', { scope: 'both' });
+    const tslaAfter = afterLagging.sleeves.short_term.positions.find(p => p.symbol === 'TSLA.US');
+    const aaplAfter = afterLagging.sleeves.long_term.positions.find(p => p.symbol === 'AAPL.US');
+    expect(tslaAfter).toBeDefined();
+    expect(aaplAfter).toBeDefined();
+    expect(tslaAfter!.markPrice).toBeCloseTo(tslaBefore!.markPrice, 2);
+    expect(aaplAfter!.markPrice).toBeCloseTo(aaplBefore!.markPrice, 2);
+    expect(afterLagging.tradeHistory.some(t => t.side === 'sell')).toBe(false);
+  });
+
+  it('normalizes legacy camelCase cooldown keys on hydration to prevent same-bar re-entry', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const buyBars = swingBuyBars();
+    const entryTs = buyBars.at(-1)!.timestamp;
+
+    await stateStore.save('user-legacy-cd', {
+      holdings: { long_term: [], short_term: [] },
+      trades: { long_term: [], short_term: [] },
+      cooldownUntil: { 'shortTerm:us:TSLA.US': Date.parse('2026-04-02T15:00:00.000Z') },
+      lastExitBarTimestamp: { 'shortTerm:us:TSLA.US': entryTs },
+      runCount: 5,
+      lastRunAt: '2026-04-01T15:00:00.000Z',
+      macroRegime: null,
+      lastDiscovered: [],
+      recentActions: [],
+    });
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      now: () => new Date('2026-04-01T16:00:00.000Z'),
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      fetchCandlesticks: async (symbol, market) => (
+        market === 'us' && symbol === 'TSLA.US' ? buyBars : []
+      ),
+      fetchQuote: async () => null,
+    });
+
+    const status = await engine.runCycle('user-legacy-cd', { scope: 'short_term' });
+    expect(status.sleeves.short_term.positions.some(p => p.symbol === 'TSLA.US')).toBe(false);
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
