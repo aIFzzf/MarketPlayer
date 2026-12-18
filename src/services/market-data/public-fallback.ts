@@ -75,17 +75,44 @@ async function fetchChart(symbol: string, interval: string, range: string): Prom
 function parseBars(chart: YahooChart | null): Candlestick[] {
   const values = chart?.indicators?.quote?.[0];
   if (!values || !Array.isArray(chart?.timestamp)) return [];
+  const latestTimestamp = chart.timestamp.reduce<number>(
+    (max, ts) => (finite(ts) && ts > max ? ts : max),
+    0,
+  );
+  const meta = chart.meta ?? {};
+  const metaPrice = finite(meta.regularMarketPrice) && meta.regularMarketPrice > 0
+    ? meta.regularMarketPrice
+    : undefined;
+  const metaTime = finite(meta.regularMarketTime) ? meta.regularMarketTime : undefined;
+  const metaVolume = finite(meta.regularMarketVolume) && meta.regularMarketVolume >= 0
+    ? meta.regularMarketVolume
+    : undefined;
   const bars = new Map<number, Candlestick>();
   chart.timestamp.forEach((timestamp, i) => {
-    const open = values.open?.[i], high = values.high?.[i], low = values.low?.[i], close = values.close?.[i];
+    const open = values.open?.[i], rawHigh = values.high?.[i], rawLow = values.low?.[i], rawClose = values.close?.[i];
     const volume = values.volume?.[i];
+    let high = rawHigh;
+    let low = rawLow;
+    let close = rawClose;
+    // Yahoo chart (especially range=2y) frequently leaves close=null on the latest active/just-closed
+    // session while open/high/low and meta.regularMarketPrice are populated. Recover only that latest
+    // session when meta.regularMarketTime falls in the same session window, never mid-history holes.
+    if (!finite(close) && finite(timestamp) && timestamp === latestTimestamp
+      && finite(open) && finite(rawHigh) && finite(rawLow)
+      && metaPrice !== undefined && metaTime !== undefined
+      && metaTime >= timestamp - 60 && metaTime <= timestamp + 86400) {
+      close = metaPrice;
+      high = Math.max(rawHigh, metaPrice);
+      low = Math.min(rawLow, metaPrice);
+    }
     // Yahoo leaves null holes for suspended/non-trading sessions. Never turn them into prices.
     if (!finite(timestamp) || timestamp <= 0 || !finite(open) || !finite(high) || !finite(low) || !finite(close)
       || high < low || open < low || open > high || close < low || close > high) return;
     if (volume != null && (!finite(volume) || volume < 0)) return;
+    const resolvedVolume = volume ?? (!finite(rawClose) && timestamp === latestTimestamp ? metaVolume : undefined) ?? 0;
     // Live Yahoo responses may repeat a session. Keep the last valid revision,
     // before indicators/cache consumers see it; v4 requires strictly increasing times.
-    bars.set(timestamp, { timestamp, open, high, low, close, volume: volume ?? 0 });
+    bars.set(timestamp, { timestamp, open, high, low, close, volume: resolvedVolume });
   });
   return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
