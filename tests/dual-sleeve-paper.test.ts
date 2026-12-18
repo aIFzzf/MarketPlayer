@@ -15,6 +15,7 @@ import {
   evaluateShortTermSwing,
   InMemoryDualSleeveStateStore,
   LONG_TERM_RISK_BANDS,
+  normalizeCooldownKey,
   SHORT_TERM_RISK_BANDS,
 } from '../src/services/quant/dual-sleeve-paper';
 import {
@@ -934,6 +935,146 @@ describe('DualSleevePaperEngine isolation & logic', () => {
         price: 125,
       }),
     ).resolves.toBeDefined();
+  });
+
+  it('normalizes legacy camelCase/unnormalized cooldown & exit-bar keys on hydration and enforces cooldown', async () => {
+    expect(normalizeCooldownKey('shortTerm:us:NVDA.US')).toBe('short_term:us:NVDA.US');
+    expect(normalizeCooldownKey('longTerm:hk:0700.HK')).toBe('long_term:hk:700.HK');
+    expect(normalizeCooldownKey('short-term:us:amd')).toBe('short_term:us:AMD.US');
+    expect(normalizeCooldownKey('short_term:commodity:GC=F')).toBe('short_term:commodity:GC=F');
+
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const bars = swingBuyBars();
+    const latestBarTs = bars[bars.length - 1].timestamp;
+    const baseNowMs = 1_797_566_743_000;
+    let nowMs = baseNowMs;
+
+    // Seed persisted state with legacy camelCase keys (as found in DB) plus a colliding canonical entry
+    await stateStore.save('user-legacy-cd', {
+      holdings: { long_term: [], short_term: [] },
+      trades: { long_term: [], short_term: [] },
+      cooldownUntil: {
+        'shortTerm:commodity:CL=F': baseNowMs + 12 * 3600_000,
+        'short_term:commodity:CL=F': baseNowMs + 2 * 3600_000,
+        'longTerm:commodity:GC=F': baseNowMs + 12 * 3600_000,
+      },
+      lastExitBarTimestamp: {
+        'shortTerm:commodity:CL=F': latestBarTs,
+        'longTerm:commodity:GC=F': latestBarTs,
+      },
+      runCount: 5,
+      lastRunAt: new Date(baseNowMs - 3600_000).toISOString(),
+      macroRegime: null,
+      lastDiscovered: [],
+      recentActions: [],
+    });
+
+    // Seed non-empty paper ledger so reconcileWithAccount does not treat account as reset
+    await trader.placeOrder('user-legacy-cd', {
+      symbol: 'MSFT.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 1,
+      price: 400,
+      timestamp: latestBarTs - 86400,
+    }, 'manual');
+    await trader.placeOrder('user-legacy-cd', {
+      symbol: 'MSFT.US',
+      market: 'us',
+      side: 'sell',
+      quantity: 1,
+      price: 405,
+      timestamp: latestBarTs - 86400,
+    }, 'manual');
+
+    let barOffsetSec = 0;
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      klineCacheTtlMs: 0,
+      now: () => new Date(nowMs),
+      fetchMacroOverview: async () => makeMacroOverview(70, 'pos', '宏观扩张'),
+      fetchCandlesticks: async (symbol, market) => {
+        if (symbol === 'CL=F' && market === 'commodity') {
+          return bars.map(b => ({ ...b, timestamp: b.timestamp + barOffsetSec }));
+        }
+        if (symbol === 'GC=F' && market === 'commodity') {
+          return uptrendBars(200).map(b => ({
+            ...b,
+            timestamp: latestBarTs - (139 * 86400) + (b.timestamp - 1700000000) + barOffsetSec,
+          }));
+        }
+        return [];
+      },
+      fetchQuote: async () => null,
+    });
+
+    // Cycle 1: still within 12h remaining legacy cooldown and same bar -> must NOT re-enter CL=F or GC=F
+    const duringCooldown = await engine.runCycle('user-legacy-cd');
+    expect(duringCooldown.sleeves.short_term.positions.map(p => p.symbol)).not.toContain('CL=F');
+    expect(duringCooldown.sleeves.long_term.positions.map(p => p.symbol)).not.toContain('GC=F');
+
+    // Persisted state should have healed legacy keys to canonical snake_case and preserved the max timestamp
+    const healed = await stateStore.load('user-legacy-cd');
+    expect(healed?.cooldownUntil['shortTerm:commodity:CL=F']).toBeUndefined();
+    expect(healed?.cooldownUntil['longTerm:commodity:GC=F']).toBeUndefined();
+    expect(healed?.cooldownUntil['short_term:commodity:CL=F']).toBe(baseNowMs + 12 * 3600_000);
+    expect(healed?.cooldownUntil['long_term:commodity:GC=F']).toBe(baseNowMs + 12 * 3600_000);
+    expect(healed?.lastExitBarTimestamp['short_term:commodity:CL=F']).toBe(latestBarTs);
+    expect(healed?.lastExitBarTimestamp['long_term:commodity:GC=F']).toBe(latestBarTs);
+
+    // Cycle 2: 24h later, but on the SAME bar -> lastExitBarTimestamp must still block re-entry
+    nowMs = baseNowMs + 24 * 3600_000;
+    const sameBarAfter24h = await engine.runCycle('user-legacy-cd');
+    expect(sameBarAfter24h.sleeves.short_term.positions.map(p => p.symbol)).not.toContain('CL=F');
+    expect(sameBarAfter24h.sleeves.long_term.positions.map(p => p.symbol)).not.toContain('GC=F');
+
+    // Cycle 3: newer bar after cooldown expires -> may now re-enter cleanly
+    barOffsetSec = 86400;
+    const newerBarAfter24h = await engine.runCycle('user-legacy-cd');
+    expect(newerBarAfter24h.sleeves.short_term.positions.map(p => p.symbol)).toContain('CL=F');
+    expect(newerBarAfter24h.sleeves.long_term.positions.map(p => p.symbol)).toContain('GC=F');
+  });
+
+  it('backfills lastExitBarTimestamp when reconciling an unpersisted closed sell trade from ledger', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const bars = swingBuyBars();
+    const latestBarTs = bars[bars.length - 1].timestamp;
+
+    await trader.placeOrder('user-crash-sell', {
+      symbol: 'TSLA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 10,
+      price: 95,
+      stopLossPct: SHORT_TERM_RISK_BANDS.stopLossPct,
+      takeProfitPct: SHORT_TERM_RISK_BANDS.takeProfitPct,
+      timestamp: latestBarTs - 86400,
+    }, 'signal');
+    await trader.placeOrder('user-crash-sell', {
+      symbol: 'TSLA.US',
+      market: 'us',
+      side: 'sell',
+      quantity: 10,
+      price: 90,
+      timestamp: latestBarTs,
+    }, 'stop_loss');
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      klineCacheTtlMs: 0,
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      fetchCandlesticks: async (symbol, market) => (symbol === 'TSLA.US' && market === 'us' ? bars : []),
+      fetchQuote: async () => null,
+    });
+
+    const afterReconcile = await engine.runCycle('user-crash-sell', { scope: 'short_term' });
+    expect(afterReconcile.sleeves.short_term.positions.map(p => p.symbol)).not.toContain('TSLA.US');
+    const persisted = await stateStore.load('user-crash-sell');
+    expect(persisted?.lastExitBarTimestamp['short_term:us:TSLA.US']).toBe(latestBarTs);
   });
 });
 

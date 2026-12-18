@@ -423,6 +423,67 @@ const DEFAULT_LONG_TERM_SYMBOLS = new Set([
   'ORCL.US',
 ]);
 
+const LEGACY_SLEEVE_PREFIX_MAP: Record<string, SleeveId> = {
+  long_term: 'long_term',
+  longTerm: 'long_term',
+  'long-term': 'long_term',
+  short_term: 'short_term',
+  shortTerm: 'short_term',
+  'short-term': 'short_term',
+};
+
+const VALID_CHART_MARKETS = new Set<string>(CHART_MARKETS);
+
+export function normalizeCooldownKey(rawKey: string): string {
+  const firstSep = rawKey.indexOf(':');
+  if (firstSep <= 0) return rawKey;
+  const secondSep = rawKey.indexOf(':', firstSep + 1);
+  if (secondSep <= firstSep + 1) return rawKey;
+
+  const rawSleeve = rawKey.slice(0, firstSep);
+  const sleeve = LEGACY_SLEEVE_PREFIX_MAP[rawSleeve];
+  if (!sleeve) return rawKey;
+
+  const market = rawKey.slice(firstSep + 1, secondSep);
+  const rawSymbol = rawKey.slice(secondSep + 1);
+  if (!rawSymbol) return rawKey;
+
+  if (VALID_CHART_MARKETS.has(market)) {
+    try {
+      return `${sleeve}:${instrumentKey(rawSymbol, market as ChartMarket)}`;
+    } catch {
+      // Fall through to sleeve-normalized key if the symbol cannot be parsed cleanly.
+    }
+  }
+  return `${sleeve}:${market}:${rawSymbol}`;
+}
+
+function hydrateTimestampMap(raw: Record<string, number> | undefined): {
+  map: Map<string, number>;
+  changed: boolean;
+} {
+  const map = new Map<string, number>();
+  let changed = false;
+  for (const [rawKey, value] of Object.entries(raw ?? {})) {
+    if (!Number.isFinite(value)) {
+      changed = true;
+      continue;
+    }
+    const key = normalizeCooldownKey(rawKey);
+    if (key !== rawKey) {
+      changed = true;
+    }
+    const existing = map.get(key);
+    if (existing !== undefined) {
+      changed = true;
+      map.set(key, Math.max(existing, value));
+    } else {
+      map.set(key, value);
+    }
+  }
+  return { map, changed };
+}
+
 function instrumentKey(symbol: string, market: ChartMarket): string {
   return `${market}:${normalizeSymbol(symbol, market)}`;
 }
@@ -893,12 +954,13 @@ export class DualSleevePaperEngine {
             executedAt: t.executedAt || timestampToIso(t.timestamp),
           }));
         }
-        state.cooldownUntil = new Map(
-          Object.entries(persisted.cooldownUntil ?? {}).filter(([, v]) => Number.isFinite(v)),
-        );
-        state.lastExitBarTimestamp = new Map(
-          Object.entries(persisted.lastExitBarTimestamp ?? {}).filter(([, v]) => Number.isFinite(v)),
-        );
+        const cooldownResult = hydrateTimestampMap(persisted.cooldownUntil);
+        state.cooldownUntil = cooldownResult.map;
+        const exitBarResult = hydrateTimestampMap(persisted.lastExitBarTimestamp);
+        state.lastExitBarTimestamp = exitBarResult.map;
+        if (cooldownResult.changed || exitBarResult.changed) {
+          dirty = true;
+        }
         state.runCount = Number.isFinite(persisted.runCount) ? persisted.runCount : 0;
         state.lastRunAt = persisted.lastRunAt ?? null;
         state.macroRegime = persisted.macroRegime ?? null;
@@ -978,6 +1040,7 @@ export class DualSleevePaperEngine {
     }
 
     let hydratedAnyTrade = false;
+    const backfilledSellBarByCdKey = new Map<string, number>();
     for (const ledgerTrade of account.ledger) {
       if (existingTradeIds.has(ledgerTrade.id)) continue;
       const key = instrumentKey(ledgerTrade.symbol, ledgerTrade.market);
@@ -991,6 +1054,14 @@ export class DualSleevePaperEngine {
         executedAt: timestampToIso(ledgerTrade.timestamp),
       };
       state.trades[sleeve].push(sleeveTrade);
+      if (ledgerTrade.side === 'sell' && Number.isFinite(ledgerTrade.timestamp)) {
+        const cdKey = `${sleeve}:${key}`;
+        const prevTs = backfilledSellBarByCdKey.get(cdKey);
+        backfilledSellBarByCdKey.set(
+          cdKey,
+          prevTs !== undefined ? Math.max(prevTs, ledgerTrade.timestamp) : ledgerTrade.timestamp,
+        );
+      }
       existingTradeIds.add(ledgerTrade.id);
       knownSleeveByKey.set(key, sleeve);
       hydratedAnyTrade = true;
@@ -1023,6 +1094,20 @@ export class DualSleevePaperEngine {
           changed = true;
         } else {
           meta.markPrice = acctPos.markPrice;
+        }
+      }
+    }
+
+    for (const [cdKey, sellTs] of backfilledSellBarByCdKey.entries()) {
+      const sep = cdKey.indexOf(':');
+      if (sep <= 0) continue;
+      const sleeve = cdKey.slice(0, sep) as SleeveId;
+      const key = cdKey.slice(sep + 1);
+      if (!state.holdings[sleeve].has(key)) {
+        const prev = state.lastExitBarTimestamp.get(cdKey);
+        if (prev === undefined || sellTs > prev) {
+          state.lastExitBarTimestamp.set(cdKey, sellTs);
+          changed = true;
         }
       }
     }
