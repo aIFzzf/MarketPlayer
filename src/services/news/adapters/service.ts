@@ -6,6 +6,8 @@
 import { NewsAdapter, NewsAdapterFactory, NewsFetchParams, NewsResult } from './base';
 import { logger } from '../../../utils/logger';
 import { isDemoNews } from '../quality-filter';
+import { stripHeadlineDecorations } from '../event';
+import { canonicalizeNewsUrl } from '../utils/rss';
 import { SidecarUnavailableError } from './sidecar';
 
 /**
@@ -134,18 +136,21 @@ export class NewsService {
         sources.push(result.value.source);
         for (const item of result.value.items) {
           if (isDemoNews(item)) continue;
-          const title = item.title
-            ?.replace(/\s+[-–—]\s+(?:Bloomberg(?:\.com)?|Reuters|CNBC|(?:The\s+)?Wall\s+Street\s+Journal|WSJ|Financial\s+Times|MarketWatch|Nikkei\s+Asia|South\s+China\s+Morning\s+Post|SCMP|Seeking\s+Alpha)\s*$/i, '')
+          const title = stripHeadlineDecorations(item.title ?? '')
+            .replace(/\s+[-–—]\s+(?:Bloomberg(?:\.com)?|Reuters|CNBC|(?:The\s+)?Wall\s+Street\s+Journal|WSJ|Financial\s+Times|MarketWatch|Nikkei\s+Asia|South\s+China\s+Morning\s+Post|SCMP|Seeking\s+Alpha)\s*$/i, '')
             .toLowerCase().replace(/\s+/g, ' ').trim();
+          const canonicalUrl = item.url?.trim()
+            ? (canonicalizeNewsUrl(item.url) || item.url.trim())
+            : '';
           const keys = [
             item.externalId ? `id:${item.externalId}` : '',
-            item.url ? `url:${item.url}` : '',
+            canonicalUrl ? `url:${canonicalUrl}` : '',
             title ? `title:${title}` : '',
           ].filter(Boolean);
           const duplicate = keys.some(key => seen.has(key));
           keys.forEach(key => seen.add(key));
           if (keys.length > 0 && !duplicate) {
-            allItems.push(item);
+            allItems.push(canonicalUrl && canonicalUrl !== item.url ? { ...item, url: canonicalUrl } : item);
           }
         }
       } else if (result.status === 'rejected') {

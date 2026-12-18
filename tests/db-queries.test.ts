@@ -100,12 +100,49 @@ it('guards createNewsItem against same-source duplicate event revisions while ke
   });
 
   const [sql, params] = jest.mocked(queryOne).mock.calls[0];
+  expect(sql).toContain('WITH dedup_lock AS MATERIALIZED');
+  expect(sql).toContain('pg_advisory_xact_lock(hashtext($12::text))');
+  expect(sql).toContain('dedup_lock.token = 1');
   expect(sql).toContain('existing.source = $1::varchar');
   expect(sql).toContain('existing.event_key = $10::text');
   expect(sql).toContain('existing.title = $3::text');
   expect(sql).toContain('r.revision = $11::text');
+  expect(sql).toContain('existing.url = $5::text');
+  expect(sql).toContain("INTERVAL '24 hours'");
   expect(sql).toContain('ON CONFLICT (source, external_id) DO NOTHING');
   expect(params?.[0]).toBe('wsj');
   expect(params?.[9]).toMatch(/^[a-f0-9]{64}$/);
   expect(params?.[10]).toMatch(/^[a-f0-9]{64}$/);
+  expect(params?.[11]).toBe('wsj|apple earnings rise 10%');
+});
+
+it('canonicalizes news URLs and shares the same advisory lock key across symbol-enriched duplicates', async () => {
+  const publishedAt = new Date('2026-12-18T07:52:50Z');
+  await createNewsItem({
+    source: 'eastmoney',
+    externalId: '4e119aa222fc38be164bef3f30aa8751121b668ac3ef21c24708a69e910d0870',
+    title: '12月18日涨停复盘：57只股涨停 国光电器9天5板',
+    url: 'https://finance.eastmoney.com/a/202612183959010779.html?utm_source=feed',
+    market: 'a',
+    symbols: undefined,
+    triggerType: 'news',
+    publishedAt,
+  });
+  await createNewsItem({
+    source: 'eastmoney',
+    externalId: '4c56e5fd595c4e2abecb63822573ab76185e12d7701918c467568d79c88f54ad',
+    title: '12月18日涨停复盘：57只股涨停 国光电器9天5板',
+    url: 'https://finance.eastmoney.com/a/202612183959010779.html',
+    market: 'a',
+    symbols: ['002045'],
+    triggerType: 'news',
+    publishedAt,
+  });
+
+  const firstParams = jest.mocked(queryOne).mock.calls[0][1];
+  const secondParams = jest.mocked(queryOne).mock.calls[1][1];
+  expect(firstParams?.[4]).toBe('https://finance.eastmoney.com/a/202612183959010779.html');
+  expect(secondParams?.[4]).toBe('https://finance.eastmoney.com/a/202612183959010779.html');
+  expect(firstParams?.[9]).not.toBe(secondParams?.[9]);
+  expect(firstParams?.[11]).toBe(secondParams?.[11]);
 });
