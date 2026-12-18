@@ -41,6 +41,8 @@ const HARD_PREFILTER_REJECT_REASONS = new Set([
   'generic_macro_opinion',
   'minor_private_deal',
   'social_fluff',
+  'market_research_pr',
+  'pundit_commentary',
 ]);
 
 function itemDedupKey(item: RawNewsItem): string | undefined {
