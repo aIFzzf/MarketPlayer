@@ -6,6 +6,7 @@
 import { NewsAdapter, NewsAdapterFactory, NewsFetchParams, NewsResult } from './base';
 import { logger } from '../../../utils/logger';
 import { isDemoNews } from '../quality-filter';
+import { canonicalizeOptionalNewsUrl } from '../utils/rss';
 import { SidecarUnavailableError } from './sidecar';
 
 /**
@@ -137,9 +138,11 @@ export class NewsService {
           const title = item.title
             ?.replace(/\s+[-–—]\s+(?:Bloomberg(?:\.com)?|Reuters|CNBC|(?:The\s+)?Wall\s+Street\s+Journal|WSJ|Financial\s+Times|MarketWatch|Nikkei\s+Asia|South\s+China\s+Morning\s+Post|SCMP|Seeking\s+Alpha)\s*$/i, '')
             .toLowerCase().replace(/\s+/g, ' ').trim();
+          const canonicalExternalId = canonicalizeOptionalNewsUrl(item.externalId);
+          const canonicalUrl = canonicalizeOptionalNewsUrl(item.url);
           const keys = [
-            item.externalId ? `id:${item.externalId}` : '',
-            item.url ? `url:${item.url}` : '',
+            canonicalExternalId ? `id:${canonicalExternalId}` : '',
+            canonicalUrl ? `url:${canonicalUrl}` : '',
             title ? `title:${title}` : '',
           ].filter(Boolean);
           const duplicate = keys.some(key => seen.has(key));

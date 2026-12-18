@@ -17,6 +17,7 @@ const TRACKING_QUERY_PARAMS = new Set([
   'gclid',
   'mc_cid',
   'mc_eid',
+  'feed_item_type',
 ]);
 
 /** Strip feed-routing and analytics query parameters while preserving article identity params. */
@@ -35,6 +36,15 @@ export function canonicalizeNewsUrl(rawUrl: string): string {
   } catch {
     return trimmed;
   }
+}
+
+/** Canonicalizes HTTP(S) URLs while leaving non-URL identifiers (e.g. `wscn:123`) untouched. */
+export function canonicalizeOptionalNewsUrl(rawValue?: string | null): string | undefined {
+  if (typeof rawValue !== 'string') return undefined;
+  const trimmed = rawValue.trim();
+  if (!trimmed) return undefined;
+  if (!/^https?:\/\//i.test(trimmed)) return trimmed;
+  return canonicalizeNewsUrl(trimmed) || trimmed;
 }
 
 function decodeEntities(text: string): string {
