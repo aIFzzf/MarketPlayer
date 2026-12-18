@@ -33,6 +33,7 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   isDemoNews(item: Partial<NewsItem>): boolean;
   priorityNews(item: Partial<NewsItem>): NewsQualityResult;
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
+  isRoutineDividendNotice(headlines: string[]): boolean;
 };
 
 export const { isDemoNews } = qualityFilter;
@@ -173,7 +174,7 @@ function hasMajorPriceMove5Pct(text: string): boolean {
   return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
 }
 
-const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
+const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+hospitality\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
 
 function matchHardNoise(item: Partial<NewsItem>): string | null {
   const headlines = extractHeadlines(item);
@@ -206,6 +207,10 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
   if (MINOR_PRIVATE_DEAL_RE.test(cleanedCombined) && !MEGA_CAP_RE.test(cleanedCombined) && parseDollarSizeMillions(cleanedCombined) < 1000) {
     return 'minor_private_deal';
+  }
+
+  if (qualityFilter.isRoutineDividendNotice(cleanedHeadlines)) {
+    return 'routine_dividend_notice';
   }
 
   if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {
