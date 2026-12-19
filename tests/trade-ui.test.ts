@@ -124,7 +124,7 @@ function chartHarness(width = 700, height = 420) {
   const kdjSeries = Array.from({ length: 3 }, series);
   const kdjTime = timeScale();
   const priceScaleOptions = jest.fn();
-  const priceChart = { addLineSeries: jest.fn().mockImplementation(() => [...overlaySeries, ...emaSeries][priceChart.addLineSeries.mock.calls.length - 1]), addCandlestickSeries: () => candles, addHistogramSeries: () => volume, timeScale: () => priceTime, subscribeClick: jest.fn(), subscribeCrosshairMove: jest.fn(), resize: jest.fn(), remove: jest.fn(), priceScale: () => ({ width: () => 72, applyOptions: priceScaleOptions }) };
+  const priceChart = { addLineSeries: jest.fn().mockImplementation(() => [...overlaySeries, ...emaSeries][priceChart.addLineSeries.mock.calls.length - 1]), addCandlestickSeries: jest.fn(() => candles), addHistogramSeries: () => volume, timeScale: () => priceTime, subscribeClick: jest.fn(), subscribeCrosshairMove: jest.fn(), resize: jest.fn(), remove: jest.fn(), priceScale: () => ({ width: () => 72, applyOptions: priceScaleOptions }) };
   const macdChart = { addLineSeries: jest.fn().mockReturnValueOnce(dif).mockReturnValueOnce(dea), addHistogramSeries: () => histogram, timeScale: () => macdTime, subscribeCrosshairMove: jest.fn(), priceScale: priceChart.priceScale, resize: jest.fn(), remove: jest.fn() };
   const kdjChart = { addLineSeries: jest.fn().mockImplementation(() => kdjSeries[kdjChart.addLineSeries.mock.calls.length - 1]), timeScale: () => kdjTime, subscribeCrosshairMove: jest.fn(), priceScale: priceChart.priceScale, resize: jest.fn(), remove: jest.fn() };
   const ctx = { scale: jest.fn(), fillRect: jest.fn(), fillStyle: '' };

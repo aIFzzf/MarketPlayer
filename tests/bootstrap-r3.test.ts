@@ -16,6 +16,8 @@ jest.mock('../src/services/futu/connection', () => ({ initAllFutuConnections: je
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ startAllFetchers: jest.fn() }));
 jest.mock('../src/services/scheduler/expiry-checker', () => ({ startExpiryChecker: jest.fn() }));
 jest.mock('../src/services/scheduler/daily-review-scheduler', () => ({ startDailyReviewScheduler: jest.fn(), drainDailyReviewScheduler: jest.fn() }));
+jest.mock('../src/services/scheduler/pre-market-scheduler', () => ({ startPreMarketSchedulers: jest.fn(() => []), drainPreMarketSchedulers: jest.fn() }));
+jest.mock('../src/services/scheduler/weekly-events', () => ({ startWeeklyEventsScheduler: jest.fn(), drainWeeklyEventsScheduler: jest.fn() }));
 jest.mock('../src/services/scheduler/quant-trainer-scheduler', () => ({ startQuantTrainerScheduler: jest.fn(), drainQuantTrainerScheduler: jest.fn() }));
 jest.mock('../src/services/sl-tp/engine', () => ({ slTpEngine: { start: jest.fn(), stop: jest.fn() } }));
 jest.mock('../src/services/notification/events', () => ({ closeTradingEventBus: jest.fn() }));
@@ -69,10 +71,14 @@ beforeEach(async () => {
   const { startAllFetchers } = await import('../src/services/scheduler/news-fetcher');
   const { startExpiryChecker } = await import('../src/services/scheduler/expiry-checker');
   const { startDailyReviewScheduler } = await import('../src/services/scheduler/daily-review-scheduler');
+  const { startPreMarketSchedulers } = await import('../src/services/scheduler/pre-market-scheduler');
+  const { startWeeklyEventsScheduler } = await import('../src/services/scheduler/weekly-events');
   const { startQuantTrainerScheduler } = await import('../src/services/scheduler/quant-trainer-scheduler');
   jest.mocked(startAllFetchers).mockReturnValue([tasks[0]] as unknown as ReturnType<typeof startAllFetchers>);
   jest.mocked(startExpiryChecker).mockReturnValue(tasks[1] as unknown as ReturnType<typeof startExpiryChecker>);
   jest.mocked(startDailyReviewScheduler).mockReturnValue(tasks[2] as unknown as ReturnType<typeof startDailyReviewScheduler>);
+  jest.mocked(startPreMarketSchedulers).mockReturnValue([]);
+  jest.mocked(startWeeklyEventsScheduler).mockReturnValue({ stop: jest.fn() } as unknown as ReturnType<typeof startWeeklyEventsScheduler>);
   jest.mocked(startQuantTrainerScheduler).mockReturnValue(null);
   jest.mocked(api.startAPIServer).mockResolvedValue({ httpServer: api.httpServer, webSocketHub: api.webSocketHub });
   jest.mocked(api.httpServer.close).mockImplementation((cb?: (error?: Error) => void) => { cb?.(); return api.httpServer; });

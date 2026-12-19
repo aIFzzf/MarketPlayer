@@ -166,7 +166,7 @@ it('searches Yahoo by company name with bounded requests and returns only suppor
     ['AAPL.US', 'us'], ['700.HK', 'hk'], ['600519.SH', 'a'], ['000001.SZ', 'a'], ['BRK.B.US', 'us'],
     ['SPY.US', 'us'], ['^GSPC', 'index'], ['BTC-USD', 'btc'], ['GC=F', 'commodity'], ['^FTSE', 'index'],
   ]);
-  expect(result.body.results[0]).toEqual({ symbol: 'AAPL.US', name: 'Apple Inc.', market: 'us', exchange: 'NASDAQ', type: 'EQUITY' });
+  expect(result.body.results[0]).toEqual({ symbol: 'AAPL.US', name: 'Apple Inc.', nameCn: '苹果', market: 'us', exchange: 'NASDAQ', type: 'EQUITY' });
   expect(result.body.results[3].name).toBe('000001.SZ');
   expect(axios.get).toHaveBeenCalledWith('https://query1.finance.yahoo.com/v1/finance/search', expect.objectContaining({
     params: { q: 'Apple Inc.', quotesCount: 10, newsCount: 0 }, timeout: 5000,
@@ -174,8 +174,16 @@ it('searches Yahoo by company name with bounded requests and returns only suppor
 });
 
 it('limits search results and preserves an empty successful search', async () => {
-  jest.mocked(axios.get).mockResolvedValueOnce({ data: { quotes: Array.from({ length: 15 }, (_, i) => ({ symbol: `STOCK${i}`, exchange: 'NMS', quoteType: 'EQUITY' })) } })
-    .mockResolvedValueOnce({ data: { quotes: [] } });
+  let searchCall = 0;
+  jest.mocked(axios.get).mockImplementation(async (url: string) => {
+    if (String(url).includes('/v1/finance/search')) {
+      searchCall += 1;
+      return searchCall === 1
+        ? { data: { quotes: Array.from({ length: 15 }, (_, i) => ({ symbol: `STOCK${i}`, exchange: 'NMS', quoteType: 'EQUITY' })) } }
+        : { data: { quotes: [] } };
+    }
+    return { data: '' };
+  });
   expect((await api('/market/search?q=stock')).body.results).toHaveLength(10);
   expect((await api('/market/search?q=AAPL')).body).toEqual({ results: [], fallback: false });
 });
