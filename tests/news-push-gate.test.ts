@@ -693,3 +693,134 @@ describe('Central Bank Supervision & Minor Regional Central Bank Push Guard', ()
     }
   });
 });
+
+describe('Clickbait, Target-Cut, Earnings-Preview, and Jawboning Push Guard', () => {
+  const noisyHeadlines: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Mid-headline clickbait explainer tail (EN/CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '英特尔今年股价上涨 47%，但只有 14 家给予买入评级。这就是华尔街不相信的原因',
+        content: '原始标题: Intel Is Up 47% This Year but Has Only 14 Buy Ratings. Here’s Why Wall Street Isn’t Convinced',
+        market: 'us',
+      },
+    ],
+    [
+      'TV pundit stock-picking mentioning Fed hikes (Jim Cramer)',
+      {
+        source: 'yahoo_finance_us',
+        title: '吉姆·克莱默表示，在美联储加息期间，他不会推荐一种股票',
+        content: '原始标题: Jim Cramer Says There’s One Type of Stock He Won’t Recommend While the Fed Is Raising Rates',
+        market: 'us',
+      },
+    ],
+    [
+      'Retiree dividend ETF clickbait teaser (One Chip Stock)',
+      {
+        source: 'yahoo_finance_us',
+        title: '退休人员喜爱的“安全”VYM 股息基金将 6% 的资金投资于已经下跌 27% 的一只芯片股',
+        content: '原始标题: The “Safe” VYM Dividend Fund Retirees Love Has 6% of Its Money in One Chip Stock That’s Already Fallen 27%',
+        market: 'us',
+      },
+    ],
+    [
+      'Quoted explainer commentary after weekly drop',
+      {
+        source: 'yahoo_finance_us',
+        title: '应用光电公司一周内股价下跌 10%：“如何为增长融资与潜在需求一样重要”',
+        content: '原始标题: Applied Optoelectronics Sinks 10% in a Week: “How You Finance Growth Matters Just as Much as Underlying Demand”',
+        market: 'us',
+      },
+    ],
+    [
+      'Long-horizon 2036 pundit projection (ARK Invest)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Cathie Wood 的 ARK Invest 预计到 2036 年 SpaceX 的利润将达到 46 万亿美元',
+        content: '原始标题: Cathie Wood’s ARK Invest Sees $46 Trillion in SpaceX Profit by 2036',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst target cut without the word "price" (Wells Fargo)',
+      {
+        source: 'yahoo_finance_us',
+        title: '富国银行 (Wells Fargo) 在财报发布前将美光目标削减 39%',
+        content: '原始标题: Wells Fargo Cuts Micron Target 39% Hours Before Earnings',
+        market: 'us',
+      },
+    ],
+    [
+      'Earnings preview before market close',
+      {
+        source: 'cnbc',
+        title: '耐克将于盘后公布财报。这是值得期待的',
+        content: '原始标题: Nike reports earnings after the bell. Here’s what to expect',
+        market: 'us',
+      },
+    ],
+    [
+      'Politician jawboning Fed to lower rates',
+      {
+        source: 'wallstreetcn',
+        title: '美国总统特朗普重申美联储应降低利率：如果美联储开始降息，我们将迅速开始偿还债务',
+        market: 'macro',
+      },
+    ],
+    [
+      'Trader rate-hike positioning commentary',
+      {
+        source: 'reuters',
+        title: '随着欧洲央行和英国央行标记通胀风险，交易员准备进一步加息',
+        content: '原始标题: Traders brace for further rate hikes as ECB, BOE flag inflation risk',
+        market: 'macro',
+      },
+    ],
+    [
+      'Crypto price wrap mentioning ECB hike as background clause',
+      {
+        source: 'cointelegraph',
+        title: '随着科技股上涨、欧洲央行加息，比特币维持在 4.5 万美元以上',
+        market: 'btc',
+      },
+    ],
+  ];
+
+  it.each(noisyHeadlines)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('preserves genuine corporate FY27 guidance and near-term Fed official outlook', () => {
+    const genuine = [
+      {
+        source: 'seekingalpha',
+        title: 'Cintas 目标 2027 财年收入为 $12.24B-$12.30B，将调整后每股收益展望上调至 $5.55-$5.61',
+        content: 'Cintas targets $12.24B-$12.30B fiscal 2027 revenue as it raises adjusted EPS outlook to $5.55-$5.61',
+        market: 'us' as const,
+      },
+      {
+        source: 'google_news_macro',
+        title: '美联储哈马克预计 2027 年将加息“几次”以遏制通胀 - Forex Factory',
+        content: '原始标题: Fed’s Hammack Foresees ‘A Few’ More Rate Hikes in 2027 To Curb Inflation - Forex Factory',
+        market: 'macro' as const,
+      },
+      {
+        source: 'wallstreetcn',
+        title: '两年期德债收益率涨13个基点，欧洲央行行长拉加德主持任期内最后一场加息会议',
+        market: 'macro' as const,
+      },
+    ];
+
+    for (const item of genuine) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
