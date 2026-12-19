@@ -33,6 +33,8 @@ export interface Quote {
 
 export interface SecurityInfo {
   symbol: string;
+  nameCn?: string;
+  nameEn?: string;
   currency: string;
   lotSize: number;
   totalShares: number;

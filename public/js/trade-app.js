@@ -753,7 +753,10 @@
       const saving = watchlistSaving?.market === stock.market && sameSymbol(watchlistSaving.symbol, stock.symbol, stock.market);
       const row = node('li', null, 'stock-search-result');
       const description = node('div');
-      description.append(node('strong', stock.name), node('p', stock.symbol + ' · ' + stock.market.toUpperCase() + ' · ' + stock.exchange + ' · ' + stock.type, 'muted hint'));
+      const title = stock.nameCn && stock.nameCn !== stock.name
+        ? stock.nameCn + ' · ' + stock.name
+        : (stock.nameCn || stock.name);
+      description.append(node('strong', title), node('p', stock.symbol + ' · ' + stock.market.toUpperCase() + ' · ' + stock.exchange + ' · ' + stock.type, 'muted hint'));
       const add = button(saving ? '加入中…' : existing ? '查看自选' : '+ 加入自选', 'stock-search-add', stock.symbol, !state.token || featureBusy.has('watchlist'));
       add.setAttribute('aria-busy', String(saving));
       add.setAttribute('aria-label', (existing ? '查看自选 ' : '加入自选 ') + stock.name + ' ' + stock.symbol);
@@ -1046,10 +1049,52 @@
       featureStatus('rule-nl-preview', [data.explanation, ...(data.warnings || []), '已填入下方表单，确认后点击创建规则，再点击评估。'].join('；'));
     });
   }
+  let symbolNameTimer = null;
+  let symbolNameAbort = null;
+  let symbolNameRevision = 0;
+  function renderSymbolName(nameCn) {
+    const el = $('symbol-name');
+    if (!el) return;
+    const text = typeof nameCn === 'string' ? nameCn.trim() : '';
+    el.textContent = text;
+    el.title = text;
+    el.hidden = !text;
+  }
+  function cancelSymbolNameLookup() {
+    clearTimeout(symbolNameTimer);
+    symbolNameAbort?.abort();
+    symbolNameAbort = null;
+    symbolNameRevision++;
+  }
+  async function lookupSymbolName(rawSymbol, market) {
+    cancelSymbolNameLookup();
+    const trimmed = String(rawSymbol || '').trim();
+    if (!state.token || !trimmed) { renderSymbolName(''); return; }
+    const session = state.session, revision = symbolNameRevision;
+    const active = () => session === state.session && revision === symbolNameRevision;
+    const controller = new AbortController();
+    symbolNameAbort = controller;
+    try {
+      const data = await api('/api/market/symbol-name?' + new URLSearchParams({ symbol: trimmed, market }), undefined, controller.signal);
+      if (!active()) return;
+      renderSymbolName(data?.nameCn || '');
+    } catch {
+      if (active()) renderSymbolName('');
+    } finally {
+      if (active()) symbolNameAbort = null;
+    }
+  }
+  function scheduleSymbolNameLookup() {
+    cancelSymbolNameLookup();
+    const raw = $('symbol')?.value?.trim();
+    if (!state.token || !raw) { renderSymbolName(''); return; }
+    symbolNameTimer = setTimeout(() => { void lookupSymbolName($('symbol').value, $('market').value); }, 250);
+  }
   function resetFeatures() {
     clearBacktest();
     scanRevision++; scanBusy = false; $('quant-scan-results').replaceChildren(); featureStatus('quant-scan-status', '');
     cancelStockSearch(); stockSearchResults = []; $('stock-search').value = ''; featureStatus('stock-search-status', '');
+    cancelSymbolNameLookup(); renderSymbolName('');
     featureBusy.clear(); watchlistSaving = null; watchlist = []; rules = []; riskLoaded = false; rulesLoaded = false; brokerLoaded = false; futuStatus = null; binanceBound = false;
     newsReadyAt = 0; clearTimeout(newsTimer); clearAnalysis(); clearBrokerSecrets();
     ['broker-modal', 'risk-modal'].forEach(id => { if ($(id).open) $(id).close(); });
@@ -1478,9 +1523,12 @@
       chart?.setData(data);
       if (range) chart.priceChart.timeScale().setVisibleLogicalRange(range);
       quoteReceived(data.quote, data.display);
+      state.symbolName = data.nameCn || null;
+      renderSymbolName(state.symbolName);
       if (chartNotice && $('notice').textContent === chartNotice) notice('');
       chartNotice = null;
-      $('chart-status').textContent = data.candlesticks.length ? state.symbol + ' · ' + state.timeframe + ' · 更新 ' + new Date().toLocaleTimeString('zh-CN') + ' · 可绘制委托线' : '暂无 K 线数据';
+      const symbolHeading = state.symbolName ? state.symbol + ' (' + state.symbolName + ')' : state.symbol;
+      $('chart-status').textContent = data.candlesticks.length ? symbolHeading + ' · ' + state.timeframe + ' · 更新 ' + new Date().toLocaleTimeString('zh-CN') + ' · 可绘制委托线' : '暂无 K 线数据';
       const metrics = $('chip-metrics'); metrics.replaceChildren();
       const chips = data.chipDistribution;
       [['平均成本', price(chips?.avgCost)], ['获利比例', chips ? number(chips.profitRatio * 100) + '%' : '—'], ['70% 集中度', chips ? number(chips.concentration70 * 100) + '%' : '—'], ['90% 集中度', chips ? number(chips.concentration90 * 100) + '%' : '—'], ['支撑位', price(chips?.supportLevel)], ['压力位', price(chips?.resistanceLevel)]].forEach(([label, value]) => { const cell = node('div', label, 'muted'); cell.append(node('strong', value)); metrics.append(cell); });
@@ -1541,8 +1589,10 @@
     invalidateTicket();
     clearBacktest();
     subscribe('unsubscribe');
-    state.symbol = chartSymbol(symbol, market); state.market = market; state.quote = null;
+    cancelSymbolNameLookup();
+    state.symbol = chartSymbol(symbol, market); state.market = market; state.quote = null; state.symbolName = null;
     $('symbol').value = state.symbol; $('market').value = market;
+    renderSymbolName('');
     $('quote-price').textContent = '—'; $('quote-change').textContent = '—'; $('chip-metrics').replaceChildren();
     clearAnalysis(); renderWatchlist();
     chart?.clear(); subscribe('subscribe'); syncTicket(); renderBenchmarks(); void loadChart();
@@ -2006,6 +2056,8 @@
     renderNews();
   });
   $('symbol-form').addEventListener('submit', event => { event.preventDefault(); newTicket(); changeSymbol($('symbol').value, $('market').value); });
+  $('symbol').addEventListener('input', scheduleSymbolNameLookup);
+  $('market').addEventListener('change', scheduleSymbolNameLookup);
   $('timeframes').addEventListener('click', event => {
     const timeframe = event.target.closest('[data-timeframe]')?.dataset.timeframe;
     if (!timeframe || timeframe === state.timeframe) return;

@@ -97,6 +97,7 @@
         <label>市场<select id="market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A股</option><option value="jp">日股</option><option value="eu">欧洲股市</option><option value="kr">韩国股市</option><option value="crypto">虚拟货币</option><option value="btc">BTC</option><option value="index">大盘指数</option><option value="commodity">大宗商品</option><option value="macro">宏观/汇率</option><option value="fx">外汇</option></select></label>
         <label>代码<input id="symbol" value="AAPL" maxlength="32" required spellcheck="false"></label>
         <button type="submit">查看</button>
+        <span id="symbol-name" class="symbol-name-badge" role="status" aria-live="polite" hidden></span>
         <strong id="quote-price">—</strong><span id="quote-change" class="muted">—</span>
       </form>
       <div class="actions">

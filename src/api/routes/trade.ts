@@ -26,6 +26,7 @@ import {
 } from '../../services/market-data/pre-market-report';
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { getBenchmarkDisplay, getMarketClassification } from '../../services/market-data/benchmarks';
+import { resolveChineseName } from '../../services/market-data/names';
 import { searchStocks } from '../../services/market-data/search';
 import { analyzeNewsImpact } from '../../services/news/impact-analyzer';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
@@ -210,9 +211,28 @@ router.post('/market/analyze', endpoint(async (req, res) => {
 router.get('/market/quote', endpoint(async (req, res) => {
   const { symbol, market } = marketQuery.parse(req.query);
   const ticker = chartSymbol(symbol, market);
-  const quote = await getQuote(ticker, market);
+  const [quote, nameCn] = await Promise.all([
+    getQuote(ticker, market),
+    resolveChineseName(ticker, market).catch(() => null),
+  ]);
   if (!quote) throw new TradeError(503, 'Quote unavailable');
-  res.json({ ...quote, ...getMarketClassification(ticker, market), display: getBenchmarkDisplay(quote.symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
+  res.json({
+    ...quote,
+    ...getMarketClassification(ticker, market),
+    ...(nameCn ? { nameCn } : {}),
+    display: getBenchmarkDisplay(quote.symbol, market),
+    changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null,
+  });
+}));
+router.get('/market/symbol-name', endpoint(async (req, res) => {
+  const { symbol, market } = marketQuery.parse(req.query);
+  let normalized: string;
+  try { normalized = chartSymbol(symbol, market); } catch {
+    res.json({ symbol: symbol.trim().toUpperCase(), market, nameCn: null });
+    return;
+  }
+  const nameCn = await resolveChineseName(normalized, market).catch(() => null);
+  res.json({ symbol: normalized, market, nameCn });
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());

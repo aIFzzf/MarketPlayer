@@ -342,6 +342,8 @@ button.feed-title:hover:not(:disabled) { background:transparent; color:var(--blu
 .chart-toolbar label input,.chart-toolbar label select { margin:4px 0 0; min-height:32px; font-size:12px; }
 #symbol { font-weight:600; letter-spacing:.3px; }
 .chart-toolbar>button { min-height:32px; }
+.symbol-name-badge { display:inline-flex; align-items:center; min-height:32px; padding:0 10px; border-radius:6px; border:1px solid var(--border); background:var(--surface-2, rgba(255,255,255,.04)); color:var(--text); font-size:13px; font-weight:500; white-space:nowrap; max-width:240px; overflow:hidden; text-overflow:ellipsis; }
+.symbol-name-badge[hidden] { display:none; }
 .chart-toolbar strong { margin-left:auto; font-size:25px; font-weight:600; letter-spacing:-.7px; line-height:32px; }
 #quote-change { align-self:flex-end; padding-bottom:6px; font-size:11px; font-weight:600; }
 .chart-meta-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; margin:6px 0; }

@@ -164,7 +164,7 @@
       this.macdChart = LightweightCharts.createChart(this.macdHost, options(this.macdHost, 165));
       this.kdjChart = LightweightCharts.createChart(this.kdjHost, options(this.kdjHost, 165));
       this.panes = [[this.priceChart, this.host], [this.macdChart, this.macdHost], [this.kdjChart, this.kdjHost]];
-      this.candles = this.priceChart.addCandlestickSeries({ upColor: '#4bd9ac', downColor: '#ff7c8b', borderVisible: false, wickUpColor: '#4bd9ac', wickDownColor: '#ff7c8b' });
+      this.candles = this.priceChart.addCandlestickSeries({ upColor: '#ff7c8b', downColor: '#4bd9ac', borderVisible: false, wickUpColor: '#ff7c8b', wickDownColor: '#4bd9ac' });
       this.candles.priceScale().applyOptions({ scaleMargins: { top: .08, bottom: .25 } });
       const overlayLine = color => this.priceChart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false });
       this.ma20 = overlayLine('#edbb6b');
@@ -275,11 +275,11 @@
         bar => bar.high >= bar.low && bar.open >= bar.low && bar.open <= bar.high && bar.close >= bar.low && bar.close <= bar.high);
       this.barIndexes = new Map(this.bars.map((bar, index) => [bar.timestamp, index]));
       this.candles.setData(this.bars.map(bar => ({ time: bar.timestamp, open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close) })));
-      this.volume.setData(this.bars.map(bar => ({ time: bar.timestamp, value: Number.isFinite(Number(bar.volume)) ? Math.max(0, Number(bar.volume)) : 0, color: bar.close >= bar.open ? '#4bd9ac55' : '#ff7c8b55' })));
+      this.volume.setData(this.bars.map(bar => ({ time: bar.timestamp, value: Number.isFinite(Number(bar.volume)) ? Math.max(0, Number(bar.volume)) : 0, color: bar.close >= bar.open ? '#ff7c8b55' : '#4bd9ac55' })));
       const macd = orderedPoints(data.macd?.series, ['dif', 'dea', 'histogram']);
       this.dif.setData(macd.map(point => ({ time: point.timestamp, value: point.dif })));
       this.dea.setData(macd.map(point => ({ time: point.timestamp, value: point.dea })));
-      this.histogram.setData(macd.map(point => ({ time: point.timestamp, value: point.histogram, color: point.histogram >= 0 ? '#4bd9ac99' : '#ff7c8b99' })));
+      this.histogram.setData(macd.map(point => ({ time: point.timestamp, value: point.histogram, color: point.histogram >= 0 ? '#ff7c8b99' : '#4bd9ac99' })));
       this.ma20.setData(orderedPoints(data.ma?.[20]?.series, ['value']).map(point => ({ time: point.timestamp, value: point.value })));
       for (const period of [20, 120]) {
         this['ema' + period].setData(orderedPoints(data.ema?.[period]?.series, ['value']).map(point => ({ time: point.timestamp, value: point.value })));

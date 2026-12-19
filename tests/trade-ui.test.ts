@@ -248,11 +248,12 @@ it('shows historical OHLCV/date/change on crosshair, latest on exit, and resets 
 it('maps MACD, volume, activity and live levels using the v4 chart API', () => {
   const { chart, candles, volume, dif, dea, histogram, overlaySeries, priceChart, priceTime, macdTime, ctx, onPrice } = chartHarness();
   chart.setData({ candlesticks: [{ timestamp: 1704067200, open: 100, high: 110, low: 95, close: 105, volume: 500 }], macd: { series: [{ timestamp: 1704067200, dif: 2, dea: 1, histogram: 2 }] }, chipDistribution: { bins: [{ price: 100, weight: .6 }, { price: 110, weight: .4 }] } });
+  expect(priceChart.addCandlestickSeries).toHaveBeenCalledWith(expect.objectContaining({ upColor: '#ff7c8b', downColor: '#4bd9ac', wickUpColor: '#ff7c8b', wickDownColor: '#4bd9ac' }));
   expect(candles.setData).toHaveBeenLastCalledWith([{ time: 1704067200, open: 100, high: 110, low: 95, close: 105 }]);
-  expect(volume.setData).toHaveBeenCalledWith([{ time: 1704067200, value: 500, color: '#4bd9ac55' }]);
+  expect(volume.setData).toHaveBeenCalledWith([{ time: 1704067200, value: 500, color: '#ff7c8b55' }]);
   expect(dif.setData).toHaveBeenCalledWith([{ time: 1704067200, value: 2 }]);
   expect(dea.setData).toHaveBeenCalledWith([{ time: 1704067200, value: 1 }]);
-  expect(histogram.setData).toHaveBeenCalledWith([{ time: 1704067200, value: 2, color: '#4bd9ac99' }]);
+  expect(histogram.setData).toHaveBeenCalledWith([{ time: 1704067200, value: 2, color: '#ff7c8b99' }]);
   chart.setQuote({ price: 105 });
   chart.setLevels({ entryPrice: 105, stopLossPrice: 99, takeProfitPrice: 117 }, [{ entryPrice: 100, stopLossPrice: 95, takeProfitPrice: 120 }]);
   expect(candles.createPriceLine).toHaveBeenCalledWith(expect.objectContaining({ title: 'SL', price: 99 }));
