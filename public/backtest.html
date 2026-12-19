@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b1018">
+  <title>回测中心 · MarketPlayer</title>
+  <link rel="stylesheet" href="/dashboard/backtest.css">
+  <script defer src="/js/auth.js"></script>
+  <script defer src="/js/lightweight-charts.js"></script>
+  <script defer src="/js/backtest-records.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a href="/dashboard/trade.html">交易工作台</a>
+        <a href="/dashboard/quant.html">🧪 量化实验室</a>
+        <a class="active" href="/dashboard/backtest.html" aria-current="page">📒 回测中心</a>
+        <a href="/dashboard/macro.html">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span class="safety-badge" title="每个策略使用独立模拟盘账户，页面只读，不会调用券商下单">🔒 独立模拟盘 · 只读</span>
+      <span id="auth-pill" class="auth-pill" data-state="checking">检测登录状态…</span>
+    </div>
+  </header>
+
+  <main class="bt-main">
+    <section id="auth-banner" class="auth-banner" hidden>
+      <div>
+        <strong>需要登录后查看回测</strong>
+        <p class="muted">使用交易工作台的邮箱登录。</p>
+      </div>
+      <form id="bt-auth-form" class="inline-auth-form">
+        <input name="email" type="email" maxlength="254" placeholder="you@example.com" autocomplete="email" required>
+        <button type="submit" class="primary">登录</button>
+        <button type="button" data-auth-logout class="secondary">退出</button>
+        <span data-auth-status class="muted"></span>
+      </form>
+    </section>
+
+    <p id="error-box" class="error-box" hidden></p>
+
+    <!-- ============ 回测中心首页 ============ -->
+    <div id="hub-view" hidden>
+      <section class="page-header">
+        <div>
+          <h1>📒 回测中心</h1>
+          <p class="muted" id="hub-meta">加载中…</p>
+        </div>
+        <div class="toolbar">
+          <input id="hub-search" type="search" placeholder="搜索策略名称 / 标签" aria-label="搜索策略">
+          <select id="hub-sort" aria-label="排序">
+            <option value="recent">最近运行</option>
+            <option value="totalReturnPct">总收益</option>
+            <option value="cagrPct">年化收益</option>
+            <option value="sharpe">Sharpe</option>
+            <option value="maxDrawdownPct">最大回撤（小→大）</option>
+            <option value="winRatePct">胜率</option>
+          </select>
+        </div>
+      </section>
+      <div id="hub-tags" class="tag-filter"></div>
+
+      <section class="panel" id="hub-compare-panel">
+        <div class="panel-head">
+          <h2>策略净值对比 <span class="count">起点归一为 100 · 点击图例可隐藏</span></h2>
+          <div id="hub-legend" class="legend-list"></div>
+        </div>
+        <div id="hub-chart" class="chart"></div>
+      </section>
+
+      <section id="hub-cards" class="strategy-grid"></section>
+
+      <section class="panel">
+        <h2>指标对比</h2>
+        <div class="table-wrap"><table id="hub-table" class="clickable"></table></div>
+      </section>
+
+      <section id="hub-empty" class="panel empty" hidden>
+        <h2>还没有回测记录</h2>
+        <p class="muted">运行任一回测脚本后会自动出现在这里，例如：</p>
+        <pre>npx ts-node --transpile-only src/scripts/fib-pullback-backtest.ts</pre>
+        <p class="muted">新策略接入：回测结束后调用 <code>saveBacktestRun()</code>（<code>src/services/quant/backtest-registry.ts</code>）即可。</p>
+      </section>
+    </div>
+
+    <!-- ============ 单策略详情 ============ -->
+    <div id="detail-view" hidden>
+      <nav class="breadcrumb"><a href="#/">← 回测中心</a><span id="crumb-name"></span></nav>
+      <section class="page-header">
+        <div>
+          <h1 id="d-title">—</h1>
+          <p class="muted" id="d-desc"></p>
+          <div id="d-tags" class="tags"></div>
+        </div>
+        <label class="run-select">运行记录
+          <select id="d-run" aria-label="选择运行记录"></select>
+        </label>
+      </section>
+      <p class="muted small" id="d-meta"></p>
+
+      <section class="cards" id="d-cards"></section>
+
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="overview" class="active">概览</button>
+        <button type="button" role="tab" data-tab="trades">交易 <span class="count" id="tab-trades-count"></span></button>
+        <button type="button" role="tab" data-tab="signals">信号 <span class="count" id="tab-signals-count"></span></button>
+        <button type="button" role="tab" data-tab="ledger">账户流水 <span class="count" id="tab-ledger-count"></span></button>
+        <button type="button" role="tab" data-tab="runs">运行历史 <span class="count" id="tab-runs-count"></span></button>
+        <button type="button" role="tab" data-tab="rules">规则与参数</button>
+      </div>
+
+      <div class="tab-panel" data-panel="overview">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>权益曲线与回撤</h2>
+            <span class="legend"><i class="dot strat"></i>策略账户 <i class="dot bench"></i><span id="d-bench-label">基准</span> <i class="dot dd"></i>回撤</span>
+          </div>
+          <div id="d-equity" class="chart"></div>
+          <div id="d-drawdown" class="chart short"></div>
+        </section>
+        <div class="grid-2">
+          <section class="panel"><h2>按年度</h2><div class="table-wrap"><table id="d-year"></table></div></section>
+          <section class="panel"><h2>按离场原因</h2><div class="table-wrap"><table id="d-reason"></table></div></section>
+        </div>
+        <section class="panel" id="d-variants-panel">
+          <h2>参数对照组 <span class="count">同一数据，内存账户</span></h2>
+          <div class="table-wrap"><table id="d-variants"></table></div>
+        </section>
+      </div>
+
+      <div class="tab-panel" data-panel="trades" hidden>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>全部交易（买入 → 卖出）<span class="count" id="trade-count"></span></h2>
+            <div class="filters">
+              <select id="f-symbol" aria-label="代码"><option value="">全部代码</option></select>
+              <select id="f-outcome" aria-label="盈亏">
+                <option value="">全部盈亏</option><option value="win">盈利</option><option value="loss">亏损</option>
+              </select>
+              <select id="f-reason" aria-label="离场原因"><option value="">全部离场原因</option></select>
+              <button type="button" id="export-csv" class="secondary">导出 CSV</button>
+            </div>
+          </div>
+          <p class="muted small">点击任意一行查看该笔交易的 K 线与关键价位。</p>
+          <div class="table-wrap tall"><table id="trade-table" class="clickable"></table></div>
+        </section>
+        <section class="panel" id="trade-detail" hidden>
+          <div class="panel-head">
+            <h2 id="detail-title">交易详情</h2>
+            <button type="button" id="detail-close" class="secondary">关闭</button>
+          </div>
+          <div id="detail-facts" class="facts"></div>
+          <div id="detail-chart" class="chart tall-chart"></div>
+        </section>
+      </div>
+
+      <div class="tab-panel" data-panel="signals" hidden>
+        <section class="panel">
+          <h2>全部信号</h2>
+          <div class="table-wrap tall"><table id="signal-table"></table></div>
+        </section>
+      </div>
+
+      <div class="tab-panel" data-panel="ledger" hidden>
+        <section class="panel">
+          <h2>账户原始流水 <span class="count" id="ledger-source"></span></h2>
+          <div class="table-wrap tall"><table id="ledger-table"></table></div>
+        </section>
+      </div>
+
+      <div class="tab-panel" data-panel="runs" hidden>
+        <section class="panel">
+          <h2>该策略的全部运行</h2>
+          <div class="table-wrap"><table id="runs-table" class="clickable"></table></div>
+        </section>
+      </div>
+
+      <div class="tab-panel" data-panel="rules" hidden>
+        <div class="grid-2">
+          <section class="panel"><h2>规则</h2><ol id="d-rules" class="rules"></ol><ul id="d-notes" class="notes"></ul></section>
+          <section class="panel"><h2>参数</h2><div class="table-wrap"><table id="d-params"></table></div></section>
+        </div>
+        <section class="panel"><h2>股票池 <span class="count" id="d-universe-count"></span></h2><div id="d-universe" class="chips"></div></section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

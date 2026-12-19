@@ -41,6 +41,7 @@ import { directOrderSchema, orderOptionsSchema, placeDirectOrder, confirmDeliver
   cancelEntryOrder, closeProtection, TradeError } from '../../services/trading';
 
 import { previewOrder } from '../../services/trading/order-preview';
+import { getBacktestBars, getBacktestHub, getBacktestStrategyDetail } from '../../services/quant/backtest-hub';
 import { resolveReconciliationOrder } from '../../services/trading/orders';
 import {
   dualSleeveAutoStartSchema,
@@ -364,6 +365,19 @@ router.post('/trade/paper/dual-sleeve/auto/start', paperEndpoint(async (req, res
 }));
 router.post('/trade/paper/dual-sleeve/auto/stop', paperEndpoint(async (_req, res) => {
   res.set('Cache-Control', 'no-store').json(await stopDualSleeveAutoPaper(userId(res)));
+}));
+// 回测中心：只读，不允许下单或重置
+router.get('/trade/backtests', paperEndpoint(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await getBacktestHub());
+}));
+router.get('/trade/backtests/bars/:symbol', paperEndpoint(async (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ bars: await getBacktestBars(String(req.params.symbol)) });
+}));
+router.get('/trade/backtests/:strategyId', paperEndpoint(async (req, res) => {
+  const run = typeof req.query.run === 'string' ? req.query.run : undefined;
+  const detail = await getBacktestStrategyDetail(String(req.params.strategyId), run);
+  if (!detail.run) throw new TradeError(404, 'Backtest not found');
+  res.set('Cache-Control', 'no-store').json(detail);
 }));
 // Return a stable validation/conflict contract without exposing broker internals on unexpected failures.
 router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
