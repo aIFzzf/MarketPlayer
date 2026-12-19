@@ -1,52 +1,51 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl } from '../utils/rss';
+import { RssFeedCache } from '../utils/rss-feed-cache';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { config } from '../../../config';
 
-const HK_SYMBOLS = config.NEWS_SYMBOLS_HK;
+const hkFeedCache = new RssFeedCache();
 
-function parseSymbolRSS(xml: string, symbol: string): Partial<NewsItem>[] {
-  const results: Partial<NewsItem>[] = [];
-  for (const { title, link, description, publishedAt } of parseRSSItems(xml)) {
+export function resetHKStockNewsCacheForTests(): void {
+  hkFeedCache.clear();
+}
+
+async function fetchSymbolRSS(symbol: string): Promise<Partial<NewsItem>[]> {
+  const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(symbol)}&region=HK&lang=zh-Hant-HK`;
+  const rssItems = await hkFeedCache.getOrFetch(`hk:${symbol}`, url, {
+    headers: { 'User-Agent': 'Mozilla/5.0' },
+    timeoutMs: 10_000,
+    onFailure: ({ message, cooldownMs, newlyEntered }) => {
+      if (newlyEntered) {
+        logger.warn(`fetchSymbolRSS(${symbol}) failed: ${message} (cooling down ${Math.round(cooldownMs / 1000)}s)`);
+      }
+    },
+  });
+
+  const normalizedSymbol = symbol.replace('.HK', '');
+  return rssItems.map(({ title, link, description, publishedAt }) => {
     const canonicalUrl = canonicalizeNewsUrl(link) || link;
-    results.push({
+    return {
       source: 'yahoo_finance_hk',
       externalId: canonicalUrl,
       title,
       content: description || undefined,
       url: canonicalUrl,
       market: 'hk',
-      symbols: [symbol.replace('.HK', '')],
+      symbols: [normalizedSymbol],
       triggerType: 'news',
       aiProcessed: false,
       publishedAt,
-    });
-  }
-  return results;
-}
-
-async function fetchSymbolRSS(symbol: string): Promise<Partial<NewsItem>[]> {
-  const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(symbol)}&region=HK&lang=zh-Hant-HK`;
-  try {
-    const res = await proxyAwareFetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const xml = await res.text();
-    return parseSymbolRSS(xml, symbol);
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.warn(`fetchSymbolRSS(${symbol}) failed: ${msg}`);
-    return [];
-  }
+    };
+  });
 }
 
 export async function fetchHKStockNews(): Promise<Partial<NewsItem>[]> {
   logger.info('Fetching HK stock news via Yahoo Finance RSS...');
 
-  const results = await Promise.allSettled(HK_SYMBOLS.map(fetchSymbolRSS));
+  const symbols = config.NEWS_SYMBOLS_HK ?? [];
+  const results = await Promise.allSettled(symbols.map(fetchSymbolRSS));
 
   const all: Partial<NewsItem>[] = [];
   const seen = new Set<string>();
