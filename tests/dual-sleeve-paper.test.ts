@@ -935,6 +935,134 @@ describe('DualSleevePaperEngine isolation & logic', () => {
       }),
     ).resolves.toBeDefined();
   });
+
+  it('reconstructs overlapping multi-sleeve holdings and closed-trade attribution from recentActions after restart', async () => {
+    const accountStore = new InMemoryPaperAccountStore();
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const trader = new PaperTrader(accountStore);
+    let nowMs = new Date('2026-12-16T15:00:00.000Z').getTime();
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      now: () => new Date(nowMs),
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    // Long-term buys AMZN.US (60 shares @ 250)
+    await engine.placeSleeveOrder('user-overlap-restart', {
+      sleeve: 'long_term',
+      symbol: 'AMZN.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 60,
+      price: 250,
+    });
+    // Short-term buys and exits NVDA.US (in DEFAULT_LONG_TERM_SYMBOLS), then buys AMZN.US (40 shares @ 260, overwriting PaperAccount SL to 3.5%)
+    await engine.placeSleeveOrder('user-overlap-restart', {
+      sleeve: 'short_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 50,
+      price: 120,
+    });
+    nowMs += 3600_000;
+    await engine.placeSleeveOrder('user-overlap-restart', {
+      sleeve: 'short_term',
+      symbol: 'NVDA.US',
+      market: 'us',
+      side: 'sell',
+      quantity: 50,
+      price: 130,
+    });
+    await engine.placeSleeveOrder('user-overlap-restart', {
+      sleeve: 'short_term',
+      symbol: 'AMZN.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 40,
+      price: 260,
+    });
+
+    // Simulate a legacy/corrupted persisted state where holdings collapsed onto short_term,
+    // trades were misattributed by single-sleeve inference, and cooldowns used legacy shortTerm: prefix.
+    const saved = (await stateStore.load('user-overlap-restart'))!;
+    const corruptedState = {
+      ...saved,
+      holdings: {
+        long_term: [],
+        short_term: [
+          {
+            sleeve: 'short_term' as const,
+            symbol: 'AMZN.US',
+            market: 'us' as const,
+            quantity: 100,
+            averageCost: 254,
+            costBasis: 25412.7,
+            markPrice: 260,
+            stopLossPct: 3.5,
+            takeProfitPct: 7.5,
+            openedAt: '2026-12-16T16:00:00.000Z',
+            lastSignalReason: '从持久化模拟账户自动恢复持仓',
+          },
+        ],
+      },
+      trades: {
+        long_term: saved.trades.short_term
+          .filter(t => t.symbol === 'NVDA.US')
+          .map(t => ({
+            ...t,
+            sleeve: 'long_term' as const,
+            signalReason: '手动模拟下单 (长线核心仓)',
+          })),
+        short_term: [
+          ...saved.trades.long_term.map(t => ({
+            ...t,
+            sleeve: 'short_term' as const,
+            signalReason: '手动模拟下单 (短线波段仓)',
+          })),
+          ...saved.trades.short_term.filter(t => t.symbol === 'AMZN.US'),
+        ],
+      },
+      cooldownUntil: { 'shortTerm:us:NVDA.US': nowMs + 86_400_000 },
+      lastExitBarTimestamp: { 'shortTerm:us:NVDA.US': Math.floor(nowMs / 1000) },
+    };
+    await stateStore.save('user-overlap-restart', corruptedState);
+
+    const restarted = new DualSleevePaperEngine({
+      trader,
+      stateStore,
+      now: () => new Date(nowMs + 1000),
+      fetchQuote: async () => null,
+      fetchCandlesticks: async () => [],
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+    });
+
+    const status = await restarted.getStatus('user-overlap-restart');
+    const ltAmzn = status.sleeves.long_term.positions.find(p => p.symbol === 'AMZN.US');
+    const stAmzn = status.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US');
+
+    expect(ltAmzn?.quantity).toBeCloseTo(60, 6);
+    expect(ltAmzn?.stopLossPct).toBe(LONG_TERM_RISK_BANDS.stopLossPct);
+    expect(ltAmzn?.takeProfitPct).toBe(LONG_TERM_RISK_BANDS.takeProfitPct);
+    expect(stAmzn?.quantity).toBeCloseTo(40, 6);
+    expect(stAmzn?.stopLossPct).toBe(SHORT_TERM_RISK_BANDS.stopLossPct);
+    expect(stAmzn?.takeProfitPct).toBe(SHORT_TERM_RISK_BANDS.takeProfitPct);
+
+    // Closed NVDA.US trades must stay in short_term, and AMZN.US buy id=1 must be restored to long_term
+    expect(status.sleeves.long_term.trades.map(t => t.symbol)).toEqual(['AMZN.US']);
+    expect(status.sleeves.short_term.trades.filter(t => t.symbol === 'NVDA.US')).toHaveLength(2);
+    expect(status.sleeves.short_term.trades.filter(t => t.symbol === 'AMZN.US')).toHaveLength(1);
+
+    // Persisted state should now hold normalized cooldown keys & repaired split
+    const repaired = (await stateStore.load('user-overlap-restart'))!;
+    expect(repaired.cooldownUntil['short_term:us:NVDA.US']).toBe(nowMs + 86_400_000);
+    expect(repaired.cooldownUntil['shortTerm:us:NVDA.US']).toBeUndefined();
+    expect(repaired.lastExitBarTimestamp['short_term:us:NVDA.US']).toBe(Math.floor(nowMs / 1000));
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
