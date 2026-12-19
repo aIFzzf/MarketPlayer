@@ -90,6 +90,14 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     'unnamed_listicle_clickbait',
     /\b\d+\s+(?:[a-z]+\s+){0,3}(?:stocks?|giants?|companies|etfs?|picks?|names?|losers?|winners?)\b.{0,50}\b(?:1|one)\s+(?:of\s+them\s+)?(?:just\s+)?(?:jumped|surged|soared|plunged|dropped|fell|rose)\b|\d+\s*个[^，。]{1,20}(?:巨头|股票|公司|标的).{0,24}(?:其中\s*1\s*个|有\s*1\s*只)/i,
   ],
+  [
+    'market_research_pr',
+    /\b(?:global\s+market\s+report|global\s+strategic\s+business\s+report|market\s+research\s+report|industry\s+report)\b.{0,80}\b(?:20\d{2}(?:\s*[-–]\s*20\d{2})?|\bcagr\b|revenue)|\bcapitalize\s+on\b.{0,40}\bcagr\b|\bcagr\b.{0,40}\brevenue\s+by\s+20\d{2}\b|\bshare\s+in\s+(?:a|an)\s+.{0,30}\brevenue\s+surge\s+by\s+20\d{2}\b|全球战略业务报告|全球市场报告|市场研究报告|行业研究报告|到\s*20\d{2}\s*年.{0,40}分享.{0,24}(?:收入|营收|市场)|\b(?:research\s*and\s*markets|markets\s*and\s*markets|mordor\s+intelligence|grand\s+view\s+research|fortune\s+business\s+insights|technavio|precedence\s+research)\b/i,
+  ],
+  [
+    'pundit_commentary',
+    /(?:著名卖空者|知名空头|市场评论员).{0,12}(?:表示|称|警告|认为)|\b(?:famous|noted|prominent)\s+short[- ]seller\b|“先行指标中的先行指标”|\bleading\s+indicator\s+of\s+leading\s+indicators\b|(?:迈克·桑托利|Mike\s+Santoli|Jim\s+Cramer|吉姆·克拉默|Paul\s+Meeks|保罗·米克斯|Ed\s+Yardeni|Yardeni)\s*(?:\([^)]*\)\s*)?(?:[:：]|表示|说|称|认为|警告)/iu,
+  ],
 ];
 
 // Syndicated PR-wire datelines and paid market-research SEO report promos (even when republished by Yahoo Finance)
@@ -117,7 +125,7 @@ const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4
 const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+selling|considers?\s+selling|weighs?\s+sale\s+of).{0,50}(?:资产支持债券|asset[- ]backed\s+(?:bonds?|securities|debt)|\babs\b|私募债|债券)/i;
 
 // Speculation, analyst target revisions, previews, jawboning, and trader positioning that must not trigger push alerts
-const PUSH_SPECULATION_RE = /\b(?:might|may\s+soon|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|should\s+(?:cut|lower|raise|hike)\s+(?:interest\s+)?rates?|if\s+(?:the\s+)?fed)\b|\b(?:hours|days)\s+before\s+earnings\b|\breports?\s+earnings\s+(?:after|before)\s+the\s+bell\b|\btraders?\s+(?:brace|prepare|bet|price\s+in)\s+for\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9'.&-]+\s+){0,3}(?:price\s+)?targets?\b|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|在财报发布前|将于(?:盘后|盘前|今日|今晚|明日|本周).{0,10}公布(?:财报|业绩)|(?:应|应该|应当)(?:下调|降低|上调|提高)(?:基准)?利率|应(?:降息|加息)|如果(?:美联储|央行|欧央行|日央行)|交易员(?:准备|押注|预期)(?:进一步)?(?:加息|降息)|(?:预计|预测|展望|预期).{0,10}到?\s*20(?:2[89]|3\d|4\d)\s*年|将.{1,20}(?:目标价?|评级)(?:下调|上调|削减|调降|调升)|(?:下调|上调|削减|调降|调升|维持|重申).{0,16}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/iu;
+const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|should\s+(?:cut|lower|raise|hike)\s+(?:interest\s+)?rates?|if\s+(?:the\s+)?fed|now\s+.{1,40}\bare\s+planning|flashing\s+(?:a\s+)?warning|if\s+there['’]?s\s+a\s+decline)\b|\b(?:hours|days)\s+before\s+earnings\b|\breports?\s+earnings\s+(?:after|before)\s+the\s+bell\b|\btraders?\s+(?:brace|prepare|bet|price\s+in)\s+for\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9'.&-]+\s+){0,3}(?:price\s+)?targets?\b|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|料将|可能|正计划|正在计划|发出警告信号|如果.{0,24}(?:下降|上升|放缓|恶化)|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|在财报发布前|将于(?:盘后|盘前|今日|今晚|明日|本周).{0,10}公布(?:财报|业绩)|(?:应|应该|应当)(?:下调|降低|上调|提高)(?:基准)?利率|应(?:降息|加息)|如果(?:美联储|央行|欧央行|日央行)|交易员(?:准备|押注|预期)(?:进一步)?(?:加息|降息)|(?:预计|预测|展望|预期).{0,10}到?\s*20(?:2[89]|3\d|4\d)\s*年|将.{1,20}(?:目标价?|评级)(?:下调|上调|削减|调降|调升)|(?:下调|上调|削减|调降|调升|维持|重申).{0,16}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/iu;
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
@@ -185,7 +193,10 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+
 function hasMajorPriceMove5Pct(text: string): boolean {
+  if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
   return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
 }
 
@@ -267,13 +278,20 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 2. Major Macro Data Releases / Surprises
-  const macroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction|inflation)\b|CPI|PCE|PPI|非农|失业率|通胀|GDP|PMI|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
+  // Keep ASCII macro acronyms strictly word-bounded (\b...\b also matches CJK-adjacent tokens like 美国CPI同比)
+  // so substrings such as "dropping" or "snapping" never match "PPI".
+  const macroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction|inflation)\b|非农|失业率|通胀|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
   const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
   if (macroMetric.test(text) && macroEvidence.test(text)) {
-    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|CPI|PCE|非农|GDP|美债拍卖/i.test(text);
+    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(text);
+    const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
+    const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(text);
+    const baseScore = isMinorEconomy && !isMajorEconomy && !isTopTierData
+      ? 58
+      : isTopTierData ? 82 : 76;
     return {
       category: 'macro_data',
-      baseScore: isTopTierData ? 82 : 76,
+      baseScore,
       legacyCategory: 'macro',
     };
   }
@@ -309,18 +327,19 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 5. Mega-Cap / Major Corporate Catalysts (earnings, guidance, M&A, buyback, antitrust/SEC/FDA, bankruptcy, >=5% move)
-  // Exclude macro aggregate sales releases (home/retail/auto sales) from corporate earnings matching.
+  // Exclude macro aggregate sales releases (home/retail/auto sales) and aspirational revenue-target PR from corporate earnings matching.
   const corpEarningsText = text.replace(
-    /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售/gi,
+    /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售|\brevenue\s+targets?\b|收入目标/gi,
     ' ',
   );
-  const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量|收入目标/i;
+  const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
   if (earningsSubject.test(corpEarningsText) && earningsEvidence.test(corpEarningsText)) {
     const isMegaCap = MEGA_CAP_RE.test(text);
+    const baseScore = isMegaCap ? 82 : dollarMillions >= 1000 ? 76 : 58;
     return {
       category: 'corporate_catalyst',
-      baseScore: isMegaCap ? 82 : 76,
+      baseScore,
       legacyCategory: 'earnings',
     };
   }
@@ -340,7 +359,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
+  const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
   const majorCapexInvestment = hasBigSize
+    && !sovereignInvestmentPledge
     && (/\binvest(?:s|ed|ing|ment)?\b|投资|建厂/i.test(text))
     && (/\b(?:to\s+invest|invests?|announces?|commits?|plans?\s+to\s+build)\b|向.{0,24}投资|宣布.{0,12}投资|投资\s*\d/i.test(text));
   if (majorCapexInvestment) {

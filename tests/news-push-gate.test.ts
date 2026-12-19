@@ -906,3 +906,168 @@ describe('Syndicated PR-Wire Market Research, Clickbait Listicle & False Mega-Ca
     expect(scored.score).toBeGreaterThanOrEqual(75);
   });
 });
+
+describe('Macro Acronym Boundary, Market Research PR & Pundit Noise Push Guard', () => {
+  const leakedProductionNoise: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Market research report GlobeNewswire PR spam (CAGR)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'AI in Aviation - Global Market Report 2026-2030 | Capitalize on 27.4% CAGR and $16.47B in Revenue by 2030 with AWS, Microsoft, NVIDIA, Boeing, and Airbus',
+        market: 'us',
+      },
+    ],
+    [
+      'Translated Global Strategic Business Report PR spam (SoC)',
+      {
+        source: 'yahoo_finance_us',
+        title: '片上系统 (SoC) - 2026 年全球战略业务报告：到 2032 年，与 Apple、NVIDIA、高通、三星和英特尔分享 126.6B 美元收入激增的份额',
+        market: 'us',
+      },
+    ],
+    [
+      'False macro_data match via PPI substring inside dropping/snapping',
+      {
+        source: 'yahoo_finance_btc',
+        title: '特朗普家族庞大的加密货币投资组合已损失近 40 亿美元——自新年伊始以来下跌了 88%',
+        content: '原始标题: The Trump family\'s massive crypto portfolio has shed nearly $4 billion — dropping 88% since the start of the new year',
+        market: 'btc',
+      },
+    ],
+    [
+      'False macro_data match via PPI substring inside snapping',
+      {
+        source: 'yahoo_finance_us',
+        title: '标准普尔 500 指数距离结束月度连续下跌还有 2%',
+        content: '原始标题: The S&P 500 Is 2% Away From Snapping Its Monthly Losing Streak',
+        market: 'us',
+      },
+    ],
+    [
+      'Pundit Fed rate prediction (Yardeni 预计)',
+      {
+        source: 'wallstreetcn',
+        title: 'Yardeni：美联储预计1月后停止加息，5%美债收益率是常态',
+        market: 'macro',
+      },
+    ],
+    [
+      'Talking-head Fed commentary with 可能',
+      {
+        source: 'yahoo_finance_us',
+        title: '凯文·哈塞特 (Kevin Hassett) 表示，美联储在利率问题上可能“过度使用”——认为人工智能的增长对传统通胀模型构成挑战',
+        market: 'macro',
+      },
+    ],
+    [
+      'TV host commentary with May Not Be Enough',
+      {
+        source: 'yahoo_finance_us',
+        title: '迈克·桑托利表示，“三个盈利季的惊人盈利”并没有得到回报。美光今晚的表现可能还不够',
+        content: '原始标题: “Three Earnings Seasons of Amazing Earnings” Went Unrewarded, per Mike Santoli. Micron’s Beat Tonight May Not Be Enough',
+        market: 'us',
+      },
+    ],
+    [
+      'Short-seller hypothetical commentary',
+      {
+        source: 'marketwatch',
+        title: '著名卖空者表示，人工智能的利润“处于类固醇状态”，如果支出下降，那将是坏消息',
+        market: 'us',
+      },
+    ],
+    [
+      'MarketWatch leading-indicator warning column',
+      {
+        source: 'marketwatch',
+        title: '“先行指标中的先行指标”正在为明年的利润增长发出警告信号',
+        market: 'us',
+      },
+    ],
+    [
+      'Talking-head quote with 1-month trailing move',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Freedom Capital 的保罗·米克斯 (Paul Meeks) 表示，“在这个紧张的市场中，我们会捍卫 7.50 美元。” TeraWulf 达成 52.5 亿美元债券交易，股价一个月内下跌 14%',
+        market: 'us',
+      },
+    ],
+    [
+      'Recycled quote-to-plan clickbait',
+      {
+        source: 'yahoo_finance_us',
+        title: '埃隆·马斯克表示他会购买“他们所有的芯片”。现在三星和台积电正计划在德克萨斯州投资 1560 亿美元',
+        market: 'us',
+      },
+    ],
+    [
+      'Aspirational revenue-target expansion PR (IREN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'IREN 扩展人工智能云服务，实现 40 亿美元收入目标',
+        content: '原始标题: IREN Expands AI Cloud Services Ahead of $4 Billion Revenue Target',
+        market: 'us',
+      },
+    ],
+    [
+      'Small/mid-cap routine sales uptick (Olive Garden / Darden)',
+      {
+        source: 'cnbc',
+        title: 'Olive Garden 复苏，达顿餐厅销售额增长 6%',
+        market: 'us',
+      },
+    ],
+    [
+      'Small-cap routine earnings release (Winnebago)',
+      {
+        source: 'seekingalpha',
+        title: '温尼贝戈非 GAAP 每股收益为 0.22 美元，低于 0.11 美元；营收为 6.331 亿美元，低于 1,034 万美元',
+        market: 'us',
+      },
+    ],
+    [
+      'Minor-economy secondary retail sales release (Canada)',
+      {
+        source: 'wallstreetcn',
+        title: '加拿大10月零售销售环比 -1%，预期 -1.5%，前值 0.8%。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Sovereign diplomatic investment pledge (Canada/India)',
+      {
+        source: 'bloomberg',
+        title: '戈亚尔表示，加拿大已承诺向印度投资 2500 亿美元',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(leakedProductionNoise)('blocks %s from push gate', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still matches CJK-adjacent macro acronyms like 美国CPI同比 and 中国10月PPI环比', () => {
+    const usCpi = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '美国CPI同比上涨3.5%，高于预期',
+      market: 'macro',
+    });
+    expect(usCpi.pushEligible).toBe(true);
+    expect(usCpi.coreEventCategory).toBe('macro_data');
+
+    const cnPpi = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '中国10月PPI环比上涨0.4%，高于预期',
+      market: 'macro',
+    });
+    expect(cnPpi.pushEligible).toBe(true);
+    expect(cnPpi.coreEventCategory).toBe('macro_data');
+  });
+});

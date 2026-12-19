@@ -239,6 +239,6 @@ describe('material news alerts', () => {
   it('does not misclassify Apple Hospitality REIT as mega-cap Apple Inc.', () => {
     const item = { title: 'Apple Hospitality reports revenue growth', source: 'seekingalpha' };
     const scored = scoreNewsImportance(item);
-    expect(scored.score).toBe(76);
+    expect(scored.score).toBe(58);
   });
 });
