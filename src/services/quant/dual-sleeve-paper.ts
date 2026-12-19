@@ -874,9 +874,14 @@ function checkBarStopTarget(
     ? position.averageCost * (1 + position.takeProfitPct / 100)
     : undefined;
 
+  if (position.openedBarTimestamp !== undefined && bar.timestamp < position.openedBarTimestamp) {
+    // Never evaluate SL/TP against a stale historical bar older than the entry bar.
+    return null;
+  }
+
   // On the same daily bar that we entered, only evaluate live current price (bar.close),
   // never earlier pre-entry intraday low/high/open that would immediately whipsaw-stop us.
-  if (position.openedBarTimestamp !== undefined && bar.timestamp <= position.openedBarTimestamp) {
+  if (position.openedBarTimestamp !== undefined && bar.timestamp === position.openedBarTimestamp) {
     if (stop !== undefined && bar.close <= stop) {
       return { price: bar.close, reason: 'stop_loss', label: `实时止损触发 (${position.stopLossPct}%)` };
     }
@@ -1360,11 +1365,15 @@ export class DualSleevePaperEngine {
           const defaultBands = inferredSleeve === 'long_term' ? LONG_TERM_RISK_BANDS : SHORT_TERM_RISK_BANDS;
 
           let latestBuyTs: number | undefined;
+          let latestSignalBuyTs: number | undefined;
           for (let i = account.ledger.length - 1; i >= 0; i -= 1) {
             const t = account.ledger[i];
             if (t.side === 'buy' && instrumentKey(t.symbol, t.market) === key) {
-              latestBuyTs = t.timestamp;
-              break;
+              if (latestBuyTs === undefined) latestBuyTs = t.timestamp;
+              if (t.reason === 'signal') {
+                latestSignalBuyTs = t.timestamp;
+                break;
+              }
             }
           }
 
@@ -1379,7 +1388,7 @@ export class DualSleevePaperEngine {
             stopLossPct: acctPos.stopLossPct ?? defaultBands.stopLossPct,
             takeProfitPct: acctPos.takeProfitPct ?? defaultBands.takeProfitPct,
             openedAt: latestBuyTs !== undefined ? timestampToIso(latestBuyTs) : this.deps.now().toISOString(),
-            openedBarTimestamp: latestBuyTs,
+            openedBarTimestamp: latestSignalBuyTs ?? latestBuyTs,
             lastSignalReason: RESTORED_HOLDING_REASON,
           });
         }
@@ -1494,6 +1503,11 @@ export class DualSleevePaperEngine {
         existing.markPrice = trade.referencePrice;
         if (stopLossPct !== undefined) existing.stopLossPct = stopLossPct;
         if (takeProfitPct !== undefined) existing.takeProfitPct = takeProfitPct;
+        if (trade.reason === 'signal') {
+          existing.openedBarTimestamp = existing.openedBarTimestamp !== undefined
+            ? Math.max(existing.openedBarTimestamp, trade.timestamp)
+            : trade.timestamp;
+        }
         existing.lastSignalReason = signalReason;
       } else {
         map.set(key, {
@@ -1507,7 +1521,7 @@ export class DualSleevePaperEngine {
           stopLossPct,
           takeProfitPct,
           openedAt: nowIso,
-          openedBarTimestamp: trade.timestamp,
+          openedBarTimestamp: trade.reason === 'signal' ? trade.timestamp : undefined,
           lastSignalReason: signalReason,
         });
       }
@@ -2011,6 +2025,9 @@ export class DualSleevePaperEngine {
       const bars = barsByKey.get(key);
       if (!bars || bars.length === 0) continue;
       const latestBar = bars[bars.length - 1];
+      if (holding.openedBarTimestamp !== undefined && latestBar.timestamp < holding.openedBarTimestamp) {
+        continue;
+      }
 
       // Check SL/TP first (with same-day close-only whipsaw protection)
       const slTp = checkBarStopTarget(holding, latestBar);
@@ -2223,6 +2240,9 @@ export class DualSleevePaperEngine {
       const bars = barsByKey.get(key);
       if (!bars || bars.length === 0) continue;
       const latestBar = bars[bars.length - 1];
+      if (holding.openedBarTimestamp !== undefined && latestBar.timestamp < holding.openedBarTimestamp) {
+        continue;
+      }
 
       // 1. Check tighter SL/TP first (3.5% SL / 7.5% TP, same-day close-only whipsaw protection)
       const slTp = checkBarStopTarget(holding, latestBar);

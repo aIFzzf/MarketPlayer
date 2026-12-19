@@ -1242,6 +1242,58 @@ describe('DualSleevePaperEngine isolation & logic', () => {
 
     expect(loadSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('never triggers stop-loss or exit signals on a stale bar older than openedBarTimestamp', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    const t0 = 1797431400; // Dec 16
+    const t1 = 1797517800; // Dec 17
+    const staleBars: Candlestick[] = [];
+    for (let i = 0; i < 130; i += 1) {
+      const ts = t0 - (129 - i) * 86400;
+      const close = i === 129 ? 182.96 : 195;
+      staleBars.push({ timestamp: ts, open: close, high: close + 1, low: close - 1, close, volume: 1000 });
+    }
+    const freshBars: Candlestick[] = [
+      ...staleBars.slice(0, -1),
+      { timestamp: t0, open: 180, high: 184, low: 178, close: 182.96, volume: 1000 },
+      { timestamp: t1, open: 186.9, high: 195.94, low: 186.75, close: 191.33, volume: 1000 },
+    ];
+
+    let returnStale = false;
+    const engine = new DualSleevePaperEngine({
+      trader,
+      fetchQuote: async () => null,
+      fetchCandlesticks: async symbol => {
+        if (symbol === 'PLTR.US') return returnStale ? staleBars : freshBars;
+        return [];
+      },
+      fetchMacroOverview: async () => makeMacroOverview(60, 'warn'),
+      includeNewsCatalysts: false,
+      now: () => new Date(t1 * 1000),
+    });
+
+    await trader.placeOrder('user-stale-bar', {
+      symbol: 'PLTR.US',
+      market: 'us',
+      side: 'buy',
+      quantity: 50,
+      price: 191.33,
+      stopLossPct: 3.5,
+      takeProfitPct: 7.5,
+      timestamp: t1,
+    }, 'signal');
+
+    // Hydrate position on fresh bar t1, then simulate upstream dropping t1 and returning stale bar t0 (182.96 <= 191.33 * 0.965)
+    const before = await engine.getStatus('user-stale-bar');
+    expect(before.sleeves.short_term.positions).toHaveLength(1);
+    expect(before.sleeves.short_term.positions[0]?.quantity).toBe(50);
+
+    returnStale = true;
+    const after = await engine.runCycle('user-stale-bar', { scope: 'short_term' });
+    expect(after.sleeves.short_term.positions).toHaveLength(1);
+    expect(after.sleeves.short_term.positions[0]?.quantity).toBe(50);
+    expect(after.sleeves.short_term.trades.filter(t => t.side === 'sell')).toHaveLength(0);
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {

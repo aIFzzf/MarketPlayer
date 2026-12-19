@@ -151,6 +151,43 @@ describe('Yahoo chart adapter', () => {
     });
   });
 
+  it('recovers the latest bar close from meta.regularMarketPrice when Yahoo leaves latest close null, without filling mid-history or stale holes', async () => {
+    const mid = first + 43200;
+    const data = {
+      chart: {
+        error: null,
+        result: [{
+          meta: {
+            regularMarketPrice: 118,
+            regularMarketTime: last + 23400,
+            regularMarketVolume: 2500,
+          },
+          timestamp: [first, mid, last],
+          indicators: {
+            quote: [{
+              open: [100, 106, 110],
+              high: [110, 108, 117],
+              low: [95, 104, 109],
+              close: [105, null, null],
+              volume: [1000, null, null],
+            }],
+          },
+        }],
+      },
+    };
+    jest.mocked(axios.get).mockResolvedValue({ data });
+    expect(await publicFallback.candlesticks('PLTR.US', 'us', '1d')).toEqual([
+      { timestamp: first, open: 100, high: 110, low: 95, close: 105, volume: 1000 },
+      { timestamp: last, open: 110, high: 118, low: 109, close: 118, volume: 2500 },
+    ]);
+
+    // If meta.regularMarketTime is outside the latest bar's session window, do not attach stale price.
+    data.chart.result[0].meta.regularMarketTime = last + 200000;
+    expect(await publicFallback.candlesticks('PLTR.US', 'us', '1d')).toEqual([
+      { timestamp: first, open: 100, high: 110, low: 95, close: 105, volume: 1000 },
+    ]);
+  });
+
   it('uses session metadata for real quotes and percentage changes', async () => {
     const quote = await publicFallback.quote('US.AAPL', 'us');
     expect(quote).toEqual({ symbol: 'AAPL.US', market: 'us', price: 111, timestamp: last + 100,
