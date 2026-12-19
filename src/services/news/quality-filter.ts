@@ -137,7 +137,7 @@ const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4
 const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+selling|considers?\s+selling|weighs?\s+sale\s+of).{0,50}(?:资产支持债券|asset[- ]backed\s+(?:bonds?|securities|debt)|\babs\b|私募债|债券)/i;
 
 // Speculation, analyst target revisions, previews, jawboning, and trader positioning that must not trigger push alerts
-const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|should\s+(?:cut|lower|raise|hike)\s+(?:interest\s+)?rates?|if\s+(?:the\s+)?fed|now\s+.{1,40}\bare\s+planning|flashing\s+(?:a\s+)?warning|if\s+there['’]?s\s+a\s+decline)\b|\b(?:sees?|predicts?|projects?|expects?|forecasts?)\s+(?:an?\s+)?\d+(?:\.\d+)?%\s+(?:upside|downside|gain|drop|fall|decline|rally|jump|surge|pullback|correction)\b|\b(?:hours|days)\s+before\s+earnings\b|\breports?\s+earnings\s+(?:after|before)\s+the\s+bell\b|\btraders?\s+(?:brace|prepare|bet|price\s+in)\s+for\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9'.&-]+\s+){0,3}(?:price\s+)?targets?\b|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|料将|可能|正计划|正在计划|发出警告信号|如果.{0,24}(?:下降|上升|放缓|恶化)|预计.{0,24}(?:将|会)?(?:上涨|下跌|涨幅|跌幅|飙升|暴跌|回调)\s*\d+(?:\.\d+)?[%％]|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|在财报发布前|将于(?:盘后|盘前|今日|今晚|明日|本周).{0,10}公布(?:财报|业绩)|(?:应|应该|应当)(?:下调|降低|上调|提高)(?:基准)?利率|应(?:降息|加息)|如果(?:美联储|央行|欧央行|日央行)|交易员(?:准备|押注|预期)(?:进一步)?(?:加息|降息)|(?:预计|预测|展望|预期).{0,10}到?\s*20(?:2[89]|3\d|4\d)\s*年|将.{1,20}(?:目标价?|评级)(?:下调|上调|削减|调降|调升)|(?:下调|上调|削减|调降|调升|维持|重申).{0,16}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/iu;
+const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|eyes\s+(?:\$?\d|an?\s+|up\s+to\b)|should\s+(?:cut|lower|raise|hike)\s+(?:interest\s+)?rates?|if\s+(?:the\s+)?fed|now\s+.{1,40}\bare\s+planning|flashing\s+(?:a\s+)?warning|if\s+there['’]?s\s+a\s+decline)\b|\b(?:famed|famous|noted|veteran|prominent)\s+(?:short[- ]seller|strategist|commentator|pundit|economist|investor)\b|\b(?:short[- ]seller|strategist|commentator|pundit)\s+(?:says|warns)\b|\bgoing\s+to\s+be\s+(?:bad|good)\s+news\s+if\b|\b(?:sees?|predicts?|projects?|expects?|forecasts?)\s+(?:an?\s+)?\d+(?:\.\d+)?%\s+(?:upside|downside|gain|drop|fall|decline|rally|jump|surge|pullback|correction)\b|\b(?:hours|days)\s+before\s+earnings\b|\breports?\s+earnings\s+(?:after|before)\s+the\s+bell\b|\btraders?\s+(?:brace|prepare|bet|price\s+in)\s+for\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9'.&-]+\s+){0,3}(?:price\s+)?targets?\b|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|料将|可能|正计划|正在计划|发出警告信号|如果.{0,24}(?:下降|上升|放缓|恶化)|(?:著名|知名|资深)(?:卖空者|空头|策略师|经济学家|评论员)(?:表示|称|警告)|如果.{0,24}那?将(?:是|成为)(?:坏消息|好消息|利空|利好)|预计.{0,24}(?:将|会)?(?:上涨|下跌|涨幅|跌幅|飙升|暴跌|回调)\s*\d+(?:\.\d+)?[%％]|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|在财报发布前|将于(?:盘后|盘前|今日|今晚|明日|本周).{0,10}公布(?:财报|业绩)|(?:应|应该|应当)(?:下调|降低|上调|提高)(?:基准)?利率|应(?:降息|加息)|如果(?:美联储|央行|欧央行|日央行)|交易员(?:准备|押注|预期)(?:进一步)?(?:加息|降息)|(?:预计|预测|展望|预期).{0,10}到?\s*20(?:2[89]|3\d|4\d)\s*年|将.{1,20}(?:目标价?|评级)(?:下调|上调|削减|调降|调升)|(?:下调|上调|削减|调降|调升|维持|重申).{0,16}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/iu;
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
@@ -333,7 +333,8 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
       && (dollarMillions >= 300 || /\b(?:approves?|approved|rejects?|rejected)\b|获批|批准/i.test(text));
     const isMajorHack = /\b(?:hack(?:ed)?|exploit(?:ed)?|stolen|breach)\b|黑客|被盗|攻击/i.test(text) && dollarMillions >= 20;
     const isSecCrypto = /\b(?:sec|cftc|doj)\b|监管|证监会/i.test(text) && /\b(?:approves?|rejects?|sues?|charges?|ruling|settlement|enforcement)\b|获批|起诉|裁决|和解|执法/i.test(text);
-    const isBigMove = hasMajorPriceMove5Pct(text);
+    const isBigMove = !/\b(?:family'?s?\s+(?:massive\s+)?crypto\s+portfolio|crypto\s+portfolio|personal\s+fortune|net\s+worth)\b|(?:家族|个人).{0,12}(?:加密货币)?投资组合|个人净资产|身家/i.test(text)
+      && hasMajorPriceMove5Pct(text);
     if (isEtfFlow || isMajorHack || isSecCrypto || isBigMove) {
       return {
         category: 'crypto_shock',
@@ -353,7 +354,8 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
   if (earningsSubject.test(corpEarningsText) && earningsEvidence.test(corpEarningsText)) {
     const isMegaCap = MEGA_CAP_RE.test(text);
-    const baseScore = isMegaCap ? 82 : dollarMillions >= 1000 ? 76 : 58;
+    const hasGuidanceOrBigMove = /\bguidance\b|指引/i.test(corpEarningsText) || hasMajorPriceMove5Pct(text);
+    const baseScore = isMegaCap ? 82 : (hasGuidanceOrBigMove || dollarMillions >= 1000) ? 76 : 58;
     return {
       category: 'corporate_catalyst',
       baseScore,
@@ -361,9 +363,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  // Strip negated regulatory/delisting clauses so "未获批准" or "不会...退市" never trigger false critical alerts.
+  // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
   const corpEventText = text.replace(
-    /(?:未|尚未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy))\b/gi,
+    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;

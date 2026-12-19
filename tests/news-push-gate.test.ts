@@ -1251,3 +1251,111 @@ describe('Analyst Upside Targets, Live-Coverage Wraps, and Year-Ahead Outlook Gu
     }
   });
 });
+
+describe('Small-Cap Earnings, Pundit Hypotheticals, Pending Investigations, and Exploratory Capex Guard', () => {
+  const noisyItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Small-cap SeekingAlpha EPS wire (<$1B revenue)',
+      {
+        source: 'seekingalpha',
+        title: '温尼贝戈非 GAAP 每股收益为 0.22 美元，低于 0.11 美元；营收为 6.331 亿美元，低于 1,034 万美元',
+        content: 'Winnebago Non-GAAP EPS of $0.22 misses by $0.11, revenue of $633.1M misses by $10.34M',
+        market: 'us',
+      },
+    ],
+    [
+      'Micro-cap SeekingAlpha GAAP EPS wire (<$1B revenue)',
+      {
+        source: 'seekingalpha',
+        title: '东京生活方式 GAAP 每股收益为 0.12 美元，收入为 3.096 亿美元',
+        content: 'Tokyo Lifestyle GAAP EPS of $0.12, revenue of $309.6M',
+        market: 'us',
+      },
+    ],
+    [
+      'Short-seller hypothetical AI profits commentary',
+      {
+        source: 'marketwatch',
+        title: '著名卖空者表示，人工智能的利润“处于类固醇状态”，如果支出下降，那将是坏消息',
+        content: '原始标题: AI profits are ‘on steroids’ and it’s going to be bad news if there’s a decline in spending, says famed short seller',
+        market: 'us',
+      },
+    ],
+    [
+      'Pending investigation without final conclusion',
+      {
+        source: 'eastmoney',
+        title: '协鑫集成：尚未收到立案调查最终结论',
+        content: '关于立案调查事项，公司尚未收到最终结论，将积极配合监管核查。',
+        market: 'a',
+        symbols: ['002506'],
+      },
+    ],
+    [
+      'Political family crypto portfolio YTD gossip',
+      {
+        source: 'yahoo_finance_btc',
+        title: '特朗普家族庞大的加密货币投资组合已损失近 40 亿美元——自新年伊始以来下跌了 88%',
+        content: "原始标题: The Trump family's massive crypto portfolio has shed nearly $4 billion — dropping 88% since the start of the new year",
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Tentative non-mega-cap capex headline ("Eyes $1.1B")',
+      {
+        source: 'wsj',
+        title: '曼卡车和巴士公司在劳工协议后计划在德国投资 11 亿美元',
+        content: '原始标题: Man Truck & Bus Eyes $1.1 Billion Germany Investment Following Labor Deal',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(noisyItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows >=$1B revenue surprises, genuine investigations, and >=5% BTC spot moves', () => {
+    const validItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Target reports $28.4 billion quarterly revenue beat and raises profit outlook',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'eastmoney',
+          title: '某上市公司收到证监会立案调查通知书',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'coindesk',
+          title: 'Bitcoin plunges 8% as spot ETF outflows accelerate',
+          market: 'btc',
+          symbols: ['BTC-USD'],
+        },
+        'crypto_shock',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of validItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
