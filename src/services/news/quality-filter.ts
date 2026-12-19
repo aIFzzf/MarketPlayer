@@ -86,7 +86,14 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     'personal_finance_advice',
     /(?:我的(?:妻子|丈夫|老公|老婆|父母|孩子)|我压力很大|谁是对的|该怎么办[？?]?$)|\b(?:my\s+(?:wife|husband|partner|fianc[eé]e?|kids)\s+wants?\s+to\s+buy|who['’]?s\s+right\??|dear\s+(?:penny|moneyist)|the\s+moneyist)\b/iu,
   ],
+  [
+    'unnamed_listicle_clickbait',
+    /\b\d+\s+(?:[a-z]+\s+){0,3}(?:stocks?|giants?|companies|etfs?|picks?|names?|losers?|winners?)\b.{0,50}\b(?:1|one)\s+(?:of\s+them\s+)?(?:just\s+)?(?:jumped|surged|soared|plunged|dropped|fell|rose)\b|\d+\s*个[^，。]{1,20}(?:巨头|股票|公司|标的).{0,24}(?:其中\s*1\s*个|有\s*1\s*只)/i,
+  ],
 ];
+
+// Syndicated PR-wire datelines and paid market-research SEO report promos (even when republished by Yahoo Finance)
+const MARKET_RESEARCH_PR_RE = /\b(?:global\s+(?:market|strategic\s+business|industry)\s+report(?:\s+\d{4}(?:[-–]\d{4})?)?|market\s+(?:size|forecast|share)\s+report)\b|全球(?:战略业务|市场|行业)报告|\b(?:researchandmarkets(?:\.com)?|marketsandmarkets|grandviewresearch|mordorintelligence|technavio|reportlinker)\b|\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
 
 // Routine daily price recaps without concrete major catalyst (>=5% move, earnings, rate decision, etc.)
 const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌/i;
@@ -182,7 +189,7 @@ function hasMajorPriceMove5Pct(text: string): boolean {
   return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
 }
 
-const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+hospitality\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
+const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
 
 function matchHardNoise(item: Partial<NewsItem>): string | null {
   const headlines = extractHeadlines(item);
@@ -191,6 +198,10 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
   const rawCombined = `${headlines.join('\n')}\n${item.source || ''}\n${item.url || ''}`;
   const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
   const cleanedCombined = cleanedHeadlines.join('\n');
+
+  if (MARKET_RESEARCH_PR_RE.test(`${cleanedCombined}\n${item.content || ''}\n${item.url || ''}`)) {
+    return 'market_research_report';
+  }
 
   for (const [reason, pattern] of HARD_NOISE_PATTERNS) {
     if (headlines.some(h => pattern.test(h)) || cleanedHeadlines.some(h => pattern.test(h))) {

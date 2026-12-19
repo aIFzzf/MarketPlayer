@@ -824,3 +824,85 @@ describe('Clickbait, Target-Cut, Earnings-Preview, and Jawboning Push Guard', ()
     }
   });
 });
+
+describe('Syndicated PR-Wire Market Research, Clickbait Listicle & False Mega-Cap Guard', () => {
+  const blockedNoiseCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'GlobeNewswire / ResearchAndMarkets market report (EN via Yahoo RSS)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'AI in Aviation - Global Market Report 2026-2030 | Capitalize on 27.4% CAGR and $16.47B in Revenue by 2030 with AWS, Microsoft, NVIDIA, Boeing, and Airbus',
+        content: 'Dublin, Dec. 18, 2026 (GLOBE NEWSWIRE) -- "Artificial Intelligence (AI) In Aviation Market Global Report 2026" has been added to ResearchAndMarkets.com\'s offering.',
+        url: 'https://finance.yahoo.com/technology/ai/articles/ai-aviation-global-market-report-142300666.html?.tsrc=rss',
+        market: 'us',
+      },
+    ],
+    [
+      'GlobeNewswire / ResearchAndMarkets strategic business report (CN translated)',
+      {
+        source: 'yahoo_finance_us',
+        title: '片上系统 (SoC) - 2026 年全球战略业务报告：到 2032 年，与 Apple、NVIDIA、高通、三星和英特尔分享 126.6B 美元收入激增的份额',
+        content: 'Dublin, Dec. 18, 2026 (GLOBE NEWSWIRE) -- "System-on-a-Chip (SoC) - Global Strategic Business Report 2026" has been added to ResearchAndMarkets.com\'s offering.',
+        url: 'https://finance.yahoo.com/technology/articles/system-chip-soc-global-strategic-144000723.html?.tsrc=rss',
+        market: 'us',
+      },
+    ],
+    [
+      'Unnamed retail-blog listicle clickbait (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Michael Burry 做空 2 个网络安全巨头，其中 1 个在一个月内暴涨 45%',
+        content: 'Michael Burry says quantum fears have inflated cybersecurity valuations, and Palo Alto answered with another acquisition.',
+        url: 'https://247wallst.com/investing/2026/12/18/michael-burry-is-shorting-2-cybersecurity-giants-and-1-of-them-just-jumped-45-in-a-month/?.tsrc=rss',
+        market: 'us',
+      },
+    ],
+    [
+      'Unnamed retail-blog listicle clickbait (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Michael Burry is shorting 2 cybersecurity giants, and 1 of them just jumped 45% in a month',
+        url: 'https://247wallst.com/investing/2026/12/18/michael-burry-is-shorting-2-cybersecurity-giants-and-1-of-them-just-jumped-45-in-a-month/',
+        market: 'us',
+      },
+    ],
+    [
+      'Apple Hospitality REIT routine dividend (must not match Apple Inc. mega-cap)',
+      {
+        source: 'seekingalpha',
+        title: 'Apple Hospitality 宣布派息 0.08 美元',
+        content: 'Apple Hospitality declares $0.08 dividend',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(blockedNoiseCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects syndicated GlobeNewswire / ResearchAndMarkets reports in ingestion isHighSignalNews', () => {
+    expect(isHighSignalNews({
+      source: 'yahoo_finance_us',
+      title: 'AI in Aviation - Global Market Report 2026-2030 | Capitalize on 27.4% CAGR and $16.47B in Revenue',
+      content: 'Dublin, Dec. 18, 2026 (GLOBE NEWSWIRE) -- Added to ResearchAndMarkets.com\'s offering.',
+    }).pass).toBe(false);
+  });
+
+  it('still passes genuine Apple Inc. corporate catalysts', () => {
+    const scored = scoreNewsImportance({
+      source: 'reuters',
+      title: 'Apple announces $100 billion share buyback',
+      market: 'us',
+    });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+  });
+});
