@@ -289,7 +289,7 @@ button.danger-outline:hover:not(:disabled) {
 /* Paper Account Strip */
 .paper-metrics-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 10px;
 }
 .kpi-card {
@@ -312,6 +312,188 @@ button.danger-outline:hover:not(:disabled) {
 .hint {
   margin-top: 8px;
   font-size: 11.5px;
+}
+
+/* Portfolio Allocation & US Equity P&L Overview */
+.paper-allocation-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.paper-alloc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.paper-alloc-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.paper-alloc-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+.paper-alloc-summary {
+  font-size: 12px;
+}
+.paper-us-pnl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--panel);
+  border: 1px solid rgba(130, 173, 255, 0.32);
+  color: var(--text);
+}
+.paper-us-pnl-chip.positive {
+  border-color: rgba(75, 217, 172, 0.42);
+  background: rgba(75, 217, 172, 0.1);
+}
+.paper-us-pnl-chip.negative {
+  border-color: rgba(255, 124, 139, 0.42);
+  background: rgba(255, 124, 139, 0.1);
+}
+.paper-alloc-bar {
+  display: flex;
+  width: 100%;
+  height: 11px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid var(--border);
+}
+.paper-alloc-seg {
+  height: 100%;
+  min-width: 3px;
+  transition: width 0.25s ease;
+}
+.paper-alloc-seg + .paper-alloc-seg {
+  border-left: 1px solid rgba(11, 16, 24, 0.65);
+}
+.paper-alloc-seg-us_equity { background: #5b93ff; }
+.paper-alloc-seg-commodity { background: #f5c368; }
+.paper-alloc-seg-hk_equity { background: #c084fc; }
+.paper-alloc-seg-crypto { background: #fb923c; }
+.paper-alloc-seg-bond_cash { background: #94a3b8; }
+.paper-alloc-seg-cash { background: rgba(148, 163, 184, 0.22); }
+
+.paper-alloc-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.paper-alloc-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--text);
+}
+.paper-alloc-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.paper-alloc-dot-us_equity { background: #5b93ff; }
+.paper-alloc-dot-commodity { background: #f5c368; }
+.paper-alloc-dot-hk_equity { background: #c084fc; }
+.paper-alloc-dot-crypto { background: #fb923c; }
+.paper-alloc-dot-bond_cash { background: #94a3b8; }
+.paper-alloc-dot-cash { background: rgba(148, 163, 184, 0.5); }
+
+.paper-us-holdings-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+.paper-us-strip-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--blue);
+  white-space: nowrap;
+}
+.paper-us-holding-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+.paper-us-holding-pill strong {
+  color: var(--text);
+}
+.paper-us-holding-pill .ds-weight-tag {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Position weight & P&L degree cells */
+.ds-weight-cell {
+  white-space: nowrap;
+}
+.ds-weight-bar {
+  margin-top: 3px;
+  height: 4px;
+  width: 56px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+.ds-weight-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--blue);
+}
+.ds-pnl-pct-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.ds-pnl-pct-badge.positive {
+  background: rgba(75, 217, 172, 0.14);
+  border: 1px solid rgba(75, 217, 172, 0.38);
+  color: var(--green);
+}
+.ds-pnl-pct-badge.negative {
+  background: rgba(255, 124, 139, 0.14);
+  border: 1px solid rgba(255, 124, 139, 0.38);
+  color: var(--red);
+}
+.ds-pnl-pct-badge.neutral {
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: var(--muted);
 }
 
 /* Controls Panel */

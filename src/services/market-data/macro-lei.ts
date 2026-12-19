@@ -129,14 +129,36 @@ export const EASTMONEY_CN10Y_URL =
 export const EASTMONEY_ISM_PMI_URL =
   'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMICVALUE_USA&columns=REPORT_DATE,VALUE&filter=(INDICATOR_ID=%22EMG00002790%22)&pageSize=24&sortColumns=REPORT_DATE&sortTypes=-1';
 
+export const EASTMONEY_US_MACRO_URL =
+  'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_ECONOMICVALUE_USA&columns=INDICATOR_ID,REPORT_DATE,VALUE&filter=(INDICATOR_ID%20in%20(%22EMG00152118%22,%22EMG00001039%22,%22EMG00002846%22,%22EMG00342254%22,%22EMG00003224%22,%22EMG00342250%22,%22EMG00358536%22))&pageSize=300&sortColumns=REPORT_DATE&sortTypes=-1';
+
+export const BLS_WEEKLY_HOURS_URL =
+  'https://api.bls.gov/publicAPI/v1/timeseries/data/CES3000000007';
+
+export const CHICAGO_FED_NFCI_URL =
+  'https://www.chicagofed.org/-/media/publications/nfci/nfci-data-series-csv.csv';
+
+export const YAHOO_SP500_URL =
+  'https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?range=1y&interval=1d';
+
+export const JAPAN_MOF_JGB_URL =
+  'https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv';
+
+export const JAPAN_MOF_JGB_HIST_URL =
+  'https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/historical/jgbcme_all.csv';
+
+export const ECB_EU10Y_URL =
+  'https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y?lastNObservations=260&detail=dataonly&format=csvdata';
+
 type FredSeriesId = (typeof FRED_SERIES_IDS)[number];
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const DEGRADED_CACHE_TTL_MS = 30 * 1000;
 const LAST_GOOD_TTL_MS = 24 * 60 * 60 * 1000;
-const FRED_TIMEOUT_MS = 8000;
+const FRED_TIMEOUT_MS = 4500;
+const FALLBACK_SOURCE_TIMEOUT_MS = 9000;
 const FRED_CONCURRENCY = 4;
-const FRED_FAIL_FAST_THRESHOLD = 3;
+const FRED_FAIL_FAST_THRESHOLD = 2;
 const MIN_RELIABLE_LIVE_COUNT = 10;
 
 const BASELINE_DOT_PLOT: MacroLeiOverview['dotPlot'] = {
@@ -985,6 +1007,284 @@ async function fetchEastmoneyIsmPmi(): Promise<FredPoint[] | null> {
   }
 }
 
+export interface EastmoneyUsMacroBundle {
+  nfpDiff: FredPoint[];
+  unrate: FredPoint[];
+  umcsent: FredPoint[];
+  durableOrdersMom: FredPoint[];
+  housingStarts: FredPoint[];
+  fedFunds: FredPoint[];
+}
+
+export function parseEastmoneyUsMacro(payload: unknown): EastmoneyUsMacroBundle {
+  const empty: EastmoneyUsMacroBundle = {
+    nfpDiff: [],
+    unrate: [],
+    umcsent: [],
+    durableOrdersMom: [],
+    housingStarts: [],
+    fedFunds: [],
+  };
+  if (!payload || typeof payload !== 'object') return empty;
+  const result = (payload as { result?: unknown }).result;
+  if (!result || typeof result !== 'object') return empty;
+  const data = (result as { data?: unknown }).data;
+  if (!Array.isArray(data)) return empty;
+
+  const byId = new Map<string, Map<string, number>>();
+  for (const row of data) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as { INDICATOR_ID?: unknown; REPORT_DATE?: unknown; VALUE?: unknown };
+    const id = typeof rec.INDICATOR_ID === 'string' ? rec.INDICATOR_ID : '';
+    const day = typeof rec.REPORT_DATE === 'string' ? rec.REPORT_DATE.slice(0, 10) : '';
+    if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    if (rec.VALUE === null || rec.VALUE === undefined) continue;
+    const val = Number(rec.VALUE);
+    if (!Number.isFinite(val)) continue;
+    let map = byId.get(id);
+    if (!map) {
+      map = new Map<string, number>();
+      byId.set(id, map);
+    }
+    map.set(day, Number(val.toFixed(4)));
+  }
+
+  const toSorted = (id: string): FredPoint[] => {
+    const map = byId.get(id);
+    if (!map) return [];
+    return [...map.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([day, value]) => ({ day, value }));
+  };
+
+  const upperMap = byId.get('EMG00342250');
+  const lowerMap = byId.get('EMG00358536');
+  const ffDays = new Set<string>([
+    ...(upperMap ? upperMap.keys() : []),
+    ...(lowerMap ? lowerMap.keys() : []),
+  ]);
+  const fedFunds: FredPoint[] = [...ffDays]
+    .sort()
+    .map(day => {
+      const hi = upperMap?.get(day);
+      const lo = lowerMap?.get(day);
+      const val =
+        hi !== undefined && lo !== undefined
+          ? Number(((hi + lo) / 2).toFixed(3))
+          : (hi ?? lo ?? 0);
+      return { day, value: val };
+    });
+
+  return {
+    nfpDiff: toSorted('EMG00152118'),
+    unrate: toSorted('EMG00001039'),
+    umcsent: toSorted('EMG00002846'),
+    durableOrdersMom: toSorted('EMG00342254'),
+    housingStarts: toSorted('EMG00003224'),
+    fedFunds,
+  };
+}
+
+export function parseBlsSeries(payload: unknown): FredPoint[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const results = (payload as { Results?: unknown }).Results;
+  if (!results || typeof results !== 'object') return [];
+  const series = (results as { series?: unknown }).series;
+  if (!Array.isArray(series) || !series.length) return [];
+  const rows = (series[0] as { data?: unknown })?.data;
+  if (!Array.isArray(rows)) return [];
+
+  const points = new Map<string, number>();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as { year?: unknown; period?: unknown; value?: unknown };
+    const year = typeof rec.year === 'string' ? rec.year : '';
+    const period = typeof rec.period === 'string' ? rec.period : '';
+    if (!/^\d{4}$/.test(year) || !/^M(0[1-9]|1[0-2])$/.test(period)) continue;
+    const val = Number(rec.value);
+    if (!Number.isFinite(val)) continue;
+    const day = `${year}-${period.slice(1)}-01`;
+    points.set(day, Number(val.toFixed(2)));
+  }
+
+  return [...points.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, value]) => ({ day, value }));
+}
+
+export function parseChicagoFedNfciCsv(csv: string): FredPoint[] {
+  const lines = csv.trim().split(/\r?\n/);
+  if (lines.length < 2) return [];
+  const points = new Map<string, number>();
+  for (let i = 1; i < lines.length; i++) {
+    const parts = lines[i].split(',');
+    if (parts.length < 2) continue;
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(parts[0].trim());
+    if (!m) continue;
+    const day = `${m[3]}-${m[1]}-${m[2]}`;
+    const val = Number(parts[1].trim());
+    if (!Number.isFinite(val)) continue;
+    points.set(day, Number(val.toFixed(3)));
+  }
+  return [...points.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, value]) => ({ day, value }));
+}
+
+export function parseJapanMof10yCsv(csv: string): FredPoint[] {
+  const lines = csv.trim().split(/\r?\n/);
+  let col10y = -1;
+  const points = new Map<string, number>();
+  for (const line of lines) {
+    const cols = line.split(',');
+    if (col10y === -1) {
+      const idx = cols.findIndex(c => c.trim() === '10Y');
+      if (idx >= 1) col10y = idx;
+      continue;
+    }
+    if (cols.length <= col10y) continue;
+    const m = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(cols[0].trim());
+    if (!m) continue;
+    const day = `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    const val = Number(cols[col10y].trim());
+    if (!Number.isFinite(val)) continue;
+    points.set(day, Number(val.toFixed(3)));
+  }
+  return [...points.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, value]) => ({ day, value }));
+}
+
+export function parseEcb10yCsv(csv: string): FredPoint[] {
+  const lines = csv.trim().split(/\r?\n/);
+  if (lines.length < 2) return [];
+  const header = lines[0].split(',').map(h => h.trim());
+  const dateIdx = header.indexOf('TIME_PERIOD');
+  const valIdx = header.indexOf('OBS_VALUE');
+  if (dateIdx < 0 || valIdx < 0) return [];
+  const points = new Map<string, number>();
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i].split(',');
+    if (cols.length <= Math.max(dateIdx, valIdx)) continue;
+    const day = cols[dateIdx].trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    const val = Number(cols[valIdx].trim());
+    if (!Number.isFinite(val)) continue;
+    points.set(day, Number(val.toFixed(4)));
+  }
+  return [...points.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, value]) => ({ day, value }));
+}
+
+async function fetchTextWithProxyFallback(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(FALLBACK_SOURCE_TIMEOUT_MS),
+    });
+    if (response.ok) {
+      const text = await response.text();
+      if (text) return text;
+    }
+  } catch {
+    // fall through to proxy-aware axios fetch
+  }
+  if (process.env.JEST_WORKER_ID) return null;
+  try {
+    const { data } = await axios.get<string>(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      timeout: FALLBACK_SOURCE_TIMEOUT_MS,
+      responseType: 'text',
+    });
+    return typeof data === 'string' && data ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchJsonWithProxyFallback(url: string): Promise<unknown | null> {
+  try {
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(FALLBACK_SOURCE_TIMEOUT_MS),
+    });
+    if (response.ok) return await response.json();
+  } catch {
+    // fall through to proxy-aware axios fetch
+  }
+  if (process.env.JEST_WORKER_ID) return null;
+  try {
+    const { data } = await axios.get(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      timeout: FALLBACK_SOURCE_TIMEOUT_MS,
+    });
+    return data ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchEastmoneyUsMacro(): Promise<EastmoneyUsMacroBundle | null> {
+  const json = await fetchJsonWithProxyFallback(EASTMONEY_US_MACRO_URL);
+  if (!json) return null;
+  const parsed = parseEastmoneyUsMacro(json);
+  const hasAny =
+    parsed.nfpDiff.length > 0 ||
+    parsed.unrate.length > 0 ||
+    parsed.umcsent.length > 0 ||
+    parsed.durableOrdersMom.length > 0 ||
+    parsed.housingStarts.length > 0 ||
+    parsed.fedFunds.length > 0;
+  return hasAny ? parsed : null;
+}
+
+async function fetchBlsWeeklyHours(): Promise<FredPoint[] | null> {
+  const json = await fetchJsonWithProxyFallback(BLS_WEEKLY_HOURS_URL);
+  if (!json) return null;
+  const parsed = parseBlsSeries(json);
+  return parsed.length >= 2 ? parsed : null;
+}
+
+async function fetchChicagoFedNfci(): Promise<FredPoint[] | null> {
+  const csv = await fetchTextWithProxyFallback(CHICAGO_FED_NFCI_URL);
+  if (!csv) return null;
+  const parsed = parseChicagoFedNfciCsv(csv);
+  return parsed.length >= 2 ? parsed : null;
+}
+
+async function fetchYahooSp500(): Promise<FredPoint[] | null> {
+  const json = await fetchJsonWithProxyFallback(YAHOO_SP500_URL);
+  if (!json) return null;
+  const parsed = parseYahooFxChart(json);
+  return parsed.length >= 2 ? parsed : null;
+}
+
+async function fetchJapanMof10y(): Promise<FredPoint[] | null> {
+  const [histCsv, curCsv] = await Promise.all([
+    fetchTextWithProxyFallback(JAPAN_MOF_JGB_HIST_URL),
+    fetchTextWithProxyFallback(JAPAN_MOF_JGB_URL),
+  ]);
+  const merged = new Map<string, number>();
+  for (const csv of [histCsv, curCsv]) {
+    if (!csv) continue;
+    for (const pt of parseJapanMof10yCsv(csv)) {
+      merged.set(pt.day, pt.value);
+    }
+  }
+  const out = [...merged.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, value]) => ({ day, value }));
+  return out.length >= 2 ? out : null;
+}
+
+async function fetchEcb10y(): Promise<FredPoint[] | null> {
+  const csv = await fetchTextWithProxyFallback(ECB_EU10Y_URL);
+  if (!csv) return null;
+  const parsed = parseEcb10yCsv(csv);
+  return parsed.length >= 2 ? parsed : null;
+}
+
 function formatSigned(n: number, decimals = 1, suffix = ''): string {
   const sign = n > 0 ? '+' : '';
   return `${sign}${n.toFixed(decimals)}${suffix}`;
@@ -1023,18 +1323,24 @@ function buildOverviewFromSeries(
   timeline: MacroTimelineEvent[] = [],
   staleCount = 0,
   usdJpyPts?: FredPoint[] | null,
+  eastmoneyUsMacro?: EastmoneyUsMacroBundle | null,
 ): MacroLeiOverview {
   const indicators = baselineIndicators();
   const byId = new Map(indicators.map(item => [item.id, item]));
 
   // 1. NFP (PAYEMS MoM change in thousands) + UNRATE
-  const unratePts = seriesMap.UNRATE;
+  const unratePts = seriesMap.UNRATE?.length ? seriesMap.UNRATE : eastmoneyUsMacro?.unrate;
   const latestUnrateVal = unratePts?.length ? unratePts[unratePts.length - 1].value : 4.1;
   const latestUnrate = `${latestUnrateVal.toFixed(1)}%`;
 
-  if (seriesMap.PAYEMS && seriesMap.PAYEMS.length >= 3) {
-    const mom = computeMonthlyDiff(seriesMap.PAYEMS);
-    const t = tail12(mom);
+  const nfpSourcePts =
+    seriesMap.PAYEMS && seriesMap.PAYEMS.length >= 3
+      ? { pts: computeMonthlyDiff(seriesMap.PAYEMS), source: 'FRED' as const }
+      : eastmoneyUsMacro?.nfpDiff && eastmoneyUsMacro.nfpDiff.length >= 2
+        ? { pts: eastmoneyUsMacro.nfpDiff, source: 'Eastmoney' as const }
+        : null;
+  if (nfpSourcePts) {
+    const t = tail12(nfpSourcePts.pts);
     if (t) {
       const ind = byId.get('nfp')!;
       const cur = Math.round(t.latest.value);
@@ -1048,8 +1354,8 @@ function buildOverviewFromSeries(
       ind.prev = `前值 ${prv >= 0 ? '+' : ''}${prv}K`;
       ind.status = cur >= 150 ? 'pos' : cur >= 80 ? 'warn' : 'neg';
       ind.badge = cur >= 150 ? '就业稳健' : cur >= 80 ? '温和放缓' : '就业走弱';
-      ind.note = `最新非农月增 ${ind.value}，失业率 ${latestUnrate}（FRED 实测数据）。`;
-      ind.source = 'FRED';
+      ind.note = `最新非农月增 ${ind.value}，失业率 ${latestUnrate}（${nfpSourcePts.source === 'FRED' ? 'FRED' : 'BLS/东财'} 实测数据）。`;
+      ind.source = nfpSourcePts.source;
     }
   }
 
@@ -1090,10 +1396,15 @@ function buildOverviewFromSeries(
     }
   }
 
-  // 4. Manufacturing New Orders (AMTMNO MoM %)
-  if (seriesMap.AMTMNO && seriesMap.AMTMNO.length >= 3) {
-    const pct = computeMonthlyPctChange(seriesMap.AMTMNO);
-    const t = tail12(pct);
+  // 4. Manufacturing New Orders (AMTMNO MoM % or Eastmoney Durable Goods Orders MoM %)
+  const mfgOrdersSource =
+    seriesMap.AMTMNO && seriesMap.AMTMNO.length >= 3
+      ? { pts: computeMonthlyPctChange(seriesMap.AMTMNO), source: 'FRED' as const }
+      : eastmoneyUsMacro?.durableOrdersMom && eastmoneyUsMacro.durableOrdersMom.length >= 2
+        ? { pts: eastmoneyUsMacro.durableOrdersMom, source: 'Eastmoney' as const }
+        : null;
+  if (mfgOrdersSource) {
+    const t = tail12(mfgOrdersSource.pts);
     if (t) {
       const ind = byId.get('mfg_pmi')!;
       ind.series = t.series;
@@ -1105,7 +1416,7 @@ function buildOverviewFromSeries(
       ind.prev = `前值 ${formatSigned(t.prev.value, 2, '% MoM')}`;
       ind.status = t.latest.value >= 0.2 ? 'pos' : t.latest.value >= -0.3 ? 'warn' : 'neg';
       ind.badge = t.latest.value >= 0.2 ? '订单扩张' : t.latest.value >= -0.3 ? '温和震荡' : '订单收缩';
-      ind.source = 'FRED';
+      ind.source = mfgOrdersSource.source;
     }
   }
 
@@ -1127,10 +1438,15 @@ function buildOverviewFromSeries(
     }
   }
 
-  // 6. Core Capital Goods Orders ex-Aircraft (NEWORDER MoM %)
-  if (seriesMap.NEWORDER && seriesMap.NEWORDER.length >= 3) {
-    const pct = computeMonthlyPctChange(seriesMap.NEWORDER);
-    const t = tail12(pct);
+  // 6. Core Capital Goods Orders ex-Aircraft (NEWORDER MoM % or Eastmoney Durable Orders MoM %)
+  const capGoodsSource =
+    seriesMap.NEWORDER && seriesMap.NEWORDER.length >= 3
+      ? { pts: computeMonthlyPctChange(seriesMap.NEWORDER), source: 'FRED' as const }
+      : eastmoneyUsMacro?.durableOrdersMom && eastmoneyUsMacro.durableOrdersMom.length >= 2
+        ? { pts: eastmoneyUsMacro.durableOrdersMom, source: 'Eastmoney' as const }
+        : null;
+  if (capGoodsSource) {
+    const t = tail12(capGoodsSource.pts);
     if (t) {
       const ind = byId.get('cap_goods')!;
       ind.series = t.series;
@@ -1142,7 +1458,7 @@ function buildOverviewFromSeries(
       ind.prev = `前值 ${formatSigned(t.prev.value, 2, '% MoM')}`;
       ind.status = t.latest.value >= 0.2 ? 'pos' : t.latest.value >= -0.2 ? 'warn' : 'neg';
       ind.badge = t.latest.value >= 0.2 ? 'CapEx 回暖' : t.latest.value >= -0.2 ? '持平观望' : '资本开支走弱';
-      ind.source = 'FRED';
+      ind.source = capGoodsSource.source;
     }
   }
 
@@ -1547,6 +1863,49 @@ export async function getMacroLeiOverview(forceRefresh = false): Promise<MacroLe
       }
     }
 
+    // When FRED is unreachable or partial in production runtime, backfill missing series from
+    // authoritative official direct sources (Eastmoney US Macro, BLS, Chicago Fed, Yahoo, Japan MOF, ECB)
+    let resolvedEastmoneyUsMacro: EastmoneyUsMacroBundle | null = null;
+    if (!process.env.JEST_WORKER_ID && failedFredIds.length > 0) {
+      const needEmUsMacro =
+        !seriesMap.PAYEMS ||
+        !seriesMap.UNRATE ||
+        !seriesMap.UMCSENT ||
+        !seriesMap.AMTMNO ||
+        !seriesMap.NEWORDER ||
+        !seriesMap.PERMIT ||
+        !seriesMap.FEDFUNDS;
+
+      const [emUsMacro, blsHours, chicagoNfci, yahooSp500, japanMof10y, ecbEu10y] = await Promise.all([
+        needEmUsMacro ? fetchEastmoneyUsMacro() : Promise.resolve(null),
+        !seriesMap.AWHMAN ? fetchBlsWeeklyHours() : Promise.resolve(null),
+        !seriesMap.NFCI ? fetchChicagoFedNfci() : Promise.resolve(null),
+        !seriesMap.SP500 ? fetchYahooSp500() : Promise.resolve(null),
+        !seriesMap.IRLTLT01JPM156N ? fetchJapanMof10y() : Promise.resolve(null),
+        !seriesMap.IRLTLT01EZM156N ? fetchEcb10y() : Promise.resolve(null),
+      ]);
+
+      resolvedEastmoneyUsMacro = emUsMacro;
+
+      const backfill = (id: FredSeriesId, pts: FredPoint[] | null | undefined) => {
+        if (!seriesMap[id] && pts && pts.length >= 2) {
+          seriesMap[id] = pts;
+          lastGoodFredSeries[id] = { value: pts, fetchedAt: now };
+        }
+      };
+
+      backfill('UNRATE', emUsMacro?.unrate);
+      backfill('UMCSENT', emUsMacro?.umcsent);
+      backfill('PERMIT', emUsMacro?.housingStarts);
+      backfill('FEDFUNDS', emUsMacro?.fedFunds);
+      backfill('DGS10', resolvedEastmoneyYield?.us10y);
+      backfill('AWHMAN', blsHours);
+      backfill('NFCI', chicagoNfci);
+      backfill('SP500', yahooSp500);
+      backfill('IRLTLT01JPM156N', japanMof10y);
+      backfill('IRLTLT01EZM156N', ecbEu10y);
+    }
+
     const overview = buildOverviewFromSeries(
       seriesMap,
       resolvedHkma,
@@ -1555,6 +1914,7 @@ export async function getMacroLeiOverview(forceRefresh = false): Promise<MacroLe
       timeline,
       staleCount,
       resolvedUsdJpy,
+      resolvedEastmoneyUsMacro,
     );
 
     if (failedFredIds.length > 0 && failedFredIds.length < FRED_SERIES_IDS.length) {

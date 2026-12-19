@@ -14,6 +14,16 @@ import { query } from '../../db/postgres';
 import { getMarketAnalysis } from '../../services/market-data/analysis';
 import { getBenchmarks, getQuote, getCandlesticks } from '../../services/market-data';
 import { buildDailyMarketReview, pushDailyMarketReview } from '../../services/market-data/daily-review';
+import {
+  buildPreMarketReport,
+  getPreMarketSettings,
+  listPreMarketReports,
+  preMarketMarketSchema,
+  preMarketSettingsUpdateSchema,
+  pushPreMarketReport,
+  resolveEffectiveStrategyPrompt,
+  upsertPreMarketSettings,
+} from '../../services/market-data/pre-market-report';
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { getBenchmarkDisplay, getMarketClassification } from '../../services/market-data/benchmarks';
 import { searchStocks } from '../../services/market-data/search';
@@ -109,6 +119,43 @@ router.post('/trade/market-review/push', endpoint(async (_req, res) => {
   const review = await buildDailyMarketReview();
   const results = await pushDailyMarketReview(user, review);
   res.set('Cache-Control', 'no-store').json({ review, results });
+}));
+
+router.get('/trade/pre-market/settings', endpoint(async (_req, res) => {
+  const settings = await getPreMarketSettings(userId(res));
+  res.set('Cache-Control', 'no-store').json(settings);
+}));
+router.put('/trade/pre-market/settings', endpoint(async (req, res) => {
+  const input = preMarketSettingsUpdateSchema.parse(req.body);
+  const settings = await upsertPreMarketSettings(userId(res), input);
+  res.set('Cache-Control', 'no-store').json(settings);
+}));
+router.get('/trade/pre-market/report', endpoint(async (req, res) => {
+  const market = preMarketMarketSchema.parse(req.query.market ?? 'hk');
+  const override = typeof req.query.strategyPrompt === 'string' ? req.query.strategyPrompt.slice(0, 2000) : undefined;
+  const settings = await getPreMarketSettings(userId(res));
+  const strategyPrompt = resolveEffectiveStrategyPrompt(settings, market, override);
+  const report = await buildPreMarketReport({ market, strategyPrompt });
+  res.set('Cache-Control', 'no-store').json(report);
+}));
+router.post('/trade/pre-market/push', endpoint(async (req, res) => {
+  const body = z.object({
+    market: preMarketMarketSchema.default('hk'),
+    strategyPrompt: z.string().trim().max(2000).optional(),
+  }).strict().parse(req.body ?? {});
+  const user = await db.getUserById(userId(res));
+  if (!user) throw new TradeError(404, 'User not found');
+  const settings = await getPreMarketSettings(user.id);
+  const strategyPrompt = resolveEffectiveStrategyPrompt(settings, body.market, body.strategyPrompt);
+  const report = await buildPreMarketReport({ market: body.market, strategyPrompt });
+  const pushed = await pushPreMarketReport(user, report);
+  res.set('Cache-Control', 'no-store').json(pushed);
+}));
+router.get('/trade/pre-market/history', endpoint(async (req, res) => {
+  const market = req.query.market !== undefined ? preMarketMarketSchema.parse(req.query.market) : undefined;
+  const limit = req.query.limit !== undefined ? Number(req.query.limit) : 15;
+  const reports = await listPreMarketReports(userId(res), { market, limit: Number.isFinite(limit) ? limit : 15 });
+  res.set('Cache-Control', 'no-store').json({ reports });
 }));
 
 router.get('/trade/notifications/settings', endpoint(async (_req, res) => {

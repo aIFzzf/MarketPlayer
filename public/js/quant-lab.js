@@ -175,9 +175,195 @@
     return data;
   }
 
-  function renderPaperSummary(account) {
+  function computePortfolioAllocationFromAccount(account) {
+    if (!account || typeof account !== 'object') return null;
+    const totalEquity = Number(account.equity) || 0;
+    const cash = Number(account.cash) || 0;
+    const rawPositions = Array.isArray(account.positions) ? account.positions : [];
+    const byClass = new Map();
+    const normalizedPositions = [];
+    let totalPositionValue = 0;
+
+    for (const pos of rawPositions) {
+      const qty = Number(pos.quantity) || 0;
+      const mark = Number(pos.markPrice ?? pos.lastPrice) || 0;
+      const costBasis = Number(pos.costBasis) || (qty * (Number(pos.averageCost ?? pos.avgPrice) || 0));
+      const marketValue = typeof pos.marketValue === 'number' ? pos.marketValue : qty * mark;
+      const unrealizedPnl = typeof pos.unrealizedPnl === 'number' ? pos.unrealizedPnl : marketValue - costBasis;
+      const unrealizedPnlPct = typeof pos.unrealizedPnlPct === 'number'
+        ? pos.unrealizedPnlPct
+        : (costBasis > 0 ? (unrealizedPnl / costBasis) * 100 : 0);
+      const weightPct = typeof pos.weightPct === 'number'
+        ? pos.weightPct
+        : (totalEquity > 0 ? (marketValue / totalEquity) * 100 : 0);
+      const assetClass = inferAssetClass(pos.symbol, pos.market, pos.assetClass);
+      totalPositionValue += marketValue;
+      normalizedPositions.push({
+        ...pos,
+        assetClass,
+        marketValue,
+        costBasis,
+        unrealizedPnl,
+        unrealizedPnlPct,
+        weightPct,
+      });
+
+      const agg = byClass.get(assetClass) || { positionCount: 0, marketValue: 0, costBasis: 0, unrealizedPnl: 0 };
+      agg.positionCount += 1;
+      agg.marketValue += marketValue;
+      agg.costBasis += costBasis;
+      agg.unrealizedPnl += unrealizedPnl;
+      byClass.set(assetClass, agg);
+    }
+
+    const byAssetClass = [...byClass.entries()]
+      .map(([assetClass, agg]) => ({
+        assetClass,
+        positionCount: agg.positionCount,
+        marketValue: agg.marketValue,
+        costBasis: agg.costBasis,
+        weightPct: totalEquity > 0 ? (agg.marketValue / totalEquity) * 100 : 0,
+        unrealizedPnl: agg.unrealizedPnl,
+        unrealizedPnlPct: agg.costBasis > 0 ? (agg.unrealizedPnl / agg.costBasis) * 100 : 0,
+      }))
+      .sort((a, b) => b.marketValue - a.marketValue);
+
+    const usAgg = byClass.get('us_equity');
+    const usEquitySummary = usAgg
+      ? {
+          positionCount: usAgg.positionCount,
+          marketValue: usAgg.marketValue,
+          costBasis: usAgg.costBasis,
+          weightPct: totalEquity > 0 ? (usAgg.marketValue / totalEquity) * 100 : 0,
+          unrealizedPnl: usAgg.unrealizedPnl,
+          unrealizedPnlPct: usAgg.costBasis > 0 ? (usAgg.unrealizedPnl / usAgg.costBasis) * 100 : 0,
+        }
+      : { positionCount: 0, marketValue: 0, costBasis: 0, weightPct: 0, unrealizedPnl: 0, unrealizedPnlPct: 0 };
+
+    return {
+      allocation: {
+        totalEquity,
+        totalPositionValue,
+        totalPositionPct: totalEquity > 0 ? (totalPositionValue / totalEquity) * 100 : 0,
+        cash,
+        cashPct: totalEquity > 0 ? (cash / totalEquity) * 100 : 0,
+        byAssetClass,
+        usEquitySummary,
+      },
+      positions: normalizedPositions,
+    };
+  }
+
+  function renderPortfolioAllocation(allocation, allPositions, sleeves) {
+    if (!allocation || typeof allocation !== 'object') return;
+    const posPctEl = $('paper-position-pct');
+    const summaryEl = $('paper-alloc-summary');
+    const usPnlEl = $('paper-us-pnl-summary');
+    const barEl = $('paper-alloc-bar');
+    const legendEl = $('paper-alloc-legend');
+    const usStripEl = $('paper-us-holdings-strip');
+
+    const totalPosPct = Number(allocation.totalPositionPct) || 0;
+    const cashPct = Number(allocation.cashPct) || 0;
+    const totalPosVal = Number(allocation.totalPositionValue) || 0;
+    const cashVal = Number(allocation.cash) || 0;
+    const totalEquity = Number(allocation.totalEquity) || 0;
+
+    if (posPctEl) {
+      posPctEl.textContent = formatPct(totalPosPct, 1);
+      posPctEl.className = 'kpi-value';
+    }
+
+    if (summaryEl) {
+      let sleevePart = '';
+      if (sleeves && (sleeves.long_term || sleeves.short_term)) {
+        const longW = typeof sleeves.long_term?.portfolioWeightPct === 'number'
+          ? sleeves.long_term.portfolioWeightPct
+          : (totalEquity > 0 ? ((Number(sleeves.long_term?.allocatedUsd) || 0) / totalEquity) * 100 : 0);
+        const shortW = typeof sleeves.short_term?.portfolioWeightPct === 'number'
+          ? sleeves.short_term.portfolioWeightPct
+          : (totalEquity > 0 ? ((Number(sleeves.short_term?.allocatedUsd) || 0) / totalEquity) * 100 : 0);
+        sleevePart = ` ｜ 长线 ${formatPct(longW, 1)} · 短线 ${formatPct(shortW, 1)}`;
+      }
+      summaryEl.textContent = `总持仓 ${formatPct(totalPosPct, 1)} (${formatCurrency(totalPosVal)}) · 现金 ${formatPct(cashPct, 1)} (${formatCurrency(cashVal)})${sleevePart}`;
+    }
+
+    if (usPnlEl) {
+      const us = allocation.usEquitySummary;
+      if (us && us.positionCount > 0) {
+        const pnl = Number(us.unrealizedPnl) || 0;
+        const pnlPct = Number(us.unrealizedPnlPct) || 0;
+        const cls = pnl > 0 ? 'positive' : pnl < 0 ? 'negative' : '';
+        usPnlEl.className = `paper-us-pnl-chip ${cls}`;
+        usPnlEl.innerHTML = `🇺🇸 美股持仓 ${escapeHtml(String(us.positionCount))} 笔 · 占总盘 <strong>${escapeHtml(formatPct(us.weightPct, 1))}</strong> (${escapeHtml(formatCurrency(us.marketValue))}) · 盈亏 <strong class="${cls}">${escapeHtml(`${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)}`)} (${escapeHtml(formatSignedPct(pnlPct))})</strong>`;
+      } else {
+        usPnlEl.className = 'paper-us-pnl-chip';
+        usPnlEl.textContent = '🇺🇸 美股持仓 0 笔 · 占总盘 0.0% · 盈亏 —';
+      }
+    }
+
+    const byAssetClass = Array.isArray(allocation.byAssetClass) ? allocation.byAssetClass : [];
+    if (barEl) {
+      const segments = [];
+      for (const item of byAssetClass) {
+        const w = Math.max(0, Number(item.weightPct) || 0);
+        if (w <= 0) continue;
+        const meta = ASSET_CLASS_META[item.assetClass] || ASSET_CLASS_META.us_equity;
+        const title = `${meta.label}：占总盘 ${formatPct(w, 1)} (${formatCurrency(item.marketValue)}) · 盈亏 ${formatSignedPct(item.unrealizedPnlPct)}`;
+        segments.push(`<div class="paper-alloc-seg paper-alloc-seg-${escapeHtml(item.assetClass)}" style="width:${Math.min(100, w).toFixed(2)}%;" title="${escapeHtml(title)}"></div>`);
+      }
+      if (cashPct > 0 || segments.length === 0) {
+        const cw = segments.length === 0 ? 100 : Math.max(0, cashPct);
+        segments.push(`<div class="paper-alloc-seg paper-alloc-seg-cash" style="width:${Math.min(100, cw).toFixed(2)}%;" title="可用现金：${escapeHtml(formatPct(cashPct, 1))} (${escapeHtml(formatCurrency(cashVal))})"></div>`);
+      }
+      barEl.innerHTML = segments.join('');
+    }
+
+    if (legendEl) {
+      const items = [];
+      for (const item of byAssetClass) {
+        const meta = ASSET_CLASS_META[item.assetClass] || ASSET_CLASS_META.us_equity;
+        const pnlPct = Number(item.unrealizedPnlPct) || 0;
+        const pnlCls = pnlPct > 0 ? 'positive' : pnlPct < 0 ? 'negative' : 'muted';
+        items.push(`<span class="paper-alloc-item"><span class="paper-alloc-dot paper-alloc-dot-${escapeHtml(item.assetClass)}"></span><span>${escapeHtml(meta.label)}</span><strong>${escapeHtml(formatPct(item.weightPct, 1))}</strong><span class="muted">${escapeHtml(formatCurrency(item.marketValue))}</span><span class="${pnlCls}">${escapeHtml(formatSignedPct(pnlPct))}</span></span>`);
+      }
+      items.push(`<span class="paper-alloc-item"><span class="paper-alloc-dot paper-alloc-dot-cash"></span><span>可用现金</span><strong>${escapeHtml(formatPct(cashPct, 1))}</strong><span class="muted">${escapeHtml(formatCurrency(cashVal))}</span></span>`);
+      legendEl.innerHTML = items.join('');
+    }
+
+    if (usStripEl) {
+      const usPositions = (Array.isArray(allPositions) ? allPositions : [])
+        .filter(pos => inferAssetClass(pos.symbol, pos.market, pos.assetClass) === 'us_equity')
+        .sort((a, b) => (Number(b.weightPct) || 0) - (Number(a.weightPct) || 0));
+      if (usPositions.length === 0) {
+        usStripEl.hidden = true;
+        usStripEl.innerHTML = '';
+      } else {
+        usStripEl.hidden = false;
+        const chips = usPositions.map(pos => {
+          const mv = typeof pos.marketValue === 'number'
+            ? pos.marketValue
+            : (Number(pos.quantity) || 0) * (Number(pos.markPrice ?? pos.lastPrice) || 0);
+          const w = typeof pos.weightPct === 'number'
+            ? pos.weightPct
+            : (totalEquity > 0 ? (mv / totalEquity) * 100 : 0);
+          const costBasis = Number(pos.costBasis) || ((Number(pos.quantity) || 0) * (Number(pos.averageCost ?? pos.avgPrice) || 0));
+          const pnl = typeof pos.unrealizedPnl === 'number' ? pos.unrealizedPnl : mv - costBasis;
+          const pnlPct = typeof pos.unrealizedPnlPct === 'number'
+            ? pos.unrealizedPnlPct
+            : (costBasis > 0 ? (pnl / costBasis) * 100 : 0);
+          const cls = pnlPct > 0 ? 'positive' : pnlPct < 0 ? 'negative' : 'neutral';
+          return `<span class="paper-us-holding-pill"><strong>${escapeHtml(pos.symbol)}</strong><span class="ds-weight-tag">占比 ${escapeHtml(formatPct(w, 1))}</span><span class="ds-pnl-pct-badge ${cls}">${escapeHtml(formatSignedPct(pnlPct))}</span><span class="${cls}">${escapeHtml(`${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)}`)}</span></span>`;
+        });
+        usStripEl.innerHTML = `<span class="paper-us-strip-label">美股持仓盈亏：</span>${chips.join('')}`;
+      }
+    }
+  }
+
+  function renderPaperSummary(account, options = {}) {
     const equityEl = $('paper-equity');
     const cashEl = $('paper-cash');
+    const posPctEl = $('paper-position-pct');
     const realizedEl = $('paper-realized');
     const unrealizedEl = $('paper-unrealized');
     const tradesEl = $('paper-trades');
@@ -185,6 +371,12 @@
 
     if (equityEl) equityEl.textContent = formatCurrency(account.equity);
     if (cashEl) cashEl.textContent = formatCurrency(account.cash);
+    if (posPctEl) {
+      const equity = Number(account.equity) || 0;
+      const cash = Number(account.cash) || 0;
+      const posPct = equity > 0 ? Math.max(0, ((equity - cash) / equity) * 100) : 0;
+      posPctEl.textContent = formatPct(posPct, 1);
+    }
     if (realizedEl) {
       realizedEl.textContent = `${account.realizedPnl >= 0 ? '+' : ''}${formatCurrency(account.realizedPnl)}`;
       realizedEl.className = `kpi-value ${account.realizedPnl >= 0 ? 'positive' : 'negative'}`;
@@ -197,6 +389,13 @@
     if (ddEl) {
       ddEl.textContent = formatPct(account.maxDrawdownPct);
       ddEl.className = `kpi-value ${account.maxDrawdownPct > 10 ? 'negative' : ''}`;
+    }
+
+    if (!options.skipAllocation) {
+      const computed = computePortfolioAllocationFromAccount(account);
+      if (computed) {
+        renderPortfolioAllocation(computed.allocation, computed.positions, state.dsStatus?.sleeves);
+      }
     }
   }
 
@@ -636,8 +835,10 @@
     if (!ledgerRows.length) {
       ledgerHtml += '<p class="muted">该策略在所选区间内无触发成交。</p></div>';
     } else {
-      ledgerHtml += '<div class="table-wrap"><table><thead><tr><th>轮次</th><th>日期</th><th>方向</th><th>数量</th><th>参考价</th><th>成交价</th><th>手续费</th><th>已实现盈亏</th><th>触发原因</th></tr></thead><tbody>';
+      ledgerHtml += '<div class="table-wrap"><table><thead><tr><th>轮次</th><th>日期</th><th>方向</th><th>数量</th><th>参考价</th><th>成交价</th><th>手续费</th><th>已实现盈亏</th><th>盈亏程度</th><th>触发原因</th></tr></thead><tbody>';
       for (const { round, trade } of ledgerRows.slice(0, 50)) {
+        const pnlPct = computeTradeRealizedPnlPct(trade);
+        const pctCls = pnlPct == null ? 'neutral' : pnlPct > 0 ? 'positive' : pnlPct < 0 ? 'negative' : 'neutral';
         ledgerHtml += `<tr>
           <td>#${escapeHtml(String(round))}</td>
           <td>${escapeHtml(formatDate(trade.timestamp))}</td>
@@ -647,6 +848,7 @@
           <td>${escapeHtml(formatNum(trade.fillPrice, 2))}</td>
           <td>${escapeHtml(formatNum(trade.commission, 2))}</td>
           <td class="${trade.realizedPnl >= 0 ? 'positive' : 'negative'}">${trade.side === 'sell' ? escapeHtml(formatSignedNum(trade.realizedPnl, 2)) : '—'}</td>
+          <td>${trade.side === 'sell' && pnlPct != null ? `<span class="ds-pnl-pct-badge ${pctCls}">${escapeHtml(formatSignedPct(pnlPct))}</span>` : '<span class="muted">—</span>'}</td>
           <td>${escapeHtml(trade.reason)}</td>
         </tr>`;
       }
@@ -1154,7 +1356,26 @@
     return Number(value.toFixed(4)).toString();
   }
 
-  function renderSleevePositionsTable(containerId, positions, emptyText) {
+  function computeTradeRealizedPnlPct(trade) {
+    if (!trade || typeof trade !== 'object') return null;
+    const side = String(trade.side || trade.action || '').trim().toLowerCase();
+    if (side !== 'sell') return null;
+    if (typeof trade.realizedPnlPct === 'number' && Number.isFinite(trade.realizedPnlPct)) {
+      return trade.realizedPnlPct;
+    }
+    const qty = Number(trade.quantity);
+    const fillPrice = Number(trade.fillPrice ?? trade.price ?? trade.referencePrice);
+    const commission = Number(trade.commission) || 0;
+    const realizedPnl = Number(trade.realizedPnl);
+    if (!Number.isFinite(qty) || !Number.isFinite(fillPrice) || !Number.isFinite(realizedPnl)) {
+      return null;
+    }
+    const inferredCost = qty * fillPrice - commission - realizedPnl;
+    if (!Number.isFinite(inferredCost) || inferredCost <= 1e-9) return 0;
+    return (realizedPnl / inferredCost) * 100;
+  }
+
+  function renderSleevePositionsTable(containerId, positions, emptyText, totalEquity = 0) {
     const container = $(containerId);
     if (!container) return;
     const list = Array.isArray(positions) ? positions : [];
@@ -1163,30 +1384,46 @@
       return;
     }
 
-    let html = '<table class="ds-positions-table"><thead><tr><th>标的</th><th>数量</th><th>成本价</th><th>现价</th><th>浮盈亏</th><th>SL / TP</th><th>策略理由</th></tr></thead><tbody>';
+    let html = '<table class="ds-positions-table"><thead><tr><th>标的</th><th>持仓占比</th><th>数量</th><th>成本价</th><th>现价</th><th>浮盈亏 / 程度</th><th>SL / TP</th><th>策略理由</th></tr></thead><tbody>';
     for (const pos of list) {
       const assetBadge = renderAssetClassBadge(pos.symbol, pos.market, pos.assetClass);
-      const pnl = typeof pos.unrealizedPnl === 'number' ? pos.unrealizedPnl : null;
-      const pnlPct = typeof pos.unrealizedPnlPct === 'number' ? pos.unrealizedPnlPct : null;
-      const pnlClass = (pnlPct != null ? pnlPct : (pnl ?? 0)) >= 0 ? 'positive' : 'negative';
-      const pnlText = pnlPct != null
-        ? `${formatSignedPct(pnlPct)}${pnl != null ? `<div class="ds-sub-num">${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)}</div>` : ''}`
-        : (pnl != null ? `${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)}` : '—');
-      const slText = typeof pos.stopLossPct === 'number' ? `-${formatNum(pos.stopLossPct, 1)}%` : '—';
-      const tpText = typeof pos.takeProfitPct === 'number' ? `+${formatNum(pos.takeProfitPct, 1)}%` : '—';
       const avgPrice = pos.averageCost ?? pos.avgPrice;
       const lastPrice = pos.markPrice ?? pos.lastPrice;
+      const marketValue = typeof pos.marketValue === 'number'
+        ? pos.marketValue
+        : (Number(pos.quantity) || 0) * (Number(lastPrice) || 0);
+      const costBasis = Number(pos.costBasis) || ((Number(pos.quantity) || 0) * (Number(avgPrice) || 0));
+      const weightPct = typeof pos.weightPct === 'number' && Number.isFinite(pos.weightPct)
+        ? pos.weightPct
+        : (totalEquity > 0 ? (marketValue / totalEquity) * 100 : null);
+      const pnl = typeof pos.unrealizedPnl === 'number' ? pos.unrealizedPnl : (marketValue - costBasis);
+      const pnlPct = typeof pos.unrealizedPnlPct === 'number'
+        ? pos.unrealizedPnlPct
+        : (costBasis > 0 ? (pnl / costBasis) * 100 : null);
+      const pnlClass = (pnlPct != null ? pnlPct : (pnl ?? 0)) >= 0 ? 'positive' : 'negative';
+      const pnlBadgeCls = pnlPct == null ? 'neutral' : pnlPct > 0 ? 'positive' : pnlPct < 0 ? 'negative' : 'neutral';
+      const pnlText = pnlPct != null
+        ? `<span class="ds-pnl-pct-badge ${pnlBadgeCls}">${escapeHtml(formatSignedPct(pnlPct))}</span>${pnl != null ? `<div class="ds-sub-num">${escapeHtml(`${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)}`)}</div>` : ''}`
+        : (pnl != null ? `<strong>${escapeHtml(`${pnl >= 0 ? '+' : ''}${formatCurrency(pnl)}`)}</strong>` : '—');
+      const slText = typeof pos.stopLossPct === 'number' ? `-${formatNum(pos.stopLossPct, 1)}%` : '—';
+      const tpText = typeof pos.takeProfitPct === 'number' ? `+${formatNum(pos.takeProfitPct, 1)}%` : '—';
       const reasonText = pos.lastSignalReason || pos.reason || '—';
+      const weightFill = weightPct != null ? Math.min(100, Math.max(0, weightPct)) : 0;
 
       html += `<tr>
         <td>
           <div class="ds-sym-code">${escapeHtml(pos.symbol)}</div>
           <div class="ds-sym-meta-row">${assetBadge}</div>
         </td>
+        <td class="ds-weight-cell">
+          <strong>${weightPct != null ? escapeHtml(formatPct(weightPct, 1)) : '—'}</strong>
+          <div class="ds-sub-num muted">${escapeHtml(formatCurrency(marketValue))}</div>
+          ${weightPct != null ? `<div class="ds-weight-bar" title="占整个模拟盘 ${escapeHtml(formatPct(weightPct, 2))}"><div class="ds-weight-bar-fill" style="width:${weightFill.toFixed(1)}%;"></div></div>` : ''}
+        </td>
         <td>${escapeHtml(formatQty(pos.quantity))}</td>
         <td>${escapeHtml(formatNum(avgPrice, 2))}</td>
         <td>${escapeHtml(formatNum(lastPrice, 2))}</td>
-        <td class="${pnlClass}"><strong>${pnlText}</strong></td>
+        <td class="${pnlClass}">${pnlText}</td>
         <td class="ds-sltp-cell"><span class="negative">${escapeHtml(slText)}</span> / <span class="positive">${escapeHtml(tpText)}</span></td>
         <td class="ds-reason-cell" title="${escapeHtml(reasonText)}">${escapeHtml(reasonText)}</td>
       </tr>`;
@@ -1271,6 +1508,14 @@
     const quantity = typeof raw.quantity === 'number' ? raw.quantity : null;
     const commission = typeof raw.commission === 'number' && Number.isFinite(raw.commission) ? raw.commission : 0;
     const realizedPnl = typeof raw.realizedPnl === 'number' && Number.isFinite(raw.realizedPnl) ? raw.realizedPnl : null;
+    const realizedPnlPct = computeTradeRealizedPnlPct({
+      side,
+      quantity,
+      fillPrice,
+      commission,
+      realizedPnl,
+      realizedPnlPct: raw.realizedPnlPct,
+    });
     const rawTime = raw.executedAt || raw.timestamp || null;
     const timestampMs = parseTimestampMs(rawTime);
     const reason = raw.signalReason || raw.reason || '';
@@ -1292,6 +1537,7 @@
       referencePrice: typeof raw.referencePrice === 'number' ? raw.referencePrice : null,
       commission,
       realizedPnl,
+      realizedPnlPct,
       timestamp: rawTime,
       timestampMs,
       reason,
@@ -1336,7 +1582,9 @@
       const hasClosed = sellTrades > 0 || (winningTrades + losingTrades) > 0;
       return {
         totalTrades: Number(srv.totalTrades) || trades.length,
+        sellTrades,
         totalRealizedPnl: typeof srv.totalRealizedPnl === 'number' && Number.isFinite(srv.totalRealizedPnl) ? srv.totalRealizedPnl : 0,
+        totalRealizedPnlPct: hasClosed && typeof srv.totalRealizedPnlPct === 'number' && Number.isFinite(srv.totalRealizedPnlPct) ? srv.totalRealizedPnlPct : null,
         winRatePct: hasClosed && typeof srv.winRatePct === 'number' && Number.isFinite(srv.winRatePct) ? srv.winRatePct : null,
         totalCommission: typeof srv.totalCommission === 'number' && Number.isFinite(srv.totalCommission) ? srv.totalCommission : 0,
       };
@@ -1346,6 +1594,7 @@
     let winningTrades = 0;
     let losingTrades = 0;
     let totalRealizedPnl = 0;
+    let totalClosedCost = 0;
     let totalCommission = 0;
     for (const t of trades) {
       totalCommission += t.commission || 0;
@@ -1357,14 +1606,21 @@
         if (typeof t.realizedPnl === 'number') {
           if (t.realizedPnl > 0) winningTrades += 1;
           else if (t.realizedPnl < 0) losingTrades += 1;
+          const inferredCost = (Number(t.quantity) || 0) * (Number(t.fillPrice) || 0) - (t.commission || 0) - t.realizedPnl;
+          if (Number.isFinite(inferredCost) && inferredCost > 0) {
+            totalClosedCost += inferredCost;
+          }
         }
       }
     }
     const decided = winningTrades + losingTrades;
     const winRatePct = decided > 0 ? (winningTrades / decided) * 100 : (sellTrades > 0 ? 0 : null);
+    const totalRealizedPnlPct = sellTrades > 0 && totalClosedCost > 0 ? (totalRealizedPnl / totalClosedCost) * 100 : null;
     return {
       totalTrades: trades.length,
+      sellTrades,
       totalRealizedPnl,
+      totalRealizedPnlPct,
       winRatePct,
       totalCommission,
     };
@@ -1394,7 +1650,8 @@
     if (totalEl) totalEl.textContent = String(summary.totalTrades);
     if (pnlEl) {
       const pnlVal = summary.totalRealizedPnl;
-      pnlEl.textContent = `${pnlVal >= 0 ? '+' : ''}${formatCurrency(pnlVal)}`;
+      const pctSuffix = summary.totalRealizedPnlPct != null ? ` (${formatSignedPct(summary.totalRealizedPnlPct)})` : '';
+      pnlEl.textContent = `${pnlVal >= 0 ? '+' : ''}${formatCurrency(pnlVal)}${pctSuffix}`;
       pnlEl.className = pnlVal > 0 ? 'positive' : pnlVal < 0 ? 'negative' : '';
     }
     if (winRateEl) {
@@ -1423,7 +1680,7 @@
       return;
     }
 
-    let html = '<table class="ds-history-table"><thead><tr><th class="col-left">时间</th><th class="col-left">仓位</th><th class="col-left">资产</th><th class="col-left">标的</th><th class="col-left">方向</th><th>数量</th><th>成交价</th><th>已实现盈亏</th><th class="col-left">策略 / 触发原因</th></tr></thead><tbody>';
+    let html = '<table class="ds-history-table"><thead><tr><th class="col-left">时间</th><th class="col-left">仓位</th><th class="col-left">资产</th><th class="col-left">标的</th><th class="col-left">方向</th><th>数量</th><th>成交价</th><th>已实现盈亏</th><th>盈亏程度</th><th class="col-left">策略 / 触发原因</th></tr></thead><tbody>';
     for (const trade of shown) {
       let sleeveBadge = '<span class="ds-sleeve-badge ds-sleeve-badge-neutral">模拟盘</span>';
       if (trade.sleeve === 'long_term') {
@@ -1439,6 +1696,11 @@
       const showPnl = (isSell || (trade.realizedPnl != null && trade.realizedPnl !== 0)) && trade.realizedPnl != null;
       const pnlCls = showPnl ? (trade.realizedPnl >= 0 ? 'positive' : 'negative') : 'muted';
       const pnlStr = showPnl ? `${trade.realizedPnl >= 0 ? '+' : ''}${formatCurrency(trade.realizedPnl)}` : '—';
+      const pnlPct = showPnl ? trade.realizedPnlPct : null;
+      const pnlPctCls = pnlPct == null ? 'neutral' : pnlPct > 0 ? 'positive' : pnlPct < 0 ? 'negative' : 'neutral';
+      const pnlPctHtml = pnlPct != null
+        ? `<span class="ds-pnl-pct-badge ${pnlPctCls}">${escapeHtml(formatSignedPct(pnlPct))}</span>`
+        : '<span class="muted">—</span>';
       const reasonText = trade.reason || '—';
 
       html += `<tr>
@@ -1450,6 +1712,7 @@
         <td>${escapeHtml(formatQty(trade.quantity))}</td>
         <td>${escapeHtml(formatNum(trade.fillPrice, 2))}</td>
         <td class="${pnlCls}"><strong>${escapeHtml(pnlStr)}</strong></td>
+        <td>${pnlPctHtml}</td>
         <td class="col-left ds-hist-reason" title="${escapeHtml(reasonText)}">${escapeHtml(reasonText)}</td>
       </tr>`;
     }
@@ -1512,10 +1775,22 @@
     if (longPctEl) longPctEl.textContent = formatBudgetPct(longSleeve.budgetPct, '60%');
     if (shortPctEl) shortPctEl.textContent = formatBudgetPct(shortSleeve.budgetPct, '40%');
 
+    const totalEquity = Number(data.portfolioAllocation?.totalEquity ?? data.accountSummary?.equity) || 0;
     const longAllocEl = $('ds-long-allocated');
     const shortAllocEl = $('ds-short-allocated');
     if (longAllocEl) longAllocEl.textContent = formatCurrency(longSleeve.allocatedUsd);
     if (shortAllocEl) shortAllocEl.textContent = formatCurrency(shortSleeve.allocatedUsd);
+
+    const longWeightEl = $('ds-long-weight');
+    const shortWeightEl = $('ds-short-weight');
+    const longWeightPct = typeof longSleeve.portfolioWeightPct === 'number'
+      ? longSleeve.portfolioWeightPct
+      : (totalEquity > 0 ? ((Number(longSleeve.allocatedUsd) || 0) / totalEquity) * 100 : 0);
+    const shortWeightPct = typeof shortSleeve.portfolioWeightPct === 'number'
+      ? shortSleeve.portfolioWeightPct
+      : (totalEquity > 0 ? ((Number(shortSleeve.allocatedUsd) || 0) / totalEquity) * 100 : 0);
+    if (longWeightEl) longWeightEl.textContent = formatPct(longWeightPct, 1);
+    if (shortWeightEl) shortWeightEl.textContent = formatPct(shortWeightPct, 1);
 
     const longPosCount = Array.isArray(longSleeve.positions) ? longSleeve.positions.length : 0;
     const shortPosCount = Array.isArray(shortSleeve.positions) ? shortSleeve.positions.length : 0;
@@ -1527,14 +1802,21 @@
     if ($('ds-long-trades-count')) $('ds-long-trades-count').textContent = String(longTradesCount);
     if ($('ds-short-trades-count')) $('ds-short-trades-count').textContent = String(shortTradesCount);
 
-    renderSleevePositionsTable('ds-long-positions', longSleeve.positions, '暂无长线模拟持仓');
-    renderSleevePositionsTable('ds-short-positions', shortSleeve.positions, '暂无短线模拟持仓');
+    renderSleevePositionsTable('ds-long-positions', longSleeve.positions, '暂无长线模拟持仓', totalEquity);
+    renderSleevePositionsTable('ds-short-positions', shortSleeve.positions, '暂无短线模拟持仓', totalEquity);
     renderDiscoveryRadar(data.discoveredCandidates);
     renderDualSleeveTradeHistory(data);
     renderDsWarnings(data.warnings);
 
+    const allSleevePositions = [
+      ...(Array.isArray(longSleeve.positions) ? longSleeve.positions : []),
+      ...(Array.isArray(shortSleeve.positions) ? shortSleeve.positions : []),
+    ];
     if (data.accountSummary && typeof data.accountSummary === 'object') {
-      renderPaperSummary(data.accountSummary);
+      renderPaperSummary(data.accountSummary, { skipAllocation: Boolean(data.portfolioAllocation) });
+    }
+    if (data.portfolioAllocation && typeof data.portfolioAllocation === 'object') {
+      renderPortfolioAllocation(data.portfolioAllocation, allSleevePositions, data.sleeves);
     }
 
     if (running) {

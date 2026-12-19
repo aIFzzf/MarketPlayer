@@ -15,10 +15,15 @@ import {
   getMacroLeiOverview,
   HKMA_AGGREGATE_BALANCE_URL,
   MACRO_LEI_CATEGORIES,
+  parseBlsSeries,
+  parseChicagoFedNfciCsv,
   parseEastmoneyCn10yYield,
   parseEastmoneyIsmPmi,
+  parseEastmoneyUsMacro,
+  parseEcb10yCsv,
   parseFredCsv,
   parseHkmaAggregateBalance,
+  parseJapanMof10yCsv,
 } from '../src/services/market-data/macro-lei';
 import { buildMacroQuantAdvice } from '../src/services/quant/macro-advisor';
 
@@ -536,5 +541,64 @@ describe('Macro LEI service & route', () => {
     expect(second.indicators.find(i => i.id === 'nfp')!.value).toBe('+40K');
     expect(second.indicators.find(i => i.id === 'jobless_claims')!.value).toBe('29.5 万');
     expect(second.staleCount).toBeGreaterThanOrEqual(3);
+  });
+
+  it('parses authoritative fallback sources (Eastmoney US macro, BLS, Chicago Fed NFCI, Japan MOF, ECB)', () => {
+    const emBundle = parseEastmoneyUsMacro({
+      result: {
+        data: [
+          { INDICATOR_ID: 'EMG00152118', REPORT_DATE: '2026-11-01 00:00:00', VALUE: -6 },
+          { INDICATOR_ID: 'EMG00152118', REPORT_DATE: '2026-10-01 00:00:00', VALUE: 144 },
+          { INDICATOR_ID: 'EMG00001039', REPORT_DATE: '2026-11-01 00:00:00', VALUE: 4.0 },
+          { INDICATOR_ID: 'EMG00002846', REPORT_DATE: '2026-12-01 00:00:00', VALUE: 55.7 },
+          { INDICATOR_ID: 'EMG00342254', REPORT_DATE: '2026-10-01 00:00:00', VALUE: 0.2 },
+          { INDICATOR_ID: 'EMG00003224', REPORT_DATE: '2026-11-01 00:00:00', VALUE: 1191 },
+          { INDICATOR_ID: 'EMG00342250', REPORT_DATE: '2026-12-01 00:00:00', VALUE: 4.25 },
+          { INDICATOR_ID: 'EMG00358536', REPORT_DATE: '2026-12-01 00:00:00', VALUE: 4.0 },
+        ],
+      },
+    });
+    expect(emBundle.nfpDiff).toEqual([
+      { day: '2026-10-01', value: 144 },
+      { day: '2026-11-01', value: -6 },
+    ]);
+    expect(emBundle.fedFunds).toEqual([{ day: '2026-12-01', value: 4.125 }]);
+    expect(emBundle.housingStarts).toEqual([{ day: '2026-11-01', value: 1191 }]);
+
+    expect(
+      parseBlsSeries({
+        Results: {
+          series: [
+            {
+              data: [
+                { year: '2026', period: 'M11', value: '41.9' },
+                { year: '2026', period: 'M10', value: '41.8' },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toEqual([
+      { day: '2026-10-01', value: 41.8 },
+      { day: '2026-11-01', value: 41.9 },
+    ]);
+
+    expect(
+      parseChicagoFedNfciCsv('Friday_of_Week,NFCI,ANFCI\n04/17/2026,-0.498,-0.472\n04/24/2026,-0.518,-0.49'),
+    ).toEqual([
+      { day: '2026-04-17', value: -0.498 },
+      { day: '2026-04-24', value: -0.518 },
+    ]);
+
+    expect(
+      parseJapanMof10yCsv('Interest Rate\nDate,1Y,2Y,3Y,4Y,5Y,6Y,7Y,8Y,9Y,10Y\n2026/12/1,1.6,1.8,1.9,2.0,2.1,2.2,2.3,2.4,2.5,2.724'),
+    ).toEqual([{ day: '2026-12-01', value: 2.724 }]);
+
+    expect(
+      parseEcb10yCsv('KEY,TIME_PERIOD,OBS_VALUE\nYC.SR_10Y,2026-12-15,3.1588\nYC.SR_10Y,2026-12-16,3.1524'),
+    ).toEqual([
+      { day: '2026-12-15', value: 3.1588 },
+      { day: '2026-12-16', value: 3.1524 },
+    ]);
   });
 });

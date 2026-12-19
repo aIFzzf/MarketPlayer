@@ -32,7 +32,7 @@ export interface PaperPosition {
 export interface PaperTrade {
   id: number; symbol: string; market: ChartMarket; side: 'buy' | 'sell';
   quantity: number; referencePrice: number; fillPrice: number; commission: number;
-  realizedPnl: number; timestamp: number; reason: 'manual' | 'signal' | 'stop_loss' | 'take_profit' | 'end_of_data';
+  realizedPnl: number; realizedPnlPct?: number; timestamp: number; reason: 'manual' | 'signal' | 'stop_loss' | 'take_profit' | 'end_of_data';
 }
 export interface PaperAccount {
   userId: string; initialCapital: number; commissionBps: number; slippageBps: number;
@@ -104,6 +104,7 @@ function fill(account: PaperAccount, order: z.output<typeof paperOrderSchema>, r
   const fillPrice = order.price * (1 + (order.side === 'buy' ? 1 : -1) * account.slippageBps / 10000);
   const notional = order.quantity * fillPrice, commission = notional * account.commissionBps / 10000;
   let realizedPnl = 0;
+  let realizedPnlPct: number | undefined;
   if (order.side === 'buy') {
     const cost = notional + commission;
     if (cost > account.cash + Math.max(1, account.cash) * 1e-12) throw new RangeError('Insufficient paper cash');
@@ -121,6 +122,7 @@ function fill(account: PaperAccount, order: z.output<typeof paperOrderSchema>, r
     if (!existing || order.quantity > existing.quantity) throw new RangeError('Insufficient paper position');
     const cost = existing.costBasis * (order.quantity / existing.quantity);
     realizedPnl = notional - commission - cost;
+    realizedPnlPct = cost > 0 ? Math.round((realizedPnl / cost) * 10000) / 100 : 0;
     account.cash += notional - commission;
     account.realizedPnl += realizedPnl;
     existing.quantity -= order.quantity;
@@ -130,7 +132,7 @@ function fill(account: PaperAccount, order: z.output<typeof paperOrderSchema>, r
   }
   const trade: PaperTrade = { id: account.ledger.length + 1, symbol: order.symbol, market: order.market,
     side: order.side, quantity: order.quantity, referencePrice: order.price, fillPrice, commission,
-    realizedPnl, timestamp: order.timestamp ?? Date.now() / 1000, reason };
+    realizedPnl, ...(realizedPnlPct !== undefined ? { realizedPnlPct } : {}), timestamp: order.timestamp ?? Date.now() / 1000, reason };
   account.ledger.push(trade);
   revalue(account);
   return trade;

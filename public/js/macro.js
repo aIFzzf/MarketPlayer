@@ -243,12 +243,19 @@
       const data = await get(forceRefresh ? 'macro/lei?refresh=1' : 'macro/lei').catch(() => null);
       if (signal.aborted) return;
       if (data) {
+        const staleHint = data.staleCount > 0 ? `（含 ${data.staleCount} 项上次实时快照）` : '';
         const srcText = data.source === 'live'
-          ? `全量实时 ${data.liveCount}/${data.totalFredSeries} 项（FRED + HKMA + Eastmoney）`
+          ? `全量实时 ${data.liveCount}/${data.totalFredSeries} 项（FRED + HKMA + Eastmoney）${staleHint}`
           : data.source === 'partial'
-            ? `实时 ${data.liveCount}/${data.totalFredSeries} 项（其余使用基线参考）`
+            ? `实时 ${data.liveCount}/${data.totalFredSeries} 项${staleHint}（其余使用基线参考）`
             : '离线基线参考数据';
-        status.textContent = `美国领先经济指标（LEI）& FOMC 点阵图 · ${srcText} · 缓存 10 分钟`;
+        const ttlSec = Number(data.cacheTtlSeconds);
+        const cacheText = ttlSec === 0
+          ? '未缓存（点刷新立即重试）'
+          : ttlSec > 0 && ttlSec < 60
+            ? `降级短缓存 ${ttlSec} 秒（点刷新立即重试）`
+            : '缓存 10 分钟';
+        status.textContent = `美国领先经济指标（LEI）& FOMC 点阵图 · ${srcText} · ${cacheText}`;
       } else {
         status.textContent = '领先指标数据暂不可用，请稍后刷新重试。';
       }

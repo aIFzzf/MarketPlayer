@@ -148,6 +148,7 @@ export interface SleevePosition {
   costBasis: number;
   markPrice: number;
   marketValue: number;
+  weightPct: number;
   unrealizedPnl: number;
   unrealizedPnlPct: number;
   stopLossPct?: number;
@@ -161,6 +162,7 @@ export interface SleevePaperTrade extends PaperTrade {
   assetClass: AssetClass;
   signalReason: string;
   executedAt: string;
+  realizedPnlPct?: number;
 }
 
 export interface TradeHistorySummary {
@@ -171,6 +173,8 @@ export interface TradeHistorySummary {
   losingTrades: number;
   winRatePct: number;
   totalRealizedPnl: number;
+  totalRealizedPnlPct: number;
+  avgRealizedPnlPct: number;
   totalCommission: number;
   byAssetClass: Record<string, number>;
 }
@@ -187,6 +191,7 @@ export interface DualSleeveAction {
   reason: PaperTrade['reason'];
   signalReason: string;
   realizedPnl?: number;
+  realizedPnlPct?: number;
 }
 
 export interface SleeveSummary {
@@ -194,8 +199,38 @@ export interface SleeveSummary {
   budgetUsd: number;
   allocatedUsd: number;
   utilizationPct: number;
+  portfolioWeightPct: number;
   positions: SleevePosition[];
   trades: SleevePaperTrade[];
+}
+
+export interface AssetClassAllocation {
+  assetClass: AssetClass;
+  positionCount: number;
+  marketValue: number;
+  costBasis: number;
+  weightPct: number;
+  unrealizedPnl: number;
+  unrealizedPnlPct: number;
+}
+
+export interface UsEquitySummary {
+  positionCount: number;
+  marketValue: number;
+  costBasis: number;
+  weightPct: number;
+  unrealizedPnl: number;
+  unrealizedPnlPct: number;
+}
+
+export interface PortfolioAllocationSummary {
+  totalEquity: number;
+  totalPositionValue: number;
+  totalPositionPct: number;
+  cash: number;
+  cashPct: number;
+  byAssetClass: AssetClassAllocation[];
+  usEquitySummary: UsEquitySummary;
 }
 
 export interface DualSleeveStatus {
@@ -209,6 +244,7 @@ export interface DualSleeveStatus {
   runCount: number;
   macroRegime: MacroRegimeSnapshot | null;
   accountSummary: PaperAccount;
+  portfolioAllocation: PortfolioAllocationSummary;
   sleeves: {
     long_term: SleeveSummary;
     short_term: SleeveSummary;
@@ -698,6 +734,19 @@ function checkBarStopTarget(
   return null;
 }
 
+function resolveTradeRealizedPnlPct(trade: Pick<PaperTrade, 'side' | 'quantity' | 'fillPrice' | 'commission' | 'realizedPnl' | 'realizedPnlPct'>): number | undefined {
+  if (trade.side !== 'sell') return undefined;
+  if (typeof trade.realizedPnlPct === 'number' && Number.isFinite(trade.realizedPnlPct)) {
+    return roundMoney(trade.realizedPnlPct);
+  }
+  const netProceeds = trade.quantity * trade.fillPrice - trade.commission;
+  const inferredCostBasis = netProceeds - trade.realizedPnl;
+  if (!Number.isFinite(inferredCostBasis) || inferredCostBasis <= 1e-9) {
+    return 0;
+  }
+  return roundMoney((trade.realizedPnl / inferredCostBasis) * 100);
+}
+
 function buildTradeHistoryAndSummary(
   state: UserSleeveState,
   account: PaperAccount,
@@ -706,8 +755,10 @@ function buildTradeHistoryAndSummary(
 
   for (const sleeve of ['long_term', 'short_term'] as const) {
     for (const trade of state.trades[sleeve]) {
+      const realizedPnlPct = resolveTradeRealizedPnlPct(trade);
       byId.set(trade.id, {
         ...trade,
+        ...(realizedPnlPct !== undefined ? { realizedPnlPct } : {}),
         sleeve: trade.sleeve ?? sleeve,
         assetClass: trade.assetClass ?? classifyAssetClass(trade.symbol, trade.market),
         executedAt: trade.executedAt || timestampToIso(trade.timestamp),
@@ -719,8 +770,10 @@ function buildTradeHistoryAndSummary(
   for (const ledgerTrade of account.ledger) {
     if (!byId.has(ledgerTrade.id)) {
       const sleeve = inferDefaultSleeve(ledgerTrade.symbol, ledgerTrade.market);
+      const realizedPnlPct = resolveTradeRealizedPnlPct(ledgerTrade);
       byId.set(ledgerTrade.id, {
         ...ledgerTrade,
+        ...(realizedPnlPct !== undefined ? { realizedPnlPct } : {}),
         sleeve,
         assetClass: classifyAssetClass(ledgerTrade.symbol, ledgerTrade.market),
         signalReason: inferHydratedSignalReason(ledgerTrade, sleeve),
@@ -739,6 +792,8 @@ function buildTradeHistoryAndSummary(
   let winningTrades = 0;
   let losingTrades = 0;
   let totalRealizedPnl = 0;
+  let totalClosedCostBasis = 0;
+  let sumSellPnlPct = 0;
   let totalCommission = 0;
   const byAssetClass: Record<string, number> = {};
 
@@ -750,12 +805,22 @@ function buildTradeHistoryAndSummary(
     } else {
       sellTrades += 1;
       totalRealizedPnl += trade.realizedPnl;
+      const pct = resolveTradeRealizedPnlPct(trade) ?? 0;
+      sumSellPnlPct += pct;
+      const inferredCost = trade.quantity * trade.fillPrice - trade.commission - trade.realizedPnl;
+      if (Number.isFinite(inferredCost) && inferredCost > 0) {
+        totalClosedCostBasis += inferredCost;
+      }
       if (trade.realizedPnl > 0) winningTrades += 1;
       else if (trade.realizedPnl < 0) losingTrades += 1;
     }
   }
 
   const winRatePct = sellTrades > 0 ? roundMoney((winningTrades / sellTrades) * 100) : 0;
+  const totalRealizedPnlPct = totalClosedCostBasis > 0
+    ? roundMoney((totalRealizedPnl / totalClosedCostBasis) * 100)
+    : 0;
+  const avgRealizedPnlPct = sellTrades > 0 ? roundMoney(sumSellPnlPct / sellTrades) : 0;
 
   return {
     tradeHistory,
@@ -767,6 +832,8 @@ function buildTradeHistoryAndSummary(
       losingTrades,
       winRatePct,
       totalRealizedPnl: roundMoney(totalRealizedPnl),
+      totalRealizedPnlPct,
+      avgRealizedPnlPct,
       totalCommission: roundMoney(totalCommission),
       byAssetClass,
     },
@@ -1147,6 +1214,7 @@ export class DualSleevePaperEngine {
     const nowIso = this.deps.now().toISOString();
     const assetClass = classifyAssetClass(trade.symbol, trade.market);
     let sleeveRealizedPnl = trade.realizedPnl;
+    let sleeveRealizedPnlPct = resolveTradeRealizedPnlPct(trade);
 
     if (trade.side === 'buy') {
       const notional = trade.quantity * trade.fillPrice;
@@ -1182,6 +1250,7 @@ export class DualSleevePaperEngine {
       // Compute realized PnL against this sleeve's own cost basis rather than the shared
       // PaperAccount's blended position cost when both sleeves hold the same symbol.
       sleeveRealizedPnl = trade.quantity * trade.fillPrice - trade.commission - soldCostBasis;
+      sleeveRealizedPnlPct = soldCostBasis > 0 ? roundMoney((sleeveRealizedPnl / soldCostBasis) * 100) : 0;
       existing.costBasis = Math.max(0, existing.costBasis - soldCostBasis);
       existing.quantity = Math.max(0, existing.quantity - trade.quantity);
       existing.markPrice = trade.referencePrice;
@@ -1197,6 +1266,7 @@ export class DualSleevePaperEngine {
     const sleeveTrade: SleevePaperTrade = {
       ...trade,
       realizedPnl: sleeveRealizedPnl,
+      ...(sleeveRealizedPnlPct !== undefined ? { realizedPnlPct: sleeveRealizedPnlPct } : {}),
       sleeve,
       assetClass,
       signalReason,
@@ -1218,7 +1288,12 @@ export class DualSleevePaperEngine {
       price: trade.fillPrice,
       reason: trade.reason,
       signalReason,
-      ...(trade.side === 'sell' ? { realizedPnl: roundMoney(sleeveRealizedPnl) } : {}),
+      ...(trade.side === 'sell'
+        ? {
+            realizedPnl: roundMoney(sleeveRealizedPnl),
+            ...(sleeveRealizedPnlPct !== undefined ? { realizedPnlPct: sleeveRealizedPnlPct } : {}),
+          }
+        : {}),
     });
     if (state.recentActions.length > MAX_RECENT_ACTIONS) {
       state.recentActions.length = MAX_RECENT_ACTIONS;
@@ -1241,6 +1316,7 @@ export class DualSleevePaperEngine {
       const marketValue = meta.quantity * meta.markPrice;
       const unrealizedPnl = marketValue - meta.costBasis;
       const unrealizedPnlPct = meta.costBasis > 0 ? (unrealizedPnl / meta.costBasis) * 100 : 0;
+      const weightPct = totalEquity > 0 ? (marketValue / totalEquity) * 100 : 0;
       allocatedUsd += marketValue;
       positions.push({
         sleeve,
@@ -1252,6 +1328,7 @@ export class DualSleevePaperEngine {
         costBasis: roundMoney(meta.costBasis),
         markPrice: roundMoney(meta.markPrice),
         marketValue: roundMoney(marketValue),
+        weightPct: roundMoney(weightPct),
         unrealizedPnl: roundMoney(unrealizedPnl),
         unrealizedPnlPct: roundMoney(unrealizedPnlPct),
         stopLossPct: meta.stopLossPct,
@@ -1263,14 +1340,100 @@ export class DualSleevePaperEngine {
 
     allocatedUsd = roundMoney(allocatedUsd);
     const utilizationPct = budgetUsd > 0 ? roundMoney((allocatedUsd / budgetUsd) * 100) : 0;
+    const portfolioWeightPct = totalEquity > 0 ? roundMoney((allocatedUsd / totalEquity) * 100) : 0;
 
     return {
       budgetPct,
       budgetUsd,
       allocatedUsd,
       utilizationPct,
+      portfolioWeightPct,
       positions,
-      trades: structuredClone(state.trades[sleeve]),
+      trades: state.trades[sleeve].map(t => {
+        const realizedPnlPct = resolveTradeRealizedPnlPct(t);
+        return {
+          ...structuredClone(t),
+          ...(realizedPnlPct !== undefined ? { realizedPnlPct } : {}),
+        };
+      }),
+    };
+  }
+
+  private buildPortfolioAllocation(
+    account: PaperAccount,
+    longSleeve: SleeveSummary,
+    shortSleeve: SleeveSummary,
+  ): PortfolioAllocationSummary {
+    const totalEquity = roundMoney(account.equity);
+    const cash = roundMoney(account.cash);
+    const allPositions = [...longSleeve.positions, ...shortSleeve.positions];
+
+    const byClassMap = new Map<AssetClass, {
+      positionCount: number;
+      marketValue: number;
+      costBasis: number;
+      unrealizedPnl: number;
+    }>();
+
+    let totalPositionValue = 0;
+    for (const pos of allPositions) {
+      totalPositionValue += pos.marketValue;
+      const current = byClassMap.get(pos.assetClass) ?? {
+        positionCount: 0,
+        marketValue: 0,
+        costBasis: 0,
+        unrealizedPnl: 0,
+      };
+      current.positionCount += 1;
+      current.marketValue += pos.marketValue;
+      current.costBasis += pos.costBasis;
+      current.unrealizedPnl += pos.unrealizedPnl;
+      byClassMap.set(pos.assetClass, current);
+    }
+
+    const byAssetClass: AssetClassAllocation[] = [...byClassMap.entries()]
+      .map(([assetClass, agg]) => ({
+        assetClass,
+        positionCount: agg.positionCount,
+        marketValue: roundMoney(agg.marketValue),
+        costBasis: roundMoney(agg.costBasis),
+        weightPct: totalEquity > 0 ? roundMoney((agg.marketValue / totalEquity) * 100) : 0,
+        unrealizedPnl: roundMoney(agg.unrealizedPnl),
+        unrealizedPnlPct: agg.costBasis > 0 ? roundMoney((agg.unrealizedPnl / agg.costBasis) * 100) : 0,
+      }))
+      .sort((a, b) => b.marketValue - a.marketValue);
+
+    const usAgg = byClassMap.get('us_equity');
+    const usEquitySummary: UsEquitySummary = usAgg
+      ? {
+          positionCount: usAgg.positionCount,
+          marketValue: roundMoney(usAgg.marketValue),
+          costBasis: roundMoney(usAgg.costBasis),
+          weightPct: totalEquity > 0 ? roundMoney((usAgg.marketValue / totalEquity) * 100) : 0,
+          unrealizedPnl: roundMoney(usAgg.unrealizedPnl),
+          unrealizedPnlPct: usAgg.costBasis > 0 ? roundMoney((usAgg.unrealizedPnl / usAgg.costBasis) * 100) : 0,
+        }
+      : {
+          positionCount: 0,
+          marketValue: 0,
+          costBasis: 0,
+          weightPct: 0,
+          unrealizedPnl: 0,
+          unrealizedPnlPct: 0,
+        };
+
+    const totalPositionValueRounded = roundMoney(totalPositionValue);
+    const totalPositionPct = totalEquity > 0 ? roundMoney((totalPositionValue / totalEquity) * 100) : 0;
+    const cashPct = totalEquity > 0 ? roundMoney((cash / totalEquity) * 100) : 0;
+
+    return {
+      totalEquity,
+      totalPositionValue: totalPositionValueRounded,
+      totalPositionPct,
+      cash,
+      cashPct,
+      byAssetClass,
+      usEquitySummary,
     };
   }
 
@@ -1288,6 +1451,9 @@ export class DualSleevePaperEngine {
     }));
 
     const { tradeHistory, historySummary } = buildTradeHistoryAndSummary(state, account);
+    const longTermSleeve = this.buildSleeveSummary(state, 'long_term', account.equity);
+    const shortTermSleeve = this.buildSleeveSummary(state, 'short_term', account.equity);
+    const portfolioAllocation = this.buildPortfolioAllocation(account, longTermSleeve, shortTermSleeve);
 
     return {
       running: state.running,
@@ -1300,9 +1466,10 @@ export class DualSleevePaperEngine {
       runCount: state.runCount,
       macroRegime: state.macroRegime ? structuredClone(state.macroRegime) : null,
       accountSummary: account,
+      portfolioAllocation,
       sleeves: {
-        long_term: this.buildSleeveSummary(state, 'long_term', account.equity),
-        short_term: this.buildSleeveSummary(state, 'short_term', account.equity),
+        long_term: longTermSleeve,
+        short_term: shortTermSleeve,
       },
       tradeHistory,
       historySummary,

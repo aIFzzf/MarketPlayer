@@ -974,7 +974,7 @@ it('PUTs only modified non-empty addresses, never masks, and preserves other not
   h.get('notification-settings-form').fire('submit'); await settleUI();
   expect(JSON.parse(puts().at(-1)![1].body)).toEqual({
     notificationChannels: ['discord', 'email', 'bark'],
-    notificationPreferences: { minUrgency: 'high', bark: { group: 'Trades' }, events: { news: false, signal: true, order: false, protection: true, daily_review: true } },
+    notificationPreferences: { minUrgency: 'high', bark: { group: 'Trades' }, events: { news: false, signal: true, order: false, protection: true, daily_review: true, pre_market: true } },
   });
   expect(puts().every(([, options]) => !options.body.includes('********'))).toBe(true);
   expect(h.get('notification-settings-status').textContent).toContain('已保存');

@@ -84,12 +84,18 @@ export const notificationPreferencesSchema = z.object({
     protection: z.boolean().optional(),
     daily_review: z.boolean().optional(),
     dailyReview: z.boolean().optional(),
+    pre_market: z.boolean().optional(),
+    preMarket: z.boolean().optional(),
   }).strict().transform(events => {
-    const { dailyReview, ...rest } = events;
-    if (dailyReview !== undefined && rest.daily_review === undefined) {
-      return { ...rest, daily_review: dailyReview };
+    const { dailyReview, preMarket, ...rest } = events;
+    const normalized = { ...rest };
+    if (dailyReview !== undefined && normalized.daily_review === undefined) {
+      normalized.daily_review = dailyReview;
     }
-    return rest;
+    if (preMarket !== undefined && normalized.pre_market === undefined) {
+      normalized.pre_market = preMarket;
+    }
+    return normalized;
   }).optional(),
   minUrgency: z.enum(['low', 'normal', 'high', 'critical']).optional(),
   bark: z.object({ group: z.string().trim().min(1).max(100).optional(),

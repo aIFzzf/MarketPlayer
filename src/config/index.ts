@@ -116,6 +116,8 @@ const configSchema = z.object({
   NEWS_POLL_CRON: z.string().default('*/1 * * * *'),
   DAILY_EQUITY_CRON: z.string().trim().optional(),
   DAILY_REVIEW_CRON: z.string().default('0 8 * * *'),
+  PRE_MARKET_HK_CRON: z.string().default('0 9 * * 1-5'),
+  PRE_MARKET_US_CRON: z.string().default('0 9 * * 1-5'),
   QUANT_TRAIN_CRON: z.string().default('0 * * * *'),
   DISABLE_QUANT_TRAINER: z.preprocess(
     v => v === 'true' ? true : v === 'false' ? false : v,

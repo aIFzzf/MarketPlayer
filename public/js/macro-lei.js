@@ -325,8 +325,16 @@
     const root = document.createElement('div');
     root.className = 'lei-root';
 
+    const degradedBanner = data.degraded
+      ? `<div class="lei-degraded-banner" role="alert" style="margin-bottom:12px;padding:10px 14px;border-radius:10px;border:1px solid rgba(245,185,66,0.45);background:rgba(245,185,66,0.10);color:#f5d07a;display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;">
+          <span>⚠️ 当前仅获取 ${esc(data.liveCount)}/${esc(data.totalFredSeries)} 项实时指标（FRED 数据源拉取异常），已暂停“景气上行”判定并缩短缓存至 ${esc(data.cacheTtlSeconds || 30)} 秒，避免静态基线误导仓位。</span>
+          <button type="button" id="lei-degraded-retry-btn" style="padding:5px 12px;border-radius:6px;border:1px solid rgba(245,185,66,0.6);background:rgba(245,185,66,0.18);color:#fff;cursor:pointer;white-space:nowrap;">🔄 立即重拉 FRED</button>
+        </div>`
+      : '';
+
     // 1. Regime Summary Bar
     root.innerHTML = `
+      ${degradedBanner}
       <section class="lei-regime-bar" aria-label="宏观周期综合状态">
         <div class="lei-kpi highlight">
           <div class="lei-kpi-label"><span>美国领先经济综合状态（LEI）</span><span class="lei-pill ${esc(r.status)}">${esc(r.label)}</span></div>
@@ -753,6 +761,15 @@
     renderDotPlotSvg(dotSvg, dotTooltip, dotPlot, 'latest');
     renderSpreadSvg(spreadSvg, spreadSeries, '3y');
     renderSections('all');
+
+    const degradedRetryBtn = root.querySelector('#lei-degraded-retry-btn');
+    if (degradedRetryBtn) {
+      degradedRetryBtn.addEventListener('click', () => {
+        degradedRetryBtn.disabled = true;
+        degradedRetryBtn.textContent = '⏳ 正在重新拉取…';
+        document.querySelector('#reload')?.click();
+      });
+    }
 
     const advisorBody = root.querySelector('#lei-advisor-body');
     const backtestBtn = root.querySelector('#lei-run-backtest-btn');

@@ -1050,4 +1050,70 @@ describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () =>
 
     testEngine.stopAll();
   });
+
+  it('computes portfolio allocation weights, US equity P&L degree, and realized P&L% on trade history', async () => {
+    const memoryTrader = new PaperTrader(new InMemoryPaperAccountStore());
+    await memoryTrader.reset('alloc-user', { initialCapital: 100000, commissionBps: 0, slippageBps: 0 });
+    const engine = new DualSleevePaperEngine({
+      trader: memoryTrader,
+      fetchMacroOverview: async () => makeMacroOverview(65, 'pos', '宏观扩张'),
+      fetchCandlesticks: async () => uptrendBars(100),
+      fetchQuote: async (symbol, market) => ({
+        symbol, market, price: 100, timestamp: 1700000000, open: 100, high: 100, low: 100, volume: 1000,
+      }),
+    });
+
+    // Buy $20,000 AAPL.US (long_term), $10,000 NVDA.US (short_term), $10,000 GC=F (long_term)
+    await engine.placeSleeveOrder('alloc-user', {
+      sleeve: 'long_term', symbol: 'AAPL.US', market: 'us', side: 'buy', quantity: 200, price: 100,
+    });
+    await engine.placeSleeveOrder('alloc-user', {
+      sleeve: 'short_term', symbol: 'NVDA.US', market: 'us', side: 'buy', quantity: 100, price: 100,
+    });
+    await engine.placeSleeveOrder('alloc-user', {
+      sleeve: 'long_term', symbol: 'GC=F', market: 'commodity', side: 'buy', quantity: 5, price: 2000,
+    });
+
+    // Mark AAPL.US up +10% (to 110), NVDA.US down -5% (to 95), GC=F flat (2000)
+    // Total US cost = 30,000; US market value = 22,000 + 9,500 = 31,500 -> US PnL = +1,500 (+5.0%)
+    // Total equity = 60,000 cash + 22,000 + 9,500 + 10,000 = 101,500
+    await memoryTrader.markToMarket('alloc-user', [
+      { symbol: 'AAPL.US', market: 'us', price: 110 },
+      { symbol: 'NVDA.US', market: 'us', price: 95 },
+      { symbol: 'GC=F', market: 'commodity', price: 2000 },
+    ]);
+
+    const status = await engine.getStatus('alloc-user');
+    expect(status.portfolioAllocation.totalEquity).toBeCloseTo(101500, 2);
+    expect(status.portfolioAllocation.totalPositionValue).toBeCloseTo(41500, 2);
+    expect(status.portfolioAllocation.totalPositionPct).toBeCloseTo((41500 / 101500) * 100, 1);
+    expect(status.portfolioAllocation.cashPct).toBeCloseTo((60000 / 101500) * 100, 1);
+    expect(status.portfolioAllocation.usEquitySummary).toMatchObject({
+      positionCount: 2,
+      marketValue: 31500,
+      costBasis: 30000,
+      unrealizedPnl: 1500,
+      unrealizedPnlPct: 5,
+    });
+    expect(status.portfolioAllocation.usEquitySummary.weightPct).toBeCloseTo((31500 / 101500) * 100, 1);
+
+    const aaplPos = status.sleeves.long_term.positions.find(p => p.symbol === 'AAPL.US');
+    expect(aaplPos).toBeDefined();
+    expect(aaplPos!.weightPct).toBeCloseTo((22000 / 101500) * 100, 1);
+    expect(aaplPos!.unrealizedPnlPct).toBeCloseTo(10, 2);
+    expect(status.sleeves.long_term.portfolioWeightPct).toBeCloseTo((32000 / 101500) * 100, 1);
+    expect(status.sleeves.short_term.portfolioWeightPct).toBeCloseTo((9500 / 101500) * 100, 1);
+
+    // Sell half of AAPL.US at $115 -> costBasis $10,000, proceeds $11,500 -> realizedPnl +$1,500 (+15.0%)
+    const sellRes = await engine.placeSleeveOrder('alloc-user', {
+      sleeve: 'long_term', symbol: 'AAPL.US', market: 'us', side: 'sell', quantity: 100, price: 115,
+    });
+    expect(sellRes.trade.realizedPnl).toBeCloseTo(1500, 2);
+    expect(sellRes.trade.realizedPnlPct).toBeCloseTo(15, 2);
+    expect(sellRes.status.tradeHistory[0].realizedPnlPct).toBeCloseTo(15, 2);
+    expect(sellRes.status.historySummary.totalRealizedPnlPct).toBeCloseTo(15, 2);
+    expect(sellRes.status.recentActions[0].realizedPnlPct).toBeCloseTo(15, 2);
+
+    engine.stopAll();
+  });
 });

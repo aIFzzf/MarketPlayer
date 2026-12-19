@@ -73,8 +73,9 @@
   let reconnectAttempt = 0;
   const notificationChannels = ['discord', 'feishu', 'email', 'telegram', 'bark', 'ntfy', 'webhook'];
   const notificationFields = ['barkUrl', 'ntfyTopic', 'telegramChatId', 'email', 'feishuOpenId', 'webhookUrl'];
-  const notificationEvents = ['news', 'signal', 'order', 'protection', 'daily_review'];
+  const notificationEvents = ['news', 'signal', 'order', 'protection', 'daily_review', 'pre_market'];
   let dailyReview = null, dailyReviewBusy = false, dailyReviewRevision = 0;
+  let preMarketMarket = 'hk', preMarketReport = null, preMarketBusy = false, preMarketRevision = 0;
   let notificationSettings = null;
   let notificationRevision = 0;
   let notificationBusy = false;
@@ -634,6 +635,7 @@
   function featureControls() {
     const auth = !!state.token;
     dailyReviewControls();
+    preMarketControls();
     $('quant-backtest-fields').disabled = !auth || backtestBusy || scanBusy;
     $('quant-backtest-run').disabled = !auth || backtestBusy || scanBusy;
     $('quant-scan-run').disabled = !auth || backtestBusy || scanBusy;
@@ -1129,6 +1131,126 @@
     dailyReviewRevision++; dailyReview = null; dailyReviewBusy = false;
     $('daily-review-sections').replaceChildren(); $('daily-review-generated').textContent = '';
     $('daily-review-title').textContent = '每日市场复盘'; featureStatus('daily-review-status', ''); dailyReviewControls();
+  }
+  function preMarketControls() {
+    const auth = !!state.token;
+    $('pre-market-open').disabled = !auth;
+    $('pre-market-save-settings').disabled = !auth || preMarketBusy;
+    $('pre-market-refresh').disabled = !auth || preMarketBusy;
+    $('pre-market-push').disabled = !auth || preMarketBusy;
+    $('pre-market-tab-hk').classList.toggle('active', preMarketMarket === 'hk');
+    $('pre-market-tab-us').classList.toggle('active', preMarketMarket === 'us');
+  }
+  function renderPreMarketReport(report) {
+    preMarketReport = report;
+    $('pre-market-title').textContent = report.title;
+    const aiTag = report.aiStatus === 'completed'
+      ? ('AI 研判已生成' + (report.aiModel ? ' (' + report.aiModel + ')' : ''))
+      : (report.aiStatus === 'failed' ? 'AI 暂不可用，已展示结构化数据' : '未配置 AI，展示结构化数据');
+    $('pre-market-generated').textContent = '生成时间：' + stamp(report.generatedAt) + ' · 可用行情 ' + report.benchmarksCount + ' 项 · ' + aiTag;
+    const host = $('pre-market-sections'); host.replaceChildren();
+    (report.sections || []).forEach(section => {
+      const card = node('section', null, 'daily-review-section');
+      card.append(node('h3', section.title));
+      const list = node('ul'); (section.items || []).forEach(item => list.append(node('li', item)));
+      card.append(list); host.append(card);
+    });
+  }
+  async function loadPreMarketReport(market = preMarketMarket) {
+    if (!state.token) return;
+    preMarketMarket = market;
+    const session = state.session, revision = ++preMarketRevision;
+    preMarketBusy = true; preMarketControls();
+    $('pre-market-sections').replaceChildren();
+    featureStatus('pre-market-status', '正在生成' + (market === 'hk' ? '港股' : '美股') + '盘前宏观与大盘分析…');
+    try {
+      const promptVal = ($('pre-market-strategy-prompt').value || '').trim();
+      const qs = new URLSearchParams({ market });
+      if (promptVal) qs.set('strategyPrompt', promptVal);
+      const report = await api('/api/trade/pre-market/report?' + qs.toString());
+      if (session !== state.session || revision !== preMarketRevision) return;
+      renderPreMarketReport(report);
+      featureStatus('pre-market-status', '报告已生成，可调整策略方向提示后刷新或立即推送。');
+    } catch (error) {
+      if (session === state.session && revision === preMarketRevision && error.name !== 'AbortError') {
+        featureStatus('pre-market-status', error.message, true);
+      }
+    } finally {
+      if (session === state.session && revision === preMarketRevision) { preMarketBusy = false; preMarketControls(); }
+    }
+  }
+  async function openPreMarket() {
+    if (!state.token || $('pre-market-modal').open) return;
+    const session = state.session, revision = ++preMarketRevision;
+    preMarketReport = null; preMarketBusy = true;
+    $('pre-market-sections').replaceChildren(); $('pre-market-generated').textContent = '';
+    $('pre-market-modal').showModal(); preMarketControls();
+    featureStatus('pre-market-status', '正在加载盘前分析配置…');
+    try {
+      const settings = await api('/api/trade/pre-market/settings');
+      if (session !== state.session || revision !== preMarketRevision) return;
+      $('pre-market-strategy-prompt').value = settings.strategyPrompt || '';
+      const enabled = Array.isArray(settings.enabledMarkets) ? settings.enabledMarkets : ['hk', 'us'];
+      $('pre-market-enable-hk').checked = enabled.includes('hk');
+      $('pre-market-enable-us').checked = enabled.includes('us');
+      preMarketBusy = false; preMarketControls();
+      await loadPreMarketReport(preMarketMarket);
+    } catch (error) {
+      if (session === state.session && revision === preMarketRevision && error.name !== 'AbortError') {
+        featureStatus('pre-market-status', error.message, true);
+        preMarketBusy = false; preMarketControls();
+      }
+    }
+  }
+  async function savePreMarketSettings() {
+    if (!state.token || preMarketBusy) return;
+    const session = state.session, revision = ++preMarketRevision;
+    preMarketBusy = true; preMarketControls();
+    featureStatus('pre-market-status', '正在保存分析策略方向…');
+    try {
+      const enabledMarkets = [];
+      if ($('pre-market-enable-hk').checked) enabledMarkets.push('hk');
+      if ($('pre-market-enable-us').checked) enabledMarkets.push('us');
+      const strategyPrompt = ($('pre-market-strategy-prompt').value || '').trim();
+      await api('/api/trade/pre-market/settings', { enabledMarkets, strategyPrompt }, 'PUT');
+      if (session !== state.session || revision !== preMarketRevision) return;
+      featureStatus('pre-market-status', '已保存！后续每次开盘前自动推送都会按该策略方向重点分析。');
+    } catch (error) {
+      if (session === state.session && revision === preMarketRevision && error.name !== 'AbortError') {
+        featureStatus('pre-market-status', error.message, true);
+      }
+    } finally {
+      if (session === state.session && revision === preMarketRevision) { preMarketBusy = false; preMarketControls(); }
+    }
+  }
+  async function pushPreMarket() {
+    if (!state.token || preMarketBusy) return;
+    const session = state.session, revision = ++preMarketRevision;
+    preMarketBusy = true; preMarketControls();
+    featureStatus('pre-market-status', '正在生成并推送' + (preMarketMarket === 'hk' ? '港股' : '美股') + '盘前报告…');
+    try {
+      const strategyPrompt = ($('pre-market-strategy-prompt').value || '').trim();
+      const body = strategyPrompt ? { market: preMarketMarket, strategyPrompt } : { market: preMarketMarket };
+      const data = await api('/api/trade/pre-market/push', body);
+      if (session !== state.session || revision !== preMarketRevision) return;
+      renderPreMarketReport(data.report);
+      const deliveries = Object.entries(data.results || {});
+      const labels = { sent: '已发送', failed: '失败', skipped: '已跳过' };
+      featureStatus('pre-market-status', deliveries.length
+        ? deliveries.map(([channel, result]) => channel + '：' + (labels[result.status] || '未知')).join(' · ')
+        : '未启用通知渠道，请在通知设置中配置。', deliveries.some(([, result]) => result.status === 'failed'));
+    } catch (error) {
+      if (session === state.session && revision === preMarketRevision && error.name !== 'AbortError') {
+        featureStatus('pre-market-status', error.message, true);
+      }
+    } finally {
+      if (session === state.session && revision === preMarketRevision) { preMarketBusy = false; preMarketControls(); }
+    }
+  }
+  function clearPreMarket() {
+    preMarketRevision++; preMarketReport = null; preMarketBusy = false;
+    $('pre-market-sections').replaceChildren(); $('pre-market-generated').textContent = '';
+    $('pre-market-title').textContent = '🌅 盘前市场分析报告'; featureStatus('pre-market-status', ''); preMarketControls();
   }
   function clearSettings() {
     notificationRevision++; notificationSettings = null; notificationBusy = false;
@@ -1719,7 +1841,9 @@
     resetFeatures();
     if ($('notification-settings').open) $('notification-settings').close();
     if ($('daily-review-modal').open) $('daily-review-modal').close();
+    if ($('pre-market-modal').open) $('pre-market-modal').close();
     clearDailyReview();
+    clearPreMarket();
     clearSettings();
     desktopAlerts.forEach(alert => alert.close()); desktopAlerts.clear();
     sessionAbort.abort(); sessionAbort = new AbortController(); chartAbort?.abort();
@@ -1994,6 +2118,14 @@
   $('daily-review-push').addEventListener('click', () => { void pushDailyReview(); });
   $('daily-review-close').addEventListener('click', () => { $('daily-review-modal').close(); clearDailyReview(); });
   $('daily-review-modal').addEventListener('cancel', () => { clearDailyReview(); });
+  $('pre-market-open').addEventListener('click', () => { void openPreMarket(); });
+  $('pre-market-close').addEventListener('click', () => { $('pre-market-modal').close(); clearPreMarket(); });
+  $('pre-market-modal').addEventListener('cancel', () => { clearPreMarket(); });
+  $('pre-market-tab-hk').addEventListener('click', () => { void loadPreMarketReport('hk'); });
+  $('pre-market-tab-us').addEventListener('click', () => { void loadPreMarketReport('us'); });
+  $('pre-market-save-settings').addEventListener('click', () => { void savePreMarketSettings(); });
+  $('pre-market-refresh').addEventListener('click', () => { void loadPreMarketReport(preMarketMarket); });
+  $('pre-market-push').addEventListener('click', () => { void pushPreMarket(); });
   $('benchmarks-toggle').addEventListener('click', () => {
     benchmarksCollapsed = !benchmarksCollapsed;
     $('benchmarks-content').hidden = benchmarksCollapsed;
@@ -2011,10 +2143,23 @@
     if ((event.key === 'a' || event.key === 'A') && !event.ctrlKey && !event.metaKey && !event.altKey) {
       const tag = (event.target?.tagName || document.activeElement?.tagName || '').toUpperCase();
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
-      if (['daily-review-modal', 'order-confirm-modal', 'notification-settings', 'broker-modal', 'risk-modal'].some(id => $(id)?.open)) return;
+      if (['pre-market-modal', 'daily-review-modal', 'order-confirm-modal', 'notification-settings', 'broker-modal', 'risk-modal'].some(id => $(id)?.open)) return;
       setDrawerOpen();
     }
   });
+  const topbarEl = typeof document.querySelector === 'function' ? document.querySelector('.topbar') : null;
+  if (topbarEl && typeof topbarEl.getBoundingClientRect === 'function' && document.documentElement?.style?.setProperty) {
+    const syncTopbarHeight = () => {
+      const h = Math.ceil(topbarEl.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty('--topbar-height', `${h}px`);
+    };
+    syncTopbarHeight();
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncTopbarHeight).observe(topbarEl);
+    } else if (typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', syncTopbarHeight);
+    }
+  }
   renderBenchmarks();
   syncAuthUI();
   setDrawerOpen(false);

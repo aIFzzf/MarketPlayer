@@ -339,10 +339,10 @@ describe('Macro-Driven Quant Advisor', () => {
     }
 
     it('requires authentication and serves GET /macro-advice and POST /macro-backtest', async () => {
-      // Intercept only external FRED calls; allow localhost requests through
+      // Intercept external macro calls; allow localhost requests through
       global.fetch = jest.fn((input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
-        if (url.startsWith('https://fred.stlouisfed.org')) {
+        if (!url.startsWith(baseUrl)) {
           return Promise.reject(new Error('offline'));
         }
         return originalFetch(input, init);

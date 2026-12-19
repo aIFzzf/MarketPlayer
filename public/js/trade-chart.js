@@ -7,6 +7,21 @@
     if (status) status.textContent = '图表渲染失败 · ' + (error?.message || String(error));
   };
 
+  const getSymbolKey = () => {
+    const market = String(document.getElementById('market')?.value || 'us').trim().toLowerCase();
+    const symbol = String(document.getElementById('symbol')?.value || '').trim().toUpperCase();
+    return symbol ? `${market}:${symbol}` : '';
+  };
+
+  const getActiveTimeframe = data => {
+    const fromData = typeof data?.timeframe === 'string' ? data.timeframe.trim() : '';
+    if (fromData) return fromData;
+    const activeBtn = typeof document.querySelector === 'function'
+      ? document.querySelector('#timeframes [data-timeframe][aria-pressed="true"]')
+      : null;
+    return activeBtn?.getAttribute?.('data-timeframe') || activeBtn?.dataset?.timeframe || '1d';
+  };
+
   // Also protect cached/other-provider data and each independently supplied indicator.
   // A Map keeps the last valid revision without mutating the response arrays.
   const orderedPoints = (points, fields, valid = () => true) => {
@@ -175,7 +190,28 @@
       }));
       this.panes.forEach(([chart]) => chart.subscribeCrosshairMove(param => this.updateLegend(param.time)));
       if (document.getElementById('level-overlay')) this.orderLevels = new OrderLevels(this, onPrice);
+      const drawingCanvas = document.getElementById('drawing-overlay');
+      if (window.TradeDrawings && drawingCanvas) {
+        this.drawings = new window.TradeDrawings.DrawingController({
+          priceChart: this.priceChart,
+          candles: this.candles,
+          host: this.host,
+          wrap: this.host.parentElement,
+          canvas: drawingCanvas,
+          toolbar: document.getElementById('drawing-toolbar'),
+          toggleBtn: document.getElementById('draw-toolbar-toggle'),
+          floatBar: document.getElementById('drawing-float-bar'),
+          getBars: () => this.bars,
+          onRequestRedraw: () => this.scheduleRedraw(),
+        });
+        const initialSymbolKey = getSymbolKey();
+        if (initialSymbolKey) this.drawings.setSymbolKey(initialSymbolKey);
+        if (typeof this.drawings.setTimeframe === 'function') {
+          this.drawings.setTimeframe(getActiveTimeframe());
+        }
+      }
       this.priceChart.subscribeClick(param => {
+        if (this.drawings?.shouldBlockChartClick?.()) return;
         if (!param.point) return;
         const price = this.candles.coordinateToPrice(param.point.y);
         if (price > 0) onPrice(Number(price.toFixed(6)));
@@ -221,6 +257,7 @@
         this.redrawDirty = false;
         try {
           this.drawChips();
+          this.drawings?.draw();
           this.orderLevels?.draw();
         } catch (error) { reportError(error); }
       });
@@ -254,6 +291,14 @@
       this.technicalMarkers = data.technicalSignal?.chartMarkers || [];
       this.chips = data.chipDistribution;
       this.chipSignature = '';
+      if (this.drawings) {
+        const symbolKey = getSymbolKey();
+        if (symbolKey) this.drawings.setSymbolKey(symbolKey);
+        if (typeof this.drawings.setTimeframe === 'function') {
+          this.drawings.setTimeframe(getActiveTimeframe(data));
+        }
+        this.drawings.onDataChanged();
+      }
       this.resetZoom();
       this.updateLegend();
       this.renderMarkers();
@@ -445,6 +490,13 @@
       this.quoteLine.applyOptions({ lineVisible: false, axisLabelVisible: false });
       this.setActivity([], []);
       this.setLevels({}, []);
+      if (this.drawings) {
+        this.drawings.setSymbolKey(getSymbolKey());
+        if (typeof this.drawings.setTimeframe === 'function') {
+          this.drawings.setTimeframe(getActiveTimeframe());
+        }
+        this.drawings.onDataChanged();
+      }
       this.scheduleRedraw();
     }
 
@@ -455,6 +507,8 @@
       if (typeof this.host?.removeEventListener === 'function' && this.onHostInteraction && this.hostInteractionEvents) {
         this.hostInteractionEvents.forEach(type => this.host.removeEventListener(type, this.onHostInteraction));
       }
+      this.drawings?.destroy();
+      this.drawings = null;
       this.resizeObserver?.disconnect();
       if (this.onChartError) window.removeEventListener('error', this.onChartError);
       this.priceChart?.remove();

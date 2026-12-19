@@ -89,6 +89,10 @@
           <strong id="paper-cash" class="kpi-value">—</strong>
         </div>
         <div class="kpi-card">
+          <span class="kpi-label">总持仓占比</span>
+          <strong id="paper-position-pct" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
           <span class="kpi-label">已实现盈亏 (Realized)</span>
           <strong id="paper-realized" class="kpi-value">—</strong>
         </div>
@@ -105,6 +109,25 @@
           <strong id="paper-drawdown" class="kpi-value">—</strong>
         </div>
       </div>
+
+      <!-- Portfolio Allocation & US Equity P&L Overview -->
+      <div id="paper-allocation-overview" class="paper-allocation-box" aria-label="模拟盘整体持仓占比与美股持仓盈亏">
+        <div class="paper-alloc-head">
+          <div class="paper-alloc-title-wrap">
+            <span class="paper-alloc-title">📊 模拟盘整体持仓占比</span>
+            <span id="paper-alloc-summary" class="paper-alloc-summary muted">持仓 — · 现金 —</span>
+          </div>
+          <div id="paper-us-pnl-summary" class="paper-us-pnl-chip">
+            🇺🇸 美股持仓：—
+          </div>
+        </div>
+        <div id="paper-alloc-bar" class="paper-alloc-bar" role="img" aria-label="模拟盘资产持仓占比分布">
+          <div class="paper-alloc-seg paper-alloc-seg-cash" style="width: 100%;" title="可用现金 100%"></div>
+        </div>
+        <div id="paper-alloc-legend" class="paper-alloc-legend"></div>
+        <div id="paper-us-holdings-strip" class="paper-us-holdings-strip" hidden></div>
+      </div>
+
       <p id="paper-status" class="muted hint" role="status" aria-live="polite"></p>
     </section>
 
@@ -154,6 +177,7 @@
             </div>
             <div class="ds-sleeve-stats">
               <span class="ds-stat-chip">已分配 <strong id="ds-long-allocated">—</strong></span>
+              <span class="ds-stat-chip">占总盘 <strong id="ds-long-weight">0.0%</strong></span>
               <span class="ds-stat-chip">持仓 <strong id="ds-long-pos-count">0</strong></span>
               <span class="ds-stat-chip">成交 <strong id="ds-long-trades-count">0</strong></span>
             </div>
@@ -171,6 +195,7 @@
             </div>
             <div class="ds-sleeve-stats">
               <span class="ds-stat-chip">已分配 <strong id="ds-short-allocated">—</strong></span>
+              <span class="ds-stat-chip">占总盘 <strong id="ds-short-weight">0.0%</strong></span>
               <span class="ds-stat-chip">持仓 <strong id="ds-short-pos-count">0</strong></span>
               <span class="ds-stat-chip">成交 <strong id="ds-short-trades-count">0</strong></span>
             </div>
