@@ -56,11 +56,15 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)/iu,
+    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b/iu,
   ],
   [
     'retail_pundit_clickbait',
     /\b(?:jim\s+cramer|one\s+(?:type\s+of\s+|chip\s+|tech\s+|ai\s+)?stock\b|retirees\s+love|won['’]?t\s+recommend)\b|吉姆[·•・]?克莱默|不会推荐|一种股票|一只.{0,6}股|退休人员喜爱/iu,
+  ],
+  [
+    'retail_stock_listicle',
+    /(?:概念股|潜力股|龙头股|受益股|核心标的)\s*(?:出炉|一览|梳理|汇总|名单|来了|曝光)|业绩(?:高增长|暴增|预增).{0,6}(?:概念股|名单|股出炉)/u,
   ],
   [
     'markets_pulse_or_poll',
@@ -113,7 +117,15 @@ const MINOR_REGIONAL_PERSONNEL_RE = /\b(?:ukraine|argentina|nigeria|egypt|kenya|
 const ROUTINE_BANK_SUPERVISION_RE = /\b(?:enforcement\s+actions?|cease\s+and\s+desist|consent\s+orders?|written\s+agreements?|prohibition\s+orders?|removal\s+and\s+prohibition|civil\s+money\s+penalt(?:y|ies))\b|执法行动|书面协议|禁止令/i;
 
 // Minor regional / small-economy central bank prefixes that must not match generic "央行" as a G5 central bank
-const MINOR_REGIONAL_CB_RE = /(?:新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)(?:联邦|储备|国家)?央行|\b(?:rbnz|rba|riksbank|norges\s+bank|danmarks\s+nationalbank|czech\s+national\s+bank|bank\s+of\s+(?:korea|canada|mexico|israel|thailand|poland|russia))\b/gi;
+const MINOR_REGIONAL_CB_RE = /(?:台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)(?:联邦|储备|国家)?央行|\b(?:rbnz|rba|riksbank|norges\s+bank|danmarks\s+nationalbank|czech\s+national\s+bank|bank\s+of\s+(?:korea|canada|mexico|israel|thailand|poland|russia|taiwan)|central\s+bank\s+of\s+(?:the\s+republic\s+of\s+)?china\s*\(taiwan\)|bangko\s+sentral)\b/gi;
+
+// Regional economies / non-G5 central banks whose generic "央行/central bank" rate moves must not masquerade as G5 policy
+const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)|\b(?:taiwan|focus\s+taiwan|philippines?|bangko\s+sentral|thailand|indonesia|malaysia|vietnam|south\s+korea|singapore|new\s+zealand|australia|canada|switzerland|sweden|norway|denmark|iceland|poland|czech|hungary|romania|ukraine|russia|turkey|israel|south\s+africa|nigeria|kenya|egypt|brazil|mexico|chile|argentina|colombia|peru|pakistan|sri\s+lanka|rbnz|rba|riksbank|norges\s+bank|banxico|bok|boc|bsp|cbc)\b/i;
+
+const EXPLICIT_G5_CB_RE = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|英国央行|英央行|鲍威尔|拉加德|植田和男/i;
+
+// Political jawboning / criticism of central bank chairs over interest rates (commentary, not policy decision)
+const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b/iu;
 
 // Implied-path macro commentary or pundit-attributed columns that are not concrete policy actions
 const MACRO_COMMENTARY_SPECULATION_RE = /意味着.{0,24}(?:将|会)(?:逐步|继续|开始|放缓|暂停)?(?:加息|降息)|\bmeans\s+.{0,40}\bwill\s+(?:gradually\s+|continue\s+to\s+)?(?:hike|cut|raise|lower)\b|——\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s*$/u;
@@ -197,7 +209,7 @@ const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以
 
 function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
-  return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
+  return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
 }
 
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
@@ -259,16 +271,18 @@ interface CoreEventMatch {
 }
 
 function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
+  const rawText = headlines.join(' | ');
   const text = headlines.map(stripHeadlineDecorations).join(' | ');
   const dollarMillions = parseDollarSizeMillions(text);
 
   // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
   const cbText = text.replace(MINOR_REGIONAL_CB_RE, ' ');
+  const isMinorRegionalCbOnly = MINOR_REGION_CB_CONTEXT_RE.test(rawText) && !EXPLICIT_G5_CB_RE.test(rawText);
   const isCryptoPriceWrap = (/\b(?:bitcoin|btc|ethereum|eth|crypto)\b|比特币|以太坊/i.test(cbText))
     && /(?:维持在|守住|稳居|涨破|跌破|报于|\bholds?\s+(?:above|near|steady)\b|\btrades?\s+(?:above|near)\b)/i.test(cbText);
   const majorCB = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|央行|鲍威尔|拉加德|植田和男/i;
   const cbAction = /\b(?:cuts?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?|hikes?\s+(?:interest\s+)?rates?|holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged|rate\s+cut|rate\s+hike|rate\s+decision|emergency|quantitative\s+(?:tightening|easing)|\bqt\b|\bqe\b|signals?\s+(?:fed\s+)?rate|announces?\s+rate|basis\s+points?|\bbps\b)\b|加息|降息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|按兵不动|利率决议|紧急|缩表|扩表|量化宽松|量化紧缩|宣布|基点/i;
-  if (!isCryptoPriceWrap && !ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && cbAction.test(cbText)) {
+  if (!isMinorRegionalCbOnly && !isCryptoPriceWrap && !ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && cbAction.test(cbText)) {
     const isDecision = /\b(?:cuts?|raises?|hikes?|holds?|keeps?|rate\s+decision|emergency|\d+\s*(?:bps|basis\s+points?))\b|宣布|降息|加息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|利率决议|基点/i.test(cbText);
     return {
       category: 'central_bank',
@@ -280,9 +294,12 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   // 2. Major Macro Data Releases / Surprises
   // Keep ASCII macro acronyms strictly word-bounded (\b...\b also matches CJK-adjacent tokens like 美国CPI同比)
   // so substrings such as "dropping" or "snapping" never match "PPI".
-  const macroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction|inflation)\b|非农|失业率|通胀|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
+  const concreteMacroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction)\b|非农|失业率|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
+  const genericInflationMetric = /\binflation\b|通胀/i;
   const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
-  if (macroMetric.test(text) && macroEvidence.test(text)) {
+  const concreteDataPrint = /\b(?:beats?|misses?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
+  if ((concreteMacroMetric.test(text) && macroEvidence.test(text))
+    || (genericInflationMetric.test(text) && concreteDataPrint.test(text))) {
     const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(text);
     const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
     const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(text);
@@ -384,7 +401,15 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     }
   }
 
-  if (hasMajorPriceMove5Pct(text) && /(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(text)) {
+  // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
+  // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
+  const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
+  const hasClauseMajorMove = priceMoveClauses.some(clause =>
+    hasMajorPriceMove5Pct(clause)
+    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+      || MEGA_CAP_RE.test(clause)),
+  );
+  if (hasClauseMajorMove) {
     return {
       category: 'corporate_catalyst',
       baseScore: MEGA_CAP_RE.test(text) ? 80 : 76,
@@ -458,6 +483,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   const hasSpeculation = cleanedHeadlines.some(h =>
     PUSH_SPECULATION_RE.test(h)
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
+    || POLITICAL_CB_JAWBONING_RE.test(h)
     || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),
   );
   if (hasSpeculation) {
