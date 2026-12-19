@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 
@@ -640,11 +640,12 @@ async function fetchRssFeed(url: string, label: string, limit = 10): Promise<Raw
     const sourceMeta = extractRssSourceMetadata(xml);
     return parseRSSItems(xml, limit).map(item => {
       const meta = sourceMeta.get(item.link);
+      const canonicalUrl = canonicalizeNewsUrl(item.link) || item.link;
       return {
-        externalId: item.link,
+        externalId: canonicalUrl,
         title: item.title,
         content: stripHtml(item.description || '') || undefined,
-        url: item.link,
+        url: canonicalUrl,
         publishedAt: item.publishedAt,
         publisherName: meta?.publisherName,
         publisherDomain: meta?.publisherDomain,

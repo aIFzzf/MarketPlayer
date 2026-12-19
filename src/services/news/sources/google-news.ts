@@ -1,4 +1,5 @@
 import { RssFeedCache } from '../utils/rss-feed-cache';
+import { canonicalizeNewsUrl } from '../utils/rss';
 /**
  * Google News RSS 数据源
  *
@@ -43,18 +44,21 @@ async function fetchGoogleNewsRSS(
     },
   });
 
-  return rssItems.map(({ title, link, description, publishedAt }) => ({
-    source: 'google_news',
-    externalId: link,
-    title,
-    content: description || undefined,
-    url: link,
-    market,
-    symbols,
-    triggerType: 'news',
-    aiProcessed: false,
-    publishedAt,
-  }));
+  return rssItems.map(({ title, link, description, publishedAt }) => {
+    const canonicalUrl = canonicalizeNewsUrl(link) || link;
+    return {
+      source: 'google_news',
+      externalId: canonicalUrl,
+      title,
+      content: description || undefined,
+      url: canonicalUrl,
+      market,
+      symbols,
+      triggerType: 'news',
+      aiProcessed: false,
+      publishedAt,
+    };
+  });
 }
 
 // ─── 美股：聚合 Reuters/CNBC/Bloomberg/MarketWatch via Google News ─────────────

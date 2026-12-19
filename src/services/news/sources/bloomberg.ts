@@ -2,7 +2,7 @@ import { proxyAwareFetch } from '../../../utils/http';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { logger } from '../../../utils/logger';
-import { parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
 
 const FEEDS = [
   { section: 'markets', query: 'markets OR stocks' },
@@ -13,18 +13,6 @@ const FEEDS = [
 const FEED_CACHE_TTL_MS = 3 * 60 * 1000;
 const RATE_LIMIT_BACKOFF_MS = 10 * 60 * 1000;
 const ERROR_BACKOFF_MS = 2 * 60 * 1000;
-
-const TRACKING_QUERY_PARAMS = new Set([
-  'oc',
-  'mod',
-  'srnd',
-  'sref',
-  'cmpid',
-  'taid',
-  'leadSource',
-  'fbclid',
-  'gclid',
-]);
 
 interface FeedCacheEntry {
   items: Partial<NewsItem>[];
@@ -41,19 +29,7 @@ export function resetBloombergFeedCache(): void {
 }
 
 export function canonicalizeBloombergUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    for (const key of [...parsed.searchParams.keys()]) {
-      if (key.toLowerCase().startsWith('utm_') || TRACKING_QUERY_PARAMS.has(key)) {
-        parsed.searchParams.delete(key);
-      }
-    }
-    return parsed.toString();
-  } catch {
-    return trimmed;
-  }
+  return canonicalizeNewsUrl(rawUrl);
 }
 
 function normalizeTitleKey(title: string): string {

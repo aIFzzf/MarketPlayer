@@ -17,6 +17,12 @@ const TRACKING_QUERY_PARAMS = new Set([
   'gclid',
   'mc_cid',
   'mc_eid',
+  'guccounter',
+  'guce_referrer',
+  'guce_referrer_sig',
+  '.tsrc',
+  'tsrc',
+  'ncid',
 ]);
 
 /** Strip feed-routing and analytics query parameters while preserving article identity params. */

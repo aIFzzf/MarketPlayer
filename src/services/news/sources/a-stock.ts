@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { proxyAwareFetch } from '../../../utils/http';
+import { canonicalizeNewsUrl } from '../utils/rss';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 
@@ -207,7 +208,8 @@ export async function fetchAStockNews(): Promise<Partial<NewsItem>[]> {
       const title = item.Title!.trim();
       const content = item.Content ?? item.Brief ?? undefined;
       const publishedRaw = item.ShowTime ?? item.CreateTime;
-      const externalId = item.InfoCode ?? item.id ?? buildEastMoneyExternalId('', publishedRaw, title);
+      const canonicalUrl = item.Url ? (canonicalizeNewsUrl(item.Url) || item.Url) : undefined;
+      const externalId = item.InfoCode ?? item.id ?? buildEastMoneyExternalId(canonicalUrl ?? '', publishedRaw, title);
       const symbols = item.StockCodes?.length
         ? item.StockCodes
         : extractAStockCodes(`${title} ${content ?? ''}`);
@@ -217,7 +219,7 @@ export async function fetchAStockNews(): Promise<Partial<NewsItem>[]> {
         externalId,
         title,
         content,
-        url: item.Url,
+        url: canonicalUrl,
         market: 'a',
         symbols: symbols.length > 0 ? symbols : undefined,
         triggerType: 'news',
