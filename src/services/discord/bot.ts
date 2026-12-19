@@ -61,6 +61,9 @@ function registerDiscordHandlers(): void {
   discordClient.on('error', (error) => {
     logger.error('Discord client error:', error);
   });
+  discordClient.on('shardError', (error, shardId) => {
+    logger.warn(`Discord shard ${shardId} websocket error (will auto-reconnect): ${error.message}`);
+  });
 
   // 按钮交互处理
   discordClient.on('interactionCreate', async (interaction) => {
