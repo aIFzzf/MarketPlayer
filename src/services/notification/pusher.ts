@@ -1,5 +1,7 @@
 import { createHash } from 'crypto';
-import { headlineKey, isDemoNews, priorityNews } from '../news/quality-filter';
+import { headlineKey, isDemoNews, scoreNewsImportance, NewsImportanceScore } from '../news/quality-filter';
+import { claimSemanticEvent, resetSemanticDedupCacheForTests } from '../news/event';
+import { analyzeNewsImpact, formatNewsPushBody } from '../news/impact-analyzer';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { getUserById, getOrder, getSignal, getAllUsers } from '../../db/queries';
 import { redisClient } from '../../db/redis';
@@ -102,43 +104,224 @@ export async function pushSignalToUser(
   });
 }
 
+export const NEWS_PUSH_RATE_LIMITS = {
+  maxPerHour: 3,
+  maxPer24h: 12,
+  criticalExtraSlots: 2,
+  criticalMinScore: 90,
+} as const;
+
+const memoryPushTimestampsByUser = new Map<string, Array<{ ts: number; critical: boolean }>>();
+
+export function resetNewsPushGateStateForTests(): void {
+  memoryPushTimestampsByUser.clear();
+  resetSemanticDedupCacheForTests();
+}
+
 // Collapse identical headlines across sources and markets, retaining numeric revisions.
 async function claimHeadline(userId: string, item: NewsItem): Promise<boolean> {
   const title = headlineKey(item);
   const digest = createHash('sha256').update(title).digest('hex');
   try {
-    return !!await redisClient.set(`news:headline:${userId}:${digest}`, '1', { NX: true, EX: 86400 });
+    if (typeof redisClient?.set === 'function') {
+      return !!await redisClient.set(`news:headline:${userId}:${digest}`, '1', { NX: true, EX: 86400 });
+    }
+    return true;
   } catch { return true; } // Best effort when Redis is unavailable.
+}
+
+function getQuotaBuckets(userId: string, now = new Date()) {
+  const hourBucket = now.toISOString().slice(0, 13); // YYYY-MM-DDTHH
+  const dayBucket = now.toISOString().slice(0, 10);  // YYYY-MM-DD
+  return {
+    totalHourKey: `news:push:rate:1h:${userId}:${hourBucket}`,
+    totalDayKey: `news:push:rate:24h:${userId}:${dayBucket}`,
+    stdHourKey: `news:push:rate:std:1h:${userId}:${hourBucket}`,
+    stdDayKey: `news:push:rate:std:24h:${userId}:${dayBucket}`,
+  };
+}
+
+function hasRedisQuotaClient(): boolean {
+  return typeof redisClient?.get === 'function'
+    && typeof redisClient?.incr === 'function'
+    && typeof redisClient?.expire === 'function';
+}
+
+async function hasNewsPushQuota(userId: string, importance: NewsImportanceScore): Promise<boolean> {
+  const isCritical = importance.score >= NEWS_PUSH_RATE_LIMITS.criticalMinScore;
+  const totalHourLimit = NEWS_PUSH_RATE_LIMITS.maxPerHour + NEWS_PUSH_RATE_LIMITS.criticalExtraSlots;
+  const totalDayLimit = NEWS_PUSH_RATE_LIMITS.maxPer24h + NEWS_PUSH_RATE_LIMITS.criticalExtraSlots;
+
+  if (hasRedisQuotaClient()) {
+    try {
+      const { totalHourKey, totalDayKey, stdHourKey, stdDayKey } = getQuotaBuckets(userId);
+      const [totalHourRaw, totalDayRaw, stdHourRaw, stdDayRaw] = await Promise.all([
+        redisClient.get(totalHourKey),
+        redisClient.get(totalDayKey),
+        redisClient.get(stdHourKey),
+        redisClient.get(stdDayKey),
+      ]);
+      const totalHour = Number(totalHourRaw || 0);
+      const totalDay = Number(totalDayRaw || 0);
+      if (totalHour >= totalHourLimit || totalDay >= totalDayLimit) {
+        return false;
+      }
+      if (!isCritical) {
+        const stdHour = Number(stdHourRaw || 0);
+        const stdDay = Number(stdDayRaw || 0);
+        if (stdHour >= NEWS_PUSH_RATE_LIMITS.maxPerHour || stdDay >= NEWS_PUSH_RATE_LIMITS.maxPer24h) {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      // Fall back to in-memory sliding window
+    }
+  }
+
+  const nowMs = Date.now();
+  const oneHourAgo = nowMs - 3600 * 1000;
+  const oneDayAgo = nowMs - 86400 * 1000;
+  const existing = (memoryPushTimestampsByUser.get(userId) || []).filter(entry => entry.ts > oneDayAgo);
+  memoryPushTimestampsByUser.set(userId, existing);
+
+  const lastHour = existing.filter(entry => entry.ts > oneHourAgo);
+  if (lastHour.length >= totalHourLimit || existing.length >= totalDayLimit) {
+    return false;
+  }
+  if (!isCritical) {
+    const stdHour = lastHour.filter(entry => !entry.critical).length;
+    const stdDay = existing.filter(entry => !entry.critical).length;
+    if (stdHour >= NEWS_PUSH_RATE_LIMITS.maxPerHour || stdDay >= NEWS_PUSH_RATE_LIMITS.maxPer24h) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function recordNewsPushQuota(userId: string, importance: NewsImportanceScore): Promise<void> {
+  const isCritical = importance.score >= NEWS_PUSH_RATE_LIMITS.criticalMinScore;
+
+  if (hasRedisQuotaClient()) {
+    try {
+      const { totalHourKey, totalDayKey, stdHourKey, stdDayKey } = getQuotaBuckets(userId);
+      const incrWithTtl = async (key: string, ttlSeconds: number) => {
+        const next = await redisClient.incr(key);
+        if (next === 1) await redisClient.expire(key, ttlSeconds);
+      };
+      const updates: Array<Promise<void>> = [
+        incrWithTtl(totalHourKey, 3600),
+        incrWithTtl(totalDayKey, 86400),
+      ];
+      if (!isCritical) {
+        updates.push(incrWithTtl(stdHourKey, 3600), incrWithTtl(stdDayKey, 86400));
+      }
+      await Promise.all(updates);
+      return;
+    } catch {
+      // Fall back to in-memory sliding window
+    }
+  }
+
+  const nowMs = Date.now();
+  const oneDayAgo = nowMs - 86400 * 1000;
+  const existing = (memoryPushTimestampsByUser.get(userId) || []).filter(entry => entry.ts > oneDayAgo);
+  existing.push({ ts: nowMs, critical: isCritical });
+  memoryPushTimestampsByUser.set(userId, existing);
+}
+
+async function authorizeNewsPushForUser(
+  userId: string,
+  newsItem: NewsItem,
+  importance: NewsImportanceScore,
+): Promise<boolean> {
+  if (!await claimHeadline(userId, newsItem)) return false;
+  if (!await claimSemanticEvent(`push:${userId}`, newsItem)) return false;
+  if (!await hasNewsPushQuota(userId, importance)) {
+    logger.info(`News push rate-limited for user=${userId} (score=${importance.score}, tier=${importance.tier})`);
+    return false;
+  }
+  return true;
+}
+
+function didDeliverAnyChannel(results: DeliveryResults | undefined): boolean {
+  return !!results && Object.values(results).some(delivery => delivery?.status === 'sent');
+}
+
+function didDeliverLegacyChannel(results: PushResult | undefined): boolean {
+  return !!results && Object.values(results).some(receipt => receipt != null);
 }
 
 export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysis: AnalysisResult): Promise<PushResult> {
   if (isDemoNews(newsItem)) return {};
-  publishTradingEvent('news', { newsItem, analysis }, user.id);
-  if (!priorityNews(newsItem).pass || !await claimHeadline(user.id, newsItem)) return {};
-  const payload = createNotificationPayload('news', newsItem.title, `${analysis.summary}\n${analysis.impact}`, {
-    market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id,
+  const impact = analyzeNewsImpact(newsItem, analysis);
+  publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact }, analysis }, user.id);
+  const importance = scoreNewsImportance(newsItem);
+  if (!importance.pushEligible || !await authorizeNewsPushForUser(user.id, newsItem, importance)) return {};
+  const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, formatNewsPushBody(newsItem, analysis), {
+    market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+    importanceScore: importance.score, importanceTier: importance.tier,
   });
-  return pushLegacyCompatible(user, payload, {
+  const result = await pushLegacyCompatible(user, payload, {
     discord: () => user.discordUserId ? sendDiscordMessage(user.discordUserId, buildNewsOnlyMessage(newsItem, analysis)) : Promise.resolve(null),
     feishu: () => sendFeishuMessage(user.feishuOpenId!, { card: buildNewsOnlyCard(newsItem, analysis) }),
     email: () => sendEmail({ to: user.email!, ...buildNewsOnlyEmailHtml(newsItem, analysis) }),
   });
+  if (didDeliverLegacyChannel(result)) {
+    await recordNewsPushQuota(user.id, importance);
+  }
+  return result;
 }
 
 export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void> {
-  if (!priorityNews(newsItem).pass) return;
+  const importance = scoreNewsImportance(newsItem);
+  if (!importance.pushEligible) return;
   const users = await getAllUsers().catch(() => [] as User[]);
   const targets = users.filter(user =>
     user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
     && user.notificationPreferences?.events?.news !== false);
   if (!targets.length) return;
-  const body = [newsItem.source ? `来源: ${newsItem.source}` : '', newsItem.content ? newsItem.content.slice(0, 180) : '']
-    .filter(Boolean).join('\n');
-  const payload = createNotificationPayload('news', newsItem.title, body || newsItem.title, {
-    market: newsItem.market, symbol: newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+  const impact = analyzeNewsImpact(newsItem);
+  const body = formatNewsPushBody(newsItem);
+  const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, body, {
+    market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+    importanceScore: importance.score, importanceTier: importance.tier,
   });
   await Promise.allSettled(targets.map(async user => {
-    if (await claimHeadline(user.id, newsItem)) await pushNotification(user, payload);
+    if (!await authorizeNewsPushForUser(user.id, newsItem, importance)) return;
+    const deliveries = await pushNotification(user, payload);
+    if (didDeliverAnyChannel(deliveries)) {
+      await recordNewsPushQuota(user.id, importance);
+    }
+  }));
+}
+
+export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Promise<void> {
+  const importance = scoreNewsImportance(newsItem);
+  if (isDemoNews(newsItem) || !importance.pushEligible) return;
+  const impact = analyzeNewsImpact(newsItem);
+  publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact } });
+  const users = await getAllUsers().catch(() => [] as User[]);
+  const targets = users.filter(user =>
+    user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
+    && user.notificationPreferences?.events?.news !== false);
+  if (!targets.length) return;
+  const body = formatNewsPushBody(newsItem);
+  const baseTitle = newsItem.title.startsWith('🔴') ? newsItem.title : `🔴 ${newsItem.title}`;
+  const title = `${baseTitle} [${impact.directionLabel}]`;
+  const payload: NotificationPayload = {
+    ...createNotificationPayload('news', title, body, {
+      market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url, vip: true,
+      importanceScore: importance.score, importanceTier: importance.tier,
+    }),
+    urgency: importance.tier === 'critical' ? 'high' : 'high',
+  };
+  await Promise.allSettled(targets.map(async user => {
+    if (!await authorizeNewsPushForUser(user.id, newsItem, importance)) return;
+    const deliveries = await pushNotification(user, payload);
+    if (didDeliverAnyChannel(deliveries)) {
+      await recordNewsPushQuota(user.id, importance);
+    }
   }));
 }
 

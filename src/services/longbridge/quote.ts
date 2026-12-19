@@ -142,7 +142,10 @@ export async function staticInfo(symbols: string[]): Promise<SecurityInfo[]> {
   const context = await getLongbridgeQuoteContext();
   if (!context) return [];
   return (await context.staticInfo(symbols)).map(info => ({
-    symbol: info.symbol, currency: info.currency, lotSize: info.lotSize,
+    symbol: info.symbol,
+    ...(info.nameCn ? { nameCn: info.nameCn } : {}),
+    ...(info.nameEn ? { nameEn: info.nameEn } : {}),
+    currency: info.currency, lotSize: info.lotSize,
     totalShares: info.totalShares, circulatingShares: info.circulatingShares,
   }));
 }

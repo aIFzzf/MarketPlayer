@@ -48,6 +48,7 @@ function chartResponse() {
 beforeEach(() => {
   jest.restoreAllMocks();
   jest.resetAllMocks();
+  publicFallback.resetPublicFallbackCooldownsForTests();
   entries.clear();
   jest.mocked(redisClient.get).mockImplementation(async (...args: unknown[]) => entries.get(String(args[0])) ?? null);
   jest.mocked(redisClient.setEx).mockImplementation(async (...args: unknown[]) => {
@@ -87,6 +88,47 @@ describe('Yahoo chart adapter', () => {
     expect(axios.get).toHaveBeenCalledTimes(2);
   });
 
+  it('cools down ^HSTECH after HTTP 404 and falls back to 3033.HK for quote, candlesticks, and 5m bars', async () => {
+    jest.mocked(axios.get).mockImplementation(async url => {
+      if (String(url).endsWith('%5EHSTECH')) {
+        throw Object.assign(new Error('Request failed with status code 404'), { response: { status: 404 } });
+      }
+      const data = chartResponse();
+      Object.assign(data.chart.result[0].meta, { regularMarketPrice: 5.5, chartPreviousClose: 5 });
+      return { data };
+    });
+
+    // First call hits ^HSTECH (404), enters 60m cooldown, and falls back to 3033.HK
+    const firstQuote = await publicFallback.quote('^HSTECH', 'index');
+    expect(firstQuote).toMatchObject({ symbol: '^HSTECH', sourceSymbol: '3033.HK', price: 5.5 });
+    expect(axios.get).toHaveBeenCalledTimes(2);
+
+    // Subsequent calls during cooldown skip ^HSTECH completely and fetch 3033.HK directly
+    jest.mocked(axios.get).mockClear();
+    const secondQuote = await publicFallback.quote('^HSTECH', 'index');
+    expect(secondQuote).toMatchObject({ symbol: '^HSTECH', sourceSymbol: '3033.HK', price: 5.5 });
+    expect(await publicFallback.candlesticks('^HSTECH', 'index', '1d')).toEqual(expectedBars);
+    expect(await publicFallback.fiveMinuteBars('^HSTECH', 'index')).toEqual(expectedBars);
+    expect(axios.get).toHaveBeenCalledTimes(3);
+    for (const [url] of jest.mocked(axios.get).mock.calls) {
+      expect(String(url)).toContain('/3033.HK');
+      expect(String(url)).not.toContain('%5EHSTECH');
+    }
+  });
+
+  it('falls back to 3033.HK for ^HSTECH candlesticks when Yahoo returns empty bars', async () => {
+    jest.mocked(axios.get).mockImplementation(async url => {
+      if (String(url).endsWith('%5EHSTECH')) {
+        return { data: { chart: { result: [] } } };
+      }
+      return { data: chartResponse() };
+    });
+    const analysis = await getMarketAnalysis('^HSTECH', 'index', '1d');
+    expect(analysis.candlesticks).toEqual(expectedBars);
+    expect(analysis.quote).toMatchObject({ symbol: '^HSTECH', sourceSymbol: '3033.HK' });
+    expect(analysis.macd).toBeDefined();
+  });
+
   it.each(['1d', '1m'] as const)('deduplicates unsorted %s sessions using the last valid revision', async timeframe => {
     const data = chartResponse();
     Object.assign(data.chart.result[0], {
@@ -107,6 +149,43 @@ describe('Yahoo chart adapter', () => {
       params: { interval, range }, timeout: 8000,
       headers: { 'User-Agent': expect.any(String), Accept: 'application/json' },
     });
+  });
+
+  it('recovers the latest bar close from meta.regularMarketPrice when Yahoo leaves latest close null, without filling mid-history or stale holes', async () => {
+    const mid = first + 43200;
+    const data = {
+      chart: {
+        error: null,
+        result: [{
+          meta: {
+            regularMarketPrice: 118,
+            regularMarketTime: last + 23400,
+            regularMarketVolume: 2500,
+          },
+          timestamp: [first, mid, last],
+          indicators: {
+            quote: [{
+              open: [100, 106, 110],
+              high: [110, 108, 117],
+              low: [95, 104, 109],
+              close: [105, null, null],
+              volume: [1000, null, null],
+            }],
+          },
+        }],
+      },
+    };
+    jest.mocked(axios.get).mockResolvedValue({ data });
+    expect(await publicFallback.candlesticks('PLTR.US', 'us', '1d')).toEqual([
+      { timestamp: first, open: 100, high: 110, low: 95, close: 105, volume: 1000 },
+      { timestamp: last, open: 110, high: 118, low: 109, close: 118, volume: 2500 },
+    ]);
+
+    // If meta.regularMarketTime is outside the latest bar's session window, do not attach stale price.
+    data.chart.result[0].meta.regularMarketTime = last + 200000;
+    expect(await publicFallback.candlesticks('PLTR.US', 'us', '1d')).toEqual([
+      { timestamp: first, open: 100, high: 110, low: 95, close: 105, volume: 1000 },
+    ]);
   });
 
   it('uses session metadata for real quotes and percentage changes', async () => {

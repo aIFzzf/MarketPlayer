@@ -57,6 +57,21 @@ export async function translateToChinese(text: string): Promise<string> {
   finally { inFlight.delete(key); }
 }
 
+const VIP_PREFIX_PATTERN = /^(\[VIP[·•][^\]]+\]\s*)(.+)$/s;
+
+export async function translateNewsItem<T extends { title?: string; content?: string | null }>(item: T): Promise<T> {
+  const original = item.title;
+  if (!original) return item;
+  const vipMatch = original.match(VIP_PREFIX_PATTERN);
+  const title = vipMatch
+    ? `${vipMatch[1]}${await translateToChinese(vipMatch[2])}`
+    : await translateToChinese(original);
+  if (title === original) return item;
+  const content = !item.content?.trim() ? original : item.content.includes(original)
+    ? item.content : `${item.content}\n\n原始标题: ${original}`;
+  return { ...item, title, content };
+}
+
 /** Preserve order, metadata and original titles without mutating database results. */
 export async function translateNewsItemsToChinese<T extends { title?: string; content?: string | null }>(items: T[]): Promise<T[]> {
   const results: T[] = new Array(items.length);
@@ -64,13 +79,7 @@ export async function translateNewsItemsToChinese<T extends { title?: string; co
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
     while (index < items.length) {
       const current = index++;
-      const item = items[current];
-      const original = item.title;
-      const title = original ? await translateToChinese(original) : original;
-      if (!original || title === original) { results[current] = item; continue; }
-      const content = !item.content?.trim() ? original : item.content.includes(original)
-        ? item.content : `${item.content}\n\n原始标题: ${original}`;
-      results[current] = { ...item, title, content };
+      results[current] = await translateNewsItem(items[current]);
     }
   }));
   return results;

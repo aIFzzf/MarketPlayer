@@ -155,7 +155,7 @@ export const deliveryWorker = new Worker<DeliveryJobData>(
         updateData.feishuMessageId = pushResult.feishu.messageId;
       }
 
-      if (pushResult.discord || pushResult.feishu) {
+      if (Object.values(pushResult).some(Boolean)) {
         await updateSignalDelivery(delivery.id, updateData);
         logger.info(`Signal ${signalId} delivered to user ${userId}`);
       } else {
@@ -169,7 +169,7 @@ export const deliveryWorker = new Worker<DeliveryJobData>(
       await pushNewsOnlyToUser(fullUser, newsItem, analysis);
     }
   },
-  { connection, concurrency: 5 },
+  { connection, concurrency: 5, autorun: false },
 );
 
 deliveryWorker.on('completed', (job) => {

@@ -5,6 +5,7 @@ import { getManualPositions } from '../../db/queries';
 import { getBrokerAdapter } from '../../services/broker';
 import { config } from '../../config';
 import { checkRisk } from '../../services/risk/engine';
+import { accountCurrency, convertCurrency, marketCurrency } from '../../services/broker/currency';
 import { pushOrderNotification } from '../../services/notification/pusher';
 import { UnrecoverableError } from 'bullmq';
 import { requireAcceptedRisk, setDeliveryStatus } from '../../services/trading/lifecycle';
@@ -34,12 +35,26 @@ export async function stepPreOrderRisk(
   // Step 5: 获取手动持仓，执行二次风控验证
   const manualPositions = await getManualPositions(user.id);
 
+  let suggestedPositionPct: number;
+  if (intent) {
+    const orderCurrency = marketCurrency(intent.market ?? signal.market);
+    const targetCurrency = accountCurrency(liveSnapshot);
+    const notionalInAccountCurrency = await convertCurrency(
+      intent.quantity * intent.price,
+      orderCurrency,
+      targetCurrency,
+    );
+    suggestedPositionPct = (notionalInAccountCurrency / liveSnapshot.totalAssets) * 100;
+  } else {
+    suggestedPositionPct = Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct);
+  }
+
   const riskCheck = await checkRisk({
     user,
     symbol: signal.symbol,
     market: signal.market,
     direction: signal.direction === 'short' ? 'sell' : 'buy',
-    suggestedPositionPct: intent ? intent.quantity * intent.price / liveSnapshot.totalAssets * 100 : Number(delivery.adjustedPositionPct ?? signal.suggestedPositionPct),
+    suggestedPositionPct,
     accountSnapshot: liveSnapshot,
     manualPositions,
   });

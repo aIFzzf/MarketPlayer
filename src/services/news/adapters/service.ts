@@ -6,7 +6,37 @@
 import { NewsAdapter, NewsAdapterFactory, NewsFetchParams, NewsResult } from './base';
 import { logger } from '../../../utils/logger';
 import { isDemoNews } from '../quality-filter';
+import { stripHeadlineDecorations } from '../event';
+import { canonicalizeNewsUrl } from '../utils/rss';
 import { SidecarUnavailableError } from './sidecar';
+
+const EXTRA_TRACKING_PARAMS = new Set(['.tsrc', 'guccounter', 'guce_referrer', 'guce_referrer_sig']);
+
+function canonicalizeHttpUrl(raw?: string): string {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return '';
+  if (!/^https?:\/\//i.test(trimmed)) return trimmed;
+  const baseCanonical = canonicalizeNewsUrl(trimmed);
+  try {
+    const parsed = new URL(baseCanonical);
+    let mutated = false;
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (EXTRA_TRACKING_PARAMS.has(key.toLowerCase())) {
+        parsed.searchParams.delete(key);
+        mutated = true;
+      }
+    }
+    return mutated ? parsed.toString() : baseCanonical;
+  } catch {
+    return baseCanonical;
+  }
+}
+
+function normalizeCrossAdapterTitle(rawTitle?: string): string {
+  if (!rawTitle) return '';
+  const stripped = stripHeadlineDecorations(rawTitle);
+  return (stripped || rawTitle).toLowerCase().replace(/\s+/g, ' ').trim();
+}
 
 /**
  * 资讯服务配置
@@ -20,6 +50,40 @@ interface NewsServiceConfig {
     priority: number;
     enabled: boolean;
   }[];
+}
+
+/**
+ * 资讯服务 fetchNews 过滤选项
+ */
+export interface NewsFetchOptions {
+  excludeAdapterTypes?: Array<NewsAdapter['getType'] extends () => infer T ? T : never>;
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '0.0.0.0']);
+
+/**
+ * Returns true when `MCP_NEWS_SERVER` points at this process's own MCP `fetch_news` endpoint,
+ * which would otherwise cause recursive HTTP self-calls and duplicate upstream fetches.
+ */
+export function isSelfMcpNewsServer(
+  mcpServer: string,
+  mcpTool = 'fetch_news',
+  mcpPortRaw = process.env.MCP_SERVER_PORT,
+  mcpHostRaw = process.env.MCP_HOST,
+): boolean {
+  if (mcpTool !== 'fetch_news') return false;
+  const mcpPort = mcpPortRaw ? Number.parseInt(mcpPortRaw, 10) : NaN;
+  if (!Number.isInteger(mcpPort) || mcpPort <= 0) return false;
+  try {
+    const parsed = new URL(mcpServer);
+    const urlPort = parsed.port ? Number.parseInt(parsed.port, 10) : (parsed.protocol === 'https:' ? 443 : 80);
+    if (urlPort !== mcpPort) return false;
+    const host = parsed.hostname.toLowerCase();
+    const configuredHost = mcpHostRaw?.trim().toLowerCase();
+    return LOOPBACK_HOSTS.has(host) || (configuredHost ? host === configuredHost : false);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -67,10 +131,12 @@ export class NewsService {
   /**
    * 获取资讯
    */
-  async fetchNews(params: NewsFetchParams): Promise<NewsResult> {
-    const adapters = this.marketAdapters.get(params.market);
+  async fetchNews(params: NewsFetchParams, options?: NewsFetchOptions): Promise<NewsResult> {
+    const excludedTypes = options?.excludeAdapterTypes;
+    const adapters = (this.marketAdapters.get(params.market) ?? [])
+      .filter(adapter => !excludedTypes?.includes(adapter.getType()));
     
-    if (!adapters || adapters.length === 0) {
+    if (adapters.length === 0) {
       logger.warn(`No adapters configured for market: ${params.market}`);
       return {
         items: [],
@@ -98,17 +164,28 @@ export class NewsService {
         sources.push(result.value.source);
         for (const item of result.value.items) {
           if (isDemoNews(item)) continue;
-          const title = item.title?.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '')
-            .toLowerCase().replace(/\s+/g, ' ').trim();
+          const canonicalExternalId = canonicalizeHttpUrl(item.externalId);
+          const canonicalUrl = canonicalizeHttpUrl(item.url);
+          const title = normalizeCrossAdapterTitle(item.title);
           const keys = [
-            item.externalId ? `id:${item.externalId}` : '',
-            item.url ? `url:${item.url}` : '',
+            canonicalExternalId ? `id:${canonicalExternalId}` : '',
+            canonicalUrl ? `url:${canonicalUrl}` : '',
             title ? `title:${title}` : '',
           ].filter(Boolean);
           const duplicate = keys.some(key => seen.has(key));
           keys.forEach(key => seen.add(key));
           if (keys.length > 0 && !duplicate) {
-            allItems.push(item);
+            const externalIdChanged = Boolean(item.externalId && canonicalExternalId !== item.externalId.trim());
+            const urlChanged = Boolean(item.url && canonicalUrl !== item.url.trim());
+            allItems.push(
+              externalIdChanged || urlChanged
+                ? {
+                    ...item,
+                    ...(externalIdChanged ? { externalId: canonicalExternalId } : {}),
+                    ...(urlChanged ? { url: canonicalUrl } : {}),
+                  }
+                : item,
+            );
           }
         }
       } else if (result.status === 'rejected') {
@@ -182,18 +259,59 @@ export function createNewsService(): NewsService {
   return new NewsService(serviceConfig);
 }
 
+const BLOOMBERG_CACHE_TTL_MS = 3 * 60 * 1000;
+
 /**
- * 内置默认 adapter — Bloomberg 优先级 60，其余 source 为 80–100。
+ * 内置默认 adapter — Bloomberg 优先级 60，Global Media 优先级 65，其余 source 为 80–100。
  * 若设置 MCP_NEWS_SERVER，自动注册 priority=50 的 MCP adapter，覆盖内置 source。
  * 可被 NEWS_ADAPTERS 中 priority ≤ 10 的外部 adapter 进一步覆盖。
  *
- * 优先级顺序：外部 (1-10) > MCP (50) > Bloomberg (60) > Finnhub (80) > Google (90) > 其他内置 (100)
+ * 优先级顺序：外部 (1-10) > MCP (50) > Bloomberg (60) > Global Media (65) > Finnhub (80) > Google (90) > 其他内置 (100)
  */
 function getDefaultAdapters(): NewsServiceConfig['adapters'] {
   const mcpServer = process.env.MCP_NEWS_SERVER;
   const mcpTool = process.env.MCP_NEWS_TOOL ?? 'fetch_news';
 
-  const mcpAdapter: NewsServiceConfig['adapters'] = mcpServer ? [
+  // Single in-flight + 3-minute cache shared across all 5 markets to prevent Bloomberg 429 storms.
+  // Items retain their accurate classified market and are filtered per requested market.
+  let bloombergCache: { items: NewsResult['items']; fetchedAt: number } | null = null;
+  let bloombergInFlight: Promise<NewsResult['items']> | null = null;
+
+  const fetchBloombergCached = async (market: NewsFetchParams['market']): Promise<NewsResult> => {
+    const now = Date.now();
+    if (bloombergCache && now - bloombergCache.fetchedAt < BLOOMBERG_CACHE_TTL_MS) {
+      return {
+        items: bloombergCache.items.filter(item => item.market === market),
+        source: 'bloomberg',
+        fetchedAt: new Date(bloombergCache.fetchedAt),
+      };
+    }
+
+    if (!bloombergInFlight) {
+      bloombergInFlight = (async () => {
+        const { fetchBloombergNews } = await import('../sources/bloomberg');
+        const items = await fetchBloombergNews();
+        bloombergCache = { items, fetchedAt: Date.now() };
+        return items;
+      })().finally(() => {
+        bloombergInFlight = null;
+      });
+    }
+
+    const items = await bloombergInFlight;
+    return {
+      items: items.filter(item => item.market === market),
+      source: 'bloomberg',
+      fetchedAt: new Date(bloombergCache?.fetchedAt ?? Date.now()),
+    };
+  };
+
+  const selfLoopMcp = mcpServer ? isSelfMcpNewsServer(mcpServer, mcpTool) : false;
+  if (selfLoopMcp) {
+    logger.warn(`Skipping self-referential MCP_NEWS_SERVER (${mcpServer}) to avoid recursive fetch_news calls`);
+  }
+
+  const mcpAdapter: NewsServiceConfig['adapters'] = mcpServer && !selfLoopMcp ? [
     {
       name: 'mcp-news-source',
       type: 'mcp' as const,
@@ -214,14 +332,26 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
       type: 'custom' as const,
       config: {
         name: 'bloomberg',
-        fetchFunction: async (params: NewsFetchParams): Promise<NewsResult> => {
-          const { fetchBloombergNews } = await import('../sources/bloomberg');
-          const items = await fetchBloombergNews(params.market);
-          return { items, source: 'bloomberg', fetchedAt: new Date() };
-        },
+        fetchFunction: async (params: NewsFetchParams): Promise<NewsResult> => fetchBloombergCached(params.market),
       },
       markets: ['us', 'hk', 'a', 'btc', 'macro'],
       priority: 60,
+      enabled: true,
+    },
+    // ─── 国际权威媒体聚合层（WSJ/FT/Reuters/CNBC/Fed/ECB/Nikkei/SCMP/华尔街见闻，优先级 65）─
+    {
+      name: 'global-media',
+      type: 'custom' as const,
+      config: {
+        name: 'global-media',
+        fetchFunction: async (params: NewsFetchParams): Promise<NewsResult> => {
+          const { fetchGlobalMediaNews } = await import('../sources/global-media');
+          const items = await fetchGlobalMediaNews(params.market);
+          return { items, source: 'global_media', fetchedAt: new Date() };
+        },
+      },
+      markets: ['us', 'hk', 'a', 'btc', 'macro'],
+      priority: 65,
       enabled: true,
     },
     {

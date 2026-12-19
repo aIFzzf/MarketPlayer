@@ -14,12 +14,25 @@ import { query } from '../../db/postgres';
 import { getMarketAnalysis } from '../../services/market-data/analysis';
 import { getBenchmarks, getQuote, getCandlesticks } from '../../services/market-data';
 import { buildDailyMarketReview, pushDailyMarketReview } from '../../services/market-data/daily-review';
+import {
+  buildPreMarketReport,
+  getPreMarketSettings,
+  listPreMarketReports,
+  preMarketMarketSchema,
+  preMarketSettingsUpdateSchema,
+  pushPreMarketReport,
+  resolveEffectiveStrategyPrompt,
+  upsertPreMarketSettings,
+} from '../../services/market-data/pre-market-report';
 import { normalizeSymbol } from '../../services/market-data/symbol';
 import { getBenchmarkDisplay, getMarketClassification } from '../../services/market-data/benchmarks';
+import { resolveChineseName } from '../../services/market-data/names';
 import { searchStocks } from '../../services/market-data/search';
+import { analyzeNewsImpact } from '../../services/news/impact-analyzer';
 import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { getBrokerAdapter } from '../../services/broker';
 import { config } from '../../config';
+import { logger } from '../../utils/logger';
 import { translateNewsItemsToChinese } from '../../services/news/translator';
 import { notificationChannelsSchema, notificationSettingsSchema, safeNotificationSettings } from '../../services/notification/settings';
 import { notificationRegistry } from '../../services/notification/registry';
@@ -28,6 +41,17 @@ import { directOrderSchema, orderOptionsSchema, placeDirectOrder, confirmDeliver
   cancelEntryOrder, closeProtection, TradeError } from '../../services/trading';
 
 import { previewOrder } from '../../services/trading/order-preview';
+import { resolveReconciliationOrder } from '../../services/trading/orders';
+import {
+  dualSleeveAutoStartSchema,
+  dualSleeveRunSchema,
+  getDualSleeveStatus,
+  placeSleevePaperOrder,
+  runDualSleevePaperCycle,
+  sleevePaperOrderSchema,
+  startDualSleeveAutoPaper,
+  stopDualSleeveAutoPaper,
+} from '../../services/quant/dual-sleeve-paper';
 
 const router = Router();
 router.use(['/market', '/trade'], requireTradingAuth);
@@ -98,6 +122,43 @@ router.post('/trade/market-review/push', endpoint(async (_req, res) => {
   res.set('Cache-Control', 'no-store').json({ review, results });
 }));
 
+router.get('/trade/pre-market/settings', endpoint(async (_req, res) => {
+  const settings = await getPreMarketSettings(userId(res));
+  res.set('Cache-Control', 'no-store').json(settings);
+}));
+router.put('/trade/pre-market/settings', endpoint(async (req, res) => {
+  const input = preMarketSettingsUpdateSchema.parse(req.body);
+  const settings = await upsertPreMarketSettings(userId(res), input);
+  res.set('Cache-Control', 'no-store').json(settings);
+}));
+router.get('/trade/pre-market/report', endpoint(async (req, res) => {
+  const market = preMarketMarketSchema.parse(req.query.market ?? 'hk');
+  const override = typeof req.query.strategyPrompt === 'string' ? req.query.strategyPrompt.slice(0, 2000) : undefined;
+  const settings = await getPreMarketSettings(userId(res));
+  const strategyPrompt = resolveEffectiveStrategyPrompt(settings, market, override);
+  const report = await buildPreMarketReport({ market, strategyPrompt });
+  res.set('Cache-Control', 'no-store').json(report);
+}));
+router.post('/trade/pre-market/push', endpoint(async (req, res) => {
+  const body = z.object({
+    market: preMarketMarketSchema.default('hk'),
+    strategyPrompt: z.string().trim().max(2000).optional(),
+  }).strict().parse(req.body ?? {});
+  const user = await db.getUserById(userId(res));
+  if (!user) throw new TradeError(404, 'User not found');
+  const settings = await getPreMarketSettings(user.id);
+  const strategyPrompt = resolveEffectiveStrategyPrompt(settings, body.market, body.strategyPrompt);
+  const report = await buildPreMarketReport({ market: body.market, strategyPrompt });
+  const pushed = await pushPreMarketReport(user, report);
+  res.set('Cache-Control', 'no-store').json(pushed);
+}));
+router.get('/trade/pre-market/history', endpoint(async (req, res) => {
+  const market = req.query.market !== undefined ? preMarketMarketSchema.parse(req.query.market) : undefined;
+  const limit = req.query.limit !== undefined ? Number(req.query.limit) : 15;
+  const reports = await listPreMarketReports(userId(res), { market, limit: Number.isFinite(limit) ? limit : 15 });
+  res.set('Cache-Control', 'no-store').json({ reports });
+}));
+
 router.get('/trade/notifications/settings', endpoint(async (_req, res) => {
   const user = await db.getUserById(userId(res));
   if (!user) throw new TradeError(404, 'User not found');
@@ -150,9 +211,28 @@ router.post('/market/analyze', endpoint(async (req, res) => {
 router.get('/market/quote', endpoint(async (req, res) => {
   const { symbol, market } = marketQuery.parse(req.query);
   const ticker = chartSymbol(symbol, market);
-  const quote = await getQuote(ticker, market);
+  const [quote, nameCn] = await Promise.all([
+    getQuote(ticker, market),
+    resolveChineseName(ticker, market).catch(() => null),
+  ]);
   if (!quote) throw new TradeError(503, 'Quote unavailable');
-  res.json({ ...quote, ...getMarketClassification(ticker, market), display: getBenchmarkDisplay(quote.symbol, market), changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null });
+  res.json({
+    ...quote,
+    ...getMarketClassification(ticker, market),
+    ...(nameCn ? { nameCn } : {}),
+    display: getBenchmarkDisplay(quote.symbol, market),
+    changePct: quote.prevClose && quote.prevClose > 0 ? (quote.price / quote.prevClose - 1) * 100 : null,
+  });
+}));
+router.get('/market/symbol-name', endpoint(async (req, res) => {
+  const { symbol, market } = marketQuery.parse(req.query);
+  let normalized: string;
+  try { normalized = chartSymbol(symbol, market); } catch {
+    res.json({ symbol: symbol.trim().toUpperCase(), market, nameCn: null });
+    return;
+  }
+  const nameCn = await resolveChineseName(normalized, market).catch(() => null);
+  res.json({ symbol: normalized, market, nameCn });
 }));
 router.get('/market/benchmarks', endpoint(async (_req, res) => {
   res.json(await getBenchmarks());
@@ -190,20 +270,41 @@ router.post('/market/news/refresh', endpoint(async (_req, res) => {
   // Load the ingestion queue only when a refresh is requested.
   const { triggerImmediateNewsRefresh } = await import('../../services/scheduler/news-fetcher');
   const result = await triggerImmediateNewsRefresh();
-  res.set('Cache-Control', 'no-store').json({ ...result, recentNews: await translateNewsItemsToChinese(workbenchNews(await db.getRecentNews(150))) });
+  const recentNews = (await translateNewsItemsToChinese(workbenchNews(await db.getRecentNews(150)))).map(item => ({
+    ...item,
+    impactAnalysis: analyzeNewsImpact(item),
+  }));
+  res.set('Cache-Control', 'no-store').json({ ...result, recentNews });
 }));
 router.get('/trade/overview', endpoint(async (_req, res) => {
   const id = userId(res);
+  const fallbackSnapshot = {
+    broker: config.PREFERRED_BROKER,
+    totalAssets: 0,
+    availableCash: 0,
+    cashByCurrency: [],
+    positions: [],
+    totalPositionPct: 0,
+    fetchedAt: new Date().toISOString(),
+    source: 'fallback',
+  };
   const [accountSnapshot, signals, deliveries, orders, protections, recentNews] = await Promise.all([
-    getBrokerAdapter(config.PREFERRED_BROKER).getAccountSnapshotForOrder(id),
+    getBrokerAdapter(config.PREFERRED_BROKER).getAccountSnapshotForOrder(id).catch((err) => {
+      logger.warn(`trade/overview account snapshot fallback: ${err instanceof Error ? err.message : String(err)}`);
+      return fallbackSnapshot;
+    }),
     query('SELECT s.* FROM signals s WHERE EXISTS (SELECT 1 FROM signal_deliveries d WHERE d.signal_id = s.id AND d.user_id = $1) ORDER BY s.created_at DESC LIMIT 50', [id]),
     query('SELECT * FROM signal_deliveries WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 50', [id]),
     query('SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),
     db.getPositionProtections(id, 'active'),
     query<NewsItem>(recentEventsSql, [150]),
   ]);
+  const enrichedNews = (await translateNewsItemsToChinese(workbenchNews(recentNews))).map(item => ({
+    ...item,
+    impactAnalysis: analyzeNewsImpact(item),
+  }));
   res.set('Cache-Control', 'no-store').json({ accountSnapshot, signals, deliveries, orders, protections,
-    recentNews: await translateNewsItemsToChinese(workbenchNews(recentNews)) });
+    recentNews: enrichedNews });
 }));
 router.post('/trade/orders/preview', endpoint(async (req, res) => {
   res.set('Cache-Control', 'no-store').json(await previewOrder(userId(res), directOrderSchema.parse(req.body)));
@@ -226,8 +327,43 @@ router.post('/trade/deliveries/:id/ignore', endpoint(async (req, res) => {
 router.post('/trade/orders/:id/cancel', endpoint(async (req, res) => {
   res.status(202).json(await cancelEntryOrder(userId(res), idSchema.parse(req.params.id)));
 }));
+const resolveReconciliationSchema = z.object({ resolution: z.enum(['cancelled', 'filled']) }).strict();
+router.post('/trade/orders/:id/resolve-reconciliation', endpoint(async (req, res) => {
+  const id = idSchema.parse(req.params.id);
+  const { resolution } = resolveReconciliationSchema.parse(req.body ?? {});
+  res.set('Cache-Control', 'no-store').json(await resolveReconciliationOrder(userId(res), id, resolution));
+}));
 router.post('/trade/protections/:id/close', endpoint(async (req, res) => {
   res.status(202).json(await closeProtection(userId(res), idSchema.parse(req.params.id)));
+}));
+
+const paperEndpoint = (handler: (req: Request, res: Response) => Promise<void>) =>
+  endpoint(async (req, res) => {
+    try {
+      await handler(req, res);
+    } catch (err) {
+      if (err instanceof RangeError) throw new TradeError(400, err.message);
+      throw err;
+    }
+  });
+
+router.get('/trade/paper/dual-sleeve/status', paperEndpoint(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await getDualSleeveStatus(userId(res)));
+}));
+router.post('/trade/paper/dual-sleeve/run', paperEndpoint(async (req, res) => {
+  const options = dualSleeveRunSchema.parse(req.body ?? {});
+  res.set('Cache-Control', 'no-store').json(await runDualSleevePaperCycle(userId(res), options));
+}));
+router.post('/trade/paper/dual-sleeve/order', paperEndpoint(async (req, res) => {
+  const input = sleevePaperOrderSchema.parse(req.body ?? {});
+  res.status(201).set('Cache-Control', 'no-store').json(await placeSleevePaperOrder(userId(res), input));
+}));
+router.post('/trade/paper/dual-sleeve/auto/start', paperEndpoint(async (req, res) => {
+  const parsed = dualSleeveAutoStartSchema.parse(req.body ?? {});
+  res.set('Cache-Control', 'no-store').json(await startDualSleeveAutoPaper(userId(res), parsed));
+}));
+router.post('/trade/paper/dual-sleeve/auto/stop', paperEndpoint(async (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(await stopDualSleeveAutoPaper(userId(res)));
 }));
 // Return a stable validation/conflict contract without exposing broker internals on unexpected failures.
 router.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {

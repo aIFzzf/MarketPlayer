@@ -9,10 +9,11 @@
  * 调用格式（与现有 callMCP 兼容）：
  *   POST http://localhost:{MCP_SERVER_PORT}/tools/{toolName}
  *   Content-Type: application/json
- *   Body: { ...params }
+ *   Body: { ...params } 或 { arguments: { ...params } }
  */
 
-import express from 'express';
+import crypto from 'crypto';
+import express, { Request, Response, NextFunction } from 'express';
 import { Server } from 'http';
 import { z } from 'zod';
 import { logger } from '../utils/logger';
@@ -60,16 +61,54 @@ const tools: Record<string, (body: any) => Promise<any>> = {
 export const app = express();
 app.use(express.json());
 
+function requireMcpAuth(req: Request, res: Response, next: NextFunction): void {
+  const expectedToken = process.env.MCP_AUTH_TOKEN?.trim();
+  if (!expectedToken) {
+    next();
+    return;
+  }
+  const authHeader = req.header('authorization') ?? '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const provided = match?.[1]?.trim() ?? '';
+  const expectedBuf = Buffer.from(expectedToken, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+  if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+    res.status(401).json({ error: 'Unauthorized: valid MCP Bearer token required' });
+    return;
+  }
+  next();
+}
+
 /** 列出所有已注册工具 */
-app.get('/tools', (_req, res) => {
+app.get('/tools', requireMcpAuth, (_req, res) => {
   res.json({
     tools: Object.keys(tools),
     count: Object.keys(tools).length,
   });
 });
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Unwrap MCP `{ arguments: { ...params } }` envelopes (such as `MCPClient.callTool`)
+ * while preserving direct flat `{ ...params }` request bodies.
+ */
+export function extractToolParams(body: unknown): unknown {
+  if (
+    isPlainObject(body) &&
+    Object.keys(body).length === 1 &&
+    Object.hasOwn(body, 'arguments') &&
+    isPlainObject(body.arguments)
+  ) {
+    return body.arguments;
+  }
+  return body ?? {};
+}
+
 /** 调用工具 */
-app.post('/tools/:name', async (req, res) => {
+app.post('/tools/:name', requireMcpAuth, async (req, res) => {
   const { name } = req.params;
   const handler = Object.hasOwn(tools, name) ? tools[name] : undefined;
   if (!handler) {
@@ -77,7 +116,7 @@ app.post('/tools/:name', async (req, res) => {
     return;
   }
   try {
-    const result = await handler(req.body ?? {});
+    const result = await handler(extractToolParams(req.body));
     res.json(result);
   } catch (err: unknown) {
     if (err instanceof z.ZodError) { res.status(400).json({ error: 'Invalid request', details: err.issues }); return; }
@@ -94,11 +133,11 @@ app.get('/health', (_req, res) => {
 
 // ─── 启动函数（被 index.ts 调用，或独立运行）─────────────────────────────────
 
-export function startMCPServer(port: number): Promise<Server> {
+export function startMCPServer(port: number, host = process.env.MCP_HOST?.trim() || '127.0.0.1'): Promise<Server> {
   return new Promise((resolve, reject) => {
-    const server = app.listen(port, () => {
+    const server = app.listen(port, host, () => {
       server.off('error', reject);
-      logger.info(`MCP tool server listening on :${port}`);
+      logger.info(`MCP tool server listening on ${host}:${port}`);
       logger.info(`Tools: ${Object.keys(tools).join(', ')}`);
       resolve(server);
     });
@@ -122,21 +161,11 @@ if (require.main === module) {
       const { closePostgres } = await import('../db/postgres');
       const { closeRedis } = await import('../db/redis');
       const { closeTradingEventBus } = await import('../services/notification/events');
-      const { slTpEngine } = await import('../services/sl-tp/engine');
-      const { discordClient } = await import('../services/discord/bot');
-      const { newsWorker, newsQueue } = await import('../queues/news-queue');
-      const { orderWorker, orderQueue } = await import('../queues/order-queue');
-      const { remindWorker, remindQueue } = await import('../queues/remind-queue');
-      const { deliveryWorker, deliveryQueue } = await import('../queues/delivery-queue');
       await close('MCP server', () => new Promise<void>((resolve, reject) => {
         if (!server?.listening) { resolve(); return; }
         server.close(error => error ? reject(error) : resolve());
         server.closeIdleConnections();
       }));
-      await Promise.all([newsWorker, orderWorker, remindWorker, deliveryWorker].map(worker => close('worker', () => worker.close())));
-      await close('SL/TP engine', () => slTpEngine.stop());
-      await close('Discord client', () => discordClient.destroy());
-      await Promise.all([newsQueue, orderQueue, remindQueue, deliveryQueue].map(queue => close('queue', () => queue.close())));
       await close('trading events', () => closeTradingEventBus());
       await close('Postgres', () => closePostgres());
       await close('Redis', () => closeRedis());

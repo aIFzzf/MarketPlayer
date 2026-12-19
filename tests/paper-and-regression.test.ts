@@ -13,7 +13,7 @@ import { placeDirectOrder } from '../src/services/trading/orders';
 import { getCandlesticks } from '../src/services/market-data';
 import { PaperAccount, PaperTrader, PostgresPaperAccountStore } from '../src/services/quant/paper-trader';
 import { clearQuantBarsCache } from '../src/services/quant/history-provider';
-import { regressionMarkdown, runQuantAutoRegression, syntheticCandlesticks } from '../src/services/quant/regression';
+import { regressionMarkdown, runQuantAutoRegression, selectBestStrategyByMarket, syntheticCandlesticks, weightedWinRatePct } from '../src/services/quant/regression';
 import type { Candlestick } from '../src/services/market-data/types';
 
 jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'paper-test-secret-at-least-32-characters' } }));
@@ -205,8 +205,11 @@ it('does not allow future test slices to change earlier fills or metrics', async
 });
 
 it.each(['stop_loss', 'take_profit'] as const)('replays next-open entries and paper %s exits in the regression harness', async reason => {
-  const warmup = Array.from({ length: 120 }, (_, index) => ({ timestamp: 1700000000 + index * 86400,
-    open: 220 - index, high: 220 - index, low: 220 - index, close: 220 - index, volume: 1 }));
+  // Downtrend into oversold, then a turn-up on bar 119 so rsi_range confirms rebound instead of catching a falling knife.
+  const warmup = Array.from({ length: 120 }, (_, index) => {
+    const price = index === 119 ? 105 : 220 - index;
+    return { timestamp: 1700000000 + index * 86400, open: price, high: price, low: price, close: price, volume: 1 };
+  });
   const bars = [...warmup, ...[0, 1].map(index => ({ timestamp: 1700000000 + (120 + index) * 86400,
     open: 100, high: reason === 'take_profit' ? 112 : 101, low: reason === 'stop_loss' ? 94 : 99, close: 100, volume: 1 }))];
   const report = await runQuantAutoRegression({ rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0,
@@ -214,6 +217,106 @@ it.each(['stop_loss', 'take_profit'] as const)('replays next-open entries and pa
   const ledger = report.results[0].ledger;
   expect(ledger[0]).toMatchObject({ side: 'buy', referencePrice: 100, timestamp: bars[120].timestamp });
   expect(ledger[1]).toMatchObject({ side: 'sell', reason, referencePrice: expect.closeTo(reason === 'stop_loss' ? 95 : 110) });
+});
+
+it('prevents rsi_range falling-knife entries, applies trend filter to kdj/macd, weights win rate by closed trades, and scales positions in PaperTrader', async () => {
+  // 1) Monotonically falling knife should NOT trigger rsi_range entry
+  const falling = Array.from({ length: 124 }, (_, index) => ({
+    timestamp: 1700000000 + index * 86400,
+    open: 250 - index, high: 250 - index, low: 250 - index, close: 250 - index, volume: 100,
+  }));
+  const knifeReport = await runQuantAutoRegression({
+    rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0,
+    symbols: [{ ...instrument, candlesticks: falling }],
+  });
+  expect(knifeReport.results[0].metrics.closedTrades).toBe(0);
+
+  // 2) weightedWinRatePct ignores zero-trade slices instead of diluting with 0%
+  const winSlice = {
+    round: 1, symbol: 'AAPL.US', market: 'us' as const, strategy: 'ema_cross' as const, dataSource: 'provided' as const,
+    inSample: { start: 0, end: 120 }, outOfSample: { start: 120, end: 130 }, testStartTime: 1, testEndTime: 2,
+    metrics: { returnPct: 5, benchmarkReturnPct: 1, alphaPct: 4, sharpe: 1, winRatePct: 100, maxDrawdownPct: 1, paperTrades: 2, closedTrades: 1, finalEquity: 105000 },
+    ledger: [
+      { id: 1, symbol: 'AAPL.US', market: 'us' as const, side: 'buy' as const, quantity: 10, referencePrice: 100, fillPrice: 100, commission: 0, realizedPnl: 0, timestamp: 1, reason: 'signal' as const },
+      { id: 2, symbol: 'AAPL.US', market: 'us' as const, side: 'sell' as const, quantity: 10, referencePrice: 110, fillPrice: 110, commission: 0, realizedPnl: 100, timestamp: 2, reason: 'signal' as const },
+    ],
+  };
+  const idleSlice = {
+    ...winSlice, round: 2,
+    metrics: { ...winSlice.metrics, returnPct: 0, winRatePct: 0, paperTrades: 0, closedTrades: 0, finalEquity: 100000 },
+    ledger: [],
+  };
+  expect(weightedWinRatePct([winSlice, idleSlice])).toBe(100);
+  expect(weightedWinRatePct([idleSlice])).toBe(0);
+
+  // 3) positionScale genuinely scales PaperTrader order quantities and PnL
+  const warmup = Array.from({ length: 120 }, (_, index) => {
+    const price = index === 119 ? 105 : 220 - index;
+    return { timestamp: 1700000000 + index * 86400, open: price, high: price, low: price, close: price, volume: 1 };
+  });
+  const bars = [...warmup, { timestamp: 1700000000 + 120 * 86400, open: 100, high: 112, low: 99, close: 100, volume: 1 },
+    { timestamp: 1700000000 + 121 * 86400, open: 100, high: 101, low: 99, close: 100, volume: 1 }];
+  const fullScale = await runQuantAutoRegression({
+    rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0, positionScale: 1,
+    symbols: [{ ...instrument, candlesticks: bars }],
+  });
+  const halfScale = await runQuantAutoRegression({
+    rounds: 1, strategies: ['rsi_range'], commissionBps: 0, slippageBps: 0, positionScale: 0.5,
+    symbols: [{ ...instrument, candlesticks: bars }],
+  });
+  expect(halfScale.results[0].ledger[0].quantity).toBeCloseTo(fullScale.results[0].ledger[0].quantity * 0.5, 6);
+  expect(halfScale.results[0].metrics.returnPct).toBeCloseTo(fullScale.results[0].metrics.returnPct * 0.5, 6);
+});
+
+it('filters overbought/counter-trend kdj_cross and macd_cross entries and avoids premature whipsaw exits above EMA20', async () => {
+  // Steady rally keeps K/D and RSI overbought while EMA20 > EMA120, then a shallow 2-bar dip stays above EMA20.
+  const uptrendWithShallowDip: Candlestick[] = Array.from({ length: 150 }, (_, index) => {
+    const base = 100 + index * 0.9;
+    const dip = index === 138 ? -0.4 : index === 139 ? -0.6 : 0;
+    const close = base + dip;
+    return {
+      timestamp: 1700000000 + index * 86400,
+      open: close - 0.2,
+      high: close + 0.5,
+      low: close - 0.5,
+      close,
+      volume: 1000,
+    };
+  });
+  // Counter-trend bounce where EMA20 remains below EMA120 should never trigger kdj_cross or macd_cross entries.
+  const downtrendBounce: Candlestick[] = Array.from({ length: 140 }, (_, index) => {
+    const close = index < 120 ? 300 - index * 1.2 : 156 + (index - 120) * 0.8;
+    return {
+      timestamp: 1700000000 + index * 86400,
+      open: close - 0.3,
+      high: close + 0.6,
+      low: close - 0.6,
+      close,
+      volume: 1000,
+    };
+  });
+
+  const rallyReport = await runQuantAutoRegression({
+    rounds: 1,
+    strategies: ['kdj_cross', 'macd_cross'],
+    commissionBps: 0,
+    slippageBps: 0,
+    symbols: [{ ...instrument, candlesticks: uptrendWithShallowDip }],
+  });
+  // Overbought steady rally must not chase KDJ>=55 entries
+  const kdjRally = rallyReport.results.find(row => row.strategy === 'kdj_cross')!;
+  expect(kdjRally.metrics.closedTrades).toBe(0);
+
+  const downReport = await runQuantAutoRegression({
+    rounds: 1,
+    strategies: ['kdj_cross', 'macd_cross'],
+    commissionBps: 0,
+    slippageBps: 0,
+    symbols: [{ ...instrument, candlesticks: downtrendBounce }],
+  });
+  for (const row of downReport.results) {
+    expect(row.metrics.closedTrades).toBe(0);
+  }
 });
 
 let server: Server, base: string;
@@ -282,4 +385,55 @@ it('fetches public historical candles without app/provider initialization and fa
     fetchMock.mockRestore();
     await clearQuantBarsCache();
   }
+});
+
+it('excludes zero-trade strategies from bestStrategyByMarket when active strategies exist', async () => {
+  const baseSlice = {
+    round: 1, symbol: '700.HK', market: 'hk' as const, dataSource: 'fetched' as const,
+    inSample: { start: 0, end: 120 }, outOfSample: { start: 120, end: 140 }, testStartTime: 1, testEndTime: 2,
+    ledger: [],
+  };
+  const idleWinner = {
+    ...baseSlice, strategy: 'ema_kdj_and' as const,
+    metrics: { returnPct: 0, benchmarkReturnPct: -5, alphaPct: 5, sharpe: 0, winRatePct: 0, maxDrawdownPct: 0, paperTrades: 0, closedTrades: 0, finalEquity: 100000 },
+  };
+  const activeRunner = {
+    ...baseSlice, strategy: 'rsi_range' as const,
+    metrics: { returnPct: -1, benchmarkReturnPct: -5, alphaPct: 4, sharpe: 0.4, winRatePct: 50, maxDrawdownPct: 2, paperTrades: 4, closedTrades: 2, finalEquity: 99000 },
+  };
+  const weakerActive = {
+    ...baseSlice, strategy: 'kdj_cross' as const,
+    metrics: { returnPct: -2.5, benchmarkReturnPct: -5, alphaPct: 2.5, sharpe: 0.1, winRatePct: 33, maxDrawdownPct: 3, paperTrades: 6, closedTrades: 3, finalEquity: 97500 },
+  };
+
+  expect(selectBestStrategyByMarket([idleWinner, activeRunner, weakerActive], ['ema_kdj_and', 'rsi_range', 'kdj_cross'])).toEqual({
+    hk: 'rsi_range',
+  });
+  expect(selectBestStrategyByMarket([idleWinner, { ...idleWinner, strategy: 'ema_cross' }], ['ema_kdj_and', 'ema_cross'])).toEqual({
+    hk: 'ema_kdj_and',
+  });
+
+  // End-to-end check: declining HK series where ema_kdj_and stays idle (0 trades, positive passive alpha)
+  // while rsi_range executes trades; bestStrategyByMarket.hk must select the active strategy.
+  const warmup = Array.from({ length: 120 }, (_, index) => {
+    const price = index === 119 ? 105 : 220 - index;
+    return { timestamp: 1700000000 + index * 86400, open: price, high: price, low: price, close: price, volume: 100 };
+  });
+  const testBars = [
+    { timestamp: 1700000000 + 120 * 86400, open: 100, high: 101, low: 98, close: 99, volume: 100 },
+    { timestamp: 1700000000 + 121 * 86400, open: 99, high: 100, low: 96, close: 97, volume: 100 },
+    { timestamp: 1700000000 + 122 * 86400, open: 97, high: 98, low: 92, close: 93, volume: 100 },
+  ];
+  const report = await runQuantAutoRegression({
+    rounds: 1,
+    strategies: ['ema_kdj_and', 'rsi_range'],
+    commissionBps: 0,
+    slippageBps: 0,
+    symbols: [{ symbol: '700.HK', market: 'hk', candlesticks: [...warmup, ...testBars] }],
+  });
+  const emaKdjRow = report.results.find(r => r.strategy === 'ema_kdj_and')!;
+  const rsiRow = report.results.find(r => r.strategy === 'rsi_range')!;
+  expect(emaKdjRow.metrics.paperTrades).toBe(0);
+  expect(rsiRow.metrics.paperTrades).toBeGreaterThan(0);
+  expect(report.summary.bestStrategyByMarket.hk).toBe('rsi_range');
 });

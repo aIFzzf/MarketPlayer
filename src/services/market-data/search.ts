@@ -1,11 +1,13 @@
 import axios from 'axios';
 import { ChartMarket } from '../../types/market';
 import { logger } from '../../utils/logger';
+import { resolveChineseNames } from './names';
 import { normalizeSymbol } from './symbol';
 
 export interface StockSearchResult {
   symbol: string;
   name: string;
+  nameCn?: string;
   market: ChartMarket;
   exchange: string;
   type: string;
@@ -66,6 +68,15 @@ function normalizeResult(value: unknown): StockSearchResult | null {
     exchange: typeof quote.exchDisp === 'string' && quote.exchDisp.trim() ? quote.exchDisp.trim() : exchange, type };
 }
 
+async function attachChineseNames(items: StockSearchResult[]): Promise<StockSearchResult[]> {
+  if (!items.length) return items;
+  const names = await resolveChineseNames(items).catch(() => new Map<string, string>());
+  return items.map(item => {
+    const nameCn = names.get(`${item.market}:${item.symbol}`);
+    return nameCn ? { ...item, nameCn } : item;
+  });
+}
+
 export async function searchStocks(query: string): Promise<{ results: StockSearchResult[]; fallback: boolean }> {
   try {
     const { data } = await axios.get(SEARCH_URL, {
@@ -79,7 +90,7 @@ export async function searchStocks(query: string): Promise<{ results: StockSearc
       if (result && !results.has(`${result.market}:${result.symbol}`)) results.set(`${result.market}:${result.symbol}`, result);
       if (results.size === 10) break;
     }
-    return { results: [...results.values()], fallback: false };
+    return { results: await attachChineseNames([...results.values()]), fallback: false };
   } catch {
     logger.warn('Yahoo stock search unavailable; using local catalog');
     const term = query.trim().toLowerCase().replace(/^(us|hk|sh|sz)\.(.+)$/, '$2.$1').replace(/\.ss$/, '.sh');
@@ -88,6 +99,6 @@ export async function searchStocks(query: string): Promise<{ results: StockSearc
       try { return normalizeSymbol(query, item.market) === item.symbol; } catch { return false; }
     })
       .slice(0, 10).map(({ aliases: _aliases, ...item }) => item);
-    return { results, fallback: true };
+    return { results: await attachChineseNames(results), fallback: true };
   }
 }

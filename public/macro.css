@@ -1,3 +1,85 @@
+/* Unified topbar navigation matching trade.html */
+header.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  gap: 12px;
+  padding: 8px 20px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  background: #0d1420;
+}
+header.topbar .topbar-left {
+  width: auto;
+  height: auto;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+header.topbar .brand {
+  display: inline-flex;
+  align-items: center;
+  color: #e3ebf5;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.6px;
+  text-decoration: none;
+}
+header.topbar .brand::before {
+  content: "";
+  width: 7px;
+  height: 18px;
+  margin-right: 9px;
+  border-radius: 2px;
+  background: #82adff;
+  box-shadow: 4px -3px 0 -1px #82adff30;
+}
+header.topbar .brand:hover {
+  text-decoration: none;
+}
+header.topbar .top-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-bottom: 0;
+}
+header.topbar .top-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: #131d2b;
+  color: #cfdcf0;
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+header.topbar .top-nav a:hover {
+  border-color: #82adff;
+  background: #182333;
+  color: #fff;
+  text-decoration: none;
+}
+header.topbar .top-nav a.active {
+  border-color: rgba(91, 155, 255, 0.55);
+  background: rgba(91, 155, 255, 0.16);
+  color: #fff;
+  font-weight: 600;
+}
+
+main { width: min(1320px, 94%); }
+
+/* Existing monitor & chart styles */
 #board .metric{padding:14px;cursor:grab}
 #board .metric.active{border-color:var(--accent)}
 #board .metric.warn{border-color:#ffbc66}
@@ -71,3 +153,975 @@
 .lab-chart button[aria-pressed=true]{color:var(--accent);border-color:#5482b8;background:#1b3453}
 @media(max-width:970px){.lab-result .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.lab{grid-template-columns:minmax(0,1fr)}.lab-settings{grid-template-columns:repeat(2,minmax(0,1fr))}.lab-settings :is(h2,.lab-pair,p,.lab-gate,button,label:has([name=strategy])){grid-column:1/-1}.lab-chart button{padding:5px 9px}nav{gap:10px}}
+/* Macro LEI + FOMC Dot Plot styles */
+.lei-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 13px;
+}
+.lei-regime-bar {
+  display: grid;
+  grid-template-columns: 1.5fr repeat(4, 1fr);
+  gap: 10px;
+}
+.lei-kpi {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #121b2a;
+  border: 1px solid #223049;
+  font-variant-numeric: tabular-nums;
+}
+.lei-kpi.highlight {
+  background: linear-gradient(135deg, rgba(91, 155, 255, 0.14), rgba(18, 27, 42, 0.95));
+  border-color: rgba(91, 155, 255, 0.45);
+}
+.lei-kpi .lei-kpi-label {
+  font-size: 11px;
+  color: #8a9bb5;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.lei-kpi .lei-kpi-val {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 4px 0 2px;
+  color: #e6edf7;
+}
+.lei-kpi .lei-kpi-sub {
+  font-size: 11px;
+  color: #a7b8d1;
+}
+.lei-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.lei-pill.pos { color: #38d39f; background: rgba(56, 211, 159, 0.14); }
+.lei-pill.neg { color: #ff6b7d; background: rgba(255, 107, 125, 0.14); }
+.lei-pill.warn { color: #f5b942; background: rgba(245, 185, 66, 0.14); }
+
+.lei-hero-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 14px;
+}
+.lei-panel {
+  background: #121b2a;
+  border: 1px solid #223049;
+  border-radius: 11px;
+  padding: 14px 16px;
+}
+.lei-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.lei-panel-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: #eef4fc;
+}
+.lei-seg-tabs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: #090e17;
+  border: 1px solid #223049;
+}
+.lei-seg-tabs button {
+  border: none;
+  background: transparent;
+  color: #8a9bb5;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+}
+.lei-seg-tabs button.active {
+  background: rgba(91, 155, 255, 0.22);
+  color: #e2eeff;
+  font-weight: 600;
+}
+.lei-chart-box {
+  background: #0c1320;
+  border: 1px solid #1d2b42;
+  border-radius: 8px;
+  padding: 10px 12px;
+  position: relative;
+}
+.lei-chart-box svg {
+  display: block;
+  width: 100%;
+  height: 260px;
+  margin: 0;
+}
+.lei-dot-tooltip {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(15, 23, 38, 0.92);
+  border: 1px solid #223049;
+  font-size: 11px;
+  color: #dbe7f9;
+  font-variant-numeric: tabular-nums;
+  max-width: calc(100% - 24px);
+}
+.lei-panel-foot {
+  font-size: 11.5px;
+  color: #8a9bb5;
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lei-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.lei-cat-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.lei-cat-tab {
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid #223049;
+  background: #121b2a;
+  color: #8a9bb5;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.lei-cat-tab:hover {
+  border-color: #3c5680;
+  color: #dbe7f9;
+}
+.lei-cat-tab.active {
+  border-color: #5b9bff;
+  background: rgba(91, 155, 255, 0.18);
+  color: #fff;
+}
+
+.lei-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.lei-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lei-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.lei-section-title h3 {
+  margin: 0;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #eef4fc;
+}
+.lei-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+.lei-ind-card {
+  background: #121b2a;
+  border: 1px solid #223049;
+  border-radius: 10px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s, transform 0.15s, background 0.15s;
+  cursor: pointer;
+}
+.lei-ind-card:hover {
+  border-color: #3c5680;
+  transform: translateY(-1px);
+  background: #172236;
+}
+.lei-ind-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.lei-ind-name {
+  font-weight: 600;
+  font-size: 13px;
+  color: #eef4fc;
+}
+.lei-ind-en {
+  font-size: 11px;
+  color: #8a9bb5;
+}
+.lei-ind-mid {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.lei-ind-value {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  color: #e6edf7;
+}
+.lei-ind-prev {
+  font-size: 11px;
+  color: #8a9bb5;
+}
+.lei-sparkline {
+  width: 112px;
+  height: 34px;
+  flex-shrink: 0;
+}
+.lei-ind-note {
+  font-size: 11.5px;
+  color: #a9bad3;
+  line-height: 1.45;
+}
+.lei-ind-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  color: #8a9bb5;
+}
+.lei-ind-links {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Detail Modal */
+.lei-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 9, 16, 0.72);
+  backdrop-filter: blur(3px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 60;
+  padding: 16px;
+}
+.lei-modal-backdrop.open {
+  display: flex;
+}
+.lei-modal {
+  width: min(680px, 100%);
+  background: #101827;
+  border: 1px solid #2c4063;
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  color: #e6edf7;
+}
+.lei-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.lei-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.lei-btn-close {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #223049;
+  background: #121b2a;
+  font-size: 12px;
+}
+.lei-modal-chart svg {
+  width: 100%;
+  height: 150px;
+  display: block;
+}
+
+/* Macro-Quant Advisor Panel */
+.lei-advisor-panel {
+  border-color: rgba(91, 155, 255, 0.35);
+  background: linear-gradient(180deg, rgba(20, 32, 52, 0.96), #121b2a);
+}
+.lei-advisor-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.lei-advisor-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(91, 155, 255, 0.5);
+  background: rgba(91, 155, 255, 0.16);
+  color: #e6f0ff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+.lei-advisor-btn:hover:not(:disabled) {
+  background: rgba(91, 155, 255, 0.28);
+  border-color: #82adff;
+}
+.lei-advisor-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.lei-advisor-loading {
+  font-size: 12px;
+  color: #8a9bb5;
+  padding: 6px 0;
+}
+.lei-advisor-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.lei-advisor-regime {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.lei-advisor-summary-text {
+  color: #cfdcf0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.lei-advisor-params {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.lei-param-chip {
+  background: #0c1320;
+  border: 1px solid #1d2b42;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.lei-param-chip span {
+  font-size: 11px;
+  color: #8a9bb5;
+}
+.lei-param-chip strong {
+  font-size: 13px;
+  color: #eef4fc;
+}
+.lei-advisor-drivers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lei-driver-tag {
+  font-size: 11px;
+  color: #b7c7de;
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+.lei-advisor-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.lei-advisor-card {
+  background: #0c1320;
+  border: 1px solid #1e2d45;
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lei-advisor-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lei-advisor-market {
+  font-size: 13px;
+  font-weight: 650;
+  color: #eef4fc;
+  margin-bottom: 4px;
+}
+.lei-advisor-alloc {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.lei-advisor-alloc strong {
+  display: block;
+  font-size: 18px;
+  color: #82adff;
+  line-height: 1.1;
+}
+.lei-advisor-alloc span {
+  font-size: 10.5px;
+  color: #8a9bb5;
+}
+.lei-alloc-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: #172338;
+  overflow: hidden;
+}
+.lei-alloc-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5b9bff, #38d39f);
+}
+.lei-advisor-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #9cb0cc;
+}
+.lei-advisor-meta strong {
+  color: #e6edf7;
+}
+.lei-avoid-text {
+  color: #f5b942;
+}
+.lei-advisor-rationale {
+  margin: 0;
+  font-size: 11.5px;
+  color: #a9bad3;
+  line-height: 1.45;
+  flex: 1;
+}
+.lei-symbol-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.lei-sym-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(91, 155, 255, 0.14);
+  border: 1px solid rgba(91, 155, 255, 0.35);
+  color: #cfe2ff;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+.lei-sym-chip:hover {
+  background: rgba(91, 155, 255, 0.28);
+  border-color: #82adff;
+  color: #fff;
+  text-decoration: none;
+}
+.lei-advisor-disclaimer {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #7c8fa9;
+}
+.lei-backtest-result {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.lei-bt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+  color: #eef4fc;
+}
+.lei-bt-mode {
+  font-size: 11px;
+  color: #8a9bb5;
+}
+.lei-bt-deltas {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.lei-bt-delta-item {
+  background: #0c1320;
+  border: 1px solid #1d2b42;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #a9bad3;
+}
+.lei-bt-table-wrap {
+  overflow-x: auto;
+}
+.lei-bt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.lei-bt-table th,
+.lei-bt-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  text-align: left;
+  color: #cfdcf0;
+}
+.lei-bt-table th {
+  font-size: 11px;
+  color: #8a9bb5;
+  font-weight: 600;
+}
+.lei-bt-table tr.guided td {
+  background: rgba(56, 211, 159, 0.08);
+  color: #eef4fc;
+  font-weight: 500;
+}
+
+@media (max-width: 1100px) {
+  .lei-regime-bar { grid-template-columns: repeat(2, 1fr); }
+  .lei-hero-grid { grid-template-columns: 1fr; }
+  .lei-advisor-params { grid-template-columns: repeat(2, 1fr); }
+  .lei-advisor-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 680px) {
+  .lei-regime-bar { grid-template-columns: 1fr; }
+  .lei-cards-grid { grid-template-columns: 1fr; }
+  .lei-advisor-params { grid-template-columns: 1fr; }
+  .lei-advisor-grid { grid-template-columns: 1fr; }
+  .lei-bt-deltas { grid-template-columns: 1fr; }
+}
+
+
+/* Forward Macro, Earnings & US-China Politics Timeline */
+.lei-timeline-panel {
+  margin-bottom: 18px;
+}
+.lei-timeline-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #8a9bb5;
+}
+.lei-timeline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.lei-timeline-empty {
+  grid-column: 1 / -1;
+  padding: 20px;
+  text-align: center;
+  color: #8a9bb5;
+  font-size: 13px;
+}
+.lei-tl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 13px;
+  border-radius: 9px;
+  background: rgba(11, 18, 30, 0.78);
+  border: 1px solid #1e2d45;
+  border-left: 3px solid #4c82fb;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.lei-tl-card.high {
+  border-left-color: #f2727d;
+}
+.lei-tl-card:hover {
+  border-color: #34507a;
+  transform: translateY(-1px);
+}
+.lei-tl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lei-tl-date-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lei-tl-date {
+  font-size: 13px;
+  color: #e6edf7;
+  font-variant-numeric: tabular-nums;
+}
+.lei-tl-countdown {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(130, 173, 255, 0.14);
+  color: #9cc0ff;
+  font-weight: 600;
+}
+.lei-tl-countdown.soon {
+  background: rgba(242, 114, 125, 0.2);
+  color: #ff949e;
+}
+.lei-tl-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.lei-tl-region,
+.lei-tl-cat,
+.lei-tl-imp {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 600;
+}
+.lei-tl-region {
+  background: rgba(255, 255, 255, 0.06);
+  color: #b7c6db;
+}
+.lei-tl-cat.cat-macro_data {
+  background: rgba(123, 181, 255, 0.15);
+  color: #7bb5ff;
+}
+.lei-tl-cat.cat-earnings {
+  background: rgba(75, 217, 172, 0.15);
+  color: #4bd9ac;
+}
+.lei-tl-cat.cat-politics {
+  background: rgba(245, 195, 104, 0.16);
+  color: #f5c368;
+}
+.lei-tl-imp {
+  background: rgba(242, 114, 125, 0.18);
+  color: #f2727d;
+}
+.lei-tl-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: #eef4fc;
+  line-height: 1.4;
+}
+.lei-tl-detail {
+  margin: 0;
+  font-size: 11.5px;
+  color: #a9bad3;
+  line-height: 1.5;
+}
+.lei-tl-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.lei-tl-src {
+  font-size: 10.5px;
+  color: #7c90ad;
+  white-space: nowrap;
+}
+
+
+/* Horizontal Visual Timeline Axis */
+.lei-tl-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lei-tl-push-btn {
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(75, 217, 172, 0.45);
+  background: rgba(75, 217, 172, 0.14);
+  color: #5ee6bb;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.lei-tl-push-btn:hover:not(:disabled) {
+  background: rgba(75, 217, 172, 0.24);
+  border-color: rgba(75, 217, 172, 0.75);
+}
+.lei-tl-push-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+.lei-tl-nav-btns {
+  display: inline-flex;
+  gap: 4px;
+}
+.lei-tl-nav-btns button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid #263854;
+  background: #101927;
+  color: #c8d5e8;
+  cursor: pointer;
+  font-size: 13px;
+}
+.lei-tl-nav-btns button:hover {
+  border-color: #4c82fb;
+  color: #fff;
+}
+.lei-tl-push-status {
+  margin-top: 8px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: rgba(130, 173, 255, 0.1);
+  border: 1px solid rgba(130, 173, 255, 0.25);
+  color: #c8d5e8;
+}
+.lei-tl-push-status.ok {
+  background: rgba(75, 217, 172, 0.12);
+  border-color: rgba(75, 217, 172, 0.35);
+  color: #5ee6bb;
+}
+.lei-tl-push-status.err {
+  background: rgba(242, 114, 125, 0.14);
+  border-color: rgba(242, 114, 125, 0.38);
+  color: #ff949e;
+}
+.lei-axis-scroll {
+  position: relative;
+  margin-top: 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 10px 6px 14px;
+  scrollbar-color: #2b4163 #0c1320;
+  scrollbar-width: thin;
+}
+.lei-axis-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 100%;
+  min-height: 410px;
+  padding: 0 20px 0 8px;
+  gap: 14px;
+}
+.lei-axis-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 3px;
+  transform: translateY(-50%);
+  background: linear-gradient(90deg, #4bd9ac 0%, #4c82fb 35%, #a78bfa 70%, #f5c368 100%);
+  border-radius: 2px;
+  box-shadow: 0 0 12px rgba(76, 130, 251, 0.45);
+  z-index: 1;
+}
+.lei-axis-origin {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 84px;
+  gap: 8px;
+}
+.lei-axis-origin-badge {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(75, 217, 172, 0.2);
+  border: 1px solid rgba(75, 217, 172, 0.55);
+  color: #5ee6bb;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.lei-axis-origin-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #4bd9ac;
+  border: 3px solid #0b121e;
+  box-shadow: 0 0 0 4px rgba(75, 217, 172, 0.28);
+}
+.lei-axis-origin-date {
+  font-size: 11px;
+  color: #8a9bb5;
+  font-variant-numeric: tabular-nums;
+}
+.lei-axis-item {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-rows: 175px 38px 175px;
+  flex: 0 0 245px;
+  align-items: center;
+}
+.lei-axis-slot {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+.lei-axis-slot-top {
+  align-items: flex-end;
+  padding-bottom: 6px;
+}
+.lei-axis-slot-bottom {
+  align-items: flex-start;
+  padding-top: 6px;
+}
+.lei-axis-spine-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+}
+.lei-axis-dot {
+  position: relative;
+  z-index: 3;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #4c82fb;
+  border: 3px solid #0b121e;
+  box-shadow: 0 0 0 3px rgba(76, 130, 251, 0.3);
+}
+.lei-axis-item.cat-earnings .lei-axis-dot {
+  background: #4bd9ac;
+  box-shadow: 0 0 0 3px rgba(75, 217, 172, 0.3);
+}
+.lei-axis-item.cat-politics .lei-axis-dot {
+  background: #f5c368;
+  box-shadow: 0 0 0 3px rgba(245, 195, 104, 0.3);
+}
+.lei-axis-item.high .lei-axis-dot {
+  background: #f2727d;
+  box-shadow: 0 0 0 4px rgba(242, 114, 125, 0.32);
+}
+.lei-axis-stem {
+  position: absolute;
+  left: 50%;
+  width: 2px;
+  height: 22px;
+  transform: translateX(-50%);
+  background: rgba(130, 173, 255, 0.45);
+}
+.lei-axis-item.pos-top .lei-axis-stem {
+  bottom: 50%;
+}
+.lei-axis-item.pos-bottom .lei-axis-stem {
+  top: 50%;
+}
+.lei-axis-date-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(16, 25, 39, 0.92);
+  border: 1px solid #263854;
+  font-size: 12px;
+  color: #e6edf7;
+  font-variant-numeric: tabular-nums;
+}
+.lei-axis-card {
+  width: 100%;
+  max-height: 165px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  background: rgba(13, 21, 35, 0.92);
+  border: 1px solid #22324d;
+  border-top: 2px solid #4c82fb;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.lei-axis-card.cat-earnings {
+  border-top-color: #4bd9ac;
+}
+.lei-axis-card.cat-politics {
+  border-top-color: #f5c368;
+}
+.lei-axis-card.high {
+  border-top-color: #f2727d;
+}
+.lei-axis-card:hover {
+  border-color: #4c82fb;
+  transform: translateY(-2px);
+}
+.lei-axis-card .lei-tl-title {
+  font-size: 12px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lei-axis-card .lei-tl-detail {
+  font-size: 11px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}

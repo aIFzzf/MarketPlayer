@@ -1,4 +1,5 @@
-import { Client, GatewayIntentBits, REST, Routes } from 'discord.js';
+import { Client, GatewayIntentBits, REST, Routes, type RESTOptions } from 'discord.js';
+import { ProxyAgent } from 'undici';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import {
@@ -11,12 +12,86 @@ import {
 import type { ConfirmOrderResult } from '../../queues/steps/order-interact';
 import { remindQueue } from '../../queues/remind-queue';
 
+const DISCORD_API_HOSTS = ['discord.com', 'discordapp.com'];
+
+let cachedProxyUrl: string | undefined;
+let cachedProxyAgent: ProxyAgent | undefined;
+
+function isDiscordBypassedByNoProxy(noProxyRaw: string | undefined): boolean {
+  if (!noProxyRaw) return false;
+  const entries = noProxyRaw
+    .split(',')
+    .map(part => part.trim().toLowerCase())
+    .filter(Boolean);
+  for (const entry of entries) {
+    if (entry === '*') return true;
+    const normalized = entry.replace(/^\.+/, '');
+    if (!normalized) continue;
+    if (DISCORD_API_HOSTS.some(host => host === normalized || host.endsWith(`.${normalized}`))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Resolves an HTTP(S) proxy URL for Discord API traffic unless bypassed by NO_PROXY. */
+export function resolveDiscordProxyUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (isDiscordBypassedByNoProxy(env.NO_PROXY || env.no_proxy)) {
+    return undefined;
+  }
+  const candidate = (env.https_proxy || env.HTTPS_PROXY || env.http_proxy || env.HTTP_PROXY || '').trim();
+  if (!candidate) return undefined;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return undefined;
+    }
+    return candidate;
+  } catch {
+    return undefined;
+  }
+}
+
+function getDiscordProxyAgent(proxyUrl: string): ProxyAgent | undefined {
+  if (cachedProxyAgent && cachedProxyUrl === proxyUrl) {
+    return cachedProxyAgent;
+  }
+  try {
+    const agent = new ProxyAgent(proxyUrl);
+    cachedProxyUrl = proxyUrl;
+    cachedProxyAgent = agent;
+    return agent;
+  } catch (error) {
+    logger.warn('Failed to initialize Discord ProxyAgent:', error);
+    return undefined;
+  }
+}
+
+/** Builds discord.js REST options wired with an undici ProxyAgent when an HTTP(S) proxy is configured. */
+export function buildDiscordRestOptions(env: NodeJS.ProcessEnv = process.env): Partial<RESTOptions> {
+  const options: Partial<RESTOptions> = { version: '10' };
+  if (env.NODE_ENV === 'test') return options;
+  const proxyUrl = resolveDiscordProxyUrl(env);
+  if (!proxyUrl) return options;
+  const agent = getDiscordProxyAgent(proxyUrl);
+  if (agent) {
+    options.agent = agent;
+  }
+  return options;
+}
+
+export function resetDiscordProxyCacheForTests(): void {
+  cachedProxyUrl = undefined;
+  cachedProxyAgent = undefined;
+}
+
 export const discordClient = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.DirectMessages,
   ],
+  rest: buildDiscordRestOptions(),
 });
 
 let startPromise: Promise<void> | null = null;
@@ -60,6 +135,9 @@ export async function startDiscordBot(): Promise<void> {
 function registerDiscordHandlers(): void {
   discordClient.on('error', (error) => {
     logger.error('Discord client error:', error);
+  });
+  discordClient.on('shardError', (error, shardId) => {
+    logger.warn(`Discord shard ${shardId} websocket error (will auto-reconnect): ${error.message}`);
   });
 
   // 按钮交互处理
@@ -291,7 +369,7 @@ export async function sendSignalToUser(
   // 降级：通过 REST API 直接创建 DM 并发消息
   try {
     logger.info(`Falling back to REST DM for user ${userId}`);
-    const rest = new REST({ version: '10' }).setToken(config.DISCORD_BOT_TOKEN);
+    const rest = new REST(buildDiscordRestOptions()).setToken(config.DISCORD_BOT_TOKEN);
 
     // 创建 DM 频道
     const dmChannel = await rest.post(Routes.userChannels(), {

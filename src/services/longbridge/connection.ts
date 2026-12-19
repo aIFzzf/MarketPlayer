@@ -200,10 +200,20 @@ export const longbridgeCredentialsSchema = z.object({
 export type LongbridgeCredentials = z.infer<typeof longbridgeCredentialsSchema>;
 export type LongbridgeOrderMode = LongbridgeCredentials['orderMode'];
 
+export class LongbridgePaperModeError extends Error {
+  constructor() {
+    super('Longbridge SDK paper mode is not supported; use built-in PaperTrader or LONGBRIDGE_ORDER_MODE=B/C');
+    this.name = 'LongbridgePaperModeError';
+  }
+}
+
 export function buildLongbridgeSdkConfigParams(
   credentials: Pick<LongbridgeCredentials, 'appKey' | 'appSecret' | 'accessToken'>
     & Partial<Pick<LongbridgeCredentials, 'apiMode' | 'httpUrl' | 'quoteWsUrl' | 'tradeWsUrl' | 'enableOvernight'>>,
 ) {
+  if (credentials.apiMode === 'paper') {
+    throw new LongbridgePaperModeError();
+  }
   const isCn = credentials.apiMode === 'cn';
   return {
     appKey: credentials.appKey,
@@ -239,6 +249,9 @@ const contexts = new Map<string, { fingerprint: string; promise: Promise<Longbri
 export async function getLongbridgeContext(userId?: string): Promise<LongbridgeTradeContext> {
   let credentials = await getLongbridgeCredentials(userId);
   if (credentials && 'authType' in credentials) credentials = await ensureLongbridgeOAuth(userId!, credentials);
+  if (credentials && !('authType' in credentials) && credentials.apiMode === 'paper') {
+    throw new LongbridgePaperModeError();
+  }
   if (!credentials && !(process.env.LONGPORT_APP_KEY && process.env.LONGPORT_APP_SECRET && process.env.LONGPORT_ACCESS_TOKEN)) {
     return new UnavailableLongbridgeContext('Longbridge API credentials not configured');
   }
@@ -256,8 +269,9 @@ export async function getLongbridgeContext(userId?: string): Promise<LongbridgeT
     const { Config, TradeContext } = await import('longport');
     const cfg = credentials ? new Config(buildLongbridgeSdkConfigParams(credentials)) : Config.fromEnv();
     return new LongbridgeSdkContext(await TradeContext.new(cfg));
-  })().catch(() => {
+  })().catch((error) => {
     if (contexts.get(key)?.promise === promise) contexts.delete(key);
+    if (error instanceof LongbridgePaperModeError) throw error;
     // Cache the sanitized promise so concurrent callers cannot receive raw SDK errors.
     throw new Error('Unable to connect to Longbridge');
   });
@@ -286,8 +300,9 @@ export async function testLongbridgeCredentials(
     const [balances, positions] = await Promise.all([context.accountBalance(), context.stockPositions()]);
     if (!balances.length || balances[0].netAssets == null) throw new Error('Missing balance');
     return { context, balances, positions };
-  } catch {
+  } catch (error) {
     context?.close();
+    if (error instanceof LongbridgePaperModeError) throw error;
     throw new Error('Longbridge credential verification failed');
   }
 }

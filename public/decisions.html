@@ -6,11 +6,25 @@
   <title>建议溯源 · MarketPlayer</title>
   <link rel="stylesheet" href="/dashboard/committee.css">
   <link rel="stylesheet" href="/dashboard/decisions.css">
+  <link rel="stylesheet" href="/dashboard/topbar.css">
   <script defer src="/js/auth.js"></script>
   <script defer src="/js/decisions.js"></script>
 </head>
 <body>
-  <header><strong>MarketPlayer</strong><nav><a href="/dashboard/trade.html">交易工作台</a><a href="/dashboard/committee.html">研究委员会</a></nav></header>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a href="/dashboard/trade.html">交易工作台</a>
+        <a class="active" href="/dashboard/decisions.html" aria-current="page">建议溯源</a>
+        <a href="/dashboard/committee.html">研究委员会</a>
+        <a href="/dashboard/quant.html">🧪 量化回测</a>
+        <a href="/dashboard/macro.html">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+        <a href="/dashboard/dashboard.html">🖥️ 后台监控</a>
+      </nav>
+    </div>
+  </header>
   <main>
     <h1>建议溯源</h1>
     <p>按时间还原建议。每一步都可以单独提交评论，保留原始依据和历次修订。试算与复核不会下单。</p>

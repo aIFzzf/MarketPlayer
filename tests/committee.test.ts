@@ -79,3 +79,17 @@ it('preserves all eight comparisons and applies the first matching stage without
   expect(missing.trace.assessedAt).toBe(new Date(now).toISOString());
   expect(report.trace.stages[2].checks[0]).toMatchObject({ ref: 'T', observed: '向上 / 向下' });
 });
+
+it('keeps a news snapshot after filtering and does not feed event interpretation into votes', () => {
+  const id = '903eef55-a4e0-4d73-b2a7-37ba35cda3f1';
+  const source = { ...event, id, symbols: ['AAPL', 'AAPL.US'], content: 'record high' };
+  const result = assess(lab, [{ ...source, url: 'https://example.com/news/3' }, source, event], now);
+  expect(result.events).toHaveLength(1);
+  expect(result.events[0]).toMatchObject({ id, impact: { symbols: expect.arrayContaining(['AAPL.US']),
+    directionLabel: expect.any(String), analysis: expect.any(String) } });
+  expect(result.events[0].impact?.symbols).not.toContain('AAPL');
+  expect(result.events[0]).not.toHaveProperty('content');
+  expect(result.verdict).toBe(report.verdict);
+  expect(result.trend).toBe(report.trend);
+  expect(result.momentum).toBe(report.momentum);
+});

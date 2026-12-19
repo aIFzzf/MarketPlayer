@@ -13,7 +13,8 @@ import { redisClient } from '../db/redis';
 import { enqueueSignalDeliveries, enqueueNewsOnlyDeliveries } from './delivery-queue';
 import { publishTradingEvent } from '../services/notification/events';
 import type { NewsItem } from '../models/signal';
-import { isDemoNews } from '../services/news/quality-filter';
+import { isDemoNews, isHighSignalNews, scoreNewsImportance } from '../services/news/quality-filter';
+import { claimSemanticEvent } from '../services/news/event';
 import { pushRawNewsToSubscribers } from '../services/notification/pusher';
 
 function parseRedisConnection(url: string) {
@@ -59,15 +60,39 @@ export async function processNewsItem(newsItemId: string): Promise<void> {
   const newsItem = await getNewsItem(newsItemId);
   if (!newsItem) throw new Error(`News item ${newsItemId} not found`);
   if (isDemoNews(newsItem)) return;
+
+  const importance = scoreNewsImportance(newsItem);
+
   if (!config.ENABLE_AI_SIGNAL) {
-    publishTradingEvent('news', { newsItem });
+    if (isHighSignalNews(newsItem).pass) {
+      publishTradingEvent('news', { newsItem });
+    }
+    if (!importance.pushEligible) {
+      logger.debug(`News item ${newsItemId} blocked by push gate (score=${importance.score}, reason=${importance.rejectReason})`);
+      return;
+    }
+    if (newsItem.firstRevision === false || !await claimSemanticEvent('queue', newsItem)) {
+      logger.debug(`News item ${newsItemId} deduplicated within 12h semantic window`);
+      return;
+    }
     await pushRawNewsToSubscribers(newsItem).catch(err => logger.warn('News push failed', err));
     return;
   }
+
+  if (newsItem.firstRevision === false || !await claimSemanticEvent('queue', newsItem)) {
+    logger.debug(`News item ${newsItemId} deduplicated within 12h semantic window`);
+    return;
+  }
+
   const analysis = await processAnalysis(newsItemId, newsItem);
   const signalId = await processSignal(newsItemId, analysis);
-  if (signalId) await processDelivery(signalId);
-  else await processNewsOnly(newsItemId, analysis);
+  if (signalId) {
+    await processDelivery(signalId);
+  } else if (importance.pushEligible) {
+    await processNewsOnly(newsItemId, analysis);
+  } else {
+    logger.debug(`News item ${newsItemId} blocked from news-only push (score=${importance.score}, reason=${importance.rejectReason})`);
+  }
 }
 
 // ─── 步骤1：AI 分析并写库 ───────────────────────────────────────────────────────
@@ -169,7 +194,7 @@ export const newsWorker = new Worker<NewsJobData>(
 
     await processNewsItem(newsItemId);
   },
-  { connection, concurrency: 3 },
+  { connection, concurrency: 3, autorun: false },
 );
 
 // 推送逻辑已迁移到 delivery-queue.ts（每用户独立 job，互不干扰）

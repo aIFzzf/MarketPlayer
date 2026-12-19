@@ -24,12 +24,18 @@ export interface BrokerOrderUpdate {
   filledQuantity: number;
 }
 
+export interface BrokerOrderContext {
+  symbol?: string;
+  market?: string;
+}
+
 export interface BrokerAdapter {
   /** Validate the binding and return a request-scoped direct execution adapter. */
   prepareOrder?(userId: string): Promise<BrokerAdapter>;
   executeOrder(user: User, order: Order, confirmation?: McpExecutionConfirmation): Promise<BrokerOrderResult>;
-  cancelOrder(user: User, brokerOrderId: string): Promise<BrokerOrderResult>;
-  orderDetail?(brokerOrderId: string, userId?: string): Promise<BrokerOrderUpdate>;
+  cancelOrder(user: User, brokerOrderId: string, context?: BrokerOrderContext): Promise<BrokerOrderResult>;
+  orderDetail?(brokerOrderId: string, userId?: string, context?: BrokerOrderContext): Promise<BrokerOrderUpdate>;
+  getOrderDetail?(userId: string, brokerOrderId: string, context?: BrokerOrderContext): Promise<BrokerOrderUpdate>;
   subscribeOrderUpdates?(callback: (update: BrokerOrderUpdate) => void, userId?: string): Promise<() => Promise<void>>;
   readonly broker: Broker;
   getAccountSnapshot(userId: string, forceRefresh?: boolean): Promise<AccountSnapshot>;

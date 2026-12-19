@@ -1,4 +1,9 @@
-import { extractBloombergSymbols, fetchBloombergNews } from '../src/services/news/sources/bloomberg';
+import {
+  canonicalizeBloombergUrl,
+  extractBloombergSymbols,
+  fetchBloombergNews,
+  resetBloombergFeedCache,
+} from '../src/services/news/sources/bloomberg';
 import { createNewsService, NewsService } from '../src/services/news/adapters/service';
 import { NewsResult } from '../src/services/news/adapters/base';
 
@@ -12,7 +17,10 @@ const article = (title: string, link: string, date = 'Sun, 06 Dec 2026 10:00:00 
 const response = (xml: string, status = 200) => new Response(xml, { status });
 let fetchMock: jest.SpiedFunction<typeof fetch>;
 
-beforeEach(() => { fetchMock = jest.spyOn(globalThis, 'fetch'); });
+beforeEach(() => {
+  resetBloombergFeedCache();
+  fetchMock = jest.spyOn(globalThis, 'fetch');
+});
 afterEach(() => { jest.restoreAllMocks(); });
 
 describe('Bloomberg RSS', () => {
@@ -83,16 +91,86 @@ describe('Bloomberg RSS', () => {
         article('Nvidia rises - Bloomberg', 'https://news.google.com/rss/articles/nvda')));
       return response(feed(article('Fed holds rates', 'https://www.bloomberg.com/news/fed')));
     });
-    const items = await fetchBloombergNews('macro');
+    const items = await fetchBloombergNews();
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(items.map(item => item.title)).toEqual(['Fed holds rates', 'Nvidia rises']);
-    expect(items.every(item => item.market === 'macro' && item.source === 'bloomberg')).toBe(true);
+    expect(items.every(item => item.source === 'bloomberg')).toBe(true);
+    expect(items.map(item => item.market)).toEqual(['macro', 'us']);
   });
 
   it('returns an empty list when both direct feeds and fallbacks fail', async () => {
     fetchMock.mockRejectedValue(new Error('Network unavailable'));
     await expect(fetchBloombergNews()).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it('backs off rate-limited (429) and failing (502) feeds across repeated calls', async () => {
+    fetchMock.mockImplementation(async url => {
+      if (String(url).startsWith('https://feeds.bloomberg.com/')) return response('Bad Gateway', 502);
+      return response('Too Many Requests', 429);
+    });
+
+    await expect(fetchBloombergNews()).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+
+    // Subsequent call within cooldown window should not hit either failing direct RSS or 429 Google fallback.
+    await expect(fetchBloombergNews()).resolves.toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it('strips tracking query params from externalId/url and removes Google News HTML stub descriptions', async () => {
+    expect(canonicalizeBloombergUrl('https://news.google.com/rss/articles/CBMi123?oc=5&utm_source=rss')).toBe(
+      'https://news.google.com/rss/articles/CBMi123',
+    );
+    expect(canonicalizeBloombergUrl('https://www.bloomberg.com/news/articles/2026-12-17/story?srnd=markets-vp&mod=rss')).toBe(
+      'https://www.bloomberg.com/news/articles/2026-12-17/story',
+    );
+
+    fetchMock.mockImplementation(async url => {
+      if (String(url).includes('/markets/')) {
+        return response(feed(article(
+          'Gold rebounds on dip buying',
+          'https://www.bloomberg.com/news/articles/2026-12-17/gold?srnd=markets-vp&utm_medium=rss',
+          'Sun, 06 Dec 2026 10:00:00 GMT',
+          'Gold rose after dollar pullback.',
+        )));
+      }
+      if (String(url).includes('/economics/')) return response('Bad Gateway', 502);
+      if (String(url).includes('news.google.com')) {
+        return response(feed(
+          article(
+            'Gold rebounds on dip buying - Bloomberg',
+            'https://news.google.com/rss/articles/CBMiGold?oc=5',
+            'Sun, 06 Dec 2026 10:05:00 GMT',
+            '<a href="https://news.google.com/rss/articles/CBMiGold?oc=5">Gold rebounds on dip buying</a>&nbsp;&nbsp;<font color="#6f6f6f">Bloomberg.com</font>',
+          ),
+          article(
+            'PBOC fixes yuan stronger - Bloomberg',
+            'https://news.google.com/rss/articles/CBMiPboc?oc=5',
+            'Sun, 06 Dec 2026 09:30:00 GMT',
+            '<a href="https://news.google.com/rss/articles/CBMiPboc?oc=5">PBOC fixes yuan stronger</a>&nbsp;&nbsp;<font color="#6f6f6f">Bloomberg.com</font>',
+          ),
+        ));
+      }
+      return response(feed());
+    });
+
+    const items = await fetchBloombergNews();
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      title: 'Gold rebounds on dip buying',
+      externalId: 'https://www.bloomberg.com/news/articles/2026-12-17/gold',
+      url: 'https://www.bloomberg.com/news/articles/2026-12-17/gold',
+      content: 'Gold rose after dollar pullback.',
+      market: 'macro',
+    });
+    expect(items[1]).toMatchObject({
+      title: 'PBOC fixes yuan stronger',
+      externalId: 'https://news.google.com/rss/articles/CBMiPboc',
+      url: 'https://news.google.com/rss/articles/CBMiPboc',
+      content: undefined,
+      market: 'macro',
+    });
   });
 });
 
@@ -138,19 +216,24 @@ describe('NewsService Bloomberg priority', () => {
       markets: ['us'], priority, enabled: true,
     })));
     expect(createNewsService().getMarketAdapters('us').map(adapter => adapter.getName())).toEqual([
-      'probe-59', 'bloomberg', 'probe-61', 'finnhub-us', 'google-news-us', 'us-stock-builtin',
+      'probe-59', 'bloomberg', 'probe-61', 'global-media', 'finnhub-us', 'google-news-us', 'us-stock-builtin',
     ]);
   });
 
-  it.each(['us', 'hk', 'a', 'btc', 'macro'] as const)('registers and routes Bloomberg for %s', async market => {
-    // Return a fresh Response body for every feed request.
-    fetchMock.mockImplementation(async () => response(feed(article('Fed holds rates', 'https://www.bloomberg.com/news/fed'))));
+  it.each([
+    ['us', 'Nvidia surges on AI chip demand', ['NVDA']],
+    ['hk', 'Tencent 0700.HK rallies in Hong Kong trading', ['700.HK']],
+    ['a', 'China CSI 300 and Shanghai stocks rally', []],
+    ['btc', 'Bitcoin BTC ETF inflows hit weekly record', ['BTC']],
+    ['macro', 'Fed holds rates steady amid inflation watch', []],
+  ] as const)('registers and routes Bloomberg accurately for %s without market leakage', async (market, headline, expectedSymbols) => {
+    fetchMock.mockImplementation(async () => response(feed(article(headline, `https://www.bloomberg.com/news/${market}`))));
     const adapter = createNewsService().getMarketAdapters(market)[0];
     expect(adapter.getName()).toBe('bloomberg');
     const result = await adapter.fetchNews({ market });
     expect(result.source).toBe('bloomberg');
     expect(result.items).toHaveLength(1);
-    expect(result.items[0]).toMatchObject({ market, symbols: [], source: 'bloomberg' });
+    expect(result.items[0]).toMatchObject({ market, symbols: expectedSymbols, source: 'bloomberg' });
   });
 
   it('merges by priority despite out-of-order completion and deduplicates by ID, URL and title', async () => {
@@ -183,5 +266,31 @@ describe('NewsService Bloomberg priority', () => {
     const merged = await pending;
     expect(merged.items).toEqual([...bloombergItems, { title: 'Finnhub unique' }, { title: 'Builtin unique' }]);
     expect(merged.source).toBe('bloomberg+finnhub+google+builtin');
+  });
+
+  it('shares a single in-flight fetch and 3-minute cache across all 5 markets', async () => {
+    fetchMock.mockImplementation(async () => response(feed(article('Fed holds rates', 'https://www.bloomberg.com/news/fed'))));
+    const service = createNewsService();
+    const markets = ['us', 'hk', 'a', 'btc', 'macro'] as const;
+
+    // Concurrent calls across all 5 markets should trigger only 1 set of 3 Bloomberg RSS requests.
+    const results = await Promise.all(
+      markets.map(market => service.getMarketAdapters(market)[0].fetchNews({ market })),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    results.forEach((res, idx) => {
+      expect(res.source).toBe('bloomberg');
+      if (markets[idx] === 'macro') {
+        expect(res.items).toHaveLength(1);
+        expect(res.items[0].market).toBe('macro');
+      } else {
+        expect(res.items).toHaveLength(0);
+      }
+    });
+
+    // Subsequent call within 3 minutes should hit the cache without any network calls.
+    const cached = await service.getMarketAdapters('macro')[0].fetchNews({ market: 'macro' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(cached.items[0].market).toBe('macro');
   });
 });

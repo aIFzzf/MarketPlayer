@@ -201,7 +201,11 @@ it('subtracts partial SL fills from the close quantity after cancellation', asyn
   await activate();
   adapter.orderDetail.mockResolvedValue({ orderId: 'broker-stop_loss', status: 'cancelled', filledQuantity: 30 });
   await engine.closePosition('protection');
-  expect(adapter.executeOrder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ quantity: 70 }));
+  expect(adapter.executeOrder).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ quantity: 70 }),
+    expect.objectContaining({ confirmed: true, preview: expect.objectContaining({ broker: 'longbridge', orderType: 'MO', normalizedQuantity: 70 }) }),
+  );
 });
 
 it('tracks the trailing high-water mark and notifies on a retracement', async () => {
@@ -226,7 +230,11 @@ it('supports short protections and reverses the closing side', async () => {
   await engine.handleQuote('protection', 79);
   expect(adapter.executeOrder).not.toHaveBeenCalled();
   await engine.closePosition('protection');
-  expect(adapter.executeOrder).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ direction: 'buy' }));
+  expect(adapter.executeOrder).toHaveBeenLastCalledWith(
+    expect.anything(),
+    expect.objectContaining({ direction: 'buy' }),
+    expect.objectContaining({ confirmed: true, preview: expect.objectContaining({ broker: 'longbridge', direction: 'buy', orderType: 'MO' }) }),
+  );
 });
 
 it('marks the protection completed when the TP exit fills', async () => {
@@ -305,4 +313,106 @@ it('drains an in-flight manual close before shutdown resolves', async () => {
   release();
   await Promise.all([activating, stopping]);
   expect(protection.status).toBe('triggered');
+});
+
+it('keeps protection active and retryable when broker exit submission fails transiently', async () => {
+  await activate(false);
+  adapter.executeOrder.mockResolvedValueOnce({
+    success: false, mode: 'A', failureType: 'retryable', failureMessage: 'temporary network timeout',
+  });
+  await expect(engine.closePosition('protection')).rejects.toThrow('temporary network timeout');
+  expect(protection.status).toBe('active');
+  expect(protection.takeProfitOrderId).toBeUndefined();
+
+  adapter.executeOrder.mockRejectedValueOnce(new Error('socket hang up'));
+  await expect(engine.closePosition('protection')).rejects.toThrow('socket hang up');
+  expect(protection.status).toBe('active');
+  expect(protection.takeProfitOrderId).toBeUndefined();
+
+  // Subsequent retry succeeds and transitions protection to triggered.
+  adapter.executeOrder.mockResolvedValueOnce({
+    success: true, mode: 'A', brokerOrderId: 'broker-exit-retry', orderStatus: 'submitted',
+  });
+  await engine.closePosition('protection');
+  expect(protection.status).toBe('triggered');
+  expect(protection.takeProfitOrderId).toBeDefined();
+});
+
+it('deduplicates repeated quote alerts within cooldown and allows re-alerting after expiry or clear', async () => {
+  await activate(false);
+  jest.mocked(notifyProtectionUpdate).mockClear();
+  const nowSpy = jest.spyOn(Date, 'now');
+  try {
+    nowSpy.mockReturnValue(1_000_000);
+    await engine.handleQuote('protection', 121);
+    await engine.handleQuote('protection', 122);
+    await engine.handleQuote('protection', 123);
+    expect(notifyProtectionUpdate).toHaveBeenCalledTimes(1);
+    expect(notifyProtectionUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'protection' }), 'take_profit', 121);
+
+    // Different trigger kind on the same protection still notifies immediately.
+    nowSpy.mockReturnValue(1_005_000);
+    await engine.handleQuote('protection', 89);
+    await engine.handleQuote('protection', 88);
+    expect(notifyProtectionUpdate).toHaveBeenCalledTimes(2);
+    expect(notifyProtectionUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'protection' }), 'stop_loss', 89);
+
+    // After the 5-minute cooldown expires, the same trigger kind notifies again.
+    nowSpy.mockReturnValue(1_000_000 + 5 * 60_000);
+    await engine.handleQuote('protection', 124);
+    expect(notifyProtectionUpdate).toHaveBeenCalledTimes(3);
+    expect(notifyProtectionUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'protection' }), 'take_profit', 124);
+
+    // Clearing cooldowns for this protection allows immediate re-notification.
+    engine.clearAlertCooldowns('protection');
+    await engine.handleQuote('protection', 125);
+    expect(notifyProtectionUpdate).toHaveBeenCalledTimes(4);
+  } finally {
+    nowSpy.mockRestore();
+  }
+});
+
+it('deduplicates trailing stop alerts within cooldown', async () => {
+  await activate(false);
+  protection.trailingStopPct = 10;
+  protection.takeProfitPrice = null;
+  jest.mocked(notifyProtectionUpdate).mockClear();
+  const nowSpy = jest.spyOn(Date, 'now');
+  try {
+    nowSpy.mockReturnValue(2_000_000);
+    await engine.handleQuote('protection', 110);
+    await engine.handleQuote('protection', 98);
+    nowSpy.mockReturnValue(2_010_000);
+    await engine.handleQuote('protection', 97);
+    expect(notifyProtectionUpdate).toHaveBeenCalledTimes(1);
+    expect(notifyProtectionUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'protection' }), 'trailing_stop', 98);
+  } finally {
+    nowSpy.mockRestore();
+  }
+});
+
+it('activates protection on partial_filled with filledQuantity > 0 and updates protected quantity on subsequent fills', async () => {
+  // Partial fill with 0 filledQuantity should NOT activate protection.
+  await engine.handleOrderUpdate({ orderId: 'broker-entry', status: 'partial_filled', executedPrice: 100, filledQuantity: 0 });
+  expect(protection.status).toBe('pending_entry');
+
+  // First partial fill activates protection immediately for the filled quantity.
+  await engine.handleOrderUpdate({ orderId: 'broker-entry', status: 'partial_filled', executedPrice: 100, filledQuantity: 30 });
+  expect(protection).toMatchObject({ status: 'active', quantity: 30, entryPrice: 100, stopLossPrice: 90, takeProfitPrice: 120 });
+  expect(notifyProtectionUpdate).toHaveBeenCalledTimes(1);
+  expect(notifyProtectionUpdate).toHaveBeenLastCalledWith(expect.objectContaining({ quantity: 30 }), 'activated', undefined);
+  expect(db.updateDeliveryStatus).not.toHaveBeenCalledWith('delivery', 'completed');
+  expect(marketData.subscribeQuotes).toHaveBeenCalledTimes(1);
+
+  // Subsequent partial fill increases protected quantity without re-sending activated notification.
+  await engine.handleOrderUpdate({ orderId: 'broker-entry', status: 'partial_filled', executedPrice: 100, filledQuantity: 70 });
+  expect(protection).toMatchObject({ status: 'active', quantity: 70, entryPrice: 100 });
+  expect(notifyProtectionUpdate).toHaveBeenCalledTimes(1);
+  expect(db.updateDeliveryStatus).not.toHaveBeenCalledWith('delivery', 'completed');
+
+  // Final full fill updates quantity to 100, re-anchors prices if avg fill price changed, and marks delivery completed.
+  await engine.handleOrderUpdate({ orderId: 'broker-entry', status: 'filled', executedPrice: 105, filledQuantity: 100 });
+  expect(protection).toMatchObject({ status: 'active', quantity: 100, entryPrice: 105, stopLossPrice: 94.5, takeProfitPrice: 126 });
+  expect(notifyProtectionUpdate).toHaveBeenCalledTimes(1);
+  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'completed');
 });

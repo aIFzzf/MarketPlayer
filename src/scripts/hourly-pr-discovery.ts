@@ -1,5 +1,6 @@
 #!/usr/bin/env ts-node
 import 'dotenv/config';
+import { closePostgres, initPostgres } from '../db/postgres';
 import { runHourlyDiscovery } from '../services/ops/hourly-discovery';
 
 async function main(): Promise<void> {
@@ -10,14 +11,31 @@ async function main(): Promise<void> {
   const baseIdx = args.indexOf('--base');
   const baseBranch = baseIdx !== -1 && args[baseIdx + 1] ? args[baseIdx + 1] : 'v2-refactor';
 
-  const result = await runHourlyDiscovery({
-    writeProposals,
-    createPr,
-    runTraining,
-    baseBranch,
-  });
+  let dbConnected = false;
+  if (process.env.DATABASE_URL) {
+    try {
+      await initPostgres();
+      dbConnected = true;
+    } catch {
+      // Fall back to in-memory store if PostgreSQL is unreachable.
+    }
+  }
 
-  console.log(JSON.stringify(result, null, 2));
+  try {
+    const result = await runHourlyDiscovery({
+      writeProposals,
+      createPr,
+      runTraining,
+      fetchMarketData: true,
+      baseBranch,
+    });
+
+    console.log(JSON.stringify(result, null, 2));
+  } finally {
+    if (dbConnected) {
+      await closePostgres().catch(() => {});
+    }
+  }
 }
 
 main().catch(error => {

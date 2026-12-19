@@ -3,7 +3,16 @@ import { CHART_MARKETS, ChartMarket } from '../../types/market';
 import { logger } from '../../utils/logger';
 import type { Candlestick } from '../market-data/types';
 import { normalizeSymbol } from '../market-data/symbol';
-import { calculateBacktestIndicators, evaluateCondition, evaluateStrategy, quantStrategySchema, validateBars } from './backtest';
+import { candlesticks as fetchYahooCandlesticks } from '../market-data/public-fallback';
+import {
+  calculateBacktestIndicators,
+  evaluateCondition,
+  evaluateStrategy,
+  isRsiTurningUpFromOversold,
+  isUptrendRegime,
+  quantStrategySchema,
+  validateBars,
+} from './backtest';
 import { fetchHistoricalBarsWithFallback } from './history-provider';
 import { PaperTrader, PaperTrade, paperResetSchema } from './paper-trader';
 
@@ -17,6 +26,7 @@ export const DEFAULT_REGRESSION_SYMBOLS = [
 const candleSchema = z.object({ timestamp: z.number().finite().nonnegative(), open: z.number().finite().positive(),
   high: z.number().finite().positive(), low: z.number().finite().positive(), close: z.number().finite().positive(),
   volume: z.number().finite().nonnegative() }).strict();
+const STOP_LOSS_COOLDOWN_BARS = 5;
 export const regressionRequestSchema = paperResetSchema.extend({
   rounds: z.number().int().min(1).max(50).default(10),
   inSampleBars: z.number().int().min(120).max(2000).default(120),
@@ -27,6 +37,8 @@ export const regressionRequestSchema = paperResetSchema.extend({
   fetchMarketData: z.boolean().default(false),
   stopLossPct: z.number().finite().positive().lt(100).default(5),
   takeProfitPct: z.number().finite().positive().max(10000).default(10),
+  cooldownBars: z.number().int().min(0).max(50).default(STOP_LOSS_COOLDOWN_BARS),
+  positionScale: z.number().finite().positive().max(1).default(1),
 }).strict().superRefine((input, context) => {
   const keys = new Set<string>();
   input.symbols.forEach((item, index) => {
@@ -89,14 +101,156 @@ export function syntheticCandlesticks(symbol: string, count = 520): Candlestick[
       low: Math.min(open, close) * 0.988, close, volume: 100000 + index * 17 };
   });
 }
+/** Public history only, independent of app configuration, Redis and broker SDKs. */
+export async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
+  if (process.env.NODE_ENV !== 'test') {
+    try {
+      const viaAxios = await fetchYahooCandlesticks(symbol, market, '1d');
+      if (viaAxios.length >= 2) return viaAxios;
+    } catch {
+      // Fall through to native fetch fallback below.
+    }
+  }
+  const yahooSymbol = market === 'us' ? symbol.replace(/\.US$/, '').replace(/\./g, '-')
+    : market === 'hk' ? `${symbol.slice(0, -3).padStart(4, '0')}.HK`
+    : market === 'a' ? symbol.replace(/\.SH$/, '.SS') : symbol;
+  const response = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=2y`, {
+    signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MarketPlayer/1.0)' },
+  });
+  if (!response.ok) throw new Error('Historical quotes unavailable');
+  const payload = await response.json() as { chart?: { error?: unknown; result?: Array<{
+    timestamp?: number[]; indicators?: { quote?: Array<Record<string, Array<number | null>>> } } > } };
+  if (payload.chart?.error) throw new Error('Historical quotes unavailable');
+  const chart = payload.chart?.result?.[0], values = chart?.indicators?.quote?.[0];
+  if (!Array.isArray(chart?.timestamp) || !values) throw new Error('Malformed historical quotes');
+  const bars = new Map<number, Candlestick>();
+  chart.timestamp.forEach((timestamp, index) => {
+    const parsed = candleSchema.safeParse({ timestamp, open: values.open?.[index], high: values.high?.[index],
+      low: values.low?.[index], close: values.close?.[index], volume: values.volume?.[index] ?? 0 });
+    // Missing/suspended sessions are not prices; duplicate sessions keep the latest revision.
+    if (parsed.success) bars.set(timestamp, parsed.data);
+  });
+  return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
 
 function average(values: number[]): number { return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0; }
 
-const STOP_LOSS_COOLDOWN_BARS = 5;
+/** Trade-weighted win rate across slices with closed trades, avoiding zero-trade dilution. */
+export function weightedWinRatePct(rows: readonly RegressionRound[]): number {
+  let totalClosed = 0;
+  let totalWins = 0;
+  for (const row of rows) {
+    const closed = row.metrics.closedTrades;
+    if (closed <= 0) continue;
+    totalClosed += closed;
+    const wins = row.ledger.length
+      ? row.ledger.filter(trade => trade.side === 'sell' && trade.realizedPnl > 0).length
+      : (row.metrics.winRatePct / 100) * closed;
+    totalWins += wins;
+  }
+  return totalClosed > 0 ? (totalWins / totalClosed) * 100 : 0;
+}
+
+/**
+ * Rank best strategy per market by mean out-of-sample alpha, excluding zero-trade
+ * strategies whenever at least one strategy actually traded in that market so an
+ * idle preset cannot win solely because the benchmark declined.
+ */
+export function selectBestStrategyByMarket(
+  eligible: readonly RegressionRound[],
+  strategies: readonly StrategyPreset[],
+): Partial<Record<ChartMarket, StrategyPreset>> {
+  const bestStrategyByMarket: Partial<Record<ChartMarket, StrategyPreset>> = {};
+  for (const market of new Set(eligible.map(result => result.market))) {
+    const ranked = strategies
+      .map(strategy => {
+        const slices = eligible.filter(result => result.market === market && result.strategy === strategy);
+        if (!slices.length) return null;
+        return {
+          strategy,
+          alpha: average(slices.map(result => result.metrics.alphaPct)),
+          totalTrades: slices.reduce((sum, result) => sum + result.metrics.paperTrades, 0),
+        };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    if (!ranked.length) continue;
+    const active = ranked.filter(entry => entry.totalTrades > 0);
+    const candidates = active.length > 0 ? active : ranked;
+    candidates.sort((a, b) => (b.alpha - a.alpha) || (b.totalTrades - a.totalTrades));
+    bestStrategyByMarket[market] = candidates[0].strategy;
+  }
+  return bestStrategyByMarket;
+}
+
 const MAX_SLICE_DRAWDOWN_PCT = 10;
 const EMA_KDJ_CONFIRMATION_BARS = 5;
 const MEAN_REVERSION_PRESETS = new Set<StrategyPreset>(['rsi_range', 'macd_rsi_or']);
 
+function hasUptrendSlope(
+  index: number,
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  if (index < 119) return false;
+  const ema20 = indicators.ema[20].series[index].value;
+  const prevEma20 = indicators.ema[20].series[index - 1].value;
+  const ema120 = indicators.ema[120].series[index].value;
+  return ema20 > ema120 && ema20 > prevEma20;
+}
+
+function isMacdMomentumEntry(
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const rsi = indicators.rsi.get(window[index].timestamp)?.value;
+  return evaluateCondition({ type: 'macd_cross', direction: 'golden' }, index, window, indicators)
+    && isUptrendRegime(index, window, indicators)
+    && hasUptrendSlope(index, indicators)
+    && window[index].close > indicators.ema[20].series[index].value
+    && indicators.macd[index].dif > 0
+    && (rsi === undefined || rsi < 65);
+}
+
+function isRsiReboundEntry(
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const kdj = indicators.kdj[index];
+  const macdRising = index > 0 && indicators.macd[index].histogram > indicators.macd[index - 1].histogram;
+  const emaAligned = index < 119 || indicators.ema[20].series[index].value > indicators.ema[120].series[index].value;
+  return isRsiTurningUpFromOversold(index, window, indicators, 35)
+    && (index < 1 || window[index].close >= window[index - 1].close)
+    && (kdj.k > kdj.d || macdRising)
+    && (emaAligned || kdj.k > kdj.d);
+}
+
+function isMacdTrendBreakExit(
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const emaBreak = evaluateCondition({ type: 'ema_cross', direction: 'death' }, index, window, indicators);
+  const macdDeath = evaluateCondition({ type: 'macd_cross', direction: 'death' }, index, window, indicators);
+  const belowEma20 = index >= 19 && window[index].close < indicators.ema[20].series[index].value;
+  return emaBreak || (macdDeath && belowEma20 && indicators.macd[index].dif < 0);
+}
+
+function isRsiReboundExit(
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const rsi = indicators.rsi.get(window[index].timestamp)?.value;
+  const kdj = indicators.kdj[index];
+  if (rsi !== undefined && rsi >= 72 && kdj.k < kdj.d) return true;
+  if (index < 119) return false;
+  const belowEma120 = window[index].close < indicators.ema[120].series[index].value;
+  const belowEma20 = window[index].close < indicators.ema[20].series[index].value;
+  return belowEma120 && belowEma20 && evaluateCondition({ type: 'kdj_cross', direction: 'death' }, index, window, indicators);
+}
+
+/** Causal preset entry evaluation using trend, slope, and momentum filters to prevent overbought/whipsaw entries. */
 function evaluatePresetEntry(
   preset: StrategyPreset,
   strategy: ReturnType<typeof strategyPreset>,
@@ -121,7 +275,49 @@ function evaluatePresetEntry(
     const kdjAligned = index >= 8 && indicators.kdj[index].k > indicators.kdj[index].d;
     return triggeredNow && emaAligned && kdjAligned;
   }
+  if (preset === 'kdj_cross') {
+    const rsi = indicators.rsi.get(window[index].timestamp)?.value;
+    const macdRising = index > 0 && indicators.macd[index].histogram > indicators.macd[index - 1].histogram;
+    return evaluateCondition({ type: 'kdj_cross', direction: 'golden' }, index, window, indicators)
+      && isUptrendRegime(index, window, indicators)
+      && hasUptrendSlope(index, indicators)
+      && indicators.kdj[index].k < 55
+      && (rsi === undefined || rsi < 60)
+      && macdRising;
+  }
+  if (preset === 'macd_cross') return isMacdMomentumEntry(index, window, indicators);
+  if (preset === 'rsi_range') return isRsiReboundEntry(index, window, indicators);
+  if (preset === 'macd_rsi_or') {
+    return isMacdMomentumEntry(index, window, indicators) || isRsiReboundEntry(index, window, indicators);
+  }
   return evaluateStrategy(strategy, index, window, indicators);
+}
+
+/** Causal preset exit evaluation avoiding premature oscillator whipsaws while price remains above trend support. */
+function evaluatePresetExit(
+  preset: StrategyPreset,
+  strategy: ReturnType<typeof strategyPreset>,
+  index: number,
+  window: readonly Candlestick[],
+  indicators: ReturnType<typeof calculateBacktestIndicators>,
+): boolean {
+  const belowEma20 = index >= 19 && window[index].close < indicators.ema[20].series[index].value;
+  if (preset === 'ema_kdj_and') {
+    return evaluateCondition({ type: 'ema_cross', direction: 'death' }, index, window, indicators)
+      || (evaluateCondition({ type: 'kdj_cross', direction: 'death' }, index, window, indicators) && belowEma20);
+  }
+  if (preset === 'kdj_cross') {
+    const emaBreak = evaluateCondition({ type: 'ema_cross', direction: 'death' }, index, window, indicators);
+    const kdjDeath = evaluateCondition({ type: 'kdj_cross', direction: 'death' }, index, window, indicators);
+    const emaDowntrend = index >= 119 && indicators.ema[20].series[index].value <= indicators.ema[120].series[index].value;
+    return emaBreak || (kdjDeath && ((belowEma20 && emaDowntrend) || indicators.kdj[index].k >= 80));
+  }
+  if (preset === 'macd_cross') return isMacdTrendBreakExit(index, window, indicators);
+  if (preset === 'rsi_range') return isRsiReboundExit(index, window, indicators);
+  if (preset === 'macd_rsi_or') {
+    return isMacdTrendBreakExit(index, window, indicators) || isRsiReboundExit(index, window, indicators);
+  }
+  return !!strategy.exit && evaluateStrategy(strategy.exit, index, window, indicators);
 }
 
 function positionAllocationFraction(
@@ -214,7 +410,7 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
           const bar = window[index];
           let account = await engine.summary(userId);
           if (pendingEntry && !account.positions.length && account.cash > 0 && account.maxDrawdownPct < MAX_SLICE_DRAWDOWN_PCT) {
-            const allocation = positionAllocationFraction(preset, index - 1, indicators, consecutiveStopLosses);
+            const allocation = positionAllocationFraction(preset, index - 1, indicators, consecutiveStopLosses) * request.positionScale;
             const deployCash = account.cash * allocation;
             const quantity = deployCash / (bar.open * (1 + request.slippageBps / 10000) * (1 + request.commissionBps / 10000));
             await engine.placeOrder(userId, { symbol, market, side: 'buy', quantity, price: bar.open, timestamp: bar.timestamp,
@@ -223,7 +419,7 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
           const barExits = await engine.processBar(userId, symbol, market, bar, pendingExit);
           for (const exitTrade of barExits) {
             if (exitTrade.reason === 'stop_loss') {
-              cooldownUntilIndex = index + STOP_LOSS_COOLDOWN_BARS;
+              cooldownUntilIndex = index + request.cooldownBars;
               consecutiveStopLosses += 1;
             } else if (exitTrade.realizedPnl > 0) {
               consecutiveStopLosses = 0;
@@ -239,7 +435,7 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
           previousEquity = account.equity;
           const canEnter = !account.positions.length && index >= cooldownUntilIndex && account.maxDrawdownPct < MAX_SLICE_DRAWDOWN_PCT;
           pendingEntry = canEnter && evaluatePresetEntry(preset, strategy, index, window, indicators);
-          pendingExit = !!account.positions.length && !!strategy.exit && evaluateStrategy(strategy.exit, index, window, indicators);
+          pendingExit = !!account.positions.length && evaluatePresetExit(preset, strategy, index, window, indicators);
         }
         const account = await engine.summary(userId);
         // Check the accounting identity for every complete round, rather than trusting a signal-only backtest.
@@ -272,16 +468,10 @@ export async function runQuantAutoRegression(options: RegressionOptions = {}): P
       avgReturnPct: null, avgAlphaPct: null, avgSharpe: null, avgWinRatePct: null, worstMaxDrawdownPct: null,
     } };
   }
-  const bestStrategyByMarket: RegressionReport['summary']['bestStrategyByMarket'] = {};
-  for (const market of new Set(eligible.map(result => result.market))) {
-    const ranked = request.strategies.map(strategy => ({ strategy,
-      alpha: average(eligible.filter(result => result.market === market && result.strategy === strategy).map(result => result.metrics.alphaPct)) }));
-    ranked.sort((a, b) => b.alpha - a.alpha);
-    bestStrategyByMarket[market] = ranked[0].strategy;
-  }
+  const bestStrategyByMarket = selectBestStrategyByMarket(eligible, request.strategies);
   return { rounds: request.rounds, results, warnings, summary: { hasSamples: true, sampleCount: eligible.length, excludedSynthetic,
     avgReturnPct: average(eligible.map(result => result.metrics.returnPct)), avgAlphaPct: average(eligible.map(result => result.metrics.alphaPct)),
-    avgSharpe: average(eligible.map(result => result.metrics.sharpe)), avgWinRatePct: average(eligible.map(result => result.metrics.winRatePct)),
+    avgSharpe: average(eligible.map(result => result.metrics.sharpe)), avgWinRatePct: weightedWinRatePct(eligible),
     worstMaxDrawdownPct: Math.max(...eligible.map(result => result.metrics.maxDrawdownPct)),
     totalPaperTrades: eligible.reduce((sum, result) => sum + result.metrics.paperTrades, 0), bestStrategyByMarket } };
 }
@@ -294,7 +484,7 @@ export function regressionMarkdown(report: RegressionReport): string {
   return [...header,
     'Historical or synthetic verification only; figures are not forecasts. GC=F uses fractional spot equivalents.',
     'Each round starts with fresh capital. Fixed presets use in-sample bars for indicator warm-up; test slices do not overlap.',
-    'Best strategy is ranked retrospectively by mean out-of-sample alpha; averages weight each symbol/strategy/round equally.', '',
+    'Best strategy is ranked retrospectively by mean out-of-sample alpha among active strategies (falling back to all strategies only when none traded); averages weight each symbol/strategy/round equally.', '',
     '| Mean return | Mean alpha | Mean Sharpe | Mean win rate | Worst drawdown | Paper fills |',
     '| ---: | ---: | ---: | ---: | ---: | ---: |',
     `| ${s.avgReturnPct.toFixed(2)}% | ${s.avgAlphaPct.toFixed(2)}% | ${s.avgSharpe.toFixed(3)} | ${s.avgWinRatePct.toFixed(2)}% | ${s.worstMaxDrawdownPct.toFixed(2)}% | ${s.totalPaperTrades} |`, '',

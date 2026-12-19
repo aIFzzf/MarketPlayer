@@ -39,6 +39,7 @@ export interface HourlyDiscoveryOptions {
   writeProposals?: boolean;
   createPr?: boolean;
   runTraining?: boolean;
+  fetchMarketData?: boolean;
   rounds?: number;
   proposalsDir?: string;
   baseBranch?: string;
@@ -49,6 +50,7 @@ export interface HourlyDiscoveryOptions {
 export interface HourlyDiscoveryResult {
   discoveredAt: string;
   trainingRunId: string | null;
+  trainingSummary: ContinuousTrainingRun['summary'] | null;
   totalFindings: number;
   proposals: DiscoveryProposal[];
   writtenFiles: string[];
@@ -291,9 +293,10 @@ export async function runHourlyDiscovery(
   const baseBranch = options.baseBranch ?? 'v2-refactor';
   const execCommand = options.execCommand ?? defaultExecCommand;
 
+  const fetchMarketData = options.fetchMarketData ?? process.env.NODE_ENV !== 'test';
   let latestRun: ContinuousTrainingRun | null = await getLatestTrainingRun();
   if (options.runTraining || !latestRun) {
-    latestRun = await runContinuousQuantTraining({ rounds: options.rounds ?? 10 });
+    latestRun = await runContinuousQuantTraining({ rounds: options.rounds ?? 10, fetchMarketData });
   }
 
   const candidateProposals: DiscoveryProposal[] = [
@@ -367,6 +370,7 @@ export async function runHourlyDiscovery(
   return {
     discoveredAt,
     trainingRunId: latestRun?.runId ?? null,
+    trainingSummary: latestRun?.summary ?? null,
     totalFindings: candidateProposals.length,
     proposals,
     writtenFiles,

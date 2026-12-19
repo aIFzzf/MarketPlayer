@@ -1,5 +1,5 @@
 import type { NewsItem } from '../src/models/signal';
-import { isHighSignalNews, filterHighSignalNews, priorityNews, workbenchNews } from '../src/services/news/quality-filter';
+import { isHighSignalNews, filterHighSignalNews, priorityNews, scoreNewsImportance, workbenchNews } from '../src/services/news/quality-filter';
 import { config } from '../src/config';
 import { createNewsItem } from '../src/db/queries';
 import { enqueueNewsItem } from '../src/queues/news-queue';
@@ -208,5 +208,37 @@ describe('material news alerts', () => {
     expect(news).toHaveLength(30);
     expect(news[0]).toEqual(items[0]);
     expect(news.at(-1)?.title).toBe('Fed cuts rates');
+  });
+
+  it.each([
+    { title: 'Cambria Fixed Income Trend ETF declares $0.2237 dividend', source: 'seekingalpha' },
+    { title: 'Nuveen ESG Large Cap ETF declares $0.4034 dividend', source: 'seekingalpha' },
+    { title: 'FlexShares Quality Dividend Defensive Index Fund declares quarterly distribution of $0.5025', source: 'seekingalpha' },
+    { title: 'Apple Hospitality declares $0.08 dividend', source: 'seekingalpha' },
+    { title: 'Apple Hospitality 宣布派息 0.08 美元', content: 'Apple Hospitality declares $0.08 dividend', source: 'seekingalpha' },
+    { title: 'Cambria 外国股东收益 ETF 宣布股息 0.6032 美元', content: 'Cambria Foreign Shareholder Yield ETF declares $0.6032 dividend', source: 'seekingalpha' },
+    { title: 'FlexShares 优质股息防御指数基金宣布季度分配为 0.5025 美元', source: 'seekingalpha' },
+  ])('filters out routine per-share dividend/distribution boilerplate before persistence and push: %j', item => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'routine_dividend_notice' });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'routine_dividend_notice' });
+  });
+
+  it.each([
+    'Apple raises quarterly dividend by 10% to $0.28',
+    'Costco declares $15 per share special dividend',
+    'Walgreens cuts dividend by 48%',
+    'Intel suspends dividend amid restructuring',
+    'Meta initiates $0.50 quarterly dividend',
+    'Apple declares $1.5 billion dividend payout',
+    '好市多宣布派发每股15美元特别股息',
+  ])('preserves material dividend catalysts: %s', title => {
+    expect(isHighSignalNews({ title, source: 'seekingalpha' }).pass).toBe(true);
+  });
+
+  it('does not misclassify Apple Hospitality REIT as mega-cap Apple Inc.', () => {
+    const item = { title: 'Apple Hospitality reports revenue growth', source: 'seekingalpha' };
+    const scored = scoreNewsImportance(item);
+    expect(scored.score).toBe(58);
   });
 });

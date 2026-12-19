@@ -5,6 +5,44 @@ export interface RSSItem {
   publishedAt: Date;
 }
 
+const TRACKING_QUERY_PARAMS = new Set([
+  'mod',
+  'oc',
+  'srnd',
+  'sref',
+  'cmpid',
+  'taid',
+  'leadsource',
+  'fbclid',
+  'gclid',
+  'mc_cid',
+  'mc_eid',
+  'guccounter',
+  'guce_referrer',
+  'guce_referrer_sig',
+  '.tsrc',
+  'tsrc',
+  'ncid',
+]);
+
+/** Strip feed-routing and analytics query parameters while preserving article identity params. */
+export function canonicalizeNewsUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    for (const key of [...parsed.searchParams.keys()]) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith('utm_') || lower.startsWith('syn-') || TRACKING_QUERY_PARAMS.has(lower)) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
 function decodeEntities(text: string): string {
   const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
   return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (entity, code: string) => {

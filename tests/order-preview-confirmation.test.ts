@@ -112,6 +112,7 @@ it('rejects quantities above exchange limits', () => {
   expect(() => normalizeQuantity(11, { step: 1, maximum: 10, note: 'lot' })).toThrow();
 });
 it('previews adjusted A-share quantities and never writes orders or executes a broker tool', async () => {
+  snapshot.currency = 'CNY';
   const result = await previewOrder(owner, { ...input, symbol: '600519', market: 'a', quantity: 255 });
   expect(result).toMatchObject({ requestedQuantity: 255, normalizedQuantity: 200, estimatedNotional: 20000, orderType: 'LO' });
   expect(result.adjustmentWarnings).toHaveLength(1);
@@ -503,4 +504,95 @@ it('maps MO orders without price for Longbridge OAuth MCP, Futu MCP (official an
   expect(binanceCall).toHaveBeenCalledWith('spot_new_order', {
     symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: '0.01', newClientOrderId: 'order',
   });
+});
+
+it('distinguishes deterministic broker rejections from unknown network errors in Futu and Binance MCP adapters', async () => {
+  snapshot.broker = 'binance';
+  jest.mocked(decrypt).mockReturnValue(JSON.stringify({ authType: 'oauth_mcp', mcpUrl: 'https://binance.example/mcp',
+    clientId: 'client', accessToken: 'token', expiresAt: clock + 3600000 }));
+  const binance = new BinanceAdapter();
+  jest.spyOn(binance, 'getAccountSnapshotForOrder').mockResolvedValue(snapshot);
+  jest.mocked(BinanceMcpClient.prototype.listTools).mockResolvedValue([{ name: 'spot_new_order' }]);
+  const preparedBinance = await binance.prepareOrder(owner);
+  const terms: DirectOrderInput = { symbol: 'BTC-USD', market: 'btc', broker: 'binance', direction: 'buy', quantity: 0.01, price: 100 };
+
+  const preview1 = await consumeOrderPreview(owner, await confirmed(terms));
+  jest.mocked(BinanceMcpClient.prototype.callTool).mockRejectedValueOnce(new Error('Account has insufficient balance for requested action'));
+  const order = { id: 'o1', userId: owner, broker: 'binance', symbol: preview1.symbol, market: 'btc', direction: 'buy',
+    quantity: preview1.normalizedQuantity, limitPrice: 100, referencePrice: 100, orderType: 'LO' } as Order;
+  expect(await preparedBinance.executeOrder(user, order, { confirmed: true, preview: preview1 }))
+    .toMatchObject({ success: false, failureType: 'insufficient_funds', orderStatus: 'failed' });
+
+  const preview2 = await consumeOrderPreview(owner, await confirmed(terms));
+  jest.mocked(BinanceMcpClient.prototype.callTool).mockRejectedValueOnce(new Error('Filter failure: MIN_NOTIONAL'));
+  expect(await preparedBinance.executeOrder(user, order, { confirmed: true, preview: preview2 }))
+    .toMatchObject({ success: false, failureType: 'price_deviation', orderStatus: 'failed' });
+
+  const preview3 = await consumeOrderPreview(owner, await confirmed(terms));
+  jest.mocked(BinanceMcpClient.prototype.callTool).mockRejectedValueOnce(new Error('ECONNRESET'));
+  expect(await preparedBinance.executeOrder(user, order, { confirmed: true, preview: preview3 }))
+    .toMatchObject({ success: false, failureType: 'system_error' });
+});
+
+it('allows reducing an oversized long or short position in direct order preview without cash or position blocking', async () => {
+  user.customSinglePositionLimit = 20;
+  user.customTotalPositionLimit = 80;
+  user.customSingleOrderLimit = 10;
+  snapshot.totalAssets = 100000;
+  snapshot.availableCash = 0;
+
+  // Oversized long (35% > 20% limit) + total (90% > 80% limit): selling 15% reduces to 20%
+  snapshot.positions = [
+    { symbol: 'AAPL.US', market: 'us', quantity: 350, marketValue: 35000, positionPct: 35 },
+    { symbol: 'MSFT.US', market: 'us', quantity: 550, marketValue: 55000, positionPct: 55 },
+  ];
+  const reduceLongTerms: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'sell', quantity: 150, entryPrice: 100 };
+  const reduceLongPreview = await previewOrder(owner, reduceLongTerms);
+  expect(reduceLongPreview.riskCheck.status).toBe('pass');
+  expect(reduceLongPreview.riskCheck.gates.singlePosition.passed).toBe(true);
+  expect(reduceLongPreview.riskCheck.gates.totalPosition.passed).toBe(true);
+  expect(reduceLongPreview.riskCheck.blockReasons).toEqual([]);
+  await expect(placeDirectOrder(owner, { ...reduceLongTerms, previewToken: reduceLongPreview.previewToken, confirmed: true })).resolves.toMatchObject({ status: 'submitted' });
+
+  clock += ORDER_DEBOUNCE_MS + 1000;
+  // Oversized short (-35%): buying 15% covers part of the short
+  snapshot.positions = [
+    { symbol: 'AAPL.US', market: 'us', quantity: -350, marketValue: -35000, positionPct: 35 },
+    { symbol: 'MSFT.US', market: 'us', quantity: 550, marketValue: 55000, positionPct: 55 },
+  ];
+  const reduceShortTerms: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 150, entryPrice: 100 };
+  const reduceShortPreview = await previewOrder(owner, reduceShortTerms);
+  expect(reduceShortPreview.riskCheck.status).toBe('pass');
+  expect(reduceShortPreview.riskCheck.gates.singlePosition.passed).toBe(true);
+  expect(reduceShortPreview.riskCheck.gates.totalPosition.passed).toBe(true);
+  expect(reduceShortPreview.riskCheck.blockReasons).toEqual([]);
+  await expect(placeDirectOrder(owner, { ...reduceShortTerms, previewToken: reduceShortPreview.previewToken, confirmed: true })).resolves.toMatchObject({ status: 'submitted' });
+});
+
+it('preserves overridable warning status when crossing single-position limit from below, while blocking additions above limit', async () => {
+  user.customSinglePositionLimit = 5;
+  user.customSingleOrderLimit = 10;
+  snapshot.positions = [{ symbol: 'AAPL.US', market: 'us', quantity: 30, marketValue: 3000, positionPct: 3 }];
+  const crossingTerms: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 30, entryPrice: 100, overrideWarning: true };
+  const crossingPreview = await previewOrder(owner, crossingTerms);
+  expect(crossingPreview.riskCheck.status).toBe('warning');
+  expect(crossingPreview.riskCheck.gates.singlePosition.passed).toBe(false);
+  expect(crossingPreview.riskCheck.blockReasons).toEqual([]);
+  await expect(placeDirectOrder(owner, { ...crossingTerms, previewToken: crossingPreview.previewToken, confirmed: true })).resolves.toMatchObject({ status: 'submitted' });
+
+  // Already above limit: adding more must be hard-blocked even with overrideWarning
+  clock += ORDER_DEBOUNCE_MS + 1000;
+  snapshot.positions = [{ symbol: 'AAPL.US', market: 'us', quantity: 60, marketValue: 6000, positionPct: 6 }];
+  const alreadyOverPreview = await previewOrder(owner, crossingTerms);
+  expect(alreadyOverPreview.riskCheck.status).toBe('blocked');
+  await expect(placeDirectOrder(owner, { ...crossingTerms, previewToken: alreadyOverPreview.previewToken, confirmed: true })).rejects.toMatchObject({ status: 409 });
+});
+
+it('enforces singleOrderLimit in direct order preview while exempting risk-reducing orders', async () => {
+  user.customSingleOrderLimit = 5;
+  const largeBuy: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 60, entryPrice: 100 };
+  const blockedPreview = await previewOrder(owner, largeBuy);
+  expect(blockedPreview.riskCheck.status).toBe('blocked');
+  expect(blockedPreview.riskCheck.blockReasons.some(r => r.includes('单笔上限'))).toBe(true);
+  await expect(placeDirectOrder(owner, { ...largeBuy, previewToken: blockedPreview.previewToken, confirmed: true })).rejects.toMatchObject({ status: 409 });
 });

@@ -1,5 +1,5 @@
 .workspace { display:grid; grid-template-columns:265px minmax(0,1fr); gap:24px; align-items:start }
-aside { position:sticky; top:12px }
+aside { position:sticky; top:var(--nav-clearance,64px) }
 #symbol { flex:1; min-width:0 }
 #list { max-height:65vh; overflow:auto; margin:12px 0 }
 #list a { display:block; padding:12px; border-bottom:1px solid #293649; color:inherit }

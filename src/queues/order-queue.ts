@@ -100,7 +100,7 @@ export const orderWorker = new Worker<OrderJobData>(
       }
     }
   },
-  { connection, concurrency: 5 }
+  { connection, concurrency: 5, autorun: false }
 );
 
 orderWorker.on('completed', (job) => {

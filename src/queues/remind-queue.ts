@@ -59,7 +59,7 @@ export async function processReminder(job: Job<RemindJobData>): Promise<void> {
 export const remindWorker = new Worker<RemindJobData>(
   'remind',
   processReminder,
-  { connection, concurrency: 5 }
+  { connection, concurrency: 5, autorun: false }
 );
 
 remindWorker.on('failed', (job, err) => {

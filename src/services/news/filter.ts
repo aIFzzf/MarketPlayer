@@ -2,6 +2,15 @@ import { redisClient } from '../../db/redis';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import { createHash } from 'crypto';
+import {
+  claimSemanticEvent,
+  resetSemanticDedupCacheForTests,
+  SEMANTIC_DEDUP_WINDOW_SECONDS,
+  stripHeadlineDecorations,
+} from './event';
+import { isHighSignalNews } from './quality-filter';
+
+export { claimSemanticEvent, resetSemanticDedupCacheForTests, SEMANTIC_DEDUP_WINDOW_SECONDS };
 
 export interface FilterResult {
   pass: boolean;
@@ -15,14 +24,32 @@ export interface RawNewsItem {
   externalId?: string;
   url?: string;
   title?: string;
+  content?: string;
   triggerType?: string;
   changePercent?: number;
 }
 
+const HARD_PREFILTER_REJECT_REASONS = new Set([
+  'demo',
+  'commentary_or_explainer',
+  'markets_pulse_or_poll',
+  'retail_tutorial_or_idea',
+  'social_spam_link',
+  'routine_market_wrap',
+  'editorial_bluster',
+  'minor_regional_news',
+  'generic_macro_opinion',
+  'minor_private_deal',
+  'social_fluff',
+  'market_research_pr',
+  'pundit_commentary',
+]);
+
 function itemDedupKey(item: RawNewsItem): string | undefined {
   const externalId = item.externalId?.trim();
   const url = item.url?.trim();
-  const title = item.title?.trim().replace(/\s+/g, ' ').toLowerCase();
+  const stripped = item.title ? stripHeadlineDecorations(item.title) : '';
+  const title = (stripped || item.title || '').trim().replace(/\s+/g, ' ').toLowerCase();
   const identity = externalId
     ? `id:${item.source ?? ''}:${externalId}`
     : url ? `url:${url}` : title ? `title:${title}` : undefined;
@@ -41,6 +68,19 @@ function getCurrentHourBlock(): string {
 }
 
 export async function preFilter(newsItem: RawNewsItem): Promise<FilterResult> {
+  // 规则0：硬噪声拦截（社论、零售教程、垃圾导流链接、盘面水文等）
+  if (newsItem.title?.trim()) {
+    const quality = isHighSignalNews({
+      title: newsItem.title,
+      content: newsItem.content,
+      source: newsItem.source,
+      url: newsItem.url,
+    });
+    if (!quality.pass && quality.reason && HARD_PREFILTER_REJECT_REASONS.has(quality.reason)) {
+      return { pass: false, reason: quality.reason };
+    }
+  }
+
   // 规则1：涨跌幅过滤（仅对市场异动类）
   if (newsItem.triggerType === 'anomaly') {
     const changePercent = Math.abs(newsItem.changePercent ?? 0);
@@ -102,4 +142,3 @@ export async function incrementBTCCount(): Promise<void> {
     await redisClient.expire(btcKey, 14400); // 4小时过期，仅首次创建 key 时设置
   }
 }
-

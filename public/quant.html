@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b1018">
+  <title>🧪 量化模拟回测 &amp; Loop 寻优实验室 · MarketPlayer</title>
+  <link rel="stylesheet" href="/dashboard/quant.css">
+  <script defer src="/js/auth.js"></script>
+  <script defer src="/js/quant-lab.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a href="/dashboard/trade.html">交易工作台</a>
+        <a class="active" href="/dashboard/quant.html" aria-current="page">🧪 量化回测</a>
+        <a href="/dashboard/macro.html">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+        <a href="/dashboard/dashboard.html">🖥️ 后台监控</a>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span class="safety-badge" title="所有量化回测与 Loop 寻优均运行在独立模拟盘引擎中，绝不调用真实券商下单接口">🔒 100% 隔离模拟盘 · 零实盘下单</span>
+      <span id="auth-pill" class="auth-pill" data-state="checking">检测登录状态…</span>
+    </div>
+  </header>
+
+  <main class="quant-main">
+    <section id="auth-banner" class="auth-banner" hidden>
+      <div class="auth-banner-text">
+        <strong>需要登录后运行量化回测与模拟盘操作</strong>
+        <p class="muted">请先前往 <a href="/dashboard/trade.html#auth-form">交易工作台登录</a>，或直接使用下方谷歌邮箱快捷登录。</p>
+      </div>
+      <form id="quant-auth-form" class="inline-auth-form">
+        <input name="email" type="email" maxlength="254" placeholder="you@example.com" autocomplete="email" required>
+        <button type="submit" class="primary">登录账户</button>
+        <button type="button" data-auth-logout class="secondary">退出</button>
+        <span data-auth-status class="muted"></span>
+      </form>
+    </section>
+
+    <section class="page-header">
+      <div>
+        <h1>🧪 量化模拟回测 &amp; Loop 寻优实验室</h1>
+        <p class="muted">多品种 × 多策略 Walk-Forward 滚动回测矩阵 · 自动参数 Loop 寻优 · 100% 隔离模拟盘账本</p>
+      </div>
+      <div class="header-badges">
+        <span class="meta-chip" id="last-run-badge">尚未运行回测</span>
+      </div>
+    </section>
+
+    <!-- Background Loop Status Banner -->
+    <section id="bg-loop-banner" class="bg-loop-banner" data-state="idle" hidden aria-live="polite">
+      <div class="bg-loop-top">
+        <div class="bg-loop-info">
+          <span id="bg-loop-text" class="bg-loop-text">后台寻优未启动</span>
+          <span id="bg-loop-next-run" class="bg-loop-next-run muted" hidden></span>
+        </div>
+        <div class="bg-loop-actions">
+          <span id="bg-loop-meta" class="meta-chip" hidden></span>
+        </div>
+      </div>
+      <div class="bg-progress-track" role="progressbar" aria-label="后台 Loop 寻优进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="bg-loop-progress-bar" class="bg-progress-fill" style="width: 0%;"></div>
+      </div>
+    </section>
+
+    <!-- Isolated Paper Account Summary Strip -->
+    <section id="paper-account-strip" class="paper-strip panel" aria-label="独立模拟盘账户概览">
+      <div class="strip-head">
+        <div class="strip-title">
+          <h2>💼 隔离模拟盘账户</h2>
+          <span class="muted">独立虚拟资金账本 · 与实盘完全隔离</span>
+        </div>
+        <div class="strip-actions">
+          <button id="btn-paper-refresh" type="button" class="secondary">🔄 刷新模拟盘账户</button>
+          <button id="btn-paper-reset" type="button" class="danger-outline">重置模拟盘 ($100,000)</button>
+        </div>
+      </div>
+      <div class="paper-metrics-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">虚拟净资产 (Equity)</span>
+          <strong id="paper-equity" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">可用现金 (Cash)</span>
+          <strong id="paper-cash" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">总持仓占比</span>
+          <strong id="paper-position-pct" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">已实现盈亏 (Realized)</span>
+          <strong id="paper-realized" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">未实现盈亏 (Unrealized)</span>
+          <strong id="paper-unrealized" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">模拟成交笔数</span>
+          <strong id="paper-trades" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">历史最大回撤</span>
+          <strong id="paper-drawdown" class="kpi-value">—</strong>
+        </div>
+      </div>
+
+      <!-- Portfolio Allocation & US Equity P&L Overview -->
+      <div id="paper-allocation-overview" class="paper-allocation-box" aria-label="模拟盘整体持仓占比与美股持仓盈亏">
+        <div class="paper-alloc-head">
+          <div class="paper-alloc-title-wrap">
+            <span class="paper-alloc-title">📊 模拟盘整体持仓占比</span>
+            <span id="paper-alloc-summary" class="paper-alloc-summary muted">持仓 — · 现金 —</span>
+          </div>
+          <div id="paper-us-pnl-summary" class="paper-us-pnl-chip">
+            🇺🇸 美股持仓：—
+          </div>
+        </div>
+        <div id="paper-alloc-bar" class="paper-alloc-bar" role="img" aria-label="模拟盘资产持仓占比分布">
+          <div class="paper-alloc-seg paper-alloc-seg-cash" style="width: 100%;" title="可用现金 100%"></div>
+        </div>
+        <div id="paper-alloc-legend" class="paper-alloc-legend"></div>
+        <div id="paper-us-holdings-strip" class="paper-us-holdings-strip" hidden></div>
+      </div>
+
+      <p id="paper-status" class="muted hint" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- Dual-Sleeve Isolated Paper Trading Console -->
+    <section id="dual-sleeve-panel" class="panel dual-sleeve-panel" aria-label="隔离模拟盘实战：短线与长线双轨交易">
+      <div class="ds-head">
+        <div class="ds-title-wrap">
+          <h2>🚀 隔离模拟盘实战：短线 + 长线双轨交易</h2>
+          <span class="safety-badge ds-safety-badge" title="全部仓位与成交均仅写入独立虚拟账本，绝不触碰真实券商账户">🔒 100% 虚拟资金 · 零实盘风险</span>
+          <span id="ds-auto-pill" class="ds-status-pill" data-state="idle">自动模拟未开启</span>
+        </div>
+        <div class="ds-meta-row">
+          <span id="ds-macro-badge" class="meta-chip">宏观状态：—</span>
+          <span id="ds-run-meta" class="meta-chip">已执行 0 轮 · 最近运行 —</span>
+        </div>
+      </div>
+
+      <div class="ds-controls-bar">
+        <button id="btn-ds-run" type="button" class="primary">▶ 立即执行一轮短线+长线模拟交易</button>
+        <button id="btn-ds-auto-start" type="button" class="accent">🔁 开启后台自动模拟交易</button>
+        <label class="muted" style="font-size:12px;">⚡ 短线频率
+          <select id="ds-auto-interval" class="loop-interval-select" aria-label="短线触发频率">
+            <option value="60">1分钟</option>
+            <option value="300" selected>5分钟</option>
+            <option value="900">15分钟</option>
+          </select>
+        </label>
+        <label class="muted" style="font-size:12px;">🏛️ 长线频率
+          <select id="ds-long-interval" class="loop-interval-select" aria-label="长线触发频率">
+            <option value="1800">30分钟</option>
+            <option value="3600" selected>1小时</option>
+            <option value="14400">4小时</option>
+          </select>
+        </label>
+        <button id="btn-ds-auto-stop" type="button" class="danger-outline" disabled>⏹ 停止自动模拟</button>
+        <span id="ds-status-text" class="run-status" role="status" aria-live="polite">就绪：美股优先 · 点击按钮执行双轨模拟交易或开启后台自动模拟</span>
+      </div>
+      <div id="ds-warnings" class="warnings-box" hidden></div>
+
+      <!-- Side-by-Side Dual Sleeve Cards -->
+      <div class="ds-sleeves-grid">
+        <div class="ds-sleeve-card ds-sleeve-long">
+          <div class="ds-sleeve-head">
+            <div>
+              <h3>🏛️ 长线核心仓（<span id="ds-long-budget-pct">60%</span> · 宏观 + EMA趋势）</h3>
+              <p class="muted ds-sleeve-desc">顺大势配置核心资产，低频调仓，宽止损追踪长周期趋势</p>
+            </div>
+            <div class="ds-sleeve-stats">
+              <span class="ds-stat-chip">已分配 <strong id="ds-long-allocated">—</strong></span>
+              <span class="ds-stat-chip">占总盘 <strong id="ds-long-weight">0.0%</strong></span>
+              <span class="ds-stat-chip">持仓 <strong id="ds-long-pos-count">0</strong></span>
+              <span class="ds-stat-chip">成交 <strong id="ds-long-trades-count">0</strong></span>
+            </div>
+          </div>
+          <div id="ds-long-positions" class="table-wrap ds-table-wrap">
+            <div class="ds-empty">暂无长线模拟持仓</div>
+          </div>
+        </div>
+
+        <div class="ds-sleeve-card ds-sleeve-short">
+          <div class="ds-sleeve-head">
+            <div>
+              <h3>⚡ 短线波段仓（<span id="ds-short-budget-pct">40%</span> · KDJ/RSI/MACD）</h3>
+              <p class="muted ds-sleeve-desc">捕捉动量与超买超卖波段机会，紧止损快进快出</p>
+            </div>
+            <div class="ds-sleeve-stats">
+              <span class="ds-stat-chip">已分配 <strong id="ds-short-allocated">—</strong></span>
+              <span class="ds-stat-chip">占总盘 <strong id="ds-short-weight">0.0%</strong></span>
+              <span class="ds-stat-chip">持仓 <strong id="ds-short-pos-count">0</strong></span>
+              <span class="ds-stat-chip">成交 <strong id="ds-short-trades-count">0</strong></span>
+            </div>
+          </div>
+          <div id="ds-short-positions" class="table-wrap ds-table-wrap">
+            <div class="ds-empty">暂无短线模拟持仓</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Autonomous Multi-Asset Discovery Panel -->
+      <div id="ds-discovery-panel" class="ds-discovery-panel" aria-label="自主全市场扫描：股票与大宗商品">
+        <div class="ds-discovery-head">
+          <div class="ds-discovery-title-wrap">
+            <h3>📡 自主全市场扫描：股票 + 大宗商品</h3>
+            <span class="ds-discovery-badge">自主选股与大宗扫描已启用 · 不限于自选股</span>
+          </div>
+          <span id="ds-discovery-meta" class="meta-chip">候选 0 个</span>
+        </div>
+        <div id="ds-discovery-body" class="table-wrap ds-discovery-table-wrap">
+          <div class="ds-empty">等待自主全市场扫描，点击上方「立即执行一轮」触发美股、大宗商品、港股与加密资产评分。</div>
+        </div>
+      </div>
+
+      <!-- Compact Manual Paper Order Bar -->
+      <form id="ds-manual-order-form" class="ds-order-bar" autocomplete="off">
+        <span class="ds-order-title">🎯 手动模拟下单</span>
+        <select id="ds-order-sleeve" aria-label="选择模拟仓位">
+          <option value="long_term">🏛️ 长线核心仓</option>
+          <option value="short_term">⚡ 短线波段仓</option>
+        </select>
+        <input id="ds-order-symbol" type="text" maxlength="24" placeholder="如 AAPL.US / GC=F / CL=F / SLV.US" required aria-label="标的代码">
+        <select id="ds-order-market" aria-label="市场">
+          <option value="us">美股 (US)</option>
+          <option value="hk">港股 (HK)</option>
+          <option value="a">A股 (A)</option>
+          <option value="commodity">大宗 (Commodity)</option>
+          <option value="crypto">加密 (Crypto)</option>
+        </select>
+        <select id="ds-order-side" aria-label="买卖方向">
+          <option value="buy">买入 (BUY)</option>
+          <option value="sell">卖出 (SELL)</option>
+        </select>
+        <label class="ds-order-num-field" title="模拟下单金额 (USD)">
+          <span>$</span>
+          <input id="ds-order-notional" type="number" min="10" max="500000" step="50" value="2000" required aria-label="金额 USD">
+        </label>
+        <label class="ds-order-num-field ds-order-pct-field" title="止损百分比 (%)">
+          <span>SL%</span>
+          <input id="ds-order-sl" type="number" min="0.5" max="50" step="0.5" value="8" aria-label="止损百分比">
+        </label>
+        <label class="ds-order-num-field ds-order-pct-field" title="止盈百分比 (%)">
+          <span>TP%</span>
+          <input id="ds-order-tp" type="number" min="1" max="200" step="0.5" value="20" aria-label="止盈百分比">
+        </label>
+        <button id="btn-ds-order-submit" type="submit" class="primary">提交模拟单</button>
+      </form>
+
+      <!-- Complete Persistent Trade History -->
+      <div class="ds-actions-section">
+        <div class="ds-actions-head">
+          <div class="ds-actions-title-wrap">
+            <h3>📜 完整模拟成交历史</h3>
+            <span id="ds-actions-count" class="muted">共 0 条</span>
+          </div>
+          <div id="ds-history-stats" class="ds-history-stats" aria-label="成交历史统计">
+            <span class="ds-hist-stat">累计成交 <strong id="ds-hist-total">0</strong> 笔</span>
+            <span class="ds-hist-stat-sep" aria-hidden="true">|</span>
+            <span class="ds-hist-stat">已实现盈亏 <strong id="ds-hist-pnl">$0.00</strong></span>
+            <span class="ds-hist-stat-sep" aria-hidden="true">|</span>
+            <span class="ds-hist-stat">平仓胜率 <strong id="ds-hist-winrate">—</strong></span>
+            <span class="ds-hist-stat-sep" aria-hidden="true">|</span>
+            <span class="ds-hist-stat">累计手续费 <strong id="ds-hist-commission">$0.00</strong></span>
+          </div>
+        </div>
+        <div id="ds-history-filters" class="ds-filter-pills" role="group" aria-label="筛选模拟成交记录">
+          <button type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button type="button" data-filter="long_term" aria-pressed="false">长线</button>
+          <button type="button" data-filter="short_term" aria-pressed="false">短线</button>
+          <button type="button" data-filter="us_equity" aria-pressed="false">美股</button>
+          <button type="button" data-filter="commodity" aria-pressed="false">大宗商品</button>
+          <button type="button" data-filter="hk_crypto" aria-pressed="false">港股与加密</button>
+        </div>
+        <div id="ds-recent-actions" class="table-wrap ds-history-table-wrap">
+          <div class="ds-empty">暂无模拟成交记录，点击上方按钮执行双轨交易或手动提交模拟单。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Controls Panel -->
+    <section id="quant-controls" class="panel controls-panel" aria-label="回测与寻优参数配置">
+      <div class="panel-head">
+        <h2>⚙️ 标的、策略与风控参数</h2>
+        <div class="panel-head-actions">
+          <label class="toggle-label">
+            <input id="opt-fetch-market" type="checkbox" checked>
+            拉取真实历史K线（不可用时自动降级确定性模拟K线）
+          </label>
+        </div>
+      </div>
+
+      <div class="controls-grid">
+        <!-- Symbols selector -->
+        <div class="control-block">
+          <div class="block-label">
+            <span>回测标的 (Symbols)</span>
+            <span class="muted" id="selected-symbols-count">已选 5 个</span>
+          </div>
+          <div id="symbol-checkboxes" class="chip-grid" role="group" aria-label="选择回测标的">
+            <label class="chip-check"><input type="checkbox" value="AAPL.US" data-market="us" checked><span>AAPL.US</span><small>美股</small><button type="button" class="chip-remove" title="删除标的 AAPL.US" aria-label="删除 AAPL.US">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="SPY.US" data-market="us" checked><span>SPY.US</span><small>美股</small><button type="button" class="chip-remove" title="删除标的 SPY.US" aria-label="删除 SPY.US">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="700.HK" data-market="hk" checked><span>700.HK</span><small>港股</small><button type="button" class="chip-remove" title="删除标的 700.HK" aria-label="删除 700.HK">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="3033.HK" data-market="hk" checked><span>3033.HK</span><small>港股</small><button type="button" class="chip-remove" title="删除标的 3033.HK" aria-label="删除 3033.HK">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="3968.HK" data-market="hk"><span>3968.HK</span><small>港股</small><button type="button" class="chip-remove" title="删除标的 3968.HK" aria-label="删除 3968.HK">×</button></label>
+            <label class="chip-check"><input type="checkbox" value="GC=F" data-market="commodity" checked><span>GC=F</span><small>黄金</small><button type="button" class="chip-remove" title="删除标的 GC=F" aria-label="删除 GC=F">×</button></label>
+          </div>
+          <div class="custom-symbol-row">
+            <div class="symbol-search-box">
+              <input id="custom-symbol" type="text" maxlength="40" placeholder="搜索股票代码或名称，如 NVDA / 英伟达 / 9988 / 腾讯 / BTC" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="symbol-search-dropdown">
+              <ul id="symbol-search-dropdown" class="symbol-search-dropdown" role="listbox" hidden></ul>
+            </div>
+            <button id="btn-add-symbol" type="button" class="secondary">🔍 搜索标的</button>
+          </div>
+          <p id="symbol-search-hint" class="muted hint" role="status" aria-live="polite" hidden></p>
+        </div>
+
+        <!-- Strategies selector -->
+        <div class="control-block">
+          <div class="block-label">
+            <span>回测策略 (Strategies)</span>
+            <span class="muted" id="selected-strategies-count">已选 6 个</span>
+          </div>
+          <div id="strategy-checkboxes" class="chip-grid" role="group" aria-label="选择量化策略">
+            <label class="chip-check"><input type="checkbox" value="kdj_cross" checked><span>kdj_cross</span><small>KDJ 金叉死叉</small></label>
+            <label class="chip-check"><input type="checkbox" value="ema_cross" checked><span>ema_cross</span><small>EMA20/120</small></label>
+            <label class="chip-check"><input type="checkbox" value="macd_cross" checked><span>macd_cross</span><small>MACD 交叉</small></label>
+            <label class="chip-check"><input type="checkbox" value="ema_kdj_and" checked><span>ema_kdj_and</span><small>EMA+KDJ 共振</small></label>
+            <label class="chip-check"><input type="checkbox" value="rsi_range" checked><span>rsi_range</span><small>RSI 超买超卖</small></label>
+            <label class="chip-check"><input type="checkbox" value="macd_rsi_or" checked><span>macd_rsi_or</span><small>MACD/RSI 组合</small></label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Numeric Parameters -->
+      <div class="params-row">
+        <label class="param-field">
+          <span>滚动轮次 (rounds)</span>
+          <input id="param-rounds" type="number" min="2" max="10" step="1" value="10">
+        </label>
+        <label class="param-field">
+          <span>Loop 迭代数 (iterations)</span>
+          <input id="param-iterations" type="number" min="1" max="6" step="1" value="4">
+        </label>
+        <label class="param-field">
+          <span>止损 % (stopLossPct)</span>
+          <input id="param-sl" type="number" min="0.5" max="50" step="0.5" value="5">
+        </label>
+        <label class="param-field">
+          <span>止盈 % (takeProfitPct)</span>
+          <input id="param-tp" type="number" min="1" max="200" step="0.5" value="12">
+        </label>
+        <label class="param-field">
+          <span>止损冷却K线 (cooldownBars)</span>
+          <input id="param-cooldown" type="number" min="0" max="50" step="1" value="5">
+        </label>
+        <label class="param-field">
+          <span>手续费 bps (commissionBps)</span>
+          <input id="param-commission" type="number" min="0" max="500" step="1" value="5">
+        </label>
+        <label class="param-field">
+          <span>滑点 bps (slippageBps)</span>
+          <input id="param-slippage" type="number" min="0" max="500" step="1" value="5">
+        </label>
+      </div>
+
+      <!-- Action Buttons -->
+      <div class="actions-bar">
+        <button id="btn-run-regression" type="button" class="primary">▶ 运行多品种 × 多策略回测</button>
+        <button id="btn-run-loop" type="button" class="accent">🔁 启动自动 Loop 寻优</button>
+        <label class="toggle-label loop-continuous-toggle" title="开启后，每轮寻优结束后将按间隔自动开启下一轮后台循环">
+          <input id="loop-continuous" type="checkbox" checked>
+          后台持续自循环
+        </label>
+        <select id="loop-interval" class="loop-interval-select" aria-label="后台自循环间隔">
+          <option value="60">1分钟</option>
+          <option value="300" selected>5分钟</option>
+          <option value="900">15分钟</option>
+          <option value="3600">60分钟</option>
+        </select>
+        <button id="stop-loop-btn" type="button" class="danger-outline" hidden disabled>⏹ 停止后台循环</button>
+        <button id="btn-refresh-paper-inline" type="button" class="secondary">🔄 刷新模拟盘账户</button>
+        <span id="run-status" class="run-status" role="status" aria-live="polite">就绪：点击按钮运行回测或自动 Loop 寻优</span>
+      </div>
+      <div id="run-warnings" class="warnings-box" hidden></div>
+    </section>
+
+    <!-- Strategy x Symbol Heatmap Matrix -->
+    <section id="matrix-section" class="panel" aria-label="品种与策略回测热力矩阵">
+      <div class="panel-head">
+        <div>
+          <h2>📊 品种 × 策略回测热力矩阵 (Heatmap Matrix)</h2>
+          <p class="muted" id="matrix-subtitle">点击任意单元格可展开该标的 × 策略的 Walk-Forward 逐轮明细与模拟盘成交账本</p>
+        </div>
+        <div id="metric-pills" class="metric-pills" role="group" aria-label="切换热力图主指标">
+          <button type="button" data-metric="avgReturnPct" aria-pressed="true">平均收益</button>
+          <button type="button" data-metric="avgAlphaPct" aria-pressed="false">平均 Alpha</button>
+          <button type="button" data-metric="avgSharpe" aria-pressed="false">Sharpe</button>
+          <button type="button" data-metric="avgWinRatePct" aria-pressed="false">胜率</button>
+          <button type="button" data-metric="worstMaxDrawdownPct" aria-pressed="false">最大回撤</button>
+        </div>
+      </div>
+
+      <div id="matrix-table-wrap" class="table-wrap">
+        <div class="empty-state">尚未运行回测。点击上方 <strong>▶ 运行多品种 × 多策略回测</strong> 或 <strong>🔁 启动自动 Loop 寻优</strong> 查看完整热力矩阵。</div>
+      </div>
+
+      <!-- Inline Cell Detail Drawer -->
+      <div id="cell-detail-drawer" class="detail-drawer" hidden>
+        <div class="drawer-head">
+          <div>
+            <h3 id="drawer-title">明细</h3>
+            <p id="drawer-subtitle" class="muted"></p>
+          </div>
+          <button id="drawer-close" type="button" class="secondary">✕ 收起明细</button>
+        </div>
+        <div id="drawer-content" class="drawer-content"></div>
+      </div>
+    </section>
+
+    <!-- Loop Iteration Progress & Evolution Table -->
+    <section id="loop-section" class="panel" aria-label="Loop 参数寻优迭代对比">
+      <div class="panel-head">
+        <div>
+          <h2>🔁 Loop 参数寻优迭代对比 (Parameter Evolution)</h2>
+          <p class="muted" id="loop-subtitle">综合评分 = Sharpe×0.4 + 平均收益×0.3 + (胜率/20)×0.2 − 最大回撤×0.1，对比 Iteration #1 基线演进</p>
+        </div>
+        <button id="btn-apply-best" type="button" class="primary" hidden>🏆 采用此最优参数</button>
+      </div>
+      <div id="loop-table-wrap" class="table-wrap">
+        <div class="empty-state">尚未运行自动 Loop 寻优。点击 <strong>🔁 启动自动 Loop 寻优</strong> 自动测试多组风控参数（止损 / 止盈 / 冷却周期）并筛选最优组合。</div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

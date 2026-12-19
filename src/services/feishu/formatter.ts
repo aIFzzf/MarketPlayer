@@ -1,6 +1,7 @@
 import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import { AnalysisResult } from '../ai/analyzer';
+import { analyzeNewsImpact } from '../news/impact-analyzer';
 import type { FeishuCard, FeishuCardElement, FeishuCardAction } from './types';
 import { protectionSummary, referencePriceLine } from '../notification/formatting';
 
@@ -263,11 +264,12 @@ export function buildNewsOnlyCard(newsItem: NewsItem, analysis: AnalysisResult):
   const marketLabel = newsItem.market.toUpperCase();
   const template = analysis.importance === 'high' ? 'red' : analysis.importance === 'medium' ? 'blue' : 'grey';
 
-  let content = `**摘要：** ${analysis.summary}\n\n**市场影响：** ${analysis.impact}`;
-
-  if (newsItem.symbols && newsItem.symbols.length > 0) {
-    content += `\n\n**相关标的：** ${newsItem.symbols.join(', ')}`;
-  }
+  const impact = analyzeNewsImpact(newsItem, analysis);
+  const content = [
+    `**【事件】** ${impact.event}`,
+    `**【方向分析】** ${impact.directionLabel}｜${impact.analysis}`,
+    impact.symbols.length ? `**【涉及标的】** ${impact.symbols.join(', ')}` : '',
+  ].filter(Boolean).join('\n\n');
 
   const elements: FeishuCardElement[] = [
     {

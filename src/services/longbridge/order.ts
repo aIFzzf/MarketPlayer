@@ -19,6 +19,8 @@ export async function executeLongbridgeOrder(
 ): Promise<LongbridgeOrderResult> {
   const credentials = await getLongbridgeCredentials(user.id);
   if (credentials && 'authType' in credentials && credentials.authType === 'oauth_mcp') {
+    if (config.LONGBRIDGE_ORDER_MODE === 'C') return executePlanC(order);
+    if (config.LONGBRIDGE_ORDER_MODE === 'B') return executePlanB(order);
     if (config.COLD_START_MODE || !confirmation || order.userId !== user.id) return mcpOrderFailure('Longbridge');
     return executePlanA(user, order, confirmation);
   }

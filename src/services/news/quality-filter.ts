@@ -1,29 +1,613 @@
 import type { NewsItem } from '../../models/signal';
+import { stripHeadlineDecorations } from './event';
 
 export interface NewsQualityResult {
   pass: boolean;
   reason?: string;
-  category?: 'catalyst' | 'macro' | 'earnings' | 'market' | 'commentary' | 'pr';
+  category?: 'vip' | 'catalyst' | 'macro' | 'earnings' | 'market' | 'commentary' | 'pr';
 }
 
-// Use the browser-safe implementation on both sides, including in packaged builds.
+export type ImportanceTier = 'critical' | 'high' | 'medium' | 'low';
+export type SourceAuthorityTier = 'tier1' | 'tier2' | 'unverified';
+export type CoreEventCategory =
+  | 'central_bank'
+  | 'macro_data'
+  | 'geopolitics_trade'
+  | 'corporate_catalyst'
+  | 'crypto_shock';
+
+export interface NewsImportanceScore {
+  score: number;
+  tier: ImportanceTier;
+  pushEligible: boolean;
+  coreEventCategory?: CoreEventCategory;
+  rejectReason?: string;
+  sourceTier: SourceAuthorityTier;
+  authorityBonus: number;
+}
+
+// Use the browser-safe implementation for baseline rules, then enforce strict institutional push gates.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   headlineKey(item: Partial<NewsItem>): string;
   isDemoNews(item: Partial<NewsItem>): boolean;
   priorityNews(item: Partial<NewsItem>): NewsQualityResult;
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
+  isRoutineDividendNotice(headlines: string[]): boolean;
 };
 
+export const { isDemoNews } = qualityFilter;
+
+export function headlineKey(item: Partial<NewsItem>): string {
+  const cleaned = stripHeadlineDecorations(item.title || '');
+  return (cleaned || item.title || '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+// ─── Hard Noise & Low-Value Rejection Patterns (applies to ALL sources incl. VIP) ───
+
+const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
+  [
+    'commentary_or_explainer',
+    /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:editorial|opinion|column|commentary|analysis|podcast|watch|video|transcript|q&a|why|how|what|here['’]?s\s+(?:why|what)|(?:take\s+)?a\s+look\s+at)\b/iu,
+  ],
+  [
+    'commentary_or_explainer',
+    /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:社论|评论|观点|专栏|解读|科普|盘点|深度|视频|直播|为什么|为何|如何|查看|一览|一图看懂|图解)[:：\s]?/u,
+  ],
+  [
+    'commentary_or_explainer',
+    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
+  ],
+  [
+    'retail_pundit_clickbait',
+    /\b(?:jim\s+cramer|one\s+(?:type\s+of\s+|chip\s+|tech\s+|ai\s+)?stock\b|retirees\s+love|won['’]?t\s+recommend)\b|吉姆[·•・]?克莱默|不会推荐|一种股票|一只.{0,6}股|退休人员喜爱/iu,
+  ],
+  [
+    'retail_stock_listicle',
+    /(?:概念股|潜力股|龙头股|受益股|核心标的)\s*(?:出炉|一览|梳理|汇总|名单|来了|曝光)|业绩(?:高增长|暴增|预增).{0,6}(?:概念股|名单|股出炉)/u,
+  ],
+  [
+    'markets_pulse_or_poll',
+    /\bmarkets?\s+pulse\b|市场脉搏|问卷调查|民意调查/i,
+  ],
+  [
+    'retail_tutorial_or_idea',
+    /\bhow\s+i\s+trade\b|\btrading\s+idea\b|\btradingview\b|\boanda:\w+\b|\bby\s+[a-z0-9_.-]+\s*-\s*tradingview\b|我如何围绕|真实例子|实盘教学|交易教程|手把手教你/i,
+  ],
+  [
+    'social_spam_link',
+    /\bfacebook\b|\blinks?\s+to\s+full\s+story\b|\blink\s+in\s+comments?\b|\banc\s*24\/7\b|链接到评论部分|评论部分的完整故事|点击链接查看完整/i,
+  ],
+  [
+    'routine_market_wrap',
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+  ],
+  [
+    'newsletter_or_digest',
+    /\/(?:newsletters?|magazine)\//i,
+  ],
+  [
+    'editorial_bluster',
+    /\bcredit\s+.{1,40}\s+for\s+defying\b|\binterest[- ]rate\s+bluster\b|\bscranton\s+times[- ]tribune\b/i,
+  ],
+  [
+    'personal_finance_advice',
+    /(?:我的(?:妻子|丈夫|老公|老婆|父母|孩子)|我压力很大|谁是对的|该怎么办[？?]?$)|\b(?:my\s+(?:wife|husband|partner|fianc[eé]e?|kids)\s+wants?\s+to\s+buy|who['’]?s\s+right\??|dear\s+(?:penny|moneyist)|the\s+moneyist)\b/iu,
+  ],
+  [
+    'unnamed_listicle_clickbait',
+    /\b\d+\s+(?:[a-z]+\s+){0,3}(?:stocks?|giants?|companies|etfs?|picks?|names?|losers?|winners?)\b.{0,50}\b(?:1|one)\s+(?:of\s+them\s+)?(?:just\s+)?(?:jumped|surged|soared|plunged|dropped|fell|rose)\b|\d+\s*个[^，。]{1,20}(?:巨头|股票|公司|标的).{0,24}(?:其中\s*1\s*个|有\s*1\s*只)/i,
+  ],
+  [
+    'market_research_pr',
+    /\b(?:global\s+market\s+report|global\s+strategic\s+business\s+report|market\s+research\s+report|industry\s+report)\b.{0,80}\b(?:20\d{2}(?:\s*[-–]\s*20\d{2})?|\bcagr\b|revenue)|\bcapitalize\s+on\b.{0,40}\bcagr\b|\bcagr\b.{0,40}\brevenue\s+by\s+20\d{2}\b|\bshare\s+in\s+(?:a|an)\s+.{0,30}\brevenue\s+surge\s+by\s+20\d{2}\b|全球战略业务报告|全球市场报告|市场研究报告|行业研究报告|到\s*20\d{2}\s*年.{0,40}分享.{0,24}(?:收入|营收|市场)|\b(?:research\s*and\s*markets|markets\s*and\s*markets|mordor\s+intelligence|grand\s+view\s+research|fortune\s+business\s+insights|technavio|precedence\s+research)\b/i,
+  ],
+  [
+    'pundit_commentary',
+    /(?:著名卖空者|知名空头|市场评论员).{0,12}(?:表示|称|警告|认为)|\b(?:famous|noted|prominent)\s+short[- ]seller\b|“先行指标中的先行指标”|\bleading\s+indicator\s+of\s+leading\s+indicators\b|(?:迈克·桑托利|Mike\s+Santoli|Jim\s+Cramer|吉姆·克拉默|Paul\s+Meeks|保罗·米克斯|Ed\s+Yardeni|Yardeni)\s*(?:\([^)]*\)\s*)?(?:[:：]|表示|说|称|认为|警告)/iu,
+  ],
+  [
+    'market_pundit_warning',
+    /\b(?:flashing\s+warning\s+signs?|leading\s+indicator\s+of\s+leading\s+indicators)\b|先行指标中的先行指标|发出警告信号/i,
+  ],
+  [
+    'speech_outlook_wrap',
+    /\b(?:policy\s+outlook|discusses?\s+(?:policy\s+)?outlook)\b|(?:讨论|探讨|评估).{0,20}(?:政策前景|前景)/i,
+  ],
+];
+
+// Syndicated PR-wire datelines and paid market-research SEO report promos (even when republished by Yahoo Finance)
+const MARKET_RESEARCH_PR_RE = /\b(?:global\s+(?:market|strategic\s+business|industry)\s+report(?:\s+\d{4}(?:[-–]\d{4})?)?|market\s+(?:size|forecast|share)\s+report)\b|全球(?:战略业务|市场|行业)报告|\b(?:researchandmarkets(?:\.com)?|marketsandmarkets|grandviewresearch|mordorintelligence|technavio|reportlinker)\b|\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
+
+// Routine daily price recaps without concrete major catalyst (>=5% move, earnings, rate decision, etc.)
+const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌/i;
+
+// Minor regional central bank / non-market-moving personnel news
+const MINOR_REGIONAL_PERSONNEL_RE = /\b(?:ukraine|argentina|nigeria|egypt|kenya|peru|chile|colombia|romania|hungary|poland|czech|iceland|pakistan|sri\s+lanka|zambia|ghana)\b.{0,80}\b(?:central\s+bank\s+(?:chief|governor|head|official)|acting\s+central\s+bank|replace\s+(?:likely\s+next\s+)?acting)\b/i;
+
+// Routine individual-bank supervision/enforcement notices (Fed/OCC/FDIC) without systemic entity or >=$1B penalty
+const ROUTINE_BANK_SUPERVISION_RE = /\b(?:enforcement\s+actions?|cease\s+and\s+desist|consent\s+orders?|written\s+agreements?|prohibition\s+orders?|removal\s+and\s+prohibition|civil\s+money\s+penalt(?:y|ies))\b|执法行动|书面协议|禁止令/i;
+
+// Minor regional / small-economy central bank prefixes that must not match generic "央行" as a G5 central bank
+const MINOR_REGIONAL_CB_RE = /(?:台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)(?:联邦|储备|国家)?央行|\b(?:rbnz|rba|riksbank|norges\s+bank|danmarks\s+nationalbank|czech\s+national\s+bank|bank\s+of\s+(?:korea|canada|mexico|israel|thailand|poland|russia|taiwan)|central\s+bank\s+of\s+(?:the\s+republic\s+of\s+)?china\s*\(taiwan\)|bangko\s+sentral)\b/gi;
+
+// Regional economies / non-G5 central banks whose generic "央行/central bank" rate moves must not masquerade as G5 policy
+const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)|\b(?:taiwan|focus\s+taiwan|philippines?|bangko\s+sentral|thailand|indonesia|malaysia|vietnam|south\s+korea|singapore|new\s+zealand|australia|canada|switzerland|sweden|norway|denmark|iceland|poland|czech|hungary|romania|ukraine|russia|turkey|israel|south\s+africa|nigeria|kenya|egypt|brazil|mexico|chile|argentina|colombia|peru|pakistan|sri\s+lanka|rbnz|rba|riksbank|norges\s+bank|banxico|bok|boc|bsp|cbc)\b/i;
+
+const EXPLICIT_G5_CB_RE = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|英国央行|英央行|鲍威尔|拉加德|植田和男/i;
+
+// Political jawboning / criticism of central bank chairs over interest rates (commentary, not policy decision)
+const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b/iu;
+
+// Implied-path macro commentary or pundit-attributed columns that are not concrete policy actions
+const MACRO_COMMENTARY_SPECULATION_RE = /意味着.{0,24}(?:将|会)(?:逐步|继续|开始|放缓|暂停)?(?:加息|降息)|\bmeans\s+.{0,40}\bwill\s+(?:gradually\s+|continue\s+to\s+)?(?:hike|cut|raise|lower)\b|——\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s*$/u;
+
+// Generic long-horizon macro opinion / punditry without concrete data release or policy action
+const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4})|将无法在\s*\d{4}\s*年重回|或将持续至|但\s*\d{4}\s*年看起来(?:有所不同|不同)|\b(?:slump|slowdown|weakness)\s+(?:to|will)\s+(?:persist|last|continue)\s+(?:until|through)\b|\bwill\s+fail\s+to\s+reclaim\b|\b\d{4}\s+looks\s+(?:very\s+)?different\b/i;
+
+// Minor private / speculative corporate bond or asset-backed debt deals without mega-cap or >=$1B size
+const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+selling|considers?\s+selling|weighs?\s+sale\s+of).{0,50}(?:资产支持债券|asset[- ]backed\s+(?:bonds?|securities|debt)|\babs\b|私募债|债券)/i;
+
+// Speculation, analyst target revisions, previews, jawboning, and trader positioning that must not trigger push alerts
+const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|expected\s+(?:interest\s+)?rate\s+(?:hike|cut)|policy\s+outlook|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|eyes\s+(?:\$?\d|an?\s+|up\s+to\b)|should\s+(?:cut|lower|raise|hike)\s+(?:interest\s+)?rates?|if\s+(?:the\s+)?fed|now\s+.{1,40}\bare\s+planning|flashing\s+(?:a\s+)?warning|if\s+there['’]?s\s+a\s+decline|is\s+set\s+to\s+report\s+earnings|ahead\s+of\s+earnings)\b|\bper\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b|\b(?:famed|famous|noted|veteran|prominent)\s+(?:short[- ]seller|strategist|commentator|pundit|economist|investor)\b|\b(?:short[- ]seller|strategist|commentator|pundit)\s+(?:says|warns)\b|\bgoing\s+to\s+be\s+(?:bad|good)\s+news\s+if\b|\b(?:sees?|predicts?|projects?|expects?|forecasts?)\s+(?:an?\s+)?\d+(?:\.\d+)?%\s+(?:upside|downside|gain|drop|fall|decline|rally|jump|surge|pullback|correction)\b|\b(?:hours|days)\s+before\s+earnings\b|\breports?\s+earnings\s+(?:today|tonight|after\s+the\s+bell|before\s+the\s+bell|after\s+hours)\b|\btraders?\s+(?:brace|prepare|bet|price\s+in)\s+for\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9'.&-]+\s+){0,4}(?:price\s+)?targets?\b|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|料将|可能还不够|可能不会|正计划|正在计划|发出警告信号|政策前景|(?:加息|降息)预期|(?:预计|料将|预计将|预计于).{0,16}(?:停止|暂停)(?:加息|降息|降准)|如果.{0,24}(?:下降|上升|放缓|恶化)|(?:著名|知名|资深)(?:卖空者|空头|策略师|经济学家|评论员)(?:表示|称|警告)|如果.{0,24}那?将(?:是|成为)(?:坏消息|好消息|利空|利好)|预计.{0,24}(?:将|会)?(?:上涨|下跌|涨幅|跌幅|飙升|暴跌|回调)\s*\d+(?:\.\d+)?[%％]|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|在财报(?:发布|公布)前|(?:将于|定于|拟于).{0,12}(?:盘后|盘前|今日|今晚|明晨|明日|本周).{0,10}(?:公布|发布)(?:财报|业绩)|(?:应|应该|应当)(?:下调|降低|上调|提高)(?:基准)?利率|应(?:降息|加息)|如果(?:美联储|央行|欧央行|日央行)|交易员(?:准备|押注|预期)(?:进一步)?(?:加息|降息)|(?:预计|预测|展望|预期).{0,10}到?\s*20(?:2[89]|3\d|4\d)\s*年|将.{1,20}(?:目标价?|评级)(?:下调|上调|削减|调降|调升)|(?:下调|上调|削减|调降|调升|维持|重申).{0,16}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/iu;
+
+// Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
+const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
+
+// ─── Source Authority Tiers ─────────────────────────────────────────────────────
+
+const TIER1_SOURCES_RE = /\b(?:reuters|bloomberg|wsj|wall\s+street\s+journal|ft|financial\s+times|cnbc|marketwatch|nikkei|fed_official|ecb_official|boj_official|pboc_official|wallstreetcn|cls|scmp|sec_edgar|dow_jones|barrons|jin10|caixin|yicai|ap_news)\b|路透|彭博|华尔街日报|金融时报|华尔街见闻|财联社|日经|南华早报|金十|财新|第一财经/i;
+const TIER2_SOURCES_RE = /\b(?:vip_social|coindesk|cointelegraph|theblock|yahoo_finance|eastmoney|futu|investing|benzinga|sina|stcn)\b|东方财富|富途|新浪财经|证券时报/i;
+
+export function classifySourceAuthority(item: Partial<NewsItem>): {
+  sourceTier: SourceAuthorityTier;
+  authorityBonus: number;
+} {
+  const sourceText = `${item.source || ''} ${item.url || ''}`;
+  if (TIER1_SOURCES_RE.test(sourceText)) {
+    return { sourceTier: 'tier1', authorityBonus: 12 };
+  }
+  if (TIER2_SOURCES_RE.test(sourceText)) {
+    return { sourceTier: 'tier2', authorityBonus: 4 };
+  }
+  return { sourceTier: 'unverified', authorityBonus: 0 };
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────────
+
+function extractHeadlines(item: Partial<NewsItem>): string[] {
+  const title = (item.title || '').trim();
+  const content = item.content || '';
+  const original = content.match(/(?:^|\n)原始标题:\s*([^\n]+)/)?.[1]
+    || (/\p{Script=Han}/u.test(title) && !/\p{Script=Han}/u.test(content)
+      ? content.split('\n')[0].replace(/<[^>]*>/g, ' ')
+      : '');
+  return [title, original.trim()].filter(Boolean);
+}
+
+function extractPriorityHeadlines(item: Partial<NewsItem>): string[] {
+  const title = (item.title || '').trim();
+  const original = item.content?.match(/(?:^|\n)原始标题:\s*([^\n]+)/)?.[1]?.trim();
+  return [title, original].filter((v): v is string => Boolean(v));
+}
+
+function parseDollarSizeMillions(text: string): number {
+  let maxMillions = 0;
+  const normalized = (text || '').normalize('NFKC');
+  const scaleMillions = (val: number, unit: string): number => {
+    const lower = unit.toLowerCase();
+    return lower.startsWith('t') ? val * 1_000_000 : lower.startsWith('b') ? val * 1_000 : val;
+  };
+  for (const m of normalized.matchAll(/(?:\$|usd\s*)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\b/gi)) {
+    const millions = scaleMillions(Number(m[1].replace(/,/g, '')), m[2]);
+    if (millions > maxMillions) maxMillions = millions;
+  }
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\s*美元/gi)) {
+    const millions = scaleMillions(Number(m[1].replace(/,/g, '')), m[2]);
+    if (millions > maxMillions) maxMillions = millions;
+  }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿美元/g)) {
+    const millions = Number(m[1]) * 100;
+    if (millions > maxMillions) maxMillions = millions;
+  }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万美元/g)) {
+    const millions = Number(m[1]) / 100;
+    if (millions > maxMillions) maxMillions = millions;
+  }
+  return maxMillions;
+}
+
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+
+function hasMajorPriceMove5Pct(text: string): boolean {
+  if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
+  return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
+}
+
+const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
+
+function matchHardNoise(item: Partial<NewsItem>): string | null {
+  const headlines = extractHeadlines(item);
+  if (!headlines.length) return 'missing_title';
+
+  const rawCombined = `${headlines.join('\n')}\n${item.source || ''}\n${item.url || ''}`;
+  const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
+  const cleanedCombined = cleanedHeadlines.join('\n');
+
+  if (MARKET_RESEARCH_PR_RE.test(`${cleanedCombined}\n${item.content || ''}\n${item.url || ''}`)) {
+    return 'market_research_report';
+  }
+
+  for (const [reason, pattern] of HARD_NOISE_PATTERNS) {
+    if (headlines.some(h => pattern.test(h)) || cleanedHeadlines.some(h => pattern.test(h))) {
+      return reason;
+    }
+    if ((reason === 'retail_tutorial_or_idea' || reason === 'social_spam_link' || reason === 'newsletter_or_digest') && pattern.test(rawCombined)) {
+      return reason;
+    }
+  }
+
+  if (MINOR_REGIONAL_PERSONNEL_RE.test(cleanedCombined)) {
+    return 'minor_regional_news';
+  }
+
+  if (ROUTINE_BANK_SUPERVISION_RE.test(cleanedCombined) && !MEGA_CAP_RE.test(cleanedCombined) && parseDollarSizeMillions(cleanedCombined) < 1000) {
+    return 'routine_bank_supervision';
+  }
+
+  if (GENERIC_MACRO_OPINION_RE.test(cleanedCombined)) {
+    return 'generic_macro_opinion';
+  }
+
+  if (MINOR_PRIVATE_DEAL_RE.test(cleanedCombined) && !MEGA_CAP_RE.test(cleanedCombined) && parseDollarSizeMillions(cleanedCombined) < 1000) {
+    return 'minor_private_deal';
+  }
+
+  if (qualityFilter.isRoutineDividendNotice(cleanedHeadlines)) {
+    return 'routine_dividend_notice';
+  }
+
+  if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {
+    return 'routine_market_wrap';
+  }
+
+  return null;
+}
+
+// ─── Core Event Category Matching & Deterministic Scoring ───────────────────────
+
+interface CoreEventMatch {
+  category: CoreEventCategory;
+  baseScore: number;
+  legacyCategory: NewsQualityResult['category'];
+}
+
+function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
+  const rawText = headlines.join(' | ');
+  const text = headlines.map(stripHeadlineDecorations).join(' | ');
+  const dollarMillions = parseDollarSizeMillions(text);
+
+  // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
+  const cbText = text
+    .replace(MINOR_REGIONAL_CB_RE, ' ')
+    .replace(/(?:加息|降息)预期|停止加息|\bexpected\s+(?:interest\s+)?rate\s+(?:hike|cut)\b/gi, ' ');
+  const isMinorRegionalCbOnly = MINOR_REGION_CB_CONTEXT_RE.test(rawText) && !EXPLICIT_G5_CB_RE.test(rawText);
+  const isCryptoPriceWrap = (/\b(?:bitcoin|btc|ethereum|eth|crypto)\b|比特币|以太坊/i.test(cbText))
+    && /(?:维持在|守住|稳居|涨破|跌破|报于|\bholds?\s+(?:above|near|steady)\b|\btrades?\s+(?:above|near)\b)/i.test(cbText);
+  const majorCB = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|央行|鲍威尔|拉加德|植田和男/i;
+  const cbAction = /\b(?:cuts?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?|hikes?\s+(?:interest\s+)?rates?|holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged|rate\s+cut|rate\s+hike|rate\s+decision|emergency|quantitative\s+(?:tightening|easing)|\bqt\b|\bqe\b|signals?\s+(?:fed\s+)?rate|announces?\s+rate|basis\s+points?|\bbps\b)\b|加息|降息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|按兵不动|利率决议|紧急|缩表|扩表|量化宽松|量化紧缩|宣布|基点/i;
+  if (!isMinorRegionalCbOnly && !isCryptoPriceWrap && !ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && cbAction.test(cbText)) {
+    const isDecision = /\b(?:cuts?|raises?|hikes?|holds?|keeps?|rate\s+decision|emergency|\d+\s*(?:bps|basis\s+points?))\b|宣布|降息|加息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|利率决议|基点/i.test(cbText);
+    return {
+      category: 'central_bank',
+      baseScore: isDecision ? 86 : 78,
+      legacyCategory: 'macro',
+    };
+  }
+
+  // 2. Major Macro Data Releases / Surprises
+  // Keep ASCII macro acronyms strictly word-bounded (\b...\b also matches CJK-adjacent tokens like 美国CPI同比)
+  // so substrings such as "dropping" or "snapping" never match "PPI".
+  const concreteMacroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction)\b|非农|失业率|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
+  const genericInflationMetric = /\binflation\b|通胀/i;
+  const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
+  const concreteDataPrint = /\b(?:beats?|misses?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
+  if ((concreteMacroMetric.test(text) && macroEvidence.test(text))
+    || (genericInflationMetric.test(text) && concreteDataPrint.test(text))) {
+    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(text);
+    const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
+    const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(text);
+    const baseScore = isMinorEconomy && !isMajorEconomy && !isTopTierData
+      ? 58
+      : isTopTierData ? 82 : 76;
+    return {
+      category: 'macro_data',
+      baseScore,
+      legacyCategory: 'macro',
+    };
+  }
+
+  // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
+  const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
+  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
+  if (geoSubject.test(text) && geoAction.test(text)) {
+    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
+    return {
+      category: 'geopolitics_trade',
+      baseScore: isCriticalGeo ? 84 : 78,
+      legacyCategory: 'macro',
+    };
+  }
+
+  // 4. Major Crypto Structural Shocks (ETF >$300M flow or approval, hack >$20M, SEC ruling, >=5% BTC/ETH move)
+  const cryptoSubject = /\b(?:bitcoin|btc|ethereum|eth|crypto|spot\s+(?:bitcoin|btc|eth)\s+etf|binance|coinbase)\b|比特币|以太坊|加密(?:货币|资产)|现货\s*ETF/i;
+  if (cryptoSubject.test(text)) {
+    const isEtfFlow = /\b(?:etf|spot\s+etf)\b|现货\s*ETF/i.test(text)
+      && (/\b(?:approves?|approved|rejects?|rejected|outflows?|inflows?)\b|获批|批准|净流出|净流入|流出|流入/i.test(text))
+      && (dollarMillions >= 300 || /\b(?:approves?|approved|rejects?|rejected)\b|获批|批准/i.test(text));
+    const isMajorHack = /\b(?:hack(?:ed)?|exploit(?:ed)?|stolen|breach)\b|黑客|被盗|攻击/i.test(text) && dollarMillions >= 20;
+    const isSecCrypto = /\b(?:sec|cftc|doj)\b|监管|证监会/i.test(text) && /\b(?:approves?|rejects?|sues?|charges?|ruling|settlement|enforcement)\b|获批|起诉|裁决|和解|执法/i.test(text);
+    const isBigMove = !/\b(?:family'?s?\s+(?:massive\s+)?crypto\s+portfolio|crypto\s+portfolio|personal\s+fortune|net\s+worth)\b|(?:家族|个人).{0,12}(?:加密货币)?投资组合|个人净资产|身家/i.test(text)
+      && hasMajorPriceMove5Pct(text);
+    if (isEtfFlow || isMajorHack || isSecCrypto || isBigMove) {
+      return {
+        category: 'crypto_shock',
+        baseScore: isEtfFlow || isMajorHack ? 84 : 78,
+        legacyCategory: 'market',
+      };
+    }
+  }
+
+  // 5. Mega-Cap / Major Corporate Catalysts (earnings, guidance, M&A, buyback, antitrust/SEC/FDA, bankruptcy, >=5% move)
+  // Exclude macro aggregate sales releases (home/retail/auto sales), aspirational revenue-target PR, routine contract-impact disclaimers, and third-party industry shipment trackers.
+  const isIndustryResearchTracker = /^(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|dell['’]?oro|rho\s*motion|sne\s*research|wood\s*mackenzie|statista)\s*[:：]|^(?:据|根据)\s*(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower)/i.test(text);
+  const isIndustryAggregateShipments = /(?:全球|中国|国内|欧洲|北美|亚太|全行业|行业)\s*(?:[a-z0-9\u4e00-\u9fff-]{1,20})?(?:出货量|销量|销售额|装机量)\s*(?:同比|环比|增长|下滑|下降)|\bglobal\s+(?:[a-z0-9-]+\s+){1,4}(?:shipments?|deliveries|sales)\b/i.test(text);
+  const corpEarningsText = text
+    .replace(
+      /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售|\brevenue\s+targets?\b|收入目标/gi,
+      ' ',
+    )
+    .replace(
+      /(?:预计|预期|有望)(?:将)?对.{0,24}(?:公司)?(?:未来|后续|\d{4}年(?:度)?)?(?:经营)?业绩产生.{0,12}影响|\bexpected\s+to\s+(?:positively\s+)?impact\s+(?:future\s+)?(?:earnings|results|revenue)\b/gi,
+      ' ',
+    );
+  const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
+  const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
+  const isMegaCap = MEGA_CAP_RE.test(text);
+  if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
+    && earningsSubject.test(corpEarningsText)
+    && earningsEvidence.test(corpEarningsText)) {
+    const hasGuidanceOrBigMove = /\bguidance\b|指引/i.test(corpEarningsText) || hasMajorPriceMove5Pct(text);
+    const baseScore = isMegaCap ? 82 : (hasGuidanceOrBigMove || dollarMillions >= 1000) ? 76 : 58;
+    return {
+      category: 'corporate_catalyst',
+      baseScore,
+      legacyCategory: 'earnings',
+    };
+  }
+
+  // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
+  const corpEventText = text.replace(
+    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
+    '',
+  );
+  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
+  if (corpHardEvent.test(corpEventText)) {
+    return {
+      category: 'corporate_catalyst',
+      baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
+      legacyCategory: 'catalyst',
+    };
+  }
+
+  const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
+  const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
+  const majorCapexInvestment = hasBigSize
+    && !sovereignInvestmentPledge
+    && (/\binvest(?:s|ed|ing|ment)?\b|投资|建厂/i.test(text))
+    && (/\b(?:to\s+invest|invests?|announces?|commits?|plans?\s+to\s+build)\b|向.{0,24}投资|宣布.{0,12}投资|投资\s*\d/i.test(text));
+  if (majorCapexInvestment) {
+    return {
+      category: 'corporate_catalyst',
+      baseScore: 82,
+      legacyCategory: 'catalyst',
+    };
+  }
+
+  const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
+  const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
+  if (dealSubject.test(text) && dealEvidence.test(text)) {
+    if (hasBigSize || MEGA_CAP_RE.test(text)) {
+      return {
+        category: 'corporate_catalyst',
+        baseScore: hasBigSize ? 82 : 77,
+        legacyCategory: 'catalyst',
+      };
+    }
+  }
+
+  // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
+  // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
+  const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
+  const hasClauseMajorMove = priceMoveClauses.some(clause =>
+    hasMajorPriceMove5Pct(clause)
+    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+      || MEGA_CAP_RE.test(clause)),
+  );
+  if (hasClauseMajorMove) {
+    return {
+      category: 'corporate_catalyst',
+      baseScore: MEGA_CAP_RE.test(text) ? 80 : 76,
+      legacyCategory: 'market',
+    };
+  }
+
+  return null;
+}
+
+// ─── Public API ─────────────────────────────────────────────────────────────────
+
+export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScore {
+  const { sourceTier, authorityBonus } = classifySourceAuthority(item);
+
+  if (isDemoNews(item)) {
+    return {
+      score: 0,
+      tier: 'low',
+      pushEligible: false,
+      rejectReason: 'demo',
+      sourceTier,
+      authorityBonus,
+    };
+  }
+
+  const headlines = extractPriorityHeadlines(item);
+  if (!headlines.length) {
+    return {
+      score: 0,
+      tier: 'low',
+      pushEligible: false,
+      rejectReason: 'missing_title',
+      sourceTier,
+      authorityBonus,
+    };
+  }
+
+  const noiseReason = matchHardNoise(item);
+  if (noiseReason) {
+    return {
+      score: 10,
+      tier: 'low',
+      pushEligible: false,
+      rejectReason: noiseReason,
+      sourceTier,
+      authorityBonus,
+    };
+  }
+
+  // Run baseline browser filter (with VIP bypass stripped so VIP must also pass noise checks)
+  const nonVipProbe: Partial<NewsItem> = {
+    ...item,
+    source: item.source === 'vip_social' ? 'wire' : item.source,
+    title: stripHeadlineDecorations(item.title || ''),
+  };
+  const baseCheck = qualityFilter.isHighSignalNews(nonVipProbe);
+  if (!baseCheck.pass) {
+    return {
+      score: 15,
+      tier: 'low',
+      pushEligible: false,
+      rejectReason: baseCheck.reason || 'low_signal',
+      sourceTier,
+      authorityBonus,
+    };
+  }
+
+  // Reject speculative headlines unless it's a direct leader/official export-policy quote using "could"
+  const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
+  const hasSpeculation = cleanedHeadlines.some(h =>
+    PUSH_SPECULATION_RE.test(h)
+    || MACRO_COMMENTARY_SPECULATION_RE.test(h)
+    || POLITICAL_CB_JAWBONING_RE.test(h)
+    || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),
+  );
+  if (hasSpeculation) {
+    return {
+      score: 30,
+      tier: 'low',
+      pushEligible: false,
+      rejectReason: 'speculation',
+      sourceTier,
+      authorityBonus,
+    };
+  }
+
+  const coreMatch = matchCoreEvent(headlines);
+  if (!coreMatch) {
+    const score = Math.min(60, 40 + authorityBonus);
+    return {
+      score,
+      tier: score >= 45 ? 'medium' : 'low',
+      pushEligible: false,
+      rejectReason: 'no_core_catalyst',
+      sourceTier,
+      authorityBonus,
+    };
+  }
+
+  // Compute deterministic score (0..100)
+  let score = coreMatch.baseScore + authorityBonus;
+  // Extra clarity bonus for concrete numeric figures (%, bps, $B)
+  const combinedClean = cleanedHeadlines.join(' ');
+  if (/\d+(?:\.\d+)?\s*(?:%|％|bps|basis\s+points?|个?基点|billion|亿美元)|\$\d+(?:\.\d+)?\s*(?:b|bn|t|tn)\b/i.test(combinedClean)) {
+    score += 4;
+  }
+  score = Math.max(0, Math.min(100, score));
+
+  const tier: ImportanceTier =
+    score >= 90 ? 'critical'
+      : score >= 75 ? 'high'
+        : score >= 45 ? 'medium'
+          : 'low';
+
+  return {
+    score,
+    tier,
+    pushEligible: score >= 75,
+    coreEventCategory: coreMatch.category,
+    sourceTier,
+    authorityBonus,
+  };
+}
+
 export function isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult {
-  return qualityFilter.isHighSignalNews(item);
+  if (isDemoNews(item)) return { pass: false, reason: 'demo' };
+  const headlines = extractHeadlines(item);
+  if (!headlines.length) return { pass: false, reason: 'missing_title' };
+  const noiseReason = matchHardNoise(item);
+  if (noiseReason) {
+    return { pass: false, reason: noiseReason, category: 'commentary' };
+  }
+  // Never grant VIP a free pass over commentary/explainer/speculative noise
+  const isVip = item.source === 'vip_social' || /^\[VIP[·•・]/.test((item.title || '').trim());
+  const probe: Partial<NewsItem> = isVip
+    ? { ...item, source: 'wire', title: stripHeadlineDecorations(item.title || '') }
+    : item;
+  const result = qualityFilter.isHighSignalNews(probe);
+  if (!result.pass) return result;
+  if (isVip) {
+    const scored = scoreNewsImportance(item);
+    if (!scored.pushEligible) {
+      return { pass: false, reason: scored.rejectReason || 'vip_non_core', category: 'commentary' };
+    }
+    return { pass: true, category: 'vip' };
+  }
+  return result;
+}
+
+export function priorityNews(item: Partial<NewsItem>): NewsQualityResult {
+  const scored = scoreNewsImportance(item);
+  if (!scored.pushEligible) {
+    return { pass: false, reason: scored.rejectReason || 'below_push_threshold' };
+  }
+  const isVip = item.source === 'vip_social' || /^\[VIP[·•・]/.test((item.title || '').trim());
+  if (isVip) return { pass: true, category: 'vip' };
+  const categoryMap: Record<CoreEventCategory, NewsQualityResult['category']> = {
+    central_bank: 'macro',
+    macro_data: 'macro',
+    geopolitics_trade: 'macro',
+    corporate_catalyst: 'catalyst',
+    crypto_shock: 'market',
+  };
+  return {
+    pass: true,
+    category: scored.coreEventCategory ? categoryMap[scored.coreEventCategory] : 'catalyst',
+  };
 }
 
 export function filterHighSignalNews<T extends Partial<NewsItem>>(items: T[]): T[] {
   return items.filter(item => isHighSignalNews(item).pass);
 }
-
-export const { isDemoNews, priorityNews, headlineKey } = qualityFilter;
 
 // Keep the latest reports plus a few material events when the wire is noisy.
 export function workbenchNews(items: NewsItem[]): NewsItem[] {

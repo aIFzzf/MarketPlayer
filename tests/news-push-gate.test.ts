@@ -1,0 +1,1572 @@
+jest.mock('../src/config', () => ({
+  config: {
+    REDIS_URL: 'redis://localhost:6379',
+    ENABLE_AI_SIGNAL: false,
+    AI_DAILY_CALL_LIMIT: 100,
+    PUBLIC_BASE_URL: 'https://market.example',
+    BARK_SERVER_URL: 'https://api.day.app',
+  },
+}));
+jest.mock('../src/db/redis', () => ({
+  redisClient: {
+    get: jest.fn(),
+    set: jest.fn(),
+    setEx: jest.fn(),
+    incr: jest.fn(),
+    expire: jest.fn(),
+  },
+}));
+jest.mock('../src/db/queries', () => ({
+  getAllUsers: jest.fn(),
+  getNewsItem: jest.fn(),
+  updateNewsItem: jest.fn(),
+  getSignal: jest.fn(),
+  getUserById: jest.fn(),
+  getOrder: jest.fn(),
+}));
+jest.mock('../src/services/notification/registry', () => ({
+  notificationRegistry: {
+    dispatch: jest.fn(async () => ({ bark: { status: 'sent' } })),
+  },
+}));
+jest.mock('../src/services/notification/events', () => ({
+  publishTradingEvent: jest.fn(),
+}));
+jest.mock('../src/services/discord/bot', () => ({ sendSignalToUser: jest.fn(), editMessage: jest.fn() }));
+jest.mock('../src/services/feishu/bot', () => ({ sendMessageToUser: jest.fn(), updateMessage: jest.fn() }));
+jest.mock('../src/services/email/mailer', () => ({ sendEmail: jest.fn() }));
+jest.mock('../src/services/market-data', () => ({ getLatestPrice: jest.fn() }));
+jest.mock('../src/utils/logger', () => ({
+  logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() },
+}));
+jest.mock('bullmq', () => ({
+  Queue: jest.fn().mockImplementation(() => ({ add: jest.fn() })),
+  Worker: jest.fn().mockImplementation(() => ({ on: jest.fn() })),
+}));
+
+import { redisClient } from '../src/db/redis';
+import { getAllUsers, getNewsItem } from '../src/db/queries';
+import { notificationRegistry } from '../src/services/notification/registry';
+import { scoreNewsImportance, priorityNews, isHighSignalNews } from '../src/services/news/quality-filter';
+import {
+  areSemanticallyDuplicate,
+  buildSemanticFingerprint,
+  stripHeadlineDecorations,
+} from '../src/services/news/event';
+import { formatNewsPushBody } from '../src/services/news/impact-analyzer';
+import {
+  pushRawNewsToSubscribers,
+  pushVipBreakingNewsToSubscribers,
+  resetNewsPushGateStateForTests,
+} from '../src/services/notification/pusher';
+import { processNewsItem } from '../src/queues/news-queue';
+import type { NewsItem } from '../src/models/signal';
+import type { User } from '../src/models/user';
+
+const redisStore = new Map<string, string>();
+
+const testUser: User = {
+  id: 'user-push-gate-1',
+  email: 'trader@example.com',
+  barkUrl: 'https://api.day.app/test-key',
+  notificationChannels: ['bark', 'email'],
+  notificationPreferences: { events: { news: true } },
+  riskPreference: 'balanced',
+  dailySignalLimit: 20,
+  riskAgreementSigned: true,
+  isActive: true,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+};
+
+function makeNews(overrides: Partial<NewsItem>): NewsItem {
+  return {
+    id: `news-${Math.random().toString(36).slice(2, 8)}`,
+    source: 'reuters',
+    title: 'Fed cuts interest rates by 25 bps',
+    market: 'macro',
+    symbols: [],
+    aiProcessed: false,
+    publishedAt: new Date(),
+    createdAt: new Date(),
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  redisStore.clear();
+  resetNewsPushGateStateForTests();
+
+  jest.mocked(getAllUsers).mockResolvedValue([testUser]);
+  jest.mocked(redisClient.get).mockImplementation(async (...args: unknown[]) => redisStore.get(String(args[0])) ?? null);
+  jest.mocked(redisClient.set).mockImplementation(async (...args: unknown[]) => {
+    const k = String(args[0]);
+    const val = args[1];
+    const opts = args[2];
+    if (opts && typeof opts === 'object' && 'NX' in opts && (opts as { NX?: boolean }).NX && redisStore.has(k)) {
+      return null;
+    }
+    redisStore.set(k, String(val));
+    return 'OK';
+  });
+  jest.mocked(redisClient.setEx).mockImplementation(async (...args: unknown[]) => {
+    redisStore.set(String(args[0]), String(args[2]));
+    return 'OK';
+  });
+  jest.mocked(redisClient.incr).mockImplementation(async (...args: unknown[]) => {
+    const k = String(args[0]);
+    const next = Number(redisStore.get(k) || '0') + 1;
+    redisStore.set(k, String(next));
+    return next;
+  });
+  jest.mocked(redisClient.expire).mockResolvedValue(true as never);
+});
+
+describe('Strict Institutional Push Gate — Real DB Garbage Blocked', () => {
+  const realGarbageCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'VIP TradingView retail gold tutorial',
+      {
+        source: 'vip_social',
+        title: '[VIP·美联储] 我如何围绕 CPI、NFP 和 FOMC（真实例子）交易黄金以换取 OANDA:XAUUSD by TGSignals - TradingView',
+        market: 'macro',
+      },
+    ],
+    [
+      'Editorial about Fed Chair Kevin Warsh',
+      {
+        source: 'google_news_macro',
+        title: 'Editorial: Credit Fed Chair Kevin Warsh for defying Donald Trump’s interest-rate bluster - Scranton Times-Tribune',
+        market: 'macro',
+      },
+    ],
+    [
+      'Facebook comment link spam',
+      {
+        source: 'google_news',
+        title: 'Market update on stocks | 通过 ANC 24/7 链接到评论部分的完整故事。 - Facebook',
+        market: 'us',
+      },
+    ],
+    [
+      'Markets Pulse opinion/poll',
+      {
+        source: 'bloomberg',
+        title: '市场脉搏：标准普尔 500 指数将无法在 2027 年重回历史高位',
+        market: 'us',
+      },
+    ],
+    [
+      'Generic France macro opinion',
+      {
+        source: 'bloomberg',
+        title: '法国经济低迷将持续到总统选举',
+        market: 'macro',
+      },
+    ],
+    [
+      'Routine daily market wrap (News4JAX)',
+      {
+        source: 'google_news',
+        title: '尽管美国股市大部分下跌，英伟达仍引领华尔街走高 - News4JAX',
+        market: 'us',
+      },
+    ],
+    [
+      'Minor regional central bank personnel news (Ukraine)',
+      {
+        source: 'bloomberg',
+        title: 'Ukraine Looks to Replace Likely Next Acting Central Bank Chief',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor private asset-backed bond deal (Altum Digital)',
+      {
+        source: 'bloomberg',
+        title: 'Altum Digital 考虑出售与美国数据中心相关的资产支持债券',
+        market: 'us',
+      },
+    ],
+    [
+      'Negated non-corporate court ruling (未获批准)',
+      {
+        source: 'wallstreetcn',
+        title: '法国极右翼总统候选人勒庞推动将腐败案裁决推迟至选举后的请求未获批准。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Negated delisting headline (不会退市)',
+      {
+        source: 'nikkei',
+        title: '日本电产不会仅因缺乏廉洁审计而退市：东京证券交易所',
+        market: 'macro',
+      },
+    ],
+    [
+      'Wishful ceasefire headline (希望停火)',
+      {
+        source: 'wallstreetcn',
+        title: '马克龙：希望俄乌节日停火转化为持久休战',
+        market: 'macro',
+      },
+    ],
+    [
+      'Personal finance Q&A advice column (MarketWatch)',
+      {
+        source: 'marketwatch',
+        title: '“我压力很大”：我的妻子想买一套价值 45 万美元的房子，但我们有三个孩子，只有 8 万美元的现金。谁是对的？',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst target cut and options implied move commentary (Chinese)',
+      {
+        source: 'seekingalpha',
+        title: '美光科技的期权价格在财报发布后波动 6.8%；富国银行下调目标',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst target raise and options implied move commentary (English)',
+      {
+        source: 'seekingalpha',
+        title: 'Micron options pricing a 6.8% move after earnings; Wells Fargo lowers target',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(realGarbageCases)('blocks %s from push gate and priority alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    await pushVipBreakingNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects hard noise even in isHighSignalNews (no VIP free pass)', () => {
+    expect(isHighSignalNews({
+      source: 'vip_social',
+      title: '[VIP·美联储] 我如何围绕 CPI、NFP 和 FOMC（真实例子）交易黄金以换取 OANDA:XAUUSD by TGSignals - TradingView',
+    }).pass).toBe(false);
+  });
+});
+
+describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalysts Pass', () => {
+  const coreCatalysts: Array<[string, Partial<NewsItem>, string]> = [
+    [
+      'FOMC rate decision',
+      { source: 'fed_official', title: 'FOMC cuts interest rates by 25 bps to 4.25%-4.50%', market: 'macro' },
+      'central_bank',
+    ],
+    [
+      'US CPI surprise',
+      { source: 'reuters', title: 'US CPI rises 3.5% YoY in March, beating estimates', market: 'macro' },
+      'macro_data',
+    ],
+    [
+      'NVDA earnings beat & guidance raise',
+      { source: 'bloomberg', title: 'Nvidia beats Q4 earnings and raises revenue guidance by 18%', market: 'us', symbols: ['NVDA.US'] },
+      'corporate_catalyst',
+    ],
+    [
+      'Trump 60% tariff on China imports',
+      { source: 'vip_social', title: '[VIP·特朗普] 特朗普宣布对中国进口商品加征60%关税', market: 'macro' },
+      'geopolitics_trade',
+    ],
+    [
+      'Trump/Xi US-China computing chip export policy',
+      { source: 'vip_social', title: '[VIP·特朗普] 中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片 - WETM', market: 'macro' },
+      'geopolitics_trade',
+    ],
+    [
+      '$780M Bitcoin spot ETF outflow',
+      { source: 'coindesk', title: 'Bitcoin spot ETF sees $780 million single-day outflow', market: 'btc', symbols: ['BTC-USD'] },
+      'crypto_shock',
+    ],
+    [
+      'US Pending Home Sales macro release (not corporate earnings)',
+      {
+        source: 'bloomberg',
+        title: '由于高利率，美国待售房屋销售量跌至历史新低',
+        content: '原始标题: US Pending Home Sales Fall to Fresh Record Low on High Rates',
+        market: 'macro',
+      },
+      'macro_data',
+    ],
+    [
+      'China/US Pending Home Sales Index YoY release',
+      {
+        source: 'wallstreetcn',
+        title: '美国11月成屋签约销售指数同比 -16.4%，预期 -16.3%，前值 -17.1%。',
+        market: 'macro',
+      },
+      'macro_data',
+    ],
+    [
+      'Semiconductor index >=5% surge with bare Chinese verb',
+      {
+        source: 'wallstreetcn',
+        title: '标普500指数涨超2%，道指涨超1%，纳指涨2.8%，纳斯达克100指数涨2.8%，半导体指数涨5.7%。',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Senate Banking Committee subpoena on Nvidia',
+      {
+        source: 'wallstreetcn',
+        title: '美国参议院银行委员会将传唤英伟达总法律顾问及董事会成员',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Micron $25B NY CapEx commitment',
+      {
+        source: 'wsj',
+        title: 'Micron to Invest $25B in Advanced Packing Site in New York',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'ExxonMobil $14.5B investment in PNG',
+      {
+        source: 'wallstreetcn',
+        title: '埃克森美孚向巴布亚新几内亚投资145亿美元，该国瞄准亚洲能源市场',
+        market: 'macro',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Allstate $5B share buyback authorization',
+      {
+        source: 'seekingalpha',
+        title: 'Allstate 董事会授权 5B 美元回购股票',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+  ];
+
+  it.each(coreCatalysts)('scores %s as pushEligible (score >= 75, category=%s)', (_label, item, expectedCategory) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(scored.coreEventCategory).toBe(expectedCategory);
+    expect(['high', 'critical']).toContain(scored.tier);
+  });
+
+  it('gives Tier-1 authoritative sources a higher authority bonus than unverified sources', () => {
+    const reuters = scoreNewsImportance({
+      source: 'reuters',
+      title: 'US CPI rises 3.5% YoY, above estimates',
+      market: 'macro',
+    });
+    const unverified = scoreNewsImportance({
+      source: 'google_news',
+      title: 'US CPI rises 3.5% YoY, above estimates',
+      market: 'macro',
+    });
+    expect(reuters.sourceTier).toBe('tier1');
+    expect(unverified.sourceTier).toBe('unverified');
+    expect(reuters.score).toBeGreaterThan(unverified.score);
+  });
+});
+
+describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
+  const sevenSyndicatedVariants = [
+    {
+      source: 'vip_social',
+      title: '[VIP·特朗普] 中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片 - WETM',
+    },
+    {
+      source: 'bloomberg',
+      title: '[VIP·特朗普] 北京称特朗普告诉习近平美国“愿意向中国出口更多芯片”',
+    },
+    {
+      source: 'google_news',
+      title: '[VIP·特朗普] 中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片 - 密苏里州',
+    },
+    {
+      source: 'reuters',
+      title: "[VIP·特朗普] China's Xi Jinping says Donald Trump told him the US could export more computing chips to China - The Herald Journal",
+    },
+    {
+      source: 'google_news',
+      title: "[VIP·特朗普] China's Xi Jinping says Donald Trump told him the US could export more computing chips to China - Press Democrat",
+    },
+    {
+      source: 'google_news',
+      title: "[VIP·特朗普] China's Xi Jinping says Donald Trump told him the US could export more computing chips to China - Boston Herald",
+    },
+    {
+      source: 'google_news',
+      title: "[VIP·特朗普] China's Xi Jinping says Donald Trump told him the US could export more computing chips to China - WHDH",
+    },
+  ];
+
+  it('strips publisher suffixes and [VIP·xxx] prefixes cleanly', () => {
+    expect(stripHeadlineDecorations(sevenSyndicatedVariants[0].title))
+      .toBe('中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片');
+    expect(stripHeadlineDecorations(sevenSyndicatedVariants[3].title))
+      .toBe("China's Xi Jinping says Donald Trump told him the US could export more computing chips to China");
+  });
+
+  it('maps English and Chinese variants to identical canonical tokens and marks them semantically duplicate', () => {
+    const firstFp = buildSemanticFingerprint(sevenSyndicatedVariants[0]);
+    expect(firstFp.canonicalTokens).toEqual(expect.arrayContaining(['china', 'xi', 'trump', 'us', 'export', 'chip']));
+
+    for (const variant of sevenSyndicatedVariants.slice(1)) {
+      const fp = buildSemanticFingerprint(variant);
+      expect(areSemanticallyDuplicate(firstFp, fp)).toBe(true);
+    }
+  });
+
+  it('collapses all 7 syndicated Trump/Xi stories across sources into exactly 1 push', async () => {
+    for (const variant of sevenSyndicatedVariants) {
+      await pushVipBreakingNewsToSubscribers(makeNews({
+        source: variant.source,
+        title: variant.title,
+        market: 'macro',
+      }));
+    }
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('also deduplicates across news-queue processNewsItem within 12h window', async () => {
+    const itemA = makeNews({
+      id: 'q-1',
+      source: 'reuters',
+      title: 'FOMC cuts interest rates by 25 bps',
+      market: 'macro',
+    });
+    const itemB = makeNews({
+      id: 'q-2',
+      source: 'bloomberg',
+      title: '美联储宣布降息25个基点 - 彭博社',
+      market: 'macro',
+    });
+    jest.mocked(getNewsItem)
+      .mockResolvedValueOnce(itemA)
+      .mockResolvedValueOnce(itemB);
+
+    await processNewsItem('q-1');
+    await processNewsItem('q-2');
+
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Per-User Push Rate Limiter & Structured Formatting', () => {
+  it('enforces max 3 standard pushes per hour, allowing up to 2 extra critical (score >= 90) slots', async () => {
+    // 3 high-priority (score 75..89) distinct events -> all 3 should pass
+    const standardEvents = [
+      makeNews({ source: 'google_news', title: 'Apple shares jump 6% after product demand surge', market: 'us', symbols: ['AAPL.US'] }),
+      makeNews({ source: 'google_news', title: 'FDA approves new treatment for cancer therapy', market: 'us', symbols: ['PFE.US'] }),
+      makeNews({ source: 'google_news', title: 'Company files for bankruptcy after debt default', market: 'us', symbols: ['XYZ.US'] }),
+    ];
+    for (const ev of standardEvents) {
+      const s = scoreNewsImportance(ev);
+      expect(s.pushEligible).toBe(true);
+      expect(s.score).toBeLessThan(90);
+      await pushRawNewsToSubscribers(ev);
+    }
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(3);
+
+    // 4th standard event (< 90) in the same hour -> MUST be rate-limited
+    const fourthStandard = makeNews({
+      source: 'google_news',
+      title: 'GameStop 申请发行 6 亿股新股',
+      market: 'us',
+      symbols: ['GME.US'],
+    });
+    expect(scoreNewsImportance(fourthStandard).score).toBeLessThan(90);
+    await pushRawNewsToSubscribers(fourthStandard);
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(3);
+
+    // 2 critical tier-0 shocks (score >= 90) -> allowed via the 2 extra critical slots (slots 4 and 5)
+    const critical1 = makeNews({
+      source: 'reuters',
+      title: 'FOMC cuts interest rates by 50 bps in emergency decision',
+      market: 'macro',
+    });
+    const critical2 = makeNews({
+      source: 'bloomberg',
+      title: 'OPEC+ announces 2 million barrel oil output cut',
+      market: 'macro',
+    });
+    const critical3 = makeNews({
+      source: 'wsj',
+      title: 'Nvidia beats Q4 earnings by 25% and raises guidance',
+      market: 'us',
+      symbols: ['NVDA.US'],
+    });
+    expect(scoreNewsImportance(critical1).score).toBeGreaterThanOrEqual(90);
+    expect(scoreNewsImportance(critical2).score).toBeGreaterThanOrEqual(90);
+    expect(scoreNewsImportance(critical3).score).toBeGreaterThanOrEqual(90);
+
+    await pushRawNewsToSubscribers(critical1);
+    await pushRawNewsToSubscribers(critical2);
+    await pushRawNewsToSubscribers(critical3); // 6th push in 1h -> blocked even for critical!
+
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(5);
+  });
+
+  it('preserves standard slots when critical items arrive first and does not burn quota on failed deliveries', async () => {
+    // 2 critical items arrive first in the hour
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'reuters',
+      title: 'FOMC cuts interest rates by 50 bps in emergency decision',
+      market: 'macro',
+    }));
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'bloomberg',
+      title: 'OPEC+ announces 2 million barrel oil output cut',
+      market: 'macro',
+    }));
+
+    // Next delivery fails on all channels -> must NOT consume standard quota
+    jest.mocked(notificationRegistry.dispatch).mockResolvedValueOnce({
+      email: { status: 'failed', error: 'Delivery failed' },
+    });
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'google_news',
+      title: 'FDA approves new cancer therapy',
+      market: 'us',
+      symbols: ['PFE.US'],
+    }));
+
+    // All 3 standard slots must still remain available
+    const standards = [
+      makeNews({ source: 'google_news', title: 'Apple shares jump 6% after product demand surge', market: 'us', symbols: ['AAPL.US'] }),
+      makeNews({ source: 'google_news', title: 'Company files for bankruptcy after debt default', market: 'us', symbols: ['XYZ.US'] }),
+      makeNews({ source: 'google_news', title: 'GameStop 申请发行 6 亿股新股', market: 'us', symbols: ['GME.US'] }),
+    ];
+    for (const item of standards) {
+      await pushRawNewsToSubscribers(item);
+    }
+
+    // 4th standard item exceeds max 3 standard/h
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'google_news',
+      title: 'Tesla announces $5 billion share buyback',
+      market: 'us',
+      symbols: ['TSLA.US'],
+    }));
+
+    // 2 critical + 1 failed + 3 standard = 6 dispatch attempts, 5 delivered, 4th standard blocked
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(6);
+  });
+
+  it('still allows concrete signed ceasefire agreements through geopolitics_trade', () => {
+    const scored = scoreNewsImportance({
+      source: 'reuters',
+      title: '以色列与哈马斯宣布达成停火协议',
+      market: 'macro',
+    });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+  });
+
+  it('formats pushed news body with 【权威来源】【核心事件】【方向与影响】【涉及标的】', () => {
+    const body = formatNewsPushBody({
+      source: 'reuters',
+      title: 'FOMC cuts interest rates by 25 bps - Reuters',
+      market: 'macro',
+      symbols: ['SPY.US', 'TLT.US'],
+    });
+    expect(body).toContain('【权威来源】路透社 (Reuters)');
+    expect(body).toContain('【核心事件】FOMC cuts interest rates by 25 bps');
+    expect(body).toContain('【方向与影响】偏多');
+    expect(body).toContain('【涉及标的】SPY.US, TLT.US');
+  });
+});
+
+describe('Central Bank Supervision & Minor Regional Central Bank Push Guard', () => {
+  const falsePositiveCentralBankItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Fed routine bank enforcement termination (CN)',
+      {
+        source: 'fed_official',
+        title: '美联储宣布终止与 Peoples-Marion Bancorp, Inc. 和人民银行的执法行动',
+        market: 'macro',
+      },
+    ],
+    [
+      'Fed routine bank enforcement termination (EN)',
+      {
+        source: 'federal_reserve',
+        title: 'Federal Reserve Board announces termination of enforcement action with Peoples-Marion Bancorp, Inc.',
+        market: 'macro',
+      },
+    ],
+    [
+      'Fed former employee enforcement action',
+      {
+        source: 'fed_official',
+        title: '美联储对遗产州立银行前雇员采取执法行动',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor regional CB implied-path commentary (RBNZ CN)',
+      {
+        source: 'bloomberg',
+        title: '新西兰经济缓慢扩张意味着新西兰央行将逐步加息',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor regional CB implied-path commentary (RBNZ EN)',
+      {
+        source: 'bloomberg',
+        title: 'Slow New Zealand Expansion Means RBNZ Will Gradually Hike Rates',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor regional CB decision (Chile)',
+      {
+        source: 'bloomberg',
+        title: '智利央行宣布维持基准利率在5.0%不变',
+        market: 'macro',
+      },
+    ],
+    [
+      'Look-at explainer wrapper on ECB hike (CN)',
+      {
+        source: 'reuters',
+        title: '查看欧洲央行今年第三次加息',
+        market: 'macro',
+      },
+    ],
+    [
+      'Take-a-look-at explainer wrapper (EN)',
+      {
+        source: 'reuters',
+        title: "Take a look at the ECB's third interest rate hike this year",
+        market: 'macro',
+      },
+    ],
+    [
+      'Pundit commentary column attributed with em-dash (Kitco)',
+      {
+        source: 'google_news_macro',
+        title: '美联储在加息的同一周“大幅放松”，通胀“如鱼得水”——Steve Hanke - Kitco',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveCentralBankItems)('blocks %s from critical/high push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine G5 central bank policy decisions (Fed, ECB, BOE, PBOC)', () => {
+    const genuineDecisions: Array<Partial<NewsItem>> = [
+      { source: 'fed_official', title: '美联储宣布降息25个基点', market: 'macro' },
+      { source: 'ft', title: '欧洲央行将利率上调四分之一个百分点至2.75%', market: 'macro' },
+      { source: 'bloomberg', title: '英国央行宣布维持利率不变，令市场大吃一惊，英国国债下跌', market: 'macro' },
+      { source: 'wallstreetcn', title: '中国央行宣布降准50个基点', market: 'macro' },
+    ];
+
+    for (const item of genuineDecisions) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('central_bank');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Clickbait, Target-Cut, Earnings-Preview, and Jawboning Push Guard', () => {
+  const noisyHeadlines: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Mid-headline clickbait explainer tail (EN/CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '英特尔今年股价上涨 47%，但只有 14 家给予买入评级。这就是华尔街不相信的原因',
+        content: '原始标题: Intel Is Up 47% This Year but Has Only 14 Buy Ratings. Here’s Why Wall Street Isn’t Convinced',
+        market: 'us',
+      },
+    ],
+    [
+      'TV pundit stock-picking mentioning Fed hikes (Jim Cramer)',
+      {
+        source: 'yahoo_finance_us',
+        title: '吉姆·克莱默表示，在美联储加息期间，他不会推荐一种股票',
+        content: '原始标题: Jim Cramer Says There’s One Type of Stock He Won’t Recommend While the Fed Is Raising Rates',
+        market: 'us',
+      },
+    ],
+    [
+      'Retiree dividend ETF clickbait teaser (One Chip Stock)',
+      {
+        source: 'yahoo_finance_us',
+        title: '退休人员喜爱的“安全”VYM 股息基金将 6% 的资金投资于已经下跌 27% 的一只芯片股',
+        content: '原始标题: The “Safe” VYM Dividend Fund Retirees Love Has 6% of Its Money in One Chip Stock That’s Already Fallen 27%',
+        market: 'us',
+      },
+    ],
+    [
+      'Quoted explainer commentary after weekly drop',
+      {
+        source: 'yahoo_finance_us',
+        title: '应用光电公司一周内股价下跌 10%：“如何为增长融资与潜在需求一样重要”',
+        content: '原始标题: Applied Optoelectronics Sinks 10% in a Week: “How You Finance Growth Matters Just as Much as Underlying Demand”',
+        market: 'us',
+      },
+    ],
+    [
+      'Long-horizon 2036 pundit projection (ARK Invest)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Cathie Wood 的 ARK Invest 预计到 2036 年 SpaceX 的利润将达到 46 万亿美元',
+        content: '原始标题: Cathie Wood’s ARK Invest Sees $46 Trillion in SpaceX Profit by 2036',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst target cut without the word "price" (Wells Fargo)',
+      {
+        source: 'yahoo_finance_us',
+        title: '富国银行 (Wells Fargo) 在财报发布前将美光目标削减 39%',
+        content: '原始标题: Wells Fargo Cuts Micron Target 39% Hours Before Earnings',
+        market: 'us',
+      },
+    ],
+    [
+      'Earnings preview before market close',
+      {
+        source: 'cnbc',
+        title: '耐克将于盘后公布财报。这是值得期待的',
+        content: '原始标题: Nike reports earnings after the bell. Here’s what to expect',
+        market: 'us',
+      },
+    ],
+    [
+      'Politician jawboning Fed to lower rates',
+      {
+        source: 'wallstreetcn',
+        title: '美国总统特朗普重申美联储应降低利率：如果美联储开始降息，我们将迅速开始偿还债务',
+        market: 'macro',
+      },
+    ],
+    [
+      'Trader rate-hike positioning commentary',
+      {
+        source: 'reuters',
+        title: '随着欧洲央行和英国央行标记通胀风险，交易员准备进一步加息',
+        content: '原始标题: Traders brace for further rate hikes as ECB, BOE flag inflation risk',
+        market: 'macro',
+      },
+    ],
+    [
+      'Crypto price wrap mentioning ECB hike as background clause',
+      {
+        source: 'cointelegraph',
+        title: '随着科技股上涨、欧洲央行加息，比特币维持在 4.5 万美元以上',
+        market: 'btc',
+      },
+    ],
+  ];
+
+  it.each(noisyHeadlines)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('preserves genuine corporate FY27 guidance and near-term Fed official outlook', () => {
+    const genuine = [
+      {
+        source: 'seekingalpha',
+        title: 'Cintas 目标 2027 财年收入为 $12.24B-$12.30B，将调整后每股收益展望上调至 $5.55-$5.61',
+        content: 'Cintas targets $12.24B-$12.30B fiscal 2027 revenue as it raises adjusted EPS outlook to $5.55-$5.61',
+        market: 'us' as const,
+      },
+      {
+        source: 'google_news_macro',
+        title: '美联储哈马克预计 2027 年将加息“几次”以遏制通胀 - Forex Factory',
+        content: '原始标题: Fed’s Hammack Foresees ‘A Few’ More Rate Hikes in 2027 To Curb Inflation - Forex Factory',
+        market: 'macro' as const,
+      },
+      {
+        source: 'wallstreetcn',
+        title: '两年期德债收益率涨13个基点，欧洲央行行长拉加德主持任期内最后一场加息会议',
+        market: 'macro' as const,
+      },
+    ];
+
+    for (const item of genuine) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Syndicated PR-Wire Market Research, Clickbait Listicle & False Mega-Cap Guard', () => {
+  const blockedNoiseCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'GlobeNewswire / ResearchAndMarkets market report (EN via Yahoo RSS)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'AI in Aviation - Global Market Report 2026-2030 | Capitalize on 27.4% CAGR and $16.47B in Revenue by 2030 with AWS, Microsoft, NVIDIA, Boeing, and Airbus',
+        content: 'Dublin, Dec. 18, 2026 (GLOBE NEWSWIRE) -- "Artificial Intelligence (AI) In Aviation Market Global Report 2026" has been added to ResearchAndMarkets.com\'s offering.',
+        url: 'https://finance.yahoo.com/technology/ai/articles/ai-aviation-global-market-report-142300666.html?.tsrc=rss',
+        market: 'us',
+      },
+    ],
+    [
+      'GlobeNewswire / ResearchAndMarkets strategic business report (CN translated)',
+      {
+        source: 'yahoo_finance_us',
+        title: '片上系统 (SoC) - 2026 年全球战略业务报告：到 2032 年，与 Apple、NVIDIA、高通、三星和英特尔分享 126.6B 美元收入激增的份额',
+        content: 'Dublin, Dec. 18, 2026 (GLOBE NEWSWIRE) -- "System-on-a-Chip (SoC) - Global Strategic Business Report 2026" has been added to ResearchAndMarkets.com\'s offering.',
+        url: 'https://finance.yahoo.com/technology/articles/system-chip-soc-global-strategic-144000723.html?.tsrc=rss',
+        market: 'us',
+      },
+    ],
+    [
+      'Unnamed retail-blog listicle clickbait (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Michael Burry 做空 2 个网络安全巨头，其中 1 个在一个月内暴涨 45%',
+        content: 'Michael Burry says quantum fears have inflated cybersecurity valuations, and Palo Alto answered with another acquisition.',
+        url: 'https://247wallst.com/investing/2026/12/18/michael-burry-is-shorting-2-cybersecurity-giants-and-1-of-them-just-jumped-45-in-a-month/?.tsrc=rss',
+        market: 'us',
+      },
+    ],
+    [
+      'Unnamed retail-blog listicle clickbait (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Michael Burry is shorting 2 cybersecurity giants, and 1 of them just jumped 45% in a month',
+        url: 'https://247wallst.com/investing/2026/12/18/michael-burry-is-shorting-2-cybersecurity-giants-and-1-of-them-just-jumped-45-in-a-month/',
+        market: 'us',
+      },
+    ],
+    [
+      'Apple Hospitality REIT routine dividend (must not match Apple Inc. mega-cap)',
+      {
+        source: 'seekingalpha',
+        title: 'Apple Hospitality 宣布派息 0.08 美元',
+        content: 'Apple Hospitality declares $0.08 dividend',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(blockedNoiseCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects syndicated GlobeNewswire / ResearchAndMarkets reports in ingestion isHighSignalNews', () => {
+    expect(isHighSignalNews({
+      source: 'yahoo_finance_us',
+      title: 'AI in Aviation - Global Market Report 2026-2030 | Capitalize on 27.4% CAGR and $16.47B in Revenue',
+      content: 'Dublin, Dec. 18, 2026 (GLOBE NEWSWIRE) -- Added to ResearchAndMarkets.com\'s offering.',
+    }).pass).toBe(false);
+  });
+
+  it('still passes genuine Apple Inc. corporate catalysts', () => {
+    const scored = scoreNewsImportance({
+      source: 'reuters',
+      title: 'Apple announces $100 billion share buyback',
+      market: 'us',
+    });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+  });
+});
+
+describe('Macro Acronym Boundary, Market Research PR & Pundit Noise Push Guard', () => {
+  const leakedProductionNoise: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Market research report GlobeNewswire PR spam (CAGR)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'AI in Aviation - Global Market Report 2026-2030 | Capitalize on 27.4% CAGR and $16.47B in Revenue by 2030 with AWS, Microsoft, NVIDIA, Boeing, and Airbus',
+        market: 'us',
+      },
+    ],
+    [
+      'Translated Global Strategic Business Report PR spam (SoC)',
+      {
+        source: 'yahoo_finance_us',
+        title: '片上系统 (SoC) - 2026 年全球战略业务报告：到 2032 年，与 Apple、NVIDIA、高通、三星和英特尔分享 126.6B 美元收入激增的份额',
+        market: 'us',
+      },
+    ],
+    [
+      'False macro_data match via PPI substring inside dropping/snapping',
+      {
+        source: 'yahoo_finance_btc',
+        title: '特朗普家族庞大的加密货币投资组合已损失近 40 亿美元——自新年伊始以来下跌了 88%',
+        content: '原始标题: The Trump family\'s massive crypto portfolio has shed nearly $4 billion — dropping 88% since the start of the new year',
+        market: 'btc',
+      },
+    ],
+    [
+      'False macro_data match via PPI substring inside snapping',
+      {
+        source: 'yahoo_finance_us',
+        title: '标准普尔 500 指数距离结束月度连续下跌还有 2%',
+        content: '原始标题: The S&P 500 Is 2% Away From Snapping Its Monthly Losing Streak',
+        market: 'us',
+      },
+    ],
+    [
+      'Pundit Fed rate prediction (Yardeni 预计)',
+      {
+        source: 'wallstreetcn',
+        title: 'Yardeni：美联储预计1月后停止加息，5%美债收益率是常态',
+        market: 'macro',
+      },
+    ],
+    [
+      'Talking-head Fed commentary with 可能',
+      {
+        source: 'yahoo_finance_us',
+        title: '凯文·哈塞特 (Kevin Hassett) 表示，美联储在利率问题上可能“过度使用”——认为人工智能的增长对传统通胀模型构成挑战',
+        market: 'macro',
+      },
+    ],
+    [
+      'TV host commentary with May Not Be Enough',
+      {
+        source: 'yahoo_finance_us',
+        title: '迈克·桑托利表示，“三个盈利季的惊人盈利”并没有得到回报。美光今晚的表现可能还不够',
+        content: '原始标题: “Three Earnings Seasons of Amazing Earnings” Went Unrewarded, per Mike Santoli. Micron’s Beat Tonight May Not Be Enough',
+        market: 'us',
+      },
+    ],
+    [
+      'Short-seller hypothetical commentary',
+      {
+        source: 'marketwatch',
+        title: '著名卖空者表示，人工智能的利润“处于类固醇状态”，如果支出下降，那将是坏消息',
+        market: 'us',
+      },
+    ],
+    [
+      'MarketWatch leading-indicator warning column',
+      {
+        source: 'marketwatch',
+        title: '“先行指标中的先行指标”正在为明年的利润增长发出警告信号',
+        market: 'us',
+      },
+    ],
+    [
+      'Talking-head quote with 1-month trailing move',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Freedom Capital 的保罗·米克斯 (Paul Meeks) 表示，“在这个紧张的市场中，我们会捍卫 7.50 美元。” TeraWulf 达成 52.5 亿美元债券交易，股价一个月内下跌 14%',
+        market: 'us',
+      },
+    ],
+    [
+      'Recycled quote-to-plan clickbait',
+      {
+        source: 'yahoo_finance_us',
+        title: '埃隆·马斯克表示他会购买“他们所有的芯片”。现在三星和台积电正计划在德克萨斯州投资 1560 亿美元',
+        market: 'us',
+      },
+    ],
+    [
+      'Aspirational revenue-target expansion PR (IREN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'IREN 扩展人工智能云服务，实现 40 亿美元收入目标',
+        content: '原始标题: IREN Expands AI Cloud Services Ahead of $4 Billion Revenue Target',
+        market: 'us',
+      },
+    ],
+    [
+      'Small/mid-cap routine sales uptick (Olive Garden / Darden)',
+      {
+        source: 'cnbc',
+        title: 'Olive Garden 复苏，达顿餐厅销售额增长 6%',
+        market: 'us',
+      },
+    ],
+    [
+      'Small-cap routine earnings release (Winnebago)',
+      {
+        source: 'seekingalpha',
+        title: '温尼贝戈非 GAAP 每股收益为 0.22 美元，低于 0.11 美元；营收为 6.331 亿美元，低于 1,034 万美元',
+        market: 'us',
+      },
+    ],
+    [
+      'Minor-economy secondary retail sales release (Canada)',
+      {
+        source: 'wallstreetcn',
+        title: '加拿大10月零售销售环比 -1%，预期 -1.5%，前值 0.8%。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Sovereign diplomatic investment pledge (Canada/India)',
+      {
+        source: 'bloomberg',
+        title: '戈亚尔表示，加拿大已承诺向印度投资 2500 亿美元',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(leakedProductionNoise)('blocks %s from push gate', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still matches CJK-adjacent macro acronyms like 美国CPI同比 and 中国10月PPI环比', () => {
+    const usCpi = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '美国CPI同比上涨3.5%，高于预期',
+      market: 'macro',
+    });
+    expect(usCpi.pushEligible).toBe(true);
+    expect(usCpi.coreEventCategory).toBe('macro_data');
+
+    const cnPpi = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '中国10月PPI环比上涨0.4%，高于预期',
+      market: 'macro',
+    });
+    expect(cnPpi.pushEligible).toBe(true);
+    expect(cnPpi.coreEventCategory).toBe('macro_data');
+  });
+});
+
+describe('Push Gate Noise Leaks Guard (Regional CB Suffix, Jawboning, Listicles, Routine Index Open)', () => {
+  const realLeakCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Taiwan central bank rate hike with region in trailing dash suffix',
+      {
+        source: 'google_news_macro',
+        title: '央行加息12.5个基点 - 聚焦台湾',
+        market: 'macro',
+      },
+    ],
+    [
+      'Philippines rate hike with generic inflation-growth phrase',
+      {
+        source: 'bloomberg',
+        title: '通胀战胜疲弱增长，菲律宾再次上调关键利率',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political jawboning attacking Fed Chair over not cutting rates (CN)',
+      {
+        source: 'google_news_macro',
+        title: '特朗普首次抨击美联储主席凯文·沃什不降息：“失望”——《纽约邮报》',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political disappointment commentary on Fed rate cuts (Reuters)',
+      {
+        source: 'reuters',
+        title: '特朗普对美联储沃什“到目前为止感到失望”，称降息可能有助于偿还债务',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political jawboning slamming Fed Chair (EN)',
+      {
+        source: 'reuters',
+        title: 'Trump slams Fed Chair Warsh over rates, says disappointed by lack of cuts',
+        market: 'macro',
+      },
+    ],
+    [
+      'Eastmoney retail concept-stock listicle with earnings buzzwords',
+      {
+        source: 'eastmoney',
+        title: '机器人产业利好不断 业绩高增长概念股出炉',
+        market: 'a',
+      },
+    ],
+    [
+      'Mid-headline clickbait listicle ("3 reasons why") after crypto move',
+      {
+        source: 'yahoo_finance_btc',
+        title: '比特币上涨 8%，今日加密货币上涨背后的 3 个原因',
+        market: 'btc',
+      },
+    ],
+    [
+      'Routine Hang Seng open flash (<1% index move) paired with single stock >5% move',
+      {
+        source: 'wallstreetcn',
+        title: '香港恒生指数开盘涨0.78%，报22043.61点；恒生科技指数涨0.92%。禾赛涨超7%，万国数据涨超5%。',
+        market: 'hk',
+      },
+    ],
+  ];
+
+  it.each(realLeakCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine inflation prints, Fed policy, and mega-cap/index >=5% moves', () => {
+    const validCases: Array<[Partial<NewsItem>, string]> = [
+      [{ source: 'bloomberg', title: 'US inflation rises 3.5% YoY, beating estimates', market: 'macro' }, 'macro_data'],
+      [{ source: 'bloomberg', title: '瑞士央行降息后美联储仍按兵不动', market: 'macro' }, 'central_bank'],
+      [{ source: 'wallstreetcn', title: '英伟达股价暴涨7.2%，市值突破新高', market: 'us', symbols: ['NVDA.US'] }, 'corporate_catalyst'],
+      [{ source: 'wallstreetcn', title: '恒生科技指数暴涨5.4%', market: 'hk' }, 'corporate_catalyst'],
+    ];
+
+    for (const [item, expectedCategory] of validCases) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Analyst Upside Targets, Live-Coverage Wraps, and Year-Ahead Outlook Guard', () => {
+  const noiseItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Investment bank stock upside projection (CN + EN original)',
+      {
+        source: 'yahoo_finance_us',
+        title: '摩根士丹利预计 2027 年微软股票将上涨 54%',
+        content: 'The investment bank names Microsoft its preferred large-cap software stock.\n\n原始标题: Morgan Stanley Sees 54% Upside for Microsoft Stock in 2027',
+        market: 'us',
+        symbols: ['MSFT'],
+      },
+    ],
+    [
+      'Analyst upside projection with deal mention',
+      {
+        source: 'yahoo_finance_us',
+        title: '花旗表示，Reddit 的 Google 交易延期为新的人工智能收入机会打开了大门——预计 RDDT 股票将上涨 85%',
+        content: 'Citi expects Reddit to sign a longer-term agreement with Google.\n\n原始标题: Reddit’s Google Deal Extension Opens Door To New AI Revenue Opportunities, Says Citi — Sees 85% Upside For RDDT Stock',
+        market: 'us',
+        symbols: ['RDDT'],
+      },
+    ],
+    [
+      'Former strategist percentage drop prediction',
+      {
+        source: 'marketwatch',
+        title: '标准普尔 500 指数两天内上涨了 4.4%。美林前技术分析主管预计未来将下跌 12%。',
+        content: '原始标题: The S&P 500 just jumped 4.4% in two days. Merrill Lynch’s former head of technical analysis sees a 12% drop ahead.',
+        market: 'macro',
+      },
+    ],
+    [
+      'Live-coverage daily market wrap (CN + EN original)',
+      {
+        source: 'yahoo_finance_btc',
+        title: '今日股市：道指在通胀调查之前上涨；美光科技盈利大幅跳水（现场报道）',
+        content: 'The Dow Jones index rises Friday ahead of a key inflation survey.\n\n原始标题: Stock Market Today: Dow Rises Ahead Of Inflation Survey; Micron Dives On Earnings (Live Coverage)',
+        market: 'btc',
+      },
+    ],
+    [
+      'Central bank year-ahead retrospective/outlook commentary',
+      {
+        source: 'reuters',
+        title: '今年大多数主要央行一致加息，但 2027 年看起来有所不同',
+        content: 'Most major central banks hiked in unison this year, but 2027 looks different',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(noiseItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass real >=5% stock moves and mega-cap earnings shocks', () => {
+    const realMoves: Array<Partial<NewsItem>> = [
+      {
+        source: 'reuters',
+        title: '英伟达股价暴跌 8%，因出口管制打击数据中心收入指引',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+      {
+        source: 'bloomberg',
+        title: 'Apple shares surge 6% after quarterly revenue beats estimates',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ];
+
+    for (const item of realMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Small-Cap Earnings, Pundit Hypotheticals, Pending Investigations, and Exploratory Capex Guard', () => {
+  const noisyItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Small-cap SeekingAlpha EPS wire (<$1B revenue)',
+      {
+        source: 'seekingalpha',
+        title: '温尼贝戈非 GAAP 每股收益为 0.22 美元，低于 0.11 美元；营收为 6.331 亿美元，低于 1,034 万美元',
+        content: 'Winnebago Non-GAAP EPS of $0.22 misses by $0.11, revenue of $633.1M misses by $10.34M',
+        market: 'us',
+      },
+    ],
+    [
+      'Micro-cap SeekingAlpha GAAP EPS wire (<$1B revenue)',
+      {
+        source: 'seekingalpha',
+        title: '东京生活方式 GAAP 每股收益为 0.12 美元，收入为 3.096 亿美元',
+        content: 'Tokyo Lifestyle GAAP EPS of $0.12, revenue of $309.6M',
+        market: 'us',
+      },
+    ],
+    [
+      'Short-seller hypothetical AI profits commentary',
+      {
+        source: 'marketwatch',
+        title: '著名卖空者表示，人工智能的利润“处于类固醇状态”，如果支出下降，那将是坏消息',
+        content: '原始标题: AI profits are ‘on steroids’ and it’s going to be bad news if there’s a decline in spending, says famed short seller',
+        market: 'us',
+      },
+    ],
+    [
+      'Pending investigation without final conclusion',
+      {
+        source: 'eastmoney',
+        title: '协鑫集成：尚未收到立案调查最终结论',
+        content: '关于立案调查事项，公司尚未收到最终结论，将积极配合监管核查。',
+        market: 'a',
+        symbols: ['002506'],
+      },
+    ],
+    [
+      'Political family crypto portfolio YTD gossip',
+      {
+        source: 'yahoo_finance_btc',
+        title: '特朗普家族庞大的加密货币投资组合已损失近 40 亿美元——自新年伊始以来下跌了 88%',
+        content: "原始标题: The Trump family's massive crypto portfolio has shed nearly $4 billion — dropping 88% since the start of the new year",
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Tentative non-mega-cap capex headline ("Eyes $1.1B")',
+      {
+        source: 'wsj',
+        title: '曼卡车和巴士公司在劳工协议后计划在德国投资 11 亿美元',
+        content: '原始标题: Man Truck & Bus Eyes $1.1 Billion Germany Investment Following Labor Deal',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(noisyItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows >=$1B revenue surprises, genuine investigations, and >=5% BTC spot moves', () => {
+    const validItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Target reports $28.4 billion quarterly revenue beat and raises profit outlook',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'eastmoney',
+          title: '某上市公司收到证监会立案调查通知书',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'coindesk',
+          title: 'Bitcoin plunges 8% as spot ETF outflows accelerate',
+          market: 'btc',
+          symbols: ['BTC-USD'],
+        },
+        'crypto_shock',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of validItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Research Tracker, Newsletter Digest & Earnings Preview Push Guards', () => {
+  const falsePositiveItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Omdia industry LED display shipment research note',
+      {
+        source: 'wallstreetcn',
+        title: 'Omdia：2026年第三季度全球LED视频显示屏出货量同比增长2%，收入增长4.4%',
+        content: '根据Omdia的最新研究，2026年第三季度全球LED视频显示屏出货量同比增长2%，收入重回增长，同比增长4.4%。',
+        market: 'macro',
+      },
+    ],
+    [
+      'IDC global smartphone shipment tracker note',
+      {
+        source: 'wallstreetcn',
+        title: 'IDC: Global smartphone shipments rose 3.1% year over year in Q3',
+        market: 'us',
+      },
+    ],
+    [
+      'CNBC pre-earnings "Here\'s what to expect" preview',
+      {
+        source: 'cnbc',
+        title: '耐克将于盘后公布财报。这是值得期待的',
+        content: "Nike is set to report earnings after the bell. Here's what to expect   CNBC",
+        market: 'us',
+      },
+    ],
+    [
+      'Wells Fargo pre-earnings price-target cut with ticker name in between',
+      {
+        source: 'yahoo_finance_us',
+        title: '富国银行 (Wells Fargo) 在财报发布前将美光目标削减 39%',
+        content: '原始标题: Wells Fargo Cuts Micron Target 39% Hours Before Earnings',
+        market: 'us',
+      },
+    ],
+    [
+      'Cointelegraph Hodler\'s Digest magazine roundup',
+      {
+        source: 'cointelegraph',
+        title: '朝鲜黑客斩获创纪录的 80 亿美元，人工智能 IPO 可能冲击加密货币：Hodler’s Digest',
+        url: 'https://cointelegraph.com/magazine/north-korean-hackers-record-8b-haul-ai-ipos-could-hit-crypto-hodlers-digest',
+        market: 'btc',
+      },
+    ],
+    [
+      'The Block newsletter briefing retrospective',
+      {
+        source: 'theblock',
+        title: '比特币下跌 32%。代币化资产增长 65%',
+        content: '原始标题: Bitcoin Fell 32%. Tokenized Assets Grew 65%',
+        url: 'https://www.theblock.co/newsletters/tokenization-briefing/2026-12-17-bitcoin-fell-32-tokenized-assets-grew-65-455688',
+        market: 'btc',
+      },
+    ],
+    [
+      'Stock Market Today daily wrap column',
+      {
+        source: 'yahoo_finance_us',
+        title: '今日股市，12 月 17 日：英伟达 (Nvidia) 在美光 (Micron) 财报公布之前，因 AI 芯片需求更新而上涨',
+        content: '原始标题: Stock Market Today, Dec. 17: Nvidia Jumps on Renewed AI-Chip Demand Ahead of Micron Earnings',
+        market: 'us',
+      },
+    ],
+    [
+      'SeekingAlpha "in charts" visual recap',
+      {
+        source: 'seekingalpha',
+        title: '美光图表：第一季度 DRAM、NAND 营收同比增速放缓',
+        content: 'Micron in charts: DRAM, NAND Y/Y revenue growth slow down in Q1',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine company earnings releases and mega-cap delivery numbers', () => {
+    const genuineItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'wsj',
+        title: '美光收入增长飙升，回购授权增加 360 亿美元',
+        content: '原始标题: Micron Revenue Growth Soars, Buyback Authorization Boosted by $36 Billion',
+        market: 'us',
+      },
+      {
+        source: 'seekingalpha',
+        title: 'Nike GAAP 每股收益为 0.37 美元，收入为 11B 美元，低于预期 1 亿美元',
+        content: 'Nike GAAP EPS of $0.37 in-line, revenue of $11B misses by $100M',
+        market: 'us',
+      },
+      {
+        source: 'reuters',
+        title: '特斯拉第四季度交付量同比增长 12% 超预期',
+        market: 'us',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Strategist Fed rate-pause forecast (Yardeni)',
+      {
+        source: 'wallstreetcn',
+        title: 'Yardeni：美联储预计1月后停止加息，5%美债收益率是常态',
+        market: 'macro',
+      },
+    ],
+    [
+      'BoJ governor speech outlook wrap (FXStreet)',
+      {
+        source: 'google_news_macro',
+        title: '上田讲话：日本央行行长讨论加息预期后的政策前景 - FXStreet',
+        content: '原始标题: Ueda Speech: BoJ Governor discusses policy outlook after the expected interest rate hike - FXStreet',
+        market: 'macro',
+      },
+    ],
+    [
+      'MarketWatch leading-indicator profit warning commentary',
+      {
+        source: 'marketwatch',
+        title: '“先行指标中的先行指标”正在为明年的利润增长发出警告信号',
+        content: '原始标题: The ‘leading indicator of leading indicators’ is flashing warning signs for profit growth next year',
+        market: 'us',
+      },
+    ],
+    [
+      'Commentator earnings speculation (per Mike Santoli)',
+      {
+        source: 'yahoo_finance_us',
+        title: '迈克·桑托利表示，“三个盈利季的惊人盈利”并没有得到回报。美光今晚的表现可能还不够',
+        content: '原始标题: “Three Earnings Seasons of Amazing Earnings” Went Unrewarded, per Mike Santoli. Micron’s Beat Tonight May Not Be Enough',
+        market: 'us',
+        symbols: ['MU'],
+      },
+    ],
+    [
+      'Small non-mega-cap contract with earnings-impact boilerplate',
+      {
+        source: 'wallstreetcn',
+        title: '东威科技：签订销售合同，金额1.24亿元（含税），标的为垂直连续电镀机、垂直连续脉冲电镀机及其配套软件，合同自双方盖章之日起生效，预计对2027年经营业绩产生积极影响。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine trading halts, G5 decisions, and >=$1B contracts', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '君亭酒店：控股股东吴启元正在筹划公司控制权变更相关事宜，可能导致公司控股股东及实际控制人发生变更。公司股票自2026年12月21日开市起停牌，预计停牌时间不超过2个交易日。',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'google_news_macro',
+          title: '英国央行暂停利率，欧洲央行加息，为美联储可能出现的政策分歧敞开大门',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '宁德时代：签订锂电设备采购合同，金额120亿元，预计对2027年经营业绩产生积极影响',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

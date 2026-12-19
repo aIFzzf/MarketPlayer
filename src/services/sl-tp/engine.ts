@@ -1,13 +1,27 @@
+import { randomUUID } from 'crypto';
 import { Order, PositionProtection } from '../../models/order';
 import { Signal } from '../../models/signal';
 import * as db from '../../db/queries';
 import { query, queryOne, transaction } from '../../db/postgres';
 import { getBrokerAdapter, BrokerOrderUpdate } from '../broker';
+import { authorizeMcpOrderPreview, McpExecutionConfirmation } from '../broker/order-confirmation';
+import { orderPayload } from '../broker/mcp-order';
+import { getLongbridgeCredentials } from '../longbridge/connection';
+import { ensureLongbridgeOAuth } from '../longbridge/oauth';
+import { LongbridgeMcpClient } from '../longbridge/mcp-client';
+import { normalizeSymbol } from '../market-data/symbol';
+import type { OrderPreview, PreviewRiskCheck } from '../trading/order-preview';
 import * as marketData from '../market-data';
 import { logger } from '../../utils/logger';
 import { config } from '../../config';
 import { publishTradingEvent } from '../notification/events';
 import type { ProtectionNotificationEvent } from '../notification/pusher';
+
+const DEFAULT_ALERT_COOLDOWN_MS = 5 * 60_000;
+
+export interface SlTpEngineOptions {
+  alertCooldownMs?: number;
+}
 
 /** Advisory SL/TP tracking. Only a manual close can submit a new exit. */
 export class SlTpEngine {
@@ -15,11 +29,32 @@ export class SlTpEngine {
   private orderSubscriptions = new Map<string, () => Promise<void>>();
   private pushFailures = new Map<string, string>();
   private quoteSubscriptions = new Map<string, () => Promise<void>>();
+  private alertCooldowns = new Map<string, number>();
+  private alertCooldownMs: number;
   private polling = false;
   private pollTask?: Promise<void>;
   private starting?: Promise<void>;
   private stopped = false;
   private operationQueue: Promise<unknown> = Promise.resolve();
+
+  constructor(options?: SlTpEngineOptions) {
+    this.alertCooldownMs = Math.max(0, options?.alertCooldownMs ?? DEFAULT_ALERT_COOLDOWN_MS);
+  }
+
+  setAlertCooldownMs(ms: number): void {
+    this.alertCooldownMs = Math.max(0, ms);
+  }
+
+  clearAlertCooldowns(protectionId?: string): void {
+    if (!protectionId) {
+      this.alertCooldowns.clear();
+      return;
+    }
+    const prefix = `${protectionId}:`;
+    for (const key of this.alertCooldowns.keys()) {
+      if (key.startsWith(prefix)) this.alertCooldowns.delete(key);
+    }
+  }
 
   private async notify(p: PositionProtection, event: ProtectionNotificationEvent, price?: number): Promise<void> {
     try {
@@ -100,6 +135,7 @@ export class SlTpEngine {
     cleanup.push(...this.orderSubscriptions.values());
     this.orderSubscriptions.clear();
     this.pushFailures.clear();
+    this.alertCooldowns.clear();
     results.push(...await Promise.allSettled(cleanup.map(unsubscribe => unsubscribe())));
     results.push(...await Promise.allSettled([this.pollTask, this.operationQueue]));
     const failure = results.find(result => result.status === 'rejected');
@@ -174,15 +210,44 @@ export class SlTpEngine {
     const fresh = await db.getOrder(order.id) ?? order;
     if (fresh.status === 'filled' && update.status !== 'filled') return;
     if (['cancelled', 'failed'].includes(fresh.status) && ['submitted', 'partial_filled'].includes(update.status)) return;
+    const effectiveFilledQty = Math.max(Number(fresh.filledQuantity ?? 0), Number(update.filledQuantity ?? 0));
     await this.updateOrderState(order.id, update.status, {
-      executedPrice: update.executedPrice, filledQuantity: Math.max(Number(fresh.filledQuantity ?? 0), update.filledQuantity),
+      executedPrice: update.executedPrice, filledQuantity: effectiveFilledQty,
     });
     if (order.id === p.entryOrderId && p.status === 'pending_entry') {
-      if (update.status === 'filled' || (update.status === 'cancelled' && update.filledQuantity > 0)) {
-        await this.activate(p, { ...fresh, executedPrice: update.executedPrice ?? fresh.executedPrice,
-          filledQuantity: update.filledQuantity, status: update.status });
+      if (
+        (update.status === 'filled' && effectiveFilledQty > 0)
+        || (update.status === 'partial_filled' && effectiveFilledQty > 0)
+        || ((update.status === 'cancelled' || update.status === 'failed') && effectiveFilledQty > 0)
+      ) {
+        await this.activate(p, {
+          ...fresh,
+          executedPrice: update.executedPrice ?? fresh.executedPrice,
+          filledQuantity: effectiveFilledQty,
+          status: update.status,
+        });
       } else if (update.status === 'cancelled' || update.status === 'failed') {
         await this.updateProtectionState(p.id, { status: 'cancelled' });
+        this.clearAlertCooldowns(p.id);
+      }
+    } else if (order.id === p.entryOrderId && p.status === 'active') {
+      const updates: Partial<PositionProtection> = {};
+      if (effectiveFilledQty > Number(p.quantity)) {
+        updates.quantity = effectiveFilledQty;
+      }
+      const nextExecPrice = Number(update.executedPrice);
+      const prevEntryPrice = Number(p.entryPrice);
+      if (Number.isFinite(nextExecPrice) && nextExecPrice > 0 && Number.isFinite(prevEntryPrice) && prevEntryPrice > 0 && nextExecPrice !== prevEntryPrice) {
+        const ratio = nextExecPrice / prevEntryPrice;
+        updates.entryPrice = nextExecPrice;
+        if (p.stopLossPrice != null) updates.stopLossPrice = Number((Number(p.stopLossPrice) * ratio).toFixed(6));
+        if (p.takeProfitPrice != null) updates.takeProfitPrice = Number((Number(p.takeProfitPrice) * ratio).toFixed(6));
+      }
+      if (Object.keys(updates).length > 0) {
+        await this.updateProtectionState(p.id, updates);
+      }
+      if (update.status === 'filled') {
+        await db.updateDeliveryStatus(fresh.deliveryId, 'completed');
       }
     } else if (order.id === p.stopLossOrderId && update.status === 'filled' && p.status !== 'triggered' && p.status !== 'completed') {
       // Broker stop won the OCO race: never submit another exit.
@@ -198,7 +263,7 @@ export class SlTpEngine {
   }
 
   private async activate(p: PositionProtection, entry: Order): Promise<void> {
-    const fillPrice = Number(entry.executedPrice);
+    const fillPrice = Number(entry.executedPrice ?? entry.referencePrice ?? p.entryPrice);
     if (!Number.isFinite(fillPrice) || !(fillPrice > 0) || !Number.isFinite(Number(entry.filledQuantity)) || !(Number(entry.filledQuantity) > 0)) throw new Error('Entry fill has no valid price/quantity');
     const ratio = fillPrice / Number(p.entryPrice);
     const stopLossPrice = p.stopLossPrice == null ? undefined : Number((Number(p.stopLossPrice) * ratio).toFixed(6));
@@ -210,7 +275,9 @@ export class SlTpEngine {
     await this.updateProtectionState(p.id, { status: activated.status, entryPrice: fillPrice, quantity: activated.quantity,
       stopLossPrice, takeProfitPrice, highWaterMark: fillPrice });
     await this.notify(activated, 'activated');
-    await db.updateDeliveryStatus(entry.deliveryId, 'completed');
+    if (entry.status !== 'partial_filled') {
+      await db.updateDeliveryStatus(entry.deliveryId, 'completed');
+    }
     await this.watchQuotes(p);
   }
 
@@ -228,6 +295,7 @@ export class SlTpEngine {
   private async unwatchQuotes(id: string): Promise<void> {
     await this.quoteSubscriptions.get(id)?.();
     this.quoteSubscriptions.delete(id);
+    this.clearAlertCooldowns(id);
   }
 
   async handleQuote(id: string, price: number): Promise<void> {
@@ -242,7 +310,13 @@ export class SlTpEngine {
       const trailing = p.trailingStopPct == null ? undefined : highWaterMark * (1 + (long ? -1 : 1) * Number(p.trailingStopPct) / 100);
       const sl = p.stopLossPrice == null ? false : long ? price <= Number(p.stopLossPrice) : price >= Number(p.stopLossPrice);
       if (sl || tp || (trailing != null && (long ? price <= trailing : price >= trailing))) {
-        await this.notify(p, sl ? 'stop_loss' : tp ? 'take_profit' : 'trailing_stop', price);
+        const triggerKind: ProtectionNotificationEvent = sl ? 'stop_loss' : tp ? 'take_profit' : 'trailing_stop';
+        const cooldownKey = `${p.id}:${triggerKind}`;
+        const now = Date.now();
+        const lastAlertAt = this.alertCooldowns.get(cooldownKey);
+        if (lastAlertAt !== undefined && now - lastAlertAt < this.alertCooldownMs) return;
+        this.alertCooldowns.set(cooldownKey, now);
+        await this.notify(p, triggerKind, price);
       }
     });
   }
@@ -285,25 +359,80 @@ export class SlTpEngine {
     }
     if (remaining <= 0) { await this.updateProtectionState(p.id, { status: 'triggered' }); return; }
     // A persisted exit is also an idempotency barrier after restart or a lost response.
-    if (p.takeProfitOrderId) throw new Error('Exit already exists; reconcile its status before resubmitting');
+    if (p.takeProfitOrderId) {
+      const existingExit = await db.getOrder(p.takeProfitOrderId);
+      if (!existingExit || existingExit.status !== 'failed' || existingExit.brokerOrderId) {
+        throw new Error('Exit already exists; reconcile its status before resubmitting');
+      }
+    }
     const entry = await db.getOrder(p.entryOrderId);
     if (!entry) throw new Error('Entry order missing');
+    const exitDirection: 'buy' | 'sell' = p.direction === 'long' ? 'sell' : 'buy';
+    const normalizedSymbol = normalizeSymbol(p.symbol, p.market);
+    let confirmationCode: string | undefined;
+    if (typeof db.getBrokerAccount === 'function') {
+      const credentials = await getLongbridgeCredentials(p.userId);
+      if (credentials && 'authType' in credentials && credentials.authType === 'oauth_mcp') {
+        const ready = await ensureLongbridgeOAuth(p.userId, credentials);
+        const client = new LongbridgeMcpClient(ready.mcpUrl, ready.accessToken);
+        const mcpPreview = orderPayload(await client.callTool('submit_order', {
+          symbol: normalizedSymbol,
+          side: exitDirection === 'buy' ? 'Buy' : 'Sell',
+          order_type: 'MO',
+          submitted_quantity: String(remaining),
+          time_in_force: 'Day',
+        }));
+        const code = mcpPreview.confirmation_code ?? mcpPreview.confirmationCode;
+        if (typeof code !== 'string' || !code.trim()) throw new Error('Longbridge official exit preview unavailable');
+        confirmationCode = code;
+      }
+    }
+    const exitPrice = price ?? Number(p.entryPrice ?? 0);
+    const exitPreview: OrderPreview = {
+      previewToken: randomUUID(),
+      broker: 'longbridge',
+      symbol: normalizedSymbol,
+      market: p.market,
+      direction: exitDirection,
+      orderType: 'MO',
+      requestedQuantity: remaining,
+      normalizedQuantity: remaining,
+      price: exitPrice,
+      estimatedNotional: remaining * exitPrice,
+      lotRuleNote: 'Protective exit order',
+      adjustmentWarnings: [],
+      riskCheck: {} as PreviewRiskCheck,
+      ...(confirmationCode ? { confirmationCode } : {}),
+      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
+    };
+    authorizeMcpOrderPreview(p.userId, exitPreview);
+    const confirmation: McpExecutionConfirmation = { confirmed: true, preview: exitPreview };
     const exit = await db.createOrder({
       deliveryId: entry.deliveryId, userId: p.userId, broker: 'longbridge', symbol: p.symbol, market: p.market,
-      direction: p.direction === 'long' ? 'sell' : 'buy', quantity: remaining,
+      direction: exitDirection, quantity: remaining,
       orderRole: 'exit', parentOrderId: entry.id, ocoGroupId: p.ocoGroupId, orderType: 'MO', timeInForce: 'Day',
     });
-    await this.updateProtectionState(p.id, { takeProfitOrderId: exit.id, status: 'triggered' });
-    const result = await adapter.executeOrder(user, exit);
+    let result;
+    try {
+      result = await adapter.executeOrder(user, exit, confirmation);
+    } catch (err) {
+      const failureMessage = err instanceof Error ? err.message : String(err);
+      await this.updateOrderState(exit.id, 'failed', { failureType: 'retryable', failureMessage });
+      throw err;
+    }
     if (!result.success || result.mode !== 'A' || !result.brokerOrderId) {
-      await this.updateOrderState(exit.id, 'failed', { failureMessage: result.failureMessage });
+      await this.updateOrderState(exit.id, 'failed', {
+        failureType: result.failureType,
+        failureMessage: result.failureMessage,
+      });
       throw new Error(result.failureMessage ?? 'Exit placement failed');
     }
     await this.updateOrderState(exit.id, result.orderStatus ?? 'submitted', {
       brokerOrderId: result.brokerOrderId, executedPrice: result.executedPrice, filledQuantity: result.executedQty,
     });
-    if (result.orderStatus === 'filled') await this.updateProtectionState(p.id, { status: 'completed' });
-    await this.notify({ ...p, status: 'triggered', quantity: remaining }, event, price ?? result.executedPrice);
+    const nextStatus = result.orderStatus === 'filled' ? 'completed' : 'triggered';
+    await this.updateProtectionState(p.id, { takeProfitOrderId: exit.id, status: nextStatus });
+    await this.notify({ ...p, status: nextStatus, quantity: remaining }, event, price ?? result.executedPrice);
     await adapter.invalidatePositionCache(p.userId);
   }
 

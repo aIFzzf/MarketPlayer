@@ -1,4 +1,7 @@
-jest.mock('../src/services/news/translator', () => ({ translateNewsItemsToChinese: async (items: unknown[]) => items }));
+jest.mock('../src/services/news/translator', () => ({
+  translateNewsItem: async (item: unknown) => item,
+  translateNewsItemsToChinese: async (items: unknown[]) => items,
+}));
 import express, { NextFunction, Request, Response } from 'express';
 import axios from 'axios';
 import jwt from 'jsonwebtoken';
@@ -24,7 +27,7 @@ import { NewsItem } from '../src/models/signal';
 
 jest.mock('../src/config', () => ({ config: {
   JWT_SECRET: 'watchlist-secret-at-least-32-characters', NEWS_SYMBOLS_US: ['AAPL'], NEWS_SYMBOLS_HK: ['700.HK'],
-  NEWS_POLL_CRON: '*/1 * * * *', MACRO_POLL_CRON: '*/5 * * * *',
+  NEWS_POLL_CRON: '*/1 * * * *', MACRO_POLL_CRON: '*/5 * * * *', VIP_SOCIAL_CRON: '*/3 * * * *',
   ENABLE_AI_SIGNAL: true, NEWS_MAX_AGE_HOURS: 48,
 } }));
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
@@ -39,6 +42,8 @@ jest.mock('../src/services/trading', () => ({ TradeError: class extends Error {
   constructor(public status: number, message: string) { super(message); }
 } }));
 jest.mock('../src/services/news/adapters/service', () => ({ newsService: { fetchNews: jest.fn() } }));
+jest.mock('../src/services/news/sources/vip-social', () => ({ fetchVipSocialNews: jest.fn(async () => []) }));
+jest.mock('../src/services/notification/pusher', () => ({ pushVipBreakingNewsToSubscribers: jest.fn(async () => {}) }));
 jest.mock('../src/services/news/filter', () => ({ preFilter: jest.fn(), markAsProcessed: jest.fn() }));
 jest.mock('../src/queues/news-queue', () => ({ enqueueNewsItem: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
@@ -356,15 +361,15 @@ it('persists trading-rule defaults and JSON parameters, scopes CRUD by owner and
   expect(await db.deleteTradingRule(other, itemId)).toBe(false);
 });
 
-it('uses the fast cron for equity and BTC polls and the macro cron for macro polls', () => {
+it('uses the fast cron for equity and BTC polls, macro cron for macro polls, and VIP cron for VIP social polls', () => {
   startAllFetchers();
   expect(jest.mocked(cron.schedule).mock.calls.map(([expression]) => expression))
-    .toEqual(['*/1 * * * *', '*/1 * * * *', '*/1 * * * *', '*/1 * * * *', '*/5 * * * *']);
+    .toEqual(['*/1 * * * *', '*/1 * * * *', '*/1 * * * *', '*/1 * * * *', '*/5 * * * *', '*/3 * * * *']);
   const previous = config.NEWS_POLL_CRON;
   config.NEWS_POLL_CRON = '*/2 * * * *';
   try {
     startAllFetchers();
-    expect(jest.mocked(cron.schedule).mock.calls[5][0]).toBe('*/2 * * * *');
+    expect(jest.mocked(cron.schedule).mock.calls[6][0]).toBe('*/2 * * * *');
   } finally { config.NEWS_POLL_CRON = previous; }
 });
 

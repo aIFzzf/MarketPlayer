@@ -12,7 +12,7 @@
   };
   const ids = Object.keys(indicators);
   const names = Object.fromEntries(ids.map(id => [id, indicators[id][0]]));
-  const modes = { single: 'A 原值', index: '双线 · 起点 100', diff: 'A − B', ratio: 'A ÷ B' };
+  const modes = { single: 'A 原值', index: '双线对比（起始日基准=100）', diff: 'A − B', ratio: 'A ÷ B' };
   const periods = { 90: '近 90 天', 365: '近 1 年', 1095: '近 3 年' };
   function compare(a, b, mode, days) {
     const other = new Map(b.map(r => [r.day, r.value]));
@@ -187,7 +187,7 @@
       controls.append(select('区间', periods, days, v => { days = v; update(); }));
       panel.replaceChildren(controls);
       const unit = indicators[a][1], rows = compare(data[a]?.rows || [], data[b]?.rows || [], mode, days);
-      const label = mode === 'single' ? unit : mode === 'index' ? '起点 100' : mode === 'ratio' ? '比值' : unit === '%' ? '百分点' : unit;
+      const label = mode === 'single' ? unit : mode === 'index' ? '起始日折算为 100（150 = 较起点涨 50%，50 = 跌 50%）' : mode === 'ratio' ? '比值' : unit === '%' ? '百分点' : unit;
       if (data[a]?.stale || (mode !== 'single' && data[b]?.stale)) {
         panel.append(el('p', '数据有缺年或使用了旧缓存，请核对图表末日并刷新重试。', 'short-rate'));
       }
@@ -216,15 +216,16 @@
     update();
   }
   let active;
-  async function load() {
+  async function load(forceRefresh = false) {
     active?.abort();
     const { signal } = active = new AbortController();
     const quant = location.hash === '#quant';
+    const research = location.hash === '#research';
+    const tab = quant ? '#quant' : research ? '#research' : location.hash === '#treasury' ? '#treasury' : location.hash === '#lei' ? '#lei' : '#monitor';
     document.querySelector('h1').textContent = quant ? '个股回测研究' : '宏观看板';
     document.querySelector('#reload').hidden = quant;
-    const treasury = location.hash === '#treasury', research = location.hash === '#research';
     document.querySelectorAll('main nav a').forEach(link => {
-      if (link.hash === (quant ? '#quant' : treasury ? '#treasury' : research ? '#research' : '#monitor')) link.setAttribute('aria-current', 'page');
+      if (link.hash === tab) link.setAttribute('aria-current', 'page');
       else link.removeAttribute('aria-current');
     });
     view.replaceChildren();
@@ -243,26 +244,51 @@
       if (!response.ok) throw new Error('unavailable');
       return response.json();
     }
-    if (treasury) {
-      const data = await get('treasury').catch(() => null);
+    if (tab === '#treasury') {
+      const data = await get(forceRefresh ? 'treasury?refresh=1' : 'treasury').catch(() => null);
       if (signal.aborted) return;
-      status.textContent = data ? '美国财政部 · 每日收益率' : '数据暂不可用，可以导入 CSV。';
+      status.textContent = data ? '美国财政部 · 每日收益率 · 缓存 10 分钟（点刷新强制实时拉取）' : '数据暂不可用，可以导入 CSV。';
       signal.addEventListener('abort', window.Treasury.render(data, { view, el, metrics, table, select }), { once: true });
+      return;
+    }
+    if (tab === '#lei') {
+      const data = await get(forceRefresh ? 'macro/lei?refresh=1' : 'macro/lei').catch(() => null);
+      if (signal.aborted) return;
+      if (data) {
+        const staleHint = data.staleCount > 0 ? `（含 ${data.staleCount} 项上次实时快照）` : '';
+        const srcText = data.source === 'live'
+          ? `全量实时 ${data.liveCount}/${data.totalFredSeries} 项（FRED + HKMA + Eastmoney）${staleHint}`
+          : data.source === 'partial'
+            ? `实时 ${data.liveCount}/${data.totalFredSeries} 项${staleHint}（其余使用基线参考）`
+            : '离线基线参考数据';
+        const ttlSec = Number(data.cacheTtlSeconds);
+        const cacheText = ttlSec === 0
+          ? '未缓存（点刷新立即重试）'
+          : ttlSec > 0 && ttlSec < 60
+            ? `降级短缓存 ${ttlSec} 秒（点刷新立即重试）`
+            : '缓存 10 分钟';
+        status.textContent = `美国领先经济指标（LEI）& FOMC 点阵图 · ${srcText} · ${cacheText}`;
+      } else {
+        status.textContent = '领先指标数据暂不可用，请稍后刷新重试。';
+      }
+      if (window.MacroLei?.render) {
+        signal.addEventListener('abort', window.MacroLei.render(data, { view }), { once: true });
+      }
       return;
     }
     const data = {};
     let done = 0;
     await Promise.all(ids.map(async id => {
-      const result = await get('macro/' + id).catch(() => null);
+      const result = await get(forceRefresh ? 'macro/' + id + '?refresh=1' : 'macro/' + id).catch(() => null);
       if (signal.aborted) return;
       if (result) data[id] = result;
       status.textContent = '正在获取数据　' + (++done) + ' / ' + ids.length;
     }));
     if (signal.aborted) return;
-    status.textContent = '可用 ' + Object.keys(data).length + ' / ' + ids.length + '　·　数据源缓存 1 小时，详见各卡片日期';
+    status.textContent = '可用 ' + Object.keys(data).length + ' / ' + ids.length + '　·　数据源缓存 10 分钟（点刷新强制实时拉取），详见各卡片日期';
     monitor(data);
   }
-  document.querySelector('#reload').onclick = load;
-  window.addEventListener('hashchange', load);
-  window.MarketAuth.subscribe(load); load();
+  document.querySelector('#reload').onclick = () => load(true);
+  window.addEventListener('hashchange', () => load(false));
+  window.MarketAuth.subscribe(() => load(false)); load(false);
 })();

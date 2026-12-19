@@ -90,17 +90,34 @@ const configSchema = z.object({
   FUTU_ORDER_PRICE_SLIPPAGE_PCT: z.coerce.number().default(0.01),
 
   // 加密
-  ENCRYPTION_KEY: z.string().length(64), // 32 bytes hex
-  ENCRYPTION_IV: z.string().length(32),  // 16 bytes hex
+  ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'ENCRYPTION_KEY must be 64 hex chars'), // 32 bytes hex
+  ENCRYPTION_IV: z.string().regex(/^[0-9a-fA-F]{32}$/, 'ENCRYPTION_IV must be 32 hex chars'),   // 16 bytes hex (legacy CBC decrypt)
 
-  // JWT
+  // JWT & 认证加固
   JWT_SECRET: z.string().min(32),
   JWT_EXPIRES_IN: z.string().default('7d'),
+  AUTH_PASSCODE: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  ADMIN_TOKEN_SECRET: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+
+  // MCP 工具服务器安全配置
+  MCP_HOST: z.string().trim().min(1).default('127.0.0.1'),
+  MCP_AUTH_TOKEN: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().min(1).optional(),
+  ),
 
   // 资讯数据源
   NEWS_POLL_CRON: z.string().default('*/1 * * * *'),
   DAILY_EQUITY_CRON: z.string().trim().optional(),
   DAILY_REVIEW_CRON: z.string().default('0 8 * * *'),
+  PRE_MARKET_HK_CRON: z.string().default('0 9 * * 1-5'),
+  PRE_MARKET_US_CRON: z.string().default('0 9 * * 1-5'),
   QUANT_TRAIN_CRON: z.string().default('0 * * * *'),
   DISABLE_QUANT_TRAINER: z.preprocess(
     v => v === 'true' ? true : v === 'false' ? false : v,
@@ -109,6 +126,7 @@ const configSchema = z.object({
   NEWS_MAX_AGE_HOURS: z.coerce.number().finite().positive().default(48),
   NEWS_FILTER_COMMENTARY: z.preprocess(v => v === 'true' ? true : v === 'false' ? false : v, z.boolean()).default(true),
   MACRO_POLL_CRON: z.string().default('*/5 * * * *'),
+  VIP_SOCIAL_CRON: z.string().default('*/3 * * * *'),
   YAHOO_FINANCE_API_KEY: z.string().optional(),
   ALPHA_VANTAGE_API_KEY: z.string().optional(),
   EASTMONEY_API_KEY: z.string().optional(),
@@ -139,7 +157,10 @@ const configSchema = z.object({
   PORT: z.coerce.number().default(3000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   ADMIN_DISCORD_USER_ID: z.string().optional(),
-  ADMIN_EMAIL: z.string().trim().email().transform(email => email.toLowerCase()).default('neozheng2336@gmail.com'),
+  ADMIN_EMAIL: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().trim().email().transform(email => email.toLowerCase()).optional(),
+  ),
   COLD_START_MODE: z.preprocess(
     v => v === 'true' ? true : v === 'false' ? false : v,
     z.boolean()

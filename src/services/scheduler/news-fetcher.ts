@@ -3,8 +3,9 @@ import { preFilter, markAsProcessed } from '../news/filter';
 import { createNewsItem } from '../../db/queries';
 import { enqueueNewsItem } from '../../queues/news-queue';
 import { newsService } from '../news/adapters/service';
-import { translateNewsItemsToChinese } from '../news/translator';
-import { filterHighSignalNews, isDemoNews } from '../news/quality-filter';
+import { translateNewsItem, translateNewsItemsToChinese } from '../news/translator';
+import { fetchVipSocialNews } from '../news/sources/vip-social';
+import { filterHighSignalNews, isDemoNews, scoreNewsImportance } from '../news/quality-filter';
 import { logger } from '../../utils/logger';
 import { getMarketSession } from '../../utils/market-hours';
 import { config } from '../../config';
@@ -104,23 +105,35 @@ async function persistAndQueue(
   let persistedCount = 0;
   const fresh = freshNewsItems(items).filter(item => !isDemoNews(item));
   const eligible = config.NEWS_FILTER_COMMENTARY !== false ? filterHighSignalNews(fresh) : fresh;
+  const createdItems: Array<{ created: NewsItem; item: Partial<NewsItem> }> = [];
   for (const item of await translateNewsItemsToChinese(eligible)) {
     const created = await createNewsItem(item);
     if (created) {
       persistedCount++;
       // Keep every source in the timeline, but notify/analyze a headline revision only once.
       if (created.firstRevision === false) continue;
-      // Capture must not be blocked by signal cooldowns, AI budgets or queue outages.
-      try {
-        if (!config.ENABLE_AI_SIGNAL) {
-          await enqueueNewsItem(created.id);
-          continue;
-        }
-        const eligible = await applyPreFilter([item], market);
-        if (eligible.length) await enqueueNewsItem(created.id);
-      } catch (error) {
-        logger.error(`News ${created.id} persisted but analysis enqueue failed:`, error);
+      createdItems.push({ created, item });
+    }
+  }
+  // Enqueue highest-importance catalysts first so critical shocks are not starved by routine items in the same batch.
+  createdItems.sort((a, b) => {
+    const scoreDiff = scoreNewsImportance(b.created).score - scoreNewsImportance(a.created).score;
+    if (scoreDiff !== 0) return scoreDiff;
+    const ta = a.created.publishedAt ? new Date(a.created.publishedAt).getTime() : 0;
+    const tb = b.created.publishedAt ? new Date(b.created.publishedAt).getTime() : 0;
+    return tb - ta;
+  });
+  for (const { created, item } of createdItems) {
+    // Capture must not be blocked by signal cooldowns, AI budgets or queue outages.
+    try {
+      if (!config.ENABLE_AI_SIGNAL) {
+        await enqueueNewsItem(created.id);
+        continue;
       }
+      const passed = await applyPreFilter([item], market);
+      if (passed.length) await enqueueNewsItem(created.id);
+    } catch (error) {
+      logger.error(`News ${created.id} persisted but analysis enqueue failed:`, error);
     }
   }
   return persistedCount;
@@ -194,6 +207,46 @@ export async function runMacroFetch(): Promise<number> {
   }
 }
 
+export async function runVipSocialFetch(): Promise<number> {
+  try {
+    logger.info('Fetching VIP social breaking news...');
+    const rawItems = await fetchVipSocialNews();
+    const fresh = freshNewsItems(rawItems).filter(item => !isDemoNews(item));
+    let persistedCount = 0;
+
+    for (const item of fresh) {
+      const translated = await translateNewsItem(item);
+      const created = await createNewsItem(translated);
+      if (!created) continue;
+      persistedCount++;
+      if (created.firstRevision === false) continue;
+
+      try {
+        const { pushVipBreakingNewsToSubscribers } = await import('../notification/pusher');
+        await pushVipBreakingNewsToSubscribers(created);
+      } catch (error) {
+        logger.error(`VIP news ${created.id} persisted but omnichannel push failed:`, error);
+      }
+
+      try {
+        if (!config.ENABLE_AI_SIGNAL) {
+          await enqueueNewsItem(created.id);
+          continue;
+        }
+        const eligible = await applyPreFilter([translated], 'macro');
+        if (eligible.length) await enqueueNewsItem(created.id);
+      } catch (error) {
+        logger.error(`VIP news ${created.id} persisted but analysis enqueue failed:`, error);
+      }
+    }
+
+    return persistedCount;
+  } catch (error) {
+    logger.error('runVipSocialFetch failed:', error);
+    throw error;
+  }
+}
+
 // ─── Cron 注册 ────────────────────────────────────────────────────────────────
 
 export function startUSStockFetcher() {
@@ -236,8 +289,29 @@ export function startMacroFetcher() {
   return task;
 }
 
+export function startVipSocialFetcher(): cron.ScheduledTask | null {
+  if (config.COLD_START_MODE) {
+    logger.info('VIP social fetcher skipped in COLD_START_MODE');
+    return null;
+  }
+  const cronExpr = process.env.VIP_SOCIAL_CRON?.trim() || config.VIP_SOCIAL_CRON || '*/3 * * * *';
+  const task = cron.schedule(cronExpr, async () => {
+    try { await runVipSocialFetch(); } catch (error) { logger.error('Error in VIP social fetcher:', error); }
+  });
+  logger.info(`VIP social fetcher started (${cronExpr})`);
+  return task;
+}
+
 export function startAllFetchers() {
-  const tasks = [startUSStockFetcher(), startHKStockFetcher(), startAStockFetcher(), startBTCFetcher(), startMacroFetcher()];
+  const tasks: cron.ScheduledTask[] = [
+    startUSStockFetcher(),
+    startHKStockFetcher(),
+    startAStockFetcher(),
+    startBTCFetcher(),
+    startMacroFetcher(),
+  ];
+  const vipTask = startVipSocialFetcher();
+  if (vipTask) tasks.push(vipTask);
   logger.info('All news fetchers started');
   return tasks;
 }
@@ -251,6 +325,7 @@ export async function runAllFetchesConcurrent(): Promise<void> {
     () => runAStockFetch().catch((e: Error) => logger.error('runAStockFetch failed:', e)),
     () => runBTCFetch().catch((e: Error) => logger.error('runBTCFetch failed:', e)),
     () => runMacroFetch().catch((e: Error) => logger.error('runMacroFetch failed:', e)),
+    () => runVipSocialFetch().catch((e: Error) => logger.error('runVipSocialFetch failed:', e)),
   ];
   await pLimit(tasks, 3);
 }
@@ -283,9 +358,13 @@ export async function triggerImmediateNewsRefresh(): Promise<ImmediateNewsRefres
         return null;
       }
     }), 3);
-    if (results.every(count => count === null)) throw new Error('All news sources failed to refresh');
+    const vipCount = await runVipSocialFetch().catch(error => {
+      logger.error('Immediate news refresh VIP social failed:', error);
+      return 0;
+    });
+    if (results.every(count => count === null) && vipCount === 0) throw new Error('All news sources failed to refresh');
     return {
-      persistedCount: results.reduce<number>((total, count) => total + (count ?? 0), 0),
+      persistedCount: results.reduce<number>((total, count) => total + (count ?? 0), 0) + vipCount,
       cooldown: false,
       retryAfterMs: Math.max(0, IMMEDIATE_REFRESH_COOLDOWN_MS - (Date.now() - now)),
     };

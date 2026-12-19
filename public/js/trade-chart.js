@@ -7,6 +7,21 @@
     if (status) status.textContent = '图表渲染失败 · ' + (error?.message || String(error));
   };
 
+  const getSymbolKey = () => {
+    const market = String(document.getElementById('market')?.value || 'us').trim().toLowerCase();
+    const symbol = String(document.getElementById('symbol')?.value || '').trim().toUpperCase();
+    return symbol ? `${market}:${symbol}` : '';
+  };
+
+  const getActiveTimeframe = data => {
+    const fromData = typeof data?.timeframe === 'string' ? data.timeframe.trim() : '';
+    if (fromData) return fromData;
+    const activeBtn = typeof document.querySelector === 'function'
+      ? document.querySelector('#timeframes [data-timeframe][aria-pressed="true"]')
+      : null;
+    return activeBtn?.getAttribute?.('data-timeframe') || activeBtn?.dataset?.timeframe || '1d';
+  };
+
   // Also protect cached/other-provider data and each independently supplied indicator.
   // A Map keeps the last valid revision without mutating the response arrays.
   const orderedPoints = (points, fields, valid = () => true) => {
@@ -149,7 +164,7 @@
       this.macdChart = LightweightCharts.createChart(this.macdHost, options(this.macdHost, 165));
       this.kdjChart = LightweightCharts.createChart(this.kdjHost, options(this.kdjHost, 165));
       this.panes = [[this.priceChart, this.host], [this.macdChart, this.macdHost], [this.kdjChart, this.kdjHost]];
-      this.candles = this.priceChart.addCandlestickSeries({ upColor: '#4bd9ac', downColor: '#ff7c8b', borderVisible: false, wickUpColor: '#4bd9ac', wickDownColor: '#ff7c8b' });
+      this.candles = this.priceChart.addCandlestickSeries({ upColor: '#ff7c8b', downColor: '#4bd9ac', borderVisible: false, wickUpColor: '#ff7c8b', wickDownColor: '#4bd9ac' });
       this.candles.priceScale().applyOptions({ scaleMargins: { top: .08, bottom: .25 } });
       const overlayLine = color => this.priceChart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false });
       this.ma20 = overlayLine('#edbb6b');
@@ -170,11 +185,33 @@
         syncing = true;
         try {
           this.panes.forEach(([target]) => { if (source !== target) target.timeScale().setVisibleLogicalRange(range); });
+          this.scheduleRedraw();
         } catch (error) { reportError(error); } finally { syncing = false; }
       }));
       this.panes.forEach(([chart]) => chart.subscribeCrosshairMove(param => this.updateLegend(param.time)));
       if (document.getElementById('level-overlay')) this.orderLevels = new OrderLevels(this, onPrice);
+      const drawingCanvas = document.getElementById('drawing-overlay');
+      if (window.TradeDrawings && drawingCanvas) {
+        this.drawings = new window.TradeDrawings.DrawingController({
+          priceChart: this.priceChart,
+          candles: this.candles,
+          host: this.host,
+          wrap: this.host.parentElement,
+          canvas: drawingCanvas,
+          toolbar: document.getElementById('drawing-toolbar'),
+          toggleBtn: document.getElementById('draw-toolbar-toggle'),
+          floatBar: document.getElementById('drawing-float-bar'),
+          getBars: () => this.bars,
+          onRequestRedraw: () => this.scheduleRedraw(),
+        });
+        const initialSymbolKey = getSymbolKey();
+        if (initialSymbolKey) this.drawings.setSymbolKey(initialSymbolKey);
+        if (typeof this.drawings.setTimeframe === 'function') {
+          this.drawings.setTimeframe(getActiveTimeframe());
+        }
+      }
       this.priceChart.subscribeClick(param => {
+        if (this.drawings?.shouldBlockChartClick?.()) return;
         if (!param.point) return;
         const price = this.candles.coordinateToPrice(param.point.y);
         if (price > 0) onPrice(Number(price.toFixed(6)));
@@ -186,24 +223,44 @@
             if (host.clientWidth > 0 && host.clientHeight > 0) chart.resize(host.clientWidth, host.clientHeight);
           }
           this.chipSignature = '';
+          this.scheduleRedraw();
         } catch (error) { reportError(error); }
       });
       this.resizeObserver.observe(this.host);
       this.resizeObserver.observe(this.macdHost);
       this.resizeObserver.observe(this.kdjHost);
-      // There is no price-scale-change event in v4. Sample coordinates each frame,
-      // repainting only when scaling, scrolling, data or the container changes.
-      const frame = () => {
-        try { this.drawChips(); this.orderLevels?.draw(); } catch (error) { reportError(error); }
-        this.frameId = requestAnimationFrame(frame);
+      this.frameId = null;
+      this.redrawDirty = false;
+      this.onHostInteraction = event => {
+        if (event.type === 'pointermove' && !event.buttons) return;
+        this.scheduleRedraw();
       };
-      this.frameId = requestAnimationFrame(frame);
+      this.hostInteractionEvents = ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'dblclick'];
+      if (typeof this.host?.addEventListener === 'function') {
+        this.hostInteractionEvents.forEach(type => this.host.addEventListener(type, this.onHostInteraction, { passive: true }));
+      }
+      this.scheduleRedraw();
       // Canvas painting inside the library happens asynchronously, outside setData.
       this.onChartError = event => {
         if (/\/(?:lightweight-charts|trade-chart)\.js(?:[?:]|$)/.test(event.filename || '')
           || /lightweight-charts\.js/.test(event.error?.stack || '')) reportError(event.error || event.message);
       };
       window.addEventListener('error', this.onChartError);
+    }
+
+    scheduleRedraw() {
+      this.redrawDirty = true;
+      if (this.frameId != null) return;
+      this.frameId = requestAnimationFrame(() => {
+        this.frameId = null;
+        if (!this.redrawDirty) return;
+        this.redrawDirty = false;
+        try {
+          this.drawChips();
+          this.drawings?.draw();
+          this.orderLevels?.draw();
+        } catch (error) { reportError(error); }
+      });
     }
 
     setData(data) {
@@ -218,11 +275,11 @@
         bar => bar.high >= bar.low && bar.open >= bar.low && bar.open <= bar.high && bar.close >= bar.low && bar.close <= bar.high);
       this.barIndexes = new Map(this.bars.map((bar, index) => [bar.timestamp, index]));
       this.candles.setData(this.bars.map(bar => ({ time: bar.timestamp, open: Number(bar.open), high: Number(bar.high), low: Number(bar.low), close: Number(bar.close) })));
-      this.volume.setData(this.bars.map(bar => ({ time: bar.timestamp, value: Number.isFinite(Number(bar.volume)) ? Math.max(0, Number(bar.volume)) : 0, color: bar.close >= bar.open ? '#4bd9ac55' : '#ff7c8b55' })));
+      this.volume.setData(this.bars.map(bar => ({ time: bar.timestamp, value: Number.isFinite(Number(bar.volume)) ? Math.max(0, Number(bar.volume)) : 0, color: bar.close >= bar.open ? '#ff7c8b55' : '#4bd9ac55' })));
       const macd = orderedPoints(data.macd?.series, ['dif', 'dea', 'histogram']);
       this.dif.setData(macd.map(point => ({ time: point.timestamp, value: point.dif })));
       this.dea.setData(macd.map(point => ({ time: point.timestamp, value: point.dea })));
-      this.histogram.setData(macd.map(point => ({ time: point.timestamp, value: point.histogram, color: point.histogram >= 0 ? '#4bd9ac99' : '#ff7c8b99' })));
+      this.histogram.setData(macd.map(point => ({ time: point.timestamp, value: point.histogram, color: point.histogram >= 0 ? '#ff7c8b99' : '#4bd9ac99' })));
       this.ma20.setData(orderedPoints(data.ma?.[20]?.series, ['value']).map(point => ({ time: point.timestamp, value: point.value })));
       for (const period of [20, 120]) {
         this['ema' + period].setData(orderedPoints(data.ema?.[period]?.series, ['value']).map(point => ({ time: point.timestamp, value: point.value })));
@@ -234,9 +291,18 @@
       this.technicalMarkers = data.technicalSignal?.chartMarkers || [];
       this.chips = data.chipDistribution;
       this.chipSignature = '';
+      if (this.drawings) {
+        const symbolKey = getSymbolKey();
+        if (symbolKey) this.drawings.setSymbolKey(symbolKey);
+        if (typeof this.drawings.setTimeframe === 'function') {
+          this.drawings.setTimeframe(getActiveTimeframe(data));
+        }
+        this.drawings.onDataChanged();
+      }
       this.resetZoom();
       this.updateLegend();
       this.renderMarkers();
+      this.scheduleRedraw();
     }
 
     setOverlays(options) {
@@ -245,6 +311,7 @@
       this.ema20.applyOptions({ visible: this.overlayOptions.ema20 });
       this.ema120.applyOptions({ visible: this.overlayOptions.ema120 });
       Object.values(this.boll).forEach(series => series.applyOptions({ visible: this.overlayOptions.boll }));
+      this.scheduleRedraw();
     }
 
     setKDJVisible(visible) {
@@ -256,6 +323,7 @@
         if (clientWidth > 0 && clientHeight > 0) this.kdjChart.resize(clientWidth, clientHeight);
         if (range) this.kdjChart.timeScale().setVisibleLogicalRange(range);
       }
+      this.scheduleRedraw();
     }
 
     setMarkerVisibility(visible) {
@@ -268,6 +336,7 @@
         chart.priceScale('right').applyOptions({ autoScale: true });
         chart.timeScale().fitContent();
       });
+      this.scheduleRedraw();
     }
 
     updateLegend(time) {
@@ -289,6 +358,7 @@
       this.lastPrice = Number(quote.price);
       this.quoteLine.applyOptions({ price: this.lastPrice, lineVisible: true, axisLabelVisible: true });
       this.chipSignature = '';
+      this.scheduleRedraw();
     }
 
     setLevels(levels, protections) {
@@ -315,6 +385,7 @@
         if (!info || !prices.length) return info;
         return { ...info, priceRange: { minValue: Math.min(info.priceRange.minValue, ...prices), maxValue: Math.max(info.priceRange.maxValue, ...prices) } };
       } });
+      this.scheduleRedraw();
     }
 
     setActivity(orders, signals) {
@@ -419,10 +490,25 @@
       this.quoteLine.applyOptions({ lineVisible: false, axisLabelVisible: false });
       this.setActivity([], []);
       this.setLevels({}, []);
+      if (this.drawings) {
+        this.drawings.setSymbolKey(getSymbolKey());
+        if (typeof this.drawings.setTimeframe === 'function') {
+          this.drawings.setTimeframe(getActiveTimeframe());
+        }
+        this.drawings.onDataChanged();
+      }
+      this.scheduleRedraw();
     }
 
     destroy() {
-      cancelAnimationFrame(this.frameId);
+      if (this.frameId != null) cancelAnimationFrame(this.frameId);
+      this.frameId = null;
+      this.redrawDirty = false;
+      if (typeof this.host?.removeEventListener === 'function' && this.onHostInteraction && this.hostInteractionEvents) {
+        this.hostInteractionEvents.forEach(type => this.host.removeEventListener(type, this.onHostInteraction));
+      }
+      this.drawings?.destroy();
+      this.drawings = null;
       this.resizeObserver?.disconnect();
       if (this.onChartError) window.removeEventListener('error', this.onChartError);
       this.priceChart?.remove();

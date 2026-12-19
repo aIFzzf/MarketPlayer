@@ -6,21 +6,47 @@ import { labParams, runLab } from '../../services/research/lab';
 import { ResearchWarehouse, validDay } from '../../services/research/warehouse';
 import { Router } from 'express';
 import { macroHistory, macroIds } from '../../services/market-data/macro';
+import { getMacroLeiOverview } from '../../services/market-data/macro-lei';
 import { treasuryHistory } from '../../services/market-data/treasury';
 
 // Mount after the host application's authentication middleware.
 const router = Router();
+router.get('/macro/lei', async (req, res) => {
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  try {
+    res.json(await getMacroLeiOverview(forceRefresh));
+  } catch {
+    res.status(503).json({ error: '宏观领先指标暂不可用' });
+  }
+});
+router.post('/macro/timeline/push', async (req, res) => {
+  const userId = (res.locals as { auth?: { userId?: string } }).auth?.userId;
+  if (!userId) {
+    res.status(401).json({ error: 'Authentication required' });
+    return;
+  }
+  try {
+    const lookaheadDays = Math.min(30, Math.max(3, Number(req.body?.lookaheadDays) || 10));
+    const { runWeeklyEventsPush } = await import('../../services/scheduler/weekly-events');
+    const result = await runWeeklyEventsPush({ userId, lookaheadDays });
+    res.json({ ok: true, ...result });
+  } catch {
+    res.status(503).json({ error: '下周大事推送失败，请稍后重试' });
+  }
+});
 router.get('/macro/:id', async (req, res) => {
   const id = String(req.params.id);
   if (!macroIds.includes(id)) {
     res.status(400).json({ error: '未知宏观指标' });
     return;
   }
-  try { res.json(await macroHistory(id)); }
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  try { res.json(await macroHistory(id, forceRefresh)); }
   catch { res.status(503).json({ error: '指标数据暂不可用' }); }
 });
-router.get('/treasury', async (_req, res) => {
-  const history = await treasuryHistory().catch(() => null);
+router.get('/treasury', async (req, res) => {
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  const history = await treasuryHistory(forceRefresh).catch(() => null);
   if (!history?.rows.length) {
     res.status(503).json({ error: '美国财政部数据暂不可用' });
     return;

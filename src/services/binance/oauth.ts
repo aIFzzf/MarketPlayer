@@ -98,6 +98,12 @@ async function registerClient(mcpUrl: string, callbackUrl: string): Promise<stri
   }
   return promise;
 }
+const BLOCKED_BINANCE_SCOPE_RE = /withdraw|transfer|margin|futures/i;
+
+export function filterBinanceOAuthScopes(scopes: string[]): string[] {
+  return scopes.filter(scope => !BLOCKED_BINANCE_SCOPE_RE.test(scope));
+}
+
 export async function startBinanceOAuth(userId: string, browserNonce: string) {
   const mcpUrl = binanceMcpUrl(), callbackUrl = binanceCallbackUrl();
   const [metadata, clientId] = await Promise.all([discoverBinanceOAuth(mcpUrl), registerClient(mcpUrl, callbackUrl)]);
@@ -108,9 +114,10 @@ export async function startBinanceOAuth(userId: string, browserNonce: string) {
   try { await redisClient.setEx(`binance:oauth:state:${state}`, FLOW_TTL, encrypt(JSON.stringify(flow))); }
   catch { pending.set(state, flow); }
   const authorize = new URL(metadata.authorization_endpoint);
+  const allowedScopes = metadata.scopes_supported?.length ? filterBinanceOAuthScopes(metadata.scopes_supported) : [];
   authorize.search = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: callbackUrl,
     state, code_challenge: hash(verifier), code_challenge_method: 'S256', resource: mcpUrl,
-    ...(metadata.scopes_supported?.length ? { scope: metadata.scopes_supported.filter(scope => !/trade|transfer|withdraw|write/i.test(scope)).join(' ') } : {}) }).toString();
+    ...(allowedScopes.length ? { scope: allowedScopes.join(' ') } : {}) }).toString();
   return { authorizeUrl: authorize.toString() };
 }
 async function requestToken(mcpUrl: string, params: Record<string, string>) {

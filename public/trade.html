@@ -6,34 +6,52 @@
   <meta name="theme-color" content="#0b1018">
   <title>MarketPlayer · 交易工作台</title>
   <link rel="stylesheet" href="/dashboard/trade.css">
+  <link rel="stylesheet" href="/dashboard/topbar.css">
   <script defer src="/js/lightweight-charts.js"></script>
   <script defer src="/js/auth.js"></script>
   <script defer src="/js/utils.js"></script>
+  <script defer src="/js/trade-drawings.js"></script>
   <script defer src="/js/trade-chart.js"></script>
   <script defer src="/js/news-quality-filter.js"></script>
   <script defer src="/js/trade-app.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div><a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a><span class="muted"> / 交易工作台</span></div>
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a class="active" href="/dashboard/trade.html" aria-current="page">交易工作台</a>
+        <a href="/dashboard/decisions.html">建议溯源</a>
+        <a href="/dashboard/committee.html">研究委员会</a>
+        <a href="/dashboard/quant.html">🧪 量化回测</a>
+        <a href="/dashboard/macro.html">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+        <a href="/dashboard/dashboard.html">🖥️ 后台监控</a>
+      </nav>
+    </div>
     <div class="header-actions">
+      <button id="account-drawer-open" type="button" class="account-pill" aria-expanded="false" aria-controls="account-drawer" title="点击展开账户总览、多平台资金与持仓明细 (快捷键 A)">
+        <span id="pill-ws-dot" class="dot" data-status="disconnected" title="行情未连接"></span>
+        <span>资产 <strong id="pill-net-assets">—</strong></span>
+        <span class="sep" aria-hidden="true">|</span>
+        <span>仓位 <strong id="pill-position-pct">—</strong></span>
+        <span id="pill-active-broker" class="broker-tag">长桥</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+      <button id="privacy-mask-toggle" type="button" class="icon-btn" aria-pressed="false" aria-label="隐藏或显示金额" title="隐藏 / 显示金额">👁</button>
       <label class="checkbox"><input id="desktop-notifications" type="checkbox" aria-describedby="desktop-notifications-status">桌面弹窗</label>
       <span id="desktop-notifications-status" class="muted hint" role="status"></span>
       <button id="broker-open" type="button" class="secondary" aria-haspopup="dialog" disabled>💼 多账户管理</button>
       <button id="risk-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🛡️ 风控与规则</button>
       <button id="notification-settings-open" type="button" class="secondary" aria-haspopup="dialog" disabled>🔔 通知设置</button>
-      <a href="/dashboard/decisions.html">建议溯源 ↗</a>
-      <a href="/dashboard/committee.html">研究委员会 ↗</a>
-      <a href="/dashboard/macro.html#quant">个股回测 ↗</a>
-      <a href="/dashboard/macro.html">宏观看板 ↗</a>
-      <a href="/dashboard/insights.html">投资复盘 ↗</a>
-      <a href="/dashboard/dashboard.html">后台监控 ↗</a>
+      <span id="topbar-user" class="user-chip" hidden><span id="topbar-user-email"></span><button id="topbar-logout" type="button" class="link-btn">退出</button></span>
     </div>
   </header>
   <section class="benchmarks" aria-labelledby="benchmarks-title">
     <div class="panel-heading">
       <h2 id="benchmarks-title">🌍 全球大盘 &amp; 大宗商品 · 宏观/汇率</h2>
       <span id="benchmarks-status" class="muted hint" role="status" aria-live="polite">登录后加载基准行情</span>
+      <button id="pre-market-open" class="secondary" type="button" aria-haspopup="dialog" aria-controls="pre-market-modal" disabled>🌅 盘前分析</button>
       <button id="daily-review-open" class="secondary" type="button" aria-haspopup="dialog" aria-controls="daily-review-modal" disabled>📋 每日复盘</button>
       <button id="benchmarks-toggle" class="secondary" type="button" aria-expanded="true" aria-controls="benchmarks-content">收起行情</button>
     </div>
@@ -45,25 +63,11 @@
   </section>
   <form id="auth-form" class="authbar">
     <label for="login-email">谷歌邮箱登录</label>
-    <input id="login-email" name="email" type="email" maxlength="254" placeholder="neozheng2336@gmail.com" value="neozheng2336@gmail.com" autocomplete="email" required>
+    <input id="login-email" name="email" type="email" maxlength="254" placeholder="you@example.com" autocomplete="email" required>
     <button type="submit" class="primary">登录账户</button>
     <button id="logout" data-auth-logout type="button" class="secondary">退出</button>
     <span id="auth-status" data-auth-status role="status">尚未连接</span>
   </form>
-  <section class="account" aria-label="账户概览">
-    <div><span>净资产</span><strong id="net-assets">—</strong></div>
-    <div><span>可用现金</span><strong id="available-cash">—</strong></div>
-    <div><span>总仓位</span><strong id="position-pct">—</strong></div>
-    <div><span>行情连接</span><strong id="ws-status">未连接</strong></div>
-    <div class="trading-account-control"><label for="active-trading-broker">实时交易账户</label><select id="active-trading-broker" disabled><option value="longbridge">长桥 · Longbridge</option><option value="futu">富途牛牛 · Futu</option><option value="binance">币安 · Binance</option></select></div>
-    <div class="account-meta"><span id="account-source">等待账户快照</span><button id="refresh" class="secondary" type="button">刷新</button></div>
-  </section>
-  <section id="broker-accounts-breakdown" aria-labelledby="broker-accounts-title">
-    <div class="panel-heading"><h2 id="broker-accounts-title">各平台账户资金明细</h2><span class="muted hint">选择用于提交委托的交易账户</span></div>
-    <div id="broker-account-cards" class="broker-account-cards"></div>
-    <div class="panel-heading section-title"><h3>📊 实时持仓明细</h3><span id="main-positions-status" class="muted hint">登录后加载持仓</span></div>
-    <div class="table-scroll"><table class="positions-table"><thead><tr><th>平台</th><th>代码 / 币种</th><th>数量</th><th>成本价</th><th>现价</th><th>市值</th><th>浮动盈亏</th><th>仓位 %</th></tr></thead><tbody id="main-positions-body"><tr><td colspan="8" class="empty">暂无持仓数据</td></tr></tbody></table></div>
-  </section>
   <p id="notice" class="notice" role="status" aria-live="polite">连接账户后加载信号、行情和订单。</p>
   <section class="watchlist" aria-label="自选股">
     <div class="panel-heading"><h2>⭐ 自选股</h2><button id="watchlist-add" type="button" class="secondary" disabled>⭐ 加入自选</button></div>
@@ -93,44 +97,171 @@
         <label>市场<select id="market"><option value="us">美股</option><option value="hk">港股</option><option value="a">A股</option><option value="jp">日股</option><option value="eu">欧洲股市</option><option value="kr">韩国股市</option><option value="crypto">虚拟货币</option><option value="btc">BTC</option><option value="index">大盘指数</option><option value="commodity">大宗商品</option><option value="macro">宏观/汇率</option><option value="fx">外汇</option></select></label>
         <label>代码<input id="symbol" value="AAPL" maxlength="32" required spellcheck="false"></label>
         <button type="submit">查看</button>
+        <span id="symbol-name" class="symbol-name-badge" role="status" aria-live="polite" hidden></span>
         <strong id="quote-price">—</strong><span id="quote-change" class="muted">—</span>
       </form>
-      <div class="chart-controls">
-        <div id="timeframes" role="group" aria-label="K线周期"><button type="button" data-timeframe="1d" aria-pressed="true">日线</button><button type="button" data-timeframe="1w" aria-pressed="false">周线</button><button type="button" data-timeframe="1m" aria-pressed="false">月线</button></div>
-        <div class="line-tools" role="group" aria-label="绘制委托水平线">
-          <button type="button" id="draw-entry-price" aria-pressed="false">入场</button>
-          <button type="button" id="draw-stop-loss" aria-pressed="false">止损</button>
-          <button type="button" id="draw-take-profit" aria-pressed="false">止盈</button>
-          <button type="button" id="clear-lines">清除画线</button>
-        </div>
-      </div>
-      <p class="muted hint" id="line-hint" role="status">选择价格线后点击图表，拖动标签可微调。</p>
       <div class="actions">
         <label class="checkbox"><input id="overlay-ma20" type="checkbox">MA20</label>
         <label class="checkbox"><input id="overlay-boll" type="checkbox">BOLL</label>
-        <label class="checkbox"><input id="overlay-ema20" type="checkbox">EMA20</label>
-        <label class="checkbox"><input id="overlay-ema120" type="checkbox">EMA120</label>
-        <label class="checkbox"><input id="indicator-kdj" type="checkbox" aria-controls="kdj-pane">KDJ(9,3,3)</label>
-        <label class="checkbox"><input id="show-markers" type="checkbox" checked>买卖点标注</label>
+        <label class="checkbox"><input id="overlay-ema20" type="checkbox" checked>EMA20</label>
+        <label class="checkbox"><input id="overlay-ema120" type="checkbox" checked>EMA120</label>
+        <label class="checkbox"><input id="indicator-kdj" type="checkbox" aria-controls="kdj-pane" checked>KDJ(9,3,3)</label>
+        <label class="checkbox"><input id="show-markers" type="checkbox">买卖点标注</label>
         <button id="chart-reset-zoom" type="button">重置缩放 / 查看全部</button>
         <button id="analyze" type="button" disabled>📊 智能分析</button><label class="checkbox"><input id="analysis-include-ai" type="checkbox">包含 AI 综合解读</label>
       </div>
-      <section class="analysis-card" aria-label="智能分析"><p id="analysis-status" class="hint" role="status" aria-live="polite">选择标的后点击智能分析</p><div id="analysis-result"></div><button id="analysis-fill" type="button" class="secondary" disabled>一键带入买卖点</button></section>
-      <p id="chart-status" class="muted hint" role="status" aria-live="polite">等待行情 · 点击图表可填入价格</p>
-      <p id="chart-legend" class="chart-legend" aria-label="历史 K 线行情">日期 — · 开 O — · 高 H — · 低 L — · 收 C — · 量 V — · 涨跌幅 —</p>
-      <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><div id="level-overlay">
-        <div id="loss-zone" hidden></div><div id="profit-zone" hidden></div>
-        <button type="button" id="handle-entry-price" hidden>入场</button>
-        <button type="button" id="handle-stop-loss" hidden>止损</button>
-        <button type="button" id="handle-take-profit" hidden>止盈</button>
-      </div><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
-      <div class="macd-wrap"><div id="macd-chart"></div><span class="chart-label"><span class="dif">DIF</span> / <span class="dea">DEA</span> / MACD</span></div>
-      <div id="kdj-pane" class="kdj-wrap" hidden><div id="kdj-chart"></div><span class="chart-label">KDJ(9,3,3) · <span class="dif">K</span> / <span class="dea">D</span> / <span class="kdj-j">J</span></span></div>
+      <section class="analysis-card" aria-label="智能分析"><p id="analysis-status" class="hint" role="status" aria-live="polite">选择标的后点击智能分析</p><div id="analysis-result"></div><button id="analysis-fill" type="button" class="secondary" disabled>一键带入买卖点</button> <a href="/dashboard/decisions.html">查看分析历史与评论 ↗</a></section>
+      <div class="chart-meta-bar">
+        <p id="chart-status" class="muted hint" role="status" aria-live="polite">等待行情 · 点击图表可填入价格</p>
+        <p class="muted hint" id="line-hint" role="status">选择价格线后点击图表，拖动标签可微调。</p>
+      </div>
+      <div class="chart-stage">
+        <div class="chart-dock-head">
+          <div class="chart-controls">
+            <div class="chart-controls-left">
+              <div id="timeframes" role="group" aria-label="K线周期"><button type="button" data-timeframe="1d" aria-pressed="true">日线</button><button type="button" data-timeframe="1w" aria-pressed="false">周线</button><button type="button" data-timeframe="1m" aria-pressed="false">月线</button></div>
+              <button type="button" id="draw-toolbar-toggle" class="draw-toolbar-toggle" aria-pressed="true" aria-expanded="true" aria-controls="drawing-toolbar" aria-label="画线工具" title="画线工具">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12.2 2.8l3 3-8.4 8.4-3.6.6.6-3.6 8.4-8.4z"/>
+                  <path d="M10.4 4.6l3 3"/>
+                  <path d="M3 15.5h12"/>
+                </svg>
+              </button>
+            </div>
+            <div class="line-tools" role="group" aria-label="绘制委托水平线">
+              <button type="button" id="draw-entry-price" aria-pressed="false">入场</button>
+              <button type="button" id="draw-stop-loss" aria-pressed="false">止损</button>
+              <button type="button" id="draw-take-profit" aria-pressed="false">止盈</button>
+              <button type="button" id="clear-lines">清除画线</button>
+            </div>
+          </div>
+          <div id="drawing-toolbar" class="drawing-toolbar" role="toolbar" aria-label="K线画线工具栏">
+            <div class="drawing-toolbar-group drawing-toolbar-left" role="group" aria-label="画线工具">
+              <button type="button" class="draw-btn" data-draw-tool="cursor" aria-pressed="true" aria-label="指针/选择" title="指针/选择 (Esc)">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4.5 2.5l9 6.2-4.2 1.1-1.9 4.2-2.9-11.5z"/>
+                </svg>
+              </button>
+              <span class="drawing-toolbar-divider" aria-hidden="true"></span>
+              <button type="button" class="draw-btn" data-draw-tool="extended_line" aria-pressed="false" aria-label="直线" title="直线（双向延伸）">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <line x1="2.5" y1="15.5" x2="15.5" y2="2.5"/>
+                  <circle cx="6.2" cy="11.8" r="1.6" fill="var(--surface)"/>
+                  <circle cx="11.8" cy="6.2" r="1.6" fill="var(--surface)"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-tool="ray" aria-pressed="false" aria-label="射线" title="射线（单向延伸）">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <line x1="4" y1="14" x2="15.5" y2="2.5"/>
+                  <circle cx="4" cy="14" r="1.7" fill="var(--surface)"/>
+                  <circle cx="9.8" cy="8.2" r="1.5" fill="var(--surface)"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-tool="horizontal_line" aria-pressed="false" aria-label="水平直线" title="水平直线">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <line x1="2" y1="9" x2="16" y2="9"/>
+                  <circle cx="9" cy="9" r="1.7" fill="var(--surface)"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-tool="segment" aria-pressed="false" aria-label="线段" title="线段">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                  <line x1="4" y1="14" x2="14" y2="4"/>
+                  <circle cx="4" cy="14" r="1.7" fill="var(--surface)"/>
+                  <circle cx="14" cy="4" r="1.7" fill="var(--surface)"/>
+                </svg>
+              </button>
+              <span class="drawing-toolbar-divider" aria-hidden="true"></span>
+              <button type="button" class="draw-btn" data-draw-tool="fib_retracement" aria-pressed="false" aria-label="斐波那契回撤线" title="斐波那契回撤线">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+                  <line x1="2.5" y1="3.5" x2="15.5" y2="3.5"/>
+                  <line x1="2.5" y1="7" x2="15.5" y2="7" stroke-dasharray="2 1.8"/>
+                  <line x1="2.5" y1="10.5" x2="15.5" y2="10.5" stroke-dasharray="2 1.8"/>
+                  <line x1="2.5" y1="14.5" x2="15.5" y2="14.5"/>
+                  <circle cx="4.5" cy="14.5" r="1.3" fill="var(--surface)"/>
+                  <circle cx="13.5" cy="3.5" r="1.3" fill="var(--surface)"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-tool="fib_extension" aria-pressed="false" aria-label="斐波那契趋势拓展" title="斐波那契趋势拓展">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="2.5,14.5 7,5 10.5,10.5"/>
+                  <line x1="10.5" y1="4" x2="16" y2="4"/>
+                  <line x1="10.5" y1="7.5" x2="16" y2="7.5" stroke-dasharray="1.8 1.6"/>
+                  <line x1="10.5" y1="10.5" x2="16" y2="10.5"/>
+                  <circle cx="2.5" cy="14.5" r="1.2" fill="var(--surface)"/>
+                  <circle cx="7" cy="5" r="1.2" fill="var(--surface)"/>
+                  <circle cx="10.5" cy="10.5" r="1.2" fill="var(--surface)"/>
+                </svg>
+              </button>
+            </div>
+            <div class="drawing-toolbar-group drawing-toolbar-right" role="group" aria-label="画线辅助与编辑">
+              <button type="button" class="draw-btn" data-draw-action="continuous" aria-pressed="false" aria-label="连续画线" title="连续画线">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 13.5c2.2-1.8 4.4-5.5 6.4-7.5 1.1-1.1 2.4-.7 2.4.6 0 1.4-1.6 3.2-2.6 4.4-.9 1.1-.4 2.5 1.1 2.5 1.5 0 3.1-1.1 4.7-2.5"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-action="magnet" aria-pressed="false" aria-label="磁铁吸附 OHLC" title="磁铁吸附 OHLC">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 3.5v5.5a4 4 0 0 0 8 0V3.5"/>
+                  <line x1="5" y1="6.5" x2="7.2" y2="6.5"/>
+                  <line x1="10.8" y1="6.5" x2="13" y2="6.5"/>
+                  <line x1="5" y1="3.5" x2="7.2" y2="3.5"/>
+                  <line x1="10.8" y1="3.5" x2="13" y2="3.5"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-action="visibility" aria-pressed="true" aria-label="显示/隐藏画线" title="显示/隐藏画线">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 9s2.7-4.5 7-4.5S16 9 16 9s-2.7 4.5-7 4.5S2 9 2 9z"/>
+                  <circle cx="9" cy="9" r="2"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-action="delete" disabled aria-label="删除选中画线" title="删除选中画线 (Delete)">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.5 5h11"/>
+                  <path d="M6.8 5V3.5a1 1 0 0 1 1-1h2.4a1 1 0 0 1 1 1V5"/>
+                  <path d="M5 5l.8 9.2a1.2 1.2 0 0 0 1.2 1.1h4a1.2 1.2 0 0 0 1.2-1.1L13 5"/>
+                  <line x1="7.5" y1="8" x2="7.5" y2="12.5"/>
+                  <line x1="10.5" y1="8" x2="10.5" y2="12.5"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-action="clear" aria-label="清空全部画线" title="清空全部画线">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3.5 5h11"/>
+                  <path d="M5 5l.8 9.2a1.2 1.2 0 0 0 1.2 1.1h4a1.2 1.2 0 0 0 1.2-1.1L13 5"/>
+                  <line x1="7.2" y1="8.2" x2="10.8" y2="11.8"/>
+                  <line x1="10.8" y1="8.2" x2="7.2" y2="11.8"/>
+                </svg>
+              </button>
+              <span class="drawing-toolbar-divider" aria-hidden="true"></span>
+              <button type="button" class="draw-btn" data-draw-action="undo" disabled aria-label="撤销" title="撤销 (Ctrl/Cmd+Z)">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6.5 5.5L3.5 8.5l3 3"/>
+                  <path d="M4 8.5h6.5a3.5 3.5 0 0 1 0 7H8"/>
+                </svg>
+              </button>
+              <button type="button" class="draw-btn" data-draw-action="redo" disabled aria-label="重做" title="重做 (Ctrl/Cmd+Shift+Z)">
+                <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11.5 5.5l3 3-3 3"/>
+                  <path d="M14 8.5H7.5a3.5 3.5 0 0 0 0 7H10"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <p id="chart-legend" class="chart-legend" aria-label="历史 K 线行情">日期 — · 开 O — · 高 H — · 低 L — · 收 C — · 量 V — · 涨跌幅 —</p>
+        <div class="price-chart-wrap"><div id="price-chart"></div><canvas id="chip-overlay" aria-label="筹码分布价格直方图"></canvas><canvas id="drawing-overlay" class="drawing-overlay" aria-hidden="true"></canvas><div id="level-overlay">
+          <div id="loss-zone" hidden></div><div id="profit-zone" hidden></div>
+          <button type="button" id="handle-entry-price" hidden>入场</button>
+          <button type="button" id="handle-stop-loss" hidden>止损</button>
+          <button type="button" id="handle-take-profit" hidden>止盈</button>
+        </div><div id="drawing-float-bar" class="drawing-float-bar" hidden></div><span class="chart-label">价格 / 成交量 · 筹码分布 →</span></div>
+        <div class="macd-wrap"><div id="macd-chart"></div><span class="chart-label"><span class="dif">DIF</span> / <span class="dea">DEA</span> / MACD</span></div>
+        <div id="kdj-pane" class="kdj-wrap"><div id="kdj-chart"></div><span class="chart-label">KDJ(9,3,3) · <span class="dif">K</span> / <span class="dea">D</span> / <span class="kdj-j">J</span></span></div>
+      </div>
       <div id="chip-metrics" class="chip-metrics" aria-label="筹码分布指标"></div>
       <p class="muted hint">筹码为换手衰减估算；K线与指标每分钟刷新，实时报价以价格线显示。<a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">Charts by TradingView</a></p>
     </section>
     <aside class="panel ticket-panel">
-      <div class="panel-heading"><h2>委托单</h2><button id="new-order" type="button" class="secondary">新委托</button></div>
+      <div class="panel-heading"><h2>委托单</h2><div class="ticket-header-actions"><button id="ticket-switch-account" type="button" class="secondary">切换账户 ▾</button><button id="new-order" type="button" class="secondary">新委托</button></div></div>
       <span id="order-active-broker" class="order-broker-badge" role="status" aria-live="polite" data-broker="longbridge">交易账户 · 长桥</span>
       <p id="ticket-context" class="hint">直接下单 · AAPL / US</p>
       <p id="ticket-readonly" class="ticket-readonly hint" role="status" hidden>此标的仅支持行情分析，不支持下单（大盘指数 / 大宗商品 / 日股 / 欧洲股市 / 韩国股市 / 虚拟货币）。可正常查看日 / 周 / 月 K 线、MACD 与筹码分布。</p>
@@ -168,6 +299,55 @@
       <h2 class="section-title">OCO 持仓保护</h2><div id="active-protections"><p class="empty">暂无活动保护</p></div>
     </aside>
   </main>
+  <div id="account-drawer-backdrop" class="drawer-backdrop" aria-hidden="true"></div>
+  <aside id="account-drawer" class="account-drawer" aria-hidden="true" aria-label="账户与持仓详情">
+    <div class="drawer-head">
+      <h2>💼 账户资产与持仓明细</h2>
+      <button id="account-drawer-close" type="button" class="secondary">✕ 收起 (Esc)</button>
+    </div>
+    <div class="drawer-body">
+      <section class="account" aria-label="账户概览">
+        <div><span>净资产</span><strong id="net-assets">—</strong></div>
+        <div><span>可用现金</span><strong id="available-cash">—</strong></div>
+        <div><span>总仓位</span><strong id="position-pct">—</strong></div>
+        <div><span>行情连接</span><strong id="ws-status">未连接</strong></div>
+        <div class="trading-account-control"><label for="active-trading-broker">实时交易账户</label><select id="active-trading-broker" disabled><option value="longbridge">长桥 · Longbridge</option><option value="futu">富途牛牛 · Futu</option><option value="binance">币安 · Binance</option></select></div>
+        <div class="account-meta"><span id="account-source">等待账户快照</span><button id="refresh" class="secondary" type="button">刷新</button></div>
+      </section>
+      <section id="broker-accounts-breakdown" aria-labelledby="broker-accounts-title">
+        <div class="panel-heading"><h2 id="broker-accounts-title">各平台账户资金明细</h2><span class="muted hint">选择用于提交委托的交易账户</span></div>
+        <div id="broker-account-cards" class="broker-account-cards"></div>
+        <div class="panel-heading section-title"><h3>📊 实时持仓明细</h3><span id="main-positions-status" class="muted hint">登录后加载持仓</span></div>
+        <div class="table-scroll"><table class="positions-table"><thead><tr><th>平台</th><th>代码 / 币种</th><th>数量</th><th>成本价</th><th>现价</th><th>市值</th><th>浮动盈亏</th><th>仓位 %</th></tr></thead><tbody id="main-positions-body"><tr><td colspan="8" class="empty">暂无持仓数据</td></tr></tbody></table></div>
+      </section>
+    </div>
+  </aside>
+  <dialog id="pre-market-modal" class="management-modal" aria-labelledby="pre-market-title">
+    <div class="panel-heading"><h2 id="pre-market-title">🌅 盘前市场分析报告</h2><button id="pre-market-close" type="button" class="secondary">关闭 ✕</button></div>
+    <p id="pre-market-generated" class="hint muted"></p>
+    <p class="hint muted">优先聚焦宏观体制与大盘联动。每个交易日开盘前自动推送：港股 09:00 HKT、美股 09:00 ET（自动适配夏/冬令时）。</p>
+    <div class="pre-market-toolbar">
+      <div class="pre-market-tabs" role="group" aria-label="选择目标市场">
+        <button id="pre-market-tab-hk" type="button" class="secondary" data-market="hk">🇭🇰 港股盘前</button>
+        <button id="pre-market-tab-us" type="button" class="secondary" data-market="us">🇺🇸 美股盘前</button>
+      </div>
+      <div class="pre-market-auto-flags">
+        <label class="checkbox"><input id="pre-market-enable-hk" type="checkbox" checked>自动推送港股</label>
+        <label class="checkbox"><input id="pre-market-enable-us" type="checkbox" checked>自动推送美股</label>
+      </div>
+    </div>
+    <label class="pre-market-prompt-box" for="pre-market-strategy-prompt">
+      <span>分析策略方向提示（自然语言，保存后每次盘前推送都会按此方向重点分析）</span>
+      <textarea id="pre-market-strategy-prompt" rows="3" maxlength="2000" placeholder="例如：重点评估美债利率与人民币汇率对恒生科技和纳指的影响；偏防守风格，优先提醒高波动风险和关键支撑位。"></textarea>
+    </label>
+    <div class="actions">
+      <button id="pre-market-save-settings" type="button" class="secondary" disabled>保存策略方向</button>
+      <button id="pre-market-refresh" type="button" class="secondary" disabled>生成 / 刷新报告</button>
+      <button id="pre-market-push" type="button" class="primary" disabled>立即推送到手机/飞书</button>
+    </div>
+    <p id="pre-market-status" class="hint" role="status" aria-live="polite"></p>
+    <div id="pre-market-sections"></div>
+  </dialog>
   <dialog id="daily-review-modal" class="management-modal" aria-labelledby="daily-review-title">
     <div class="panel-heading"><h2 id="daily-review-title">每日市场复盘</h2><button id="daily-review-close" type="button" class="secondary">关闭 ✕</button></div>
     <p id="daily-review-generated" class="hint muted"></p>
@@ -220,6 +400,7 @@
             <label class="checkbox"><input id="notification-event-order" type="checkbox">订单回报</label>
             <label class="checkbox"><input id="notification-event-protection" type="checkbox">持仓保护</label>
             <label class="checkbox"><input id="notification-event-daily_review" type="checkbox">每日复盘</label>
+            <label class="checkbox"><input id="notification-event-pre_market" type="checkbox">盘前分析</label>
           </div>
         </fieldset>
       </fieldset>

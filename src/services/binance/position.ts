@@ -3,6 +3,7 @@ import { AccountSnapshot, Position } from '../../models/position';
 import { getBrokerAccount } from '../../db/queries';
 import { decrypt } from '../../utils/encryption';
 import { config } from '../../config';
+import { logger } from '../../utils/logger';
 import { BinanceMcpClient } from './mcp-client';
 import { ensureBinanceOAuth, oauthCredentialsSchema } from './oauth';
 
@@ -127,12 +128,13 @@ export async function buildBinanceSnapshot(portfolio: BinancePortfolio,
     const costPrice = optional(item.entryPrice ?? item.costPrice);
     const side = item.positionSide;
     const signedQuantity = side === 'SHORT' ? -Math.abs(quantity) : quantity;
-    const marketValue = Math.abs(optional(item.notional) ?? signedQuantity * currentPrice);
+    const rawNotional = optional(item.notional) ?? signedQuantity * currentPrice;
+    const marketValue = (signedQuantity < 0 ? -1 : 1) * Math.abs(rawNotional);
     positions.push({ symbol, market: 'btc', quantity: signedQuantity, marketValue, currentPrice, costPrice, currency: 'USDT',
       unrealizedPnl: optional(item.unRealizedProfit ?? item.unrealizedProfit ?? item.unrealizedPnl) ??
         (costPrice == null ? undefined : (currentPrice - costPrice) * signedQuantity), positionPct: 0 });
   }
-  for (const item of positions) item.positionPct = totalAssets > 0 ? item.marketValue / totalAssets * 100 : 0;
+  for (const item of positions) item.positionPct = totalAssets > 0 ? Math.abs(item.marketValue) / totalAssets * 100 : 0;
   return { broker: 'binance', totalAssets, availableCash, positions, currency: 'USDT',
     cashByCurrency: [...cash.values()],
     unrealizedPnl: futuresPnl ?? (positions.some(item => item.unrealizedPnl != null)
@@ -163,11 +165,21 @@ export async function fetchLiveBinanceSnapshot(userId: string): Promise<AccountS
       (!tool.inputSchema?.required?.length || (kind === 'ticker' && tool.inputSchema.required.every(key => key === 'symbol'))));
   };
   const portfolio: BinancePortfolio = {};
-  await Promise.all((['spot', 'futures', 'futuresPositions', 'wallet'] as const).map(async kind => {
+  const kinds = ['spot', 'futures', 'futuresPositions', 'wallet'] as const;
+  const settled = await Promise.allSettled(kinds.map(async kind => {
     const tool = find(kind);
-    if (tool) portfolio[kind] = await client.callTool(tool.name);
+    if (!tool) return;
+    portfolio[kind] = await client.callTool(tool.name);
   }));
+  const failures: Array<{ kind: typeof kinds[number]; reason: unknown }> = [];
+  settled.forEach((result, index) => {
+    if (result.status === 'rejected') {
+      failures.push({ kind: kinds[index], reason: result.reason });
+      logger.warn(`Binance ${kinds[index]} account tool failed; continuing with available balances`, result.reason);
+    }
+  });
   if (portfolio.spot === undefined && portfolio.futures === undefined && portfolio.wallet === undefined) {
+    if (failures.length > 0) throw failures[0].reason;
     throw new Error('Binance account tools unavailable for this authorization');
   }
   return buildBinanceSnapshot(portfolio, async symbol => {

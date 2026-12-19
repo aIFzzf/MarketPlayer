@@ -10,14 +10,27 @@
   <script defer src="/js/treasury.js"></script>
   <script defer src="/js/research.js"></script>
   <script defer src="/js/equity-replay.js"></script>
+  <script defer src="/js/macro-lei.js"></script>
   <script defer src="/js/macro.js"></script>
 </head>
 <body>
-  <header><div><a href="/dashboard/trade.html">← 交易工作台</a><a href="/dashboard/committee.html">研究委员会 ↗</a>
-<strong>MarketPlayer</strong></div></header>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a href="/dashboard/trade.html">交易工作台</a>
+        <a href="/dashboard/decisions.html">建议溯源</a>
+        <a href="/dashboard/committee.html">研究委员会</a>
+        <a href="/dashboard/quant.html">🧪 量化回测</a>
+        <a class="active" href="/dashboard/macro.html" aria-current="page">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+        <a href="/dashboard/dashboard.html">🖥️ 后台监控</a>
+      </nav>
+    </div>
+  </header>
   <main>
     <section class="heading"><h1>宏观看板</h1><button id="reload">刷新数据</button></section>
-    <nav><a href="#monitor">我的监控</a><a href="#treasury">美债曲线与 CSV</a><a href="#research">宏观研究</a><a href="#quant">个股回测</a></nav>
+    <nav aria-label="宏观视图"><a href="#monitor">我的监控</a><a href="#treasury">美债曲线与 CSV</a><a href="#lei">领先指标 &amp; 点阵图</a><a href="#research">宏观研究</a><a href="#quant">个股回测</a></nav>
     <p id="status" role="status"></p>
     <div id="view"></div>
   </main>

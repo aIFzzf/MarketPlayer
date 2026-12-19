@@ -140,6 +140,23 @@ export function evaluateCondition(condition: QuantCondition, index: number, bars
   }
 }
 
+export function isUptrendRegime(index: number, bars: readonly Candlestick[], indicators: Indicators): boolean {
+  if (!Number.isInteger(index) || index < 119 || index >= bars.length) return false;
+  return bars[index].close > indicators.ema[120].series[index].value;
+}
+
+export function isRsiTurningUpFromOversold(
+  index: number,
+  bars: readonly Candlestick[],
+  indicators: Indicators,
+  threshold = 35,
+): boolean {
+  if (!Number.isInteger(index) || index < 1 || index >= bars.length) return false;
+  const current = indicators.rsi.get(bars[index].timestamp);
+  const previous = indicators.rsi.get(bars[index - 1].timestamp);
+  return !!current && !!previous && previous.value <= threshold && current.value > previous.value;
+}
+
 export function evaluateStrategy(group: QuantConditionGroup, index: number, bars: readonly Candlestick[], indicators: Indicators): boolean {
   if (!group.conditions.length) return false;
   const evaluate = (condition: QuantCondition) => evaluateCondition(condition, index, bars, indicators);

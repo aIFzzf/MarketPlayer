@@ -61,8 +61,12 @@ export async function runPreTradeRisk(user: User, input: Pick<OrderPreview, 'bro
     AND symbol = $3 AND market = $4 AND direction = $5 AND (created_at > $6 OR status IN ('pending', 'reconciliation'))
     ORDER BY created_at DESC LIMIT 1`, [user.id, input.broker, input.symbol, input.market, input.direction, new Date(Date.now() - ORDER_DEBOUNCE_MS)]);
   const limits = getRiskLimits(user);
-  const single = risk.projectedSinglePositionPct <= limits.singlePositionLimit;
-  const total = risk.projectedTotalPositionPct <= limits.totalPositionLimit;
+  const reducing = risk.isReducingExposure ?? (
+    risk.projectedSinglePositionPct < risk.currentSinglePositionPct &&
+    positionPct <= risk.currentSinglePositionPct
+  );
+  const single = reducing || risk.projectedSinglePositionPct <= limits.singlePositionLimit;
+  const total = reducing || risk.projectedTotalPositionPct <= limits.totalPositionLimit;
   const loss = user.maxDailyLossPct == null || risk.dailyLossPassed === true;
   const duplicate = !recent && !await isReserved(duplicateKey(user.id, input));
   const connected = !!account?.isActive && !config.COLD_START_MODE && snapshot.source === 'live' && snapshot.broker === input.broker
@@ -75,9 +79,27 @@ export async function runPreTradeRisk(user: User, input: Pick<OrderPreview, 'bro
     duplicateOrder: gate(duplicate, 'Duplicate order debounce is active'),
     brokerConnection: gate(connected, 'Active live broker connection required'),
   };
-  const reasons = Object.values(gates).flatMap(item => item.reason ? [item.reason] : []);
-  return { ...risk, gates, status: reasons.length ? 'blocked' : risk.status,
-    blockReasons: [...risk.blockReasons, ...reasons] };
+  const singleHardBlocked = !single && risk.currentSinglePositionPct >= limits.singlePositionLimit;
+  const totalHardBlocked = !total && risk.currentTotalPositionPct >= limits.totalPositionLimit;
+  const hardGateReasons = [
+    ...(singleHardBlocked && gates.singlePosition.reason ? [gates.singlePosition.reason] : []),
+    ...(totalHardBlocked && gates.totalPosition.reason ? [gates.totalPosition.reason] : []),
+    ...(gates.dailyLoss.reason ? [gates.dailyLoss.reason] : []),
+    ...(gates.duplicateOrder.reason ? [gates.duplicateOrder.reason] : []),
+    ...(gates.brokerConnection.reason ? [gates.brokerConnection.reason] : []),
+  ];
+  const status: PreviewRiskCheck['status'] =
+    risk.status === 'blocked' || hardGateReasons.length > 0
+      ? 'blocked'
+      : risk.status === 'warning' || !single || !total
+        ? 'warning'
+        : 'pass';
+  return {
+    ...risk,
+    gates,
+    status,
+    blockReasons: [...risk.blockReasons, ...hardGateReasons],
+  };
 }
 
 export async function previewOrder(userId: string, orderInput: DirectOrderInput): Promise<OrderPreview> {

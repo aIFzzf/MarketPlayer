@@ -32,32 +32,35 @@ export function parseTreasury(csv: string, year: number): TreasuryRow[] {
   return [...rows.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
 
+const CURRENT_YEAR_CACHE_TTL_MS = 10 * 60 * 1000;
+const PAST_YEAR_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const cache = new Map<number, { rows: TreasuryRow[]; expires: number }>();
 const pending = new Map<number, Promise<TreasuryRow[]>>();
-async function annual(year: number) {
+async function annual(year: number, forceRefresh = false) {
+  const isCurrentYear = year === new Date().getUTCFullYear();
   const saved = cache.get(year);
-  if (saved && saved.expires > Date.now()) return saved.rows;
+  if ((!forceRefresh || !isCurrentYear) && saved && saved.expires > Date.now()) return saved.rows;
   const active = pending.get(year);
-  if (active) return active;
+  if (!forceRefresh && active) return active;
   const url = 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/' +
     year + '/all?type=daily_treasury_yield_curve&field_tdr_date_value=' + year + '&page&_format=csv';
   const download = () => axios.get<string>(url, { responseType: 'text', timeout: 10000, maxContentLength: 1000000 })
     .then(({ data }) => parseTreasury(data, year));
   const request = download().catch(error => {
-    if (year !== new Date().getUTCFullYear()) throw error;
+    if (!isCurrentYear) throw error;
     return download();
   }).then(rows => {
-      cache.set(year, { rows, expires: Date.now() + 3600000 });
+      cache.set(year, { rows, expires: Date.now() + (isCurrentYear ? CURRENT_YEAR_CACHE_TTL_MS : PAST_YEAR_CACHE_TTL_MS) });
       return rows;
     }).finally(() => pending.delete(year));
   pending.set(year, request);
   return request;
 }
 
-export async function treasuryHistory() {
+export async function treasuryHistory(forceRefresh = false) {
   const year = new Date().getUTCFullYear();
   const years = Array.from({ length: 6 }, (_, i) => year - 5 + i);
-  const results = await Promise.allSettled(years.map(annual));
+  const results = await Promise.allSettled(years.map(y => annual(y, forceRefresh)));
   const unavailable: number[] = [];
   const rows = results.flatMap((result, i) => {
     if (result.status === 'fulfilled') return result.value;

@@ -118,6 +118,9 @@ const barkEndpoints = [
   ['https://self.example/push', 'https://self.example/push'],
   ['https://self.example/device/push', 'https://self.example/device/push'],
   ['http://self.example:8080/api/push/', 'http://self.example:8080/api/push/'],
+  ['https://self.example/bark/myDeviceKey', 'https://self.example/bark/myDeviceKey'],
+  ['https://self.example/api/v1/bark/myDeviceKey', 'https://self.example/api/v1/bark/myDeviceKey'],
+  ['https://self.example/bark/myDeviceKey/title/body', 'https://self.example/bark/myDeviceKey'],
 ];
 it.each(barkEndpoints)('posts JSON content to normalized Bark endpoint %s', async (barkUrl, endpoint) => {
   await barkChannel.send({ ...user, barkUrl }, payload);
@@ -169,6 +172,14 @@ it('silences low-urgency Telegram messages and detects API failures over HTTP 20
   post.mockResolvedValue({ data: { ok: false, description: 'private-token' } });
   await expect(telegramChannel.send(user, { ...payload, urgency: 'low' })).rejects.toThrow('Telegram');
   expect(post.mock.calls[0][1]).toMatchObject({ disable_notification: true });
+});
+it.each([
+  'http://localhost:3000/trade.html',
+  'http://127.0.0.1:3000/trade.html',
+  'http://[::1]:3000/trade.html',
+])('omits Telegram reply_markup inline URL button for loopback workbench URL %s', async workbenchUrl => {
+  await expect(telegramChannel.send(user, { ...payload, workbenchUrl })).resolves.toEqual({ messageId: '123' });
+  expect(post.mock.calls[0][1]).not.toHaveProperty('reply_markup');
 });
 it.each(['json', 'wecom', 'dingtalk', 'slack'] as const)('supports %s webhook format', async format => {
   await webhookChannel.send({ ...user, notificationPreferences: { webhook: { format } } }, payload);
@@ -317,9 +328,28 @@ it.each([
   { barkUrl: 'javascript:alert(1)' }, { notificationPreferences: { minUrgency: 'invalid' } },
   { notificationPreferences: { ntfy: { tags: ['bad\r\nheader'] } } },
   { notificationPreferences: { webhook: { format: 'invalid' } } }, { barkUrl: '********' },
+  // SSRF protection on webhookUrl and barkUrl
+  { webhookUrl: 'http://localhost:3000/hook' },
+  { webhookUrl: 'http://127.0.0.1:8080/hook' },
+  { webhookUrl: 'http://10.0.0.1/hook' },
+  { webhookUrl: 'http://169.254.169.254/latest/meta-data/' },
+  { webhookUrl: 'http://172.16.0.5/hook' },
+  { webhookUrl: 'http://192.168.1.1/hook' },
+  { webhookUrl: 'http://[::1]:3000/hook' },
+  { webhookUrl: 'http://0.0.0.0/hook' },
+  { webhookUrl: 'http://service.local/hook' },
+  { webhookUrl: 'http://metadata.google.internal/computeMetadata/v1/' },
+  { barkUrl: 'http://127.0.0.1:8080/device' },
+  { barkUrl: 'http://169.254.169.254/latest/meta-data/' },
+  { barkUrl: 'http://localhost/device' },
+  { barkUrl: 'http://bark.internal/device' },
 ])('rejects invalid settings %j', async body => {
   expect((await api('settings', 'PUT', body)).status).toBe(400);
   expect(queryOne).not.toHaveBeenCalled();
+});
+it('still accepts Bark device-key shorthand alongside SSRF protection', async () => {
+  expect((await api('settings', 'PUT', { barkUrl: 'my_device-key_123' })).status).toBe(200);
+  expect(jest.mocked(queryOne).mock.calls[0][1]).toContain('my_device-key_123');
 });
 it('supports clearing destinations and disabling all channels', async () => {
   expect((await api('settings', 'PUT', { barkUrl: null, email: null, notificationChannels: [] })).status).toBe(200);

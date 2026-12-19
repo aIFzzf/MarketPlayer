@@ -2,12 +2,20 @@ import { submitOnce } from './submission';
 import { config } from '../../config';
 import { queueBinding } from './queued-intent';
 import { randomUUID } from 'crypto';
-import { consumeOrderPreview, verifyPreviewBinding, runPreTradeRisk, reserveOrderSubmission } from './order-preview';
+import { consumeOrderPreview, verifyPreviewBinding, runPreTradeRisk, reserveOrderSubmission, OrderPreview, PreviewRiskCheck, PREVIEW_TTL_MS } from './order-preview';
+import { authorizeMcpOrderPreview, McpExecutionConfirmation } from '../broker/order-confirmation';
+import { orderPayload } from '../broker/mcp-order';
+import { getLongbridgeCredentials } from '../longbridge/connection';
+import { ensureLongbridgeOAuth } from '../longbridge/oauth';
+import { LongbridgeMcpClient } from '../longbridge/mcp-client';
+import { normalizeSymbol } from '../market-data/symbol';
 import * as db from '../../db/queries';
 import { queryOne } from '../../db/postgres';
 import { Order } from '../../models/order';
 import { Signal, SignalDelivery } from '../../models/signal';
+import { User } from '../../models/user';
 import { getBrokerAdapter } from '../broker';
+import type { BrokerOrderResult } from '../broker/types';
 import { checkRisk } from '../risk/engine';
 import { slTpEngine } from '../sl-tp/engine';
 import { logger } from '../../utils/logger';
@@ -101,7 +109,57 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
       riskCheckResult: risk, sentAt: new Date(), status: 'pending' });
     // Expiry/ignore/confirm all use conditional updates: only one can win this claim.
     // Recheck expiry in the UPDATE because quotes and risk checks may take time.
-    const orderType = preview?.orderType ?? input.orderType ?? 'LO';
+    const orderType = (preview?.orderType ?? input.orderType ?? 'LO') as 'LO' | 'MO';
+    const limitPrice = orderType === 'MO' ? undefined : (preview?.price ?? input.entryPrice ?? input.price ?? referencePrice);
+    let confirmation: McpExecutionConfirmation | undefined;
+    if (preview) {
+      confirmation = { confirmed: true, preview };
+    } else if (!queued) {
+      const confirmationSymbol = adapter.broker === 'binance' ? symbol : normalizeSymbol(symbol, market);
+      let confirmationCode: string | undefined;
+      if (adapter.broker === 'longbridge') {
+        const credentials = await getLongbridgeCredentials(userId);
+        if (credentials && 'authType' in credentials && credentials.authType === 'oauth_mcp') {
+          try {
+            const ready = await ensureLongbridgeOAuth(userId, credentials);
+            const client = new LongbridgeMcpClient(ready.mcpUrl, ready.accessToken);
+            const mcpArgs: Record<string, unknown> = {
+              symbol: confirmationSymbol,
+              side: direction === 'buy' ? 'Buy' : 'Sell',
+              order_type: orderType,
+              submitted_quantity: String(quantity),
+              time_in_force: 'Day',
+            };
+            if (orderType === 'LO') mcpArgs.submitted_price = String(limitPrice);
+            const mcpPreview = orderPayload(await client.callTool('submit_order', mcpArgs));
+            const code = mcpPreview.confirmation_code ?? mcpPreview.confirmationCode;
+            if (typeof code !== 'string' || !code.trim()) throw new Error('Missing confirmation code');
+            confirmationCode = code;
+          } catch {
+            throw new TradeError(502, 'Longbridge official order preview unavailable');
+          }
+        }
+      }
+      const deliveryPreview: OrderPreview = {
+        previewToken: randomUUID(),
+        broker: adapter.broker,
+        symbol: confirmationSymbol,
+        market,
+        direction,
+        orderType,
+        requestedQuantity: quantity,
+        normalizedQuantity: quantity,
+        price: limitPrice ?? referencePrice,
+        estimatedNotional: quantity * (limitPrice ?? referencePrice),
+        lotRuleNote: 'Confirmed delivery order',
+        adjustmentWarnings: [],
+        riskCheck: risk as PreviewRiskCheck,
+        ...(confirmationCode ? { confirmationCode } : {}),
+        expiresAt: new Date(Date.now() + PREVIEW_TTL_MS).toISOString(),
+      };
+      authorizeMcpOrderPreview(userId, deliveryPreview);
+      confirmation = { confirmed: true, preview: deliveryPreview };
+    }
     const orderToken = delivery.status === 'order_failed' ? randomUUID() : delivery.orderToken;
     const claimed = await queryOne<SignalDelivery>(`UPDATE signal_deliveries SET status = 'confirmed', confirmed_at = NOW(),
       adjusted_position_pct = $3, override_risk_warning = $4, order_token = $5, queued_intent = $7::jsonb, next_dispatch_at = NULL,
@@ -121,11 +179,10 @@ async function submitOrder(userId: string, input: OrderOptions & Partial<DirectO
     }
     let order = await db.createOrder({ deliveryId: delivery.id, userId, broker: adapter.broker,
       symbol, market, direction, quantity, referencePrice,
-      limitPrice: orderType === 'MO' ? undefined : (preview?.price ?? input.entryPrice ?? input.price),
+      limitPrice,
       orderType, orderRole: 'entry', preOrderRiskCheck: risk });
     const automatic = await createEntryProtection(order, { ...signal, ...protection });
-    const result = await submitOnce(order, claimed, () => preview
-      ? adapter.executeOrder(user, order, { confirmed: true, preview }) : adapter.executeOrder(user, order));
+    const result = await submitOnce(order, claimed, () => adapter.executeOrder(user, order, confirmation));
     if (!result.success) {
       await db.updateOrderStatus(order.id, 'failed', { failureType: result.failureType, failureMessage: result.failureMessage });
       publishTradingEvent('order', { ...order, status: 'failed', failureMessage: result.failureMessage }, userId);
@@ -158,6 +215,12 @@ export async function ignoreDelivery(userId: string, deliveryId: string): Promis
 
 export const abandonDelivery = ignoreDelivery;
 
+type CancelOrderWithContext = (
+  user: User,
+  brokerOrderId: string,
+  context?: { symbol?: string; market?: string },
+) => Promise<BrokerOrderResult>;
+
 export async function cancelEntryOrder(userId: string, orderId: string) {
   return withUserTradingLock(userId, async () => {
     const user = await db.getUserById(userId);
@@ -168,7 +231,8 @@ export async function cancelEntryOrder(userId: string, orderId: string) {
       throw new TradeError(409, 'Order cannot be cancelled directly');
     }
     const adapter = getBrokerAdapter(order.broker);
-    const result = await adapter.cancelOrder(user, order.brokerOrderId);
+    const cancelOrder = adapter.cancelOrder.bind(adapter) as CancelOrderWithContext;
+    const result = await cancelOrder(user, order.brokerOrderId, { symbol: order.symbol, market: order.market });
     if (!result.success) throw new TradeError(502, result.failureMessage ?? 'Cancellation failed');
     const detail = await adapter.orderDetail?.(order.brokerOrderId, userId);
     if (detail) {
@@ -178,6 +242,51 @@ export async function cancelEntryOrder(userId: string, orderId: string) {
     }
     await adapter.invalidatePositionCache(userId).catch(error => logger.warn('Order cache invalidation deferred', error));
     return { orderId, status: detail?.status ?? order.status, cancellationRequested: true };
+  });
+}
+
+export async function resolveReconciliationOrder(
+  userId: string,
+  orderId: string,
+  resolution: 'cancelled' | 'filled',
+): Promise<Order> {
+  return withUserTradingLock(userId, async () => {
+    validateActiveUser(await db.getUserById(userId));
+    const order = await db.getOrder(orderId);
+    if (!order || order.userId !== userId) throw new TradeError(404, 'Order not found');
+    if (order.status !== 'reconciliation') {
+      throw new TradeError(409, 'Order is not in reconciliation state', { currentStatus: order.status });
+    }
+    const failureMessage = resolution === 'filled'
+      ? '用户已人工核对：标记已成交并解锁'
+      : '用户已人工核对：标记已撤单并解锁';
+    const extra = resolution === 'filled'
+      ? { failureMessage, filledQuantity: order.filledQuantity || order.quantity }
+      : { failureMessage };
+    await db.updateOrderStatus(order.id, resolution, extra);
+    if (order.deliveryId) {
+      const delivery = await db.getDelivery(order.deliveryId);
+      if (delivery && delivery.userId === userId && delivery.status === 'reconciliation') {
+        await setDeliveryStatus(delivery, resolution === 'filled' ? 'completed' : 'order_failed');
+      }
+    }
+    const updated: Order = { ...order, status: resolution, ...extra };
+    logger.info('Reconciliation order resolved by user', {
+      audit: 'reconciliation_resolved',
+      userId,
+      orderId: order.id,
+      deliveryId: order.deliveryId,
+      broker: order.broker,
+      symbol: order.symbol,
+      market: order.market,
+      previousStatus: order.status,
+      resolution,
+      resolvedAt: new Date().toISOString(),
+    });
+    publishTradingEvent('order', updated, userId);
+    await getBrokerAdapter(order.broker).invalidatePositionCache(userId)
+      .catch(error => logger.warn('Order cache invalidation deferred', error));
+    return updated;
   });
 }
 

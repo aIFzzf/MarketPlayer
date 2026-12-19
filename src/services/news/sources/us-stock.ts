@@ -1,8 +1,33 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { SourceCooldownStore, TtlSingleFlightCache } from '../utils/cooldown';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
+
+const US_CACHE_TTL_MS = 3 * 60 * 1000;
+const DAILY_LIMIT_BASE_MS = 60 * 60 * 1000;
+const DAILY_LIMIT_MAX_MS = 6 * 60 * 60 * 1000;
+const RATE_LIMIT_BASE_MS = 10 * 60 * 1000;
+const RATE_LIMIT_MAX_MS = 60 * 60 * 1000;
+const TRANSIENT_BASE_MS = 5 * 60 * 1000;
+const TRANSIENT_MAX_MS = 30 * 60 * 1000;
+
+const cooldowns = new SourceCooldownStore();
+const usNewsCache = new TtlSingleFlightCache<Partial<NewsItem>[]>(
+  US_CACHE_TTL_MS,
+  items => items.length > 0,
+);
+const yahooUsCache = new TtlSingleFlightCache<Partial<NewsItem>[]>(
+  US_CACHE_TTL_MS,
+  items => items.length > 0,
+);
+
+export function resetUSStockNewsStateForTests(): void {
+  cooldowns.clear();
+  usNewsCache.clear();
+  yahooUsCache.clear();
+}
 
 interface AlphaVantageNewsItem {
   title: string;
@@ -16,6 +41,7 @@ interface AlphaVantageNewsItem {
 interface AlphaVantageNewsResponse {
   feed?: AlphaVantageNewsItem[];
   Information?: string;
+  Note?: string;
 }
 
 interface AlphaVantageQuoteResponse {
@@ -44,84 +70,152 @@ function buildTimeFrom(): string {
 // ─── Yahoo Finance RSS fallback（无需 API key）────────────────────────────────
 
 async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
-  const symbols = config.NEWS_SYMBOLS_US;
-  const results: Partial<NewsItem>[] = [];
-  const seen = new Set<string>();
-
-  await Promise.allSettled(symbols.map(async (symbol) => {
-    const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(symbol)}&region=US&lang=en-US`;
-    try {
-      const res = await proxyAwareFetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) return;
-      const xml = await res.text();
-      for (const { title, link, description, publishedAt } of parseRSSItems(xml)) {
-        if (seen.has(link)) continue;
-        seen.add(link);
-        results.push({
-          source: 'yahoo_finance_us',
-          externalId: link,
-          title,
-          content: description || undefined,
-          url: link,
-          market: 'us',
-          symbols: [symbol],
-          triggerType: 'news',
-          aiProcessed: false,
-          publishedAt,
-        });
-      }
-    } catch { /* 单个 symbol 失败不影响其他 */ }
-  }));
-
-  logger.info(`Fetched ${results.length} US news items via Yahoo Finance RSS`);
-  return results.slice(0, 20);
-}
-
-export async function fetchUSStockNews(): Promise<Partial<NewsItem>[]> {
-  const apiKey = config.ALPHA_VANTAGE_API_KEY;
-  if (!apiKey) {
-    logger.warn('ALPHA_VANTAGE_API_KEY not set, falling back to Yahoo Finance RSS');
-    return fetchUSStockNewsViaYahoo();
+  if (cooldowns.isCoolingDown('yahoo_us_rss')) {
+    return [];
   }
 
-  const tickers = config.NEWS_SYMBOLS_US.join(',');
-  const timeFrom = buildTimeFrom();
-  const url = `https://www.alphavantage.co/query?function=NEWS_SENTIMENT&tickers=${tickers}&time_from=${timeFrom}&limit=20&apikey=${apiKey}`;
+  return yahooUsCache.getOrLoad(async () => {
+    const symbols = config.NEWS_SYMBOLS_US;
+    const results: Partial<NewsItem>[] = [];
+    const seen = new Set<string>();
+    let sawRateLimit = false;
+    let sawOk = false;
 
-  try {
-    const res = await proxyAwareFetch(url, { signal: AbortSignal.timeout(15000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await Promise.allSettled(symbols.map(async (symbol) => {
+      const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(symbol)}&region=US&lang=en-US`;
+      try {
+        const res = await proxyAwareFetch(url, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (res.status === 429) {
+          sawRateLimit = true;
+          return;
+        }
+        if (!res.ok) return;
+        sawOk = true;
+        const xml = await res.text();
+        for (const { title, link, description, publishedAt } of parseRSSItems(xml)) {
+          const canonicalUrl = canonicalizeNewsUrl(link) || link;
+          if (seen.has(canonicalUrl)) continue;
+          seen.add(canonicalUrl);
+          results.push({
+            source: 'yahoo_finance_us',
+            externalId: canonicalUrl,
+            title,
+            content: description || undefined,
+            url: canonicalUrl,
+            market: 'us',
+            symbols: [symbol],
+            triggerType: 'news',
+            aiProcessed: false,
+            publishedAt,
+          });
+        }
+      } catch { /* 单个 symbol 失败不影响其他 */ }
+    }));
 
-    const data = await res.json() as AlphaVantageNewsResponse;
-
-    if (data.Information) {
-      logger.warn(`Alpha Vantage rate limit: ${data.Information}`);
+    if (sawRateLimit && !sawOk && results.length === 0) {
+      const { cooldownMs, newlyEntered } = cooldowns.markFailure('yahoo_us_rss', {
+        baseMs: RATE_LIMIT_BASE_MS,
+        maxMs: RATE_LIMIT_MAX_MS,
+      });
+      if (newlyEntered) {
+        logger.warn(`Yahoo Finance US RSS rate-limited (HTTP 429); cooling down for ${Math.round(cooldownMs / 60000)}m`);
+      }
       return [];
     }
 
-    const feed = data.feed ?? [];
-    return feed.slice(0, 20).map((item): Partial<NewsItem> => ({
-      source: 'alpha_vantage',
-      externalId: item.url,
-      title: item.title,
-      content: item.summary,
-      url: item.url,
-      market: 'us',
-      symbols: (item.ticker_sentiment ?? [])
-        .filter(t => parseFloat(t.relevance_score) > 0.3)
-        .map(t => t.ticker),
-      triggerType: 'news',
-      aiProcessed: false,
-      publishedAt: parseAlphaVantageDate(item.time_published),
-    }));
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.error(`fetchUSStockNews failed: ${msg}`);
-    return [];
-  }
+    if (sawOk) cooldowns.markSuccess('yahoo_us_rss');
+    logger.info(`Fetched ${results.length} US news items via Yahoo Finance RSS`);
+    return results.slice(0, 20);
+  });
+}
+
+export async function fetchUSStockNews(): Promise<Partial<NewsItem>[]> {
+  return usNewsCache.getOrLoad(async () => {
+    const apiKey = config.ALPHA_VANTAGE_API_KEY;
+    if (!apiKey) {
+      if (!cooldowns.isCoolingDown('alpha_vantage_missing_key')) {
+        cooldowns.markFailure('alpha_vantage_missing_key', {
+          baseMs: DAILY_LIMIT_MAX_MS,
+          maxMs: DAILY_LIMIT_MAX_MS,
+        });
+        logger.warn('ALPHA_VANTAGE_API_KEY not set, falling back to Yahoo Finance RSS');
+      }
+      return fetchUSStockNewsViaYahoo();
+    }
+
+    if (cooldowns.isCoolingDown('alpha_vantage_news')) {
+      return fetchUSStockNewsViaYahoo();
+    }
+
+    const tickers = config.NEWS_SYMBOLS_US.join(',');
+    const timeFrom = buildTimeFrom();
+    const url = `https://www.alphavantage.co/query?function=NEWS_SENTIMENT&tickers=${tickers}&time_from=${timeFrom}&limit=20&apikey=${apiKey}`;
+
+    try {
+      const res = await proxyAwareFetch(url, { signal: AbortSignal.timeout(15000) });
+      if (res.status === 429) {
+        const { cooldownMs, newlyEntered } = cooldowns.markFailure('alpha_vantage_news', {
+          baseMs: RATE_LIMIT_BASE_MS,
+          maxMs: RATE_LIMIT_MAX_MS,
+          retryAfterHeader: res.headers.get('retry-after'),
+        });
+        if (newlyEntered) {
+          logger.warn(`Alpha Vantage rate-limited (HTTP 429); cooling down for ${Math.round(cooldownMs / 60000)}m, falling back to Yahoo Finance RSS`);
+        }
+        return fetchUSStockNewsViaYahoo();
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+      const data = await res.json() as AlphaVantageNewsResponse;
+      const limitMessage = data.Information ?? data.Note;
+      if (limitMessage) {
+        const isDailyLimit = /per day|25 requests|daily/i.test(limitMessage);
+        const { cooldownMs, newlyEntered } = cooldowns.markFailure('alpha_vantage_news', {
+          baseMs: isDailyLimit ? DAILY_LIMIT_BASE_MS : RATE_LIMIT_BASE_MS,
+          maxMs: isDailyLimit ? DAILY_LIMIT_MAX_MS : RATE_LIMIT_MAX_MS,
+        });
+        if (newlyEntered) {
+          logger.warn(`Alpha Vantage rate limit (${Math.round(cooldownMs / 60000)}m cooldown, falling back to Yahoo Finance RSS): ${limitMessage}`);
+        }
+        return fetchUSStockNewsViaYahoo();
+      }
+
+      cooldowns.markSuccess('alpha_vantage_news');
+      const feed = data.feed ?? [];
+      const items = feed.slice(0, 20).map((item): Partial<NewsItem> => {
+        const canonicalUrl = canonicalizeNewsUrl(item.url) || item.url;
+        return {
+          source: 'alpha_vantage',
+          externalId: canonicalUrl,
+          title: item.title,
+          content: item.summary,
+          url: canonicalUrl,
+          market: 'us',
+          symbols: (item.ticker_sentiment ?? [])
+            .filter(t => parseFloat(t.relevance_score) > 0.3)
+            .map(t => t.ticker),
+          triggerType: 'news',
+          aiProcessed: false,
+          publishedAt: parseAlphaVantageDate(item.time_published),
+        };
+      });
+
+      return items.length > 0 ? items : fetchUSStockNewsViaYahoo();
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const { cooldownMs, newlyEntered } = cooldowns.markFailure('alpha_vantage_news', {
+        baseMs: TRANSIENT_BASE_MS,
+        maxMs: TRANSIENT_MAX_MS,
+      });
+      if (newlyEntered) {
+        logger.warn(`fetchUSStockNews failed (${msg}); cooling down for ${Math.round(cooldownMs / 60000)}m, falling back to Yahoo Finance RSS`);
+      }
+      return fetchUSStockNewsViaYahoo();
+    }
+  });
 }
 
 export async function getUSStockPrice(symbol: string): Promise<number | null> {

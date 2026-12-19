@@ -16,7 +16,10 @@ import { initAllFutuConnections } from './services/futu/connection';
 import { startAllFetchers } from './services/scheduler/news-fetcher';
 import { startExpiryChecker } from './services/scheduler/expiry-checker';
 import { startDailyReviewScheduler, drainDailyReviewScheduler } from './services/scheduler/daily-review-scheduler';
+import { startPreMarketSchedulers, drainPreMarketSchedulers } from './services/scheduler/pre-market-scheduler';
+import { startWeeklyEventsScheduler, drainWeeklyEventsScheduler } from './services/scheduler/weekly-events';
 import { startQuantTrainerScheduler, drainQuantTrainerScheduler } from './services/scheduler/quant-trainer-scheduler';
+import { drainLoopJobs } from './services/quant/loop-job-manager';
 import { logger } from './utils/logger';
 import { config } from './config';
 import { slTpEngine } from './services/sl-tp/engine';
@@ -52,13 +55,25 @@ export async function bootstrap() {
       logger.warn(`Discord error: ${error.message}`);
     }
     
-    // 4. 启动 BullMQ Workers
+    // 4. 启动 BullMQ Workers（使用 autorun: false，确保在 Postgres/Redis/迁移就绪后再开始消费）
     logger.info('Starting BullMQ workers...');
-    // newsWorker、orderWorker、remindWorker、deliveryWorker 已在导入时自动启动
+    for (const worker of [newsWorker, orderWorker, remindWorker, deliveryWorker]) {
+      if (typeof worker.run === 'function' && !worker.isRunning?.()) {
+        void worker.run().catch((error: unknown) => {
+          logger.error('BullMQ worker run loop failed:', error);
+        });
+      }
+    }
 
     // 5. 启动定时任务
     logger.info('Starting scheduled tasks...');
-    scheduledTasks.push(...startAllFetchers(), startExpiryChecker(), startDailyReviewScheduler());
+    scheduledTasks.push(
+      ...startAllFetchers(),
+      startExpiryChecker(),
+      startDailyReviewScheduler(),
+      ...startPreMarketSchedulers(),
+      startWeeklyEventsScheduler(),
+    );
     const tracking = startSignalTracking();
     if (tracking) scheduledTasks.push(tracking);
     const recovery = startOrderRecovery();
@@ -127,7 +142,10 @@ export function shutdown(): Promise<void> {
     await close('order recovery', drainOrderRecovery);
     await close('daily equity scheduler', drainDailyEquity);
     await close('daily review scheduler', () => drainDailyReviewScheduler());
+    await close('pre-market schedulers', () => drainPreMarketSchedulers());
+    await close('weekly events scheduler', () => drainWeeklyEventsScheduler());
     await close('quant trainer scheduler', () => drainQuantTrainerScheduler());
+    await close('quant background loop jobs', () => drainLoopJobs());
     const closingHttp = close('HTTP server', () => closeServer(apiServer.httpServer));
     const closingMcp = close('MCP server', () => closeServer(mcpServer));
     await close('WebSocket hub', () => apiServer.webSocketHub.shutdown());
@@ -149,7 +167,31 @@ export function shutdown(): Promise<void> {
   return shutdownPromise;
 }
 
+const TRANSIENT_SOCKET_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+
+function isTransientNetworkError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === 'string' && TRANSIENT_SOCKET_CODES.has(code)) return true;
+  const message = (error as { message?: unknown }).message;
+  return typeof message === 'string' && /socket disconnected before secure TLS|ECONNRESET|socket hang up/i.test(message);
+}
+
 if (require.main === module) {
+  process.on('uncaughtException', (error) => {
+    if (isTransientNetworkError(error)) {
+      logger.warn(`Recovered from transient uncaught network error: ${error.message}`, {
+        code: (error as { code?: unknown }).code,
+        host: (error as { host?: unknown }).host,
+      });
+      return;
+    }
+    logger.error('Fatal uncaughtException, shutting down:', error);
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    logger.warn(`Unhandled promise rejection: ${reason instanceof Error ? reason.message : String(reason)}`);
+  });
   bootstrap().catch((error) => {
     logger.error('Unhandled error in bootstrap:', error);
     process.exitCode = 1;

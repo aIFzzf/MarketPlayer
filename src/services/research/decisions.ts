@@ -84,6 +84,13 @@ export async function decision(owner: string, kind: Kind, id: string): Promise<D
       facts: { params: r.params, runId: r.runId, engine: r.engine, signalDay: r.trace?.signalDay, macroDay: r.trace?.macroDay } }];
     for (const e of r.evidence) steps.push({ key: 'e-' + e.id, title: e.role, summary: e.label + ' · ' + e.detail,
       facts: e.id === 'N' ? r.events : e });
+    for (const event of r.events) {
+      if (!event.id) continue;
+      const impact = event.impact;
+      steps.push({ key: 'event-' + event.id, title: '新闻事件 · ' + event.source,
+        summary: event.title + (impact ? ' · 事件解读 ' + impact.directionLabel + ' · ' + impact.analysis : ''),
+        facts: event });
+    }
     for (const [i, stage] of (r.trace?.stages ?? []).entries()) {
       for (const [j,c] of stage.checks.entries()) steps.push({ key: 'rule-' + i + '-' + j, title: stage.name + ' · ' + c.name,
         summary: c.observed + ' · 触发条件 ' + c.condition + (c.triggered ? ' · 已触发' : ' · 未触发'), facts: c });
