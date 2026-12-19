@@ -1359,3 +1359,119 @@ describe('Small-Cap Earnings, Pundit Hypotheticals, Pending Investigations, and 
     }
   });
 });
+
+describe('Research Tracker, Newsletter Digest & Earnings Preview Push Guards', () => {
+  const falsePositiveItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Omdia industry LED display shipment research note',
+      {
+        source: 'wallstreetcn',
+        title: 'Omdia：2026年第三季度全球LED视频显示屏出货量同比增长2%，收入增长4.4%',
+        content: '根据Omdia的最新研究，2026年第三季度全球LED视频显示屏出货量同比增长2%，收入重回增长，同比增长4.4%。',
+        market: 'macro',
+      },
+    ],
+    [
+      'IDC global smartphone shipment tracker note',
+      {
+        source: 'wallstreetcn',
+        title: 'IDC: Global smartphone shipments rose 3.1% year over year in Q3',
+        market: 'us',
+      },
+    ],
+    [
+      'CNBC pre-earnings "Here\'s what to expect" preview',
+      {
+        source: 'cnbc',
+        title: '耐克将于盘后公布财报。这是值得期待的',
+        content: "Nike is set to report earnings after the bell. Here's what to expect   CNBC",
+        market: 'us',
+      },
+    ],
+    [
+      'Wells Fargo pre-earnings price-target cut with ticker name in between',
+      {
+        source: 'yahoo_finance_us',
+        title: '富国银行 (Wells Fargo) 在财报发布前将美光目标削减 39%',
+        content: '原始标题: Wells Fargo Cuts Micron Target 39% Hours Before Earnings',
+        market: 'us',
+      },
+    ],
+    [
+      'Cointelegraph Hodler\'s Digest magazine roundup',
+      {
+        source: 'cointelegraph',
+        title: '朝鲜黑客斩获创纪录的 80 亿美元，人工智能 IPO 可能冲击加密货币：Hodler’s Digest',
+        url: 'https://cointelegraph.com/magazine/north-korean-hackers-record-8b-haul-ai-ipos-could-hit-crypto-hodlers-digest',
+        market: 'btc',
+      },
+    ],
+    [
+      'The Block newsletter briefing retrospective',
+      {
+        source: 'theblock',
+        title: '比特币下跌 32%。代币化资产增长 65%',
+        content: '原始标题: Bitcoin Fell 32%. Tokenized Assets Grew 65%',
+        url: 'https://www.theblock.co/newsletters/tokenization-briefing/2026-12-17-bitcoin-fell-32-tokenized-assets-grew-65-455688',
+        market: 'btc',
+      },
+    ],
+    [
+      'Stock Market Today daily wrap column',
+      {
+        source: 'yahoo_finance_us',
+        title: '今日股市，12 月 17 日：英伟达 (Nvidia) 在美光 (Micron) 财报公布之前，因 AI 芯片需求更新而上涨',
+        content: '原始标题: Stock Market Today, Dec. 17: Nvidia Jumps on Renewed AI-Chip Demand Ahead of Micron Earnings',
+        market: 'us',
+      },
+    ],
+    [
+      'SeekingAlpha "in charts" visual recap',
+      {
+        source: 'seekingalpha',
+        title: '美光图表：第一季度 DRAM、NAND 营收同比增速放缓',
+        content: 'Micron in charts: DRAM, NAND Y/Y revenue growth slow down in Q1',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine company earnings releases and mega-cap delivery numbers', () => {
+    const genuineItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'wsj',
+        title: '美光收入增长飙升，回购授权增加 360 亿美元',
+        content: '原始标题: Micron Revenue Growth Soars, Buyback Authorization Boosted by $36 Billion',
+        market: 'us',
+      },
+      {
+        source: 'seekingalpha',
+        title: 'Nike GAAP 每股收益为 0.37 美元，收入为 11B 美元，低于预期 1 亿美元',
+        content: 'Nike GAAP EPS of $0.37 in-line, revenue of $11B misses by $100M',
+        market: 'us',
+      },
+      {
+        source: 'reuters',
+        title: '特斯拉第四季度交付量同比增长 12% 超预期',
+        market: 'us',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
