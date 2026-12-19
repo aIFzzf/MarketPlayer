@@ -1166,3 +1166,88 @@ describe('Push Gate Noise Leaks Guard (Regional CB Suffix, Jawboning, Listicles,
     }
   });
 });
+
+describe('Analyst Upside Targets, Live-Coverage Wraps, and Year-Ahead Outlook Guard', () => {
+  const noiseItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Investment bank stock upside projection (CN + EN original)',
+      {
+        source: 'yahoo_finance_us',
+        title: '摩根士丹利预计 2027 年微软股票将上涨 54%',
+        content: 'The investment bank names Microsoft its preferred large-cap software stock.\n\n原始标题: Morgan Stanley Sees 54% Upside for Microsoft Stock in 2027',
+        market: 'us',
+        symbols: ['MSFT'],
+      },
+    ],
+    [
+      'Analyst upside projection with deal mention',
+      {
+        source: 'yahoo_finance_us',
+        title: '花旗表示，Reddit 的 Google 交易延期为新的人工智能收入机会打开了大门——预计 RDDT 股票将上涨 85%',
+        content: 'Citi expects Reddit to sign a longer-term agreement with Google.\n\n原始标题: Reddit’s Google Deal Extension Opens Door To New AI Revenue Opportunities, Says Citi — Sees 85% Upside For RDDT Stock',
+        market: 'us',
+        symbols: ['RDDT'],
+      },
+    ],
+    [
+      'Former strategist percentage drop prediction',
+      {
+        source: 'marketwatch',
+        title: '标准普尔 500 指数两天内上涨了 4.4%。美林前技术分析主管预计未来将下跌 12%。',
+        content: '原始标题: The S&P 500 just jumped 4.4% in two days. Merrill Lynch’s former head of technical analysis sees a 12% drop ahead.',
+        market: 'macro',
+      },
+    ],
+    [
+      'Live-coverage daily market wrap (CN + EN original)',
+      {
+        source: 'yahoo_finance_btc',
+        title: '今日股市：道指在通胀调查之前上涨；美光科技盈利大幅跳水（现场报道）',
+        content: 'The Dow Jones index rises Friday ahead of a key inflation survey.\n\n原始标题: Stock Market Today: Dow Rises Ahead Of Inflation Survey; Micron Dives On Earnings (Live Coverage)',
+        market: 'btc',
+      },
+    ],
+    [
+      'Central bank year-ahead retrospective/outlook commentary',
+      {
+        source: 'reuters',
+        title: '今年大多数主要央行一致加息，但 2027 年看起来有所不同',
+        content: 'Most major central banks hiked in unison this year, but 2027 looks different',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(noiseItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass real >=5% stock moves and mega-cap earnings shocks', () => {
+    const realMoves: Array<Partial<NewsItem>> = [
+      {
+        source: 'reuters',
+        title: '英伟达股价暴跌 8%，因出口管制打击数据中心收入指引',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+      {
+        source: 'bloomberg',
+        title: 'Apple shares surge 6% after quarterly revenue beats estimates',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ];
+
+    for (const item of realMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
