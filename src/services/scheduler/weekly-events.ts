@@ -1,6 +1,6 @@
 import cron, { ScheduledTask } from 'node-cron';
 import { getAllUsers, getUserById } from '../../db/queries';
-import { User } from '../../models/user';
+import { isSyntheticUser, selectBroadcastSubscribers, User } from '../../models/user';
 import { logger } from '../../utils/logger';
 import { getForwardMacroTimeline, MacroTimelineEvent } from '../market-data/macro-timeline';
 import { createNotificationPayload } from '../notification/payload';
@@ -78,19 +78,13 @@ export async function runWeeklyEventsPush(options: {
   if ('userId' in options) {
     if (options.userId) {
       const user = await getUserById(options.userId).catch(() => null);
-      if (user && user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0) {
+      if (user && user.isActive && !isSyntheticUser(user) && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0) {
         targets = [user];
       }
     }
   } else {
     const users = await getAllUsers().catch(() => [] as User[]);
-    targets = users.filter(
-      user =>
-        user.isActive &&
-        Array.isArray(user.notificationChannels) &&
-        user.notificationChannels.length > 0 &&
-        user.notificationPreferences?.events?.daily_review !== false,
-    );
+    targets = selectBroadcastSubscribers(users, 'daily_review');
   }
 
   let sentUsers = 0;

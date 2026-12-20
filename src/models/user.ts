@@ -4,6 +4,29 @@ export const NOTIFICATION_CHANNELS = ['discord', 'feishu', 'email', 'telegram', 
 export type NotificationChannelName = typeof NOTIFICATION_CHANNELS[number];
 export type NotificationEventType = 'news' | 'signal' | 'order' | 'protection' | 'daily_review' | 'pre_market';
 export type NotificationUrgency = 'low' | 'normal' | 'high' | 'critical';
+
+const SYNTHETIC_DISCORD_ID_RE = /^(?:paper-bt-|paper-backtest-|test_user_)/i;
+
+/** Returns true for synthetic backtest or smoke-test user rows that must never receive notifications. */
+export function isSyntheticUser(user: Pick<User, 'discordUserId'> | null | undefined): boolean {
+  const discordId = typeof user?.discordUserId === 'string' ? user.discordUserId.trim() : '';
+  return discordId.length > 0 && SYNTHETIC_DISCORD_ID_RE.test(discordId);
+}
+
+/** Filters active, non-synthetic subscribers with an enabled delivery channel and event opt-in. */
+export function selectBroadcastSubscribers(
+  users: readonly User[],
+  eventType: NotificationEventType,
+  options: { requireExplicitChannels?: boolean } = {},
+): User[] {
+  const requireExplicit = options.requireExplicitChannels ?? true;
+  return users.filter(user => {
+    if (!user.isActive || isSyntheticUser(user)) return false;
+    const channels = requireExplicit ? user.notificationChannels : (user.notificationChannels ?? ['discord']);
+    if (!Array.isArray(channels) || channels.length === 0) return false;
+    return user.notificationPreferences?.events?.[eventType] !== false;
+  });
+}
 export interface NotificationPreferences {
   events?: Partial<Record<NotificationEventType, boolean>>;
   minUrgency?: NotificationUrgency;

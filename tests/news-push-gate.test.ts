@@ -1569,4 +1569,33 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
       expect(scored.score).toBeGreaterThanOrEqual(75);
     }
   });
+
+  it('skips synthetic paper-bt, paper-backtest, and test_user subscribers during news broadcasts', async () => {
+    const syntheticUsers: User[] = [
+      { ...testUser, id: 'user-paper-bt', discordUserId: 'paper-bt-weekly-momentum-reserve', notificationChannels: ['discord'] },
+      { ...testUser, id: 'user-paper-backtest', discordUserId: 'paper-backtest-fib-pullback', notificationChannels: ['discord'] },
+      { ...testUser, id: 'user-test', discordUserId: 'test_user_123', notificationChannels: ['discord'] },
+    ];
+    jest.mocked(getAllUsers).mockResolvedValue([...syntheticUsers, testUser]);
+
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'reuters',
+      title: 'Fed cuts interest rates by 25 bps',
+      market: 'macro',
+    }));
+
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+    expect(notificationRegistry.dispatch).toHaveBeenCalledWith(testUser, expect.any(Object), expect.any(Object));
+
+    jest.mocked(notificationRegistry.dispatch).mockClear();
+
+    await pushVipBreakingNewsToSubscribers(makeNews({
+      source: 'vip_social',
+      title: 'Powell announces emergency 50 bps rate cut',
+      market: 'macro',
+    }));
+
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+    expect(notificationRegistry.dispatch).toHaveBeenCalledWith(testUser, expect.any(Object), expect.any(Object));
+  });
 });

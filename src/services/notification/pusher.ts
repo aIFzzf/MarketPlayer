@@ -6,7 +6,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { getUserById, getOrder, getSignal, getAllUsers } from '../../db/queries';
 import { redisClient } from '../../db/redis';
 import { Order, PositionProtection } from '../../models/order';
-import { NotificationChannelName, User } from '../../models/user';
+import { NotificationChannelName, selectBroadcastSubscribers, User } from '../../models/user';
 import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import { AnalysisResult } from '../ai/analyzer';
@@ -273,20 +273,14 @@ export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysi
   return result;
 }
 
-export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void> {
-  const importance = scoreNewsImportance(newsItem);
-  if (!importance.pushEligible) return;
+async function dispatchNewsBroadcastToSubscribers(
+  newsItem: NewsItem,
+  importance: NewsImportanceScore,
+  payload: NotificationPayload,
+): Promise<void> {
   const users = await getAllUsers().catch(() => [] as User[]);
-  const targets = users.filter(user =>
-    user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
-    && user.notificationPreferences?.events?.news !== false);
+  const targets = selectBroadcastSubscribers(users, 'news');
   if (!targets.length) return;
-  const impact = analyzeNewsImpact(newsItem);
-  const body = formatNewsPushBody(newsItem);
-  const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, body, {
-    market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
-    importanceScore: importance.score, importanceTier: importance.tier,
-  });
   await Promise.allSettled(targets.map(async user => {
     if (!await authorizeNewsPushForUser(user.id, newsItem, importance)) return;
     const deliveries = await pushNotification(user, payload);
@@ -296,16 +290,23 @@ export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void
   }));
 }
 
+export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void> {
+  const importance = scoreNewsImportance(newsItem);
+  if (!importance.pushEligible) return;
+  const impact = analyzeNewsImpact(newsItem);
+  const body = formatNewsPushBody(newsItem);
+  const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, body, {
+    market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+    importanceScore: importance.score, importanceTier: importance.tier,
+  });
+  await dispatchNewsBroadcastToSubscribers(newsItem, importance, payload);
+}
+
 export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Promise<void> {
   const importance = scoreNewsImportance(newsItem);
   if (isDemoNews(newsItem) || !importance.pushEligible) return;
   const impact = analyzeNewsImpact(newsItem);
   publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact } });
-  const users = await getAllUsers().catch(() => [] as User[]);
-  const targets = users.filter(user =>
-    user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
-    && user.notificationPreferences?.events?.news !== false);
-  if (!targets.length) return;
   const body = formatNewsPushBody(newsItem);
   const baseTitle = newsItem.title.startsWith('🔴') ? newsItem.title : `🔴 ${newsItem.title}`;
   const title = `${baseTitle} [${impact.directionLabel}]`;
@@ -316,13 +317,7 @@ export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Prom
     }),
     urgency: importance.tier === 'critical' ? 'high' : 'high',
   };
-  await Promise.allSettled(targets.map(async user => {
-    if (!await authorizeNewsPushForUser(user.id, newsItem, importance)) return;
-    const deliveries = await pushNotification(user, payload);
-    if (didDeliverAnyChannel(deliveries)) {
-      await recordNewsPushQuota(user.id, importance);
-    }
-  }));
+  await dispatchNewsBroadcastToSubscribers(newsItem, importance, payload);
 }
 
 export async function sendTextToUser(user: User, text: string, payload = createNotificationPayload('order', 'MarketPlayer 通知', text)): Promise<PushResult> {
