@@ -241,4 +241,37 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    { title: "Check out On Holding AG's stock price (ONON) in real time", source: 'cnbc' },
+    { title: "Check out SPGSCI NA CP TR's stock price (.SPGSHGTR) in real time", source: 'cnbc' },
+    { title: '实时查看On Holding AG的股价（ONON）', content: "Check out On Holding AG's stock price (ONON) in real time", source: 'cnbc' },
+    { title: '实时查看三菱UFJ金融集团公司的股价（8306.T-JP&--SOURCE=OTS）', source: 'cnbc' },
+    { title: 'TSLA, AMZN, NVDA, GME, VLO, MSFT, TGT, MSFT, HD, BABA - Stock Price, Quote', source: 'cnbc' },
+    { title: 'ESCV1、SPX、SPY、DIA、QQQ - 股票价格、报价', source: 'cnbc' },
+    { title: 'Transportation News: Airlines, Autos, Roads and Rails', source: 'cnbc' },
+    { title: '交通新闻：航空、汽车、公路和铁路', source: 'cnbc' },
+    { title: 'Politics & Policy', source: 'cnbc' },
+    { title: '政治与政策', source: 'cnbc' },
+    { title: 'Latest News', source: 'cnbc' },
+    { title: 'NVIDIA Corp.', url: 'https://www.cnbc.com/quotes/NVDA', source: 'cnbc' },
+  ])('filters out quote pages and section index stubs before persistence and push: %j', item => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'quote_or_section_stub' });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'quote_or_section_stub' });
+  });
+
+  it('rejects bare section index stub "Analysis" across ingestion and push gates', () => {
+    const item = { title: 'Analysis', source: 'cnbc' };
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+
+  it.each([
+    'Apple stock price jumps 8% after beating quarterly earnings',
+    'Nvidia shares rally as AI chip orders surge',
+  ])('preserves genuine news titles containing price words: %s', title => {
+    expect(isHighSignalNews({ title, source: 'cnbc' }).pass).toBe(true);
+  });
 });

@@ -34,9 +34,10 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   priorityNews(item: Partial<NewsItem>): NewsQualityResult;
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
   isRoutineDividendNotice(headlines: string[]): boolean;
+  isQuoteOrSectionStub(item: Partial<NewsItem>): boolean;
 };
 
-export const { isDemoNews } = qualityFilter;
+export const { isDemoNews, isQuoteOrSectionStub } = qualityFilter;
 
 export function headlineKey(item: Partial<NewsItem>): string {
   const cleaned = stripHeadlineDecorations(item.title || '');
