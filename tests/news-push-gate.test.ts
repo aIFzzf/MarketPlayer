@@ -1570,3 +1570,82 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Geopolitical Energy Chokepoint & Infrastructure Attack Push Gate', () => {
+  const genuineEnergyShocks: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Strait of Hormuz tanker explosions (wallstreetcn)',
+      {
+        source: 'wallstreetcn',
+        title: '伊朗称霍尔木兹海峡附近海域发生两起油轮爆炸事件',
+        market: 'macro',
+      },
+    ],
+    [
+      'Houthi attacks on Saudi gas company, port, and oil pumping stations (wallstreetcn)',
+      {
+        source: 'wallstreetcn',
+        title: '也门胡塞武装称袭击沙特天然气公司、港口及输油泵站',
+        market: 'macro',
+      },
+    ],
+    [
+      'Oil tanker hits mine and catches fire east of Strait of Hormuz (wallstreetcn)',
+      {
+        source: 'wallstreetcn',
+        title: '伊朗称一艘油轮在霍尔木兹海峡以东触雷起火',
+        market: 'macro',
+      },
+    ],
+    [
+      'English Strait of Hormuz tanker explosions (bloomberg)',
+      {
+        source: 'bloomberg',
+        title: 'Two oil tankers explode near Strait of Hormuz, Iran says',
+        market: 'macro',
+      },
+    ],
+    [
+      'English Red Sea Houthi tanker strike (reuters)',
+      {
+        source: 'reuters',
+        title: 'Houthi missile strike hits oil tanker in Red Sea, setting vessel ablaze',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(genuineEnergyShocks)('scores %s as critical geopolitics_trade and allows push', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.tier).toBe('critical');
+    expect(scored.score).toBeGreaterThanOrEqual(90);
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'macro' });
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not promote routine commercial tanker orders or refinery maintenance', () => {
+    const mundaneItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'reuters',
+        title: 'Shipping firm announces order for two new oil tankers',
+        market: 'us',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '某炼油厂宣布完成年度例行检修并签署新原油供应协议',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of mundaneItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(scored.score).toBeLessThan(75);
+      expect(priorityNews(item).pass).toBe(false);
+    }
+  });
+});
