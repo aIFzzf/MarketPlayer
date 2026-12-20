@@ -1,35 +1,33 @@
-/**
- * PostgreSQL 工具 - 统一数据库访问
- */
 const { Pool } = require('pg');
 
-if (!process.env.DATABASE_URL) {
-  throw new Error('DATABASE_URL 未配置，请检查.env文件');
+let pool;
+function getPool() {
+  if (!pool) {
+    if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL 未配置');
+    pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  }
+  return pool;
 }
-
-const pool = new Pool({ 
-  connectionString: process.env.DATABASE_URL
-});
 
 async function insert(table, data) {
   const keys = Object.keys(data);
-  const values = Object.values(data);
-  const placeholders = keys.map((_, i) => `$${i+1}`).join(', ');
-  await pool.query(
-    `INSERT INTO ${table} (${keys.join(', ')})
-     VALUES (${placeholders})
-     ON CONFLICT (id) DO NOTHING`,
-    values
+  const placeholders = keys.map((_, i) => '$' + (i + 1));
+  await getPool().query(
+    'INSERT INTO ' + table + ' (' + keys.join(', ') + ') VALUES (' +
+      placeholders.join(', ') + ') ON CONFLICT (id) DO NOTHING', Object.values(data),
   );
 }
 
 async function query(sql, params = []) {
-  const result = await pool.query(sql, params);
-  return result.rows;
+  return (await getPool().query(sql, params)).rows;
 }
 
 async function close() {
-  await pool.end();
+  const current = pool;
+  pool = undefined;
+  if (current) await current.end();
 }
 
-module.exports = { insert, query, pool, close };
+// Keep the legacy query/end surface without creating any pools at import.
+const lazyPool = { query: (...args) => getPool().query(...args), end: close };
+module.exports = { insert, query, pool: lazyPool, close };

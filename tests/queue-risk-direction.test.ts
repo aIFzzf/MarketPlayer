@@ -17,7 +17,7 @@ jest.mock('../src/services/sl-tp/engine', () => ({}));
 jest.mock('../src/services/longbridge/connection', () => ({}));
 jest.mock('../src/services/market-data', () => ({}));
 jest.mock('../src/services/trading/quantity', () => ({}));
-jest.mock('../src/db/postgres', () => ({}));
+jest.mock('../src/db/postgres', () => ({ queryOne: jest.fn(async () => ({ startedAt: new Date() })) }));
 jest.mock('../src/utils/idempotency', () => ({}));
 
 const mockSnapshot: AccountSnapshot = {

@@ -1,13 +1,16 @@
+jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 jest.mock('../src/db/postgres', () => ({
   query: jest.fn(),
 }));
 jest.mock('../src/db/queries', () => ({
   getAllUsers: jest.fn(),
+  getUserById: jest.fn(),
   getRecentNews: jest.fn(),
 }));
 jest.mock('../src/db/redis', () => ({
   redisClient: {
     set: jest.fn(),
+    eval: jest.fn(),
   },
 }));
 jest.mock('../src/services/market-data', () => ({
@@ -26,14 +29,16 @@ jest.mock('../src/services/ai/base', () => ({
 }));
 
 import { query } from '../src/db/postgres';
-import { getAllUsers, getRecentNews } from '../src/db/queries';
+import { getAllUsers, getRecentNews, getUserById } from '../src/db/queries';
 import { redisClient } from '../src/db/redis';
 import { getBenchmarks } from '../src/services/market-data';
 import { getMacroLeiOverview } from '../src/services/market-data/macro-lei';
 import {
   buildPreMarketReport,
+  getPreMarketSettings,
   preMarketReportDate,
   resolveEffectiveStrategyPrompt,
+  upsertPreMarketSettings,
 } from '../src/services/market-data/pre-market-report';
 import { pushNotification } from '../src/services/notification/pusher';
 import { runPreMarketReports } from '../src/services/scheduler/pre-market-scheduler';
@@ -229,7 +234,7 @@ describe('pre-market market analysis report', () => {
   });
 
   test('scheduler pushes only to eligible users with market enabled and deduplicates via Redis', async () => {
-    mockGetAllUsers.mockResolvedValue([
+    const users = [
       {
         id: 'u1',
         isActive: true,
@@ -242,27 +247,66 @@ describe('pre-market market analysis report', () => {
         notificationChannels: ['feishu'],
         notificationPreferences: { events: { pre_market: false } },
       },
-    ]);
-    // u1 has HK enabled, custom prompt
-    mockQuery.mockResolvedValueOnce([{
-      enabled_markets: ['hk', 'us'],
-      strategy_prompt: '重点看科技股与美债利率',
-      hk_prompt: '',
-      us_prompt: '',
-      updated_at: '2026-12-18T00:00:00.000Z',
-    }]).mockResolvedValueOnce([{ id: 'rep-1' }]);
+      {
+        id: 'u3', isActive: true, notificationChannels: ['feishu'],
+        notificationPreferences: { events: { preMarket: false } },
+      },
+    ];
+    mockGetAllUsers.mockResolvedValue(users);
+    (getUserById as jest.Mock).mockResolvedValue(users[0]);
+    const settings = {
+      enabledMarkets: ['hk', 'us'], strategyPrompt: '重点看科技股与美债利率',
+      hkPrompt: '', usPrompt: '', updatedAt: '2026-12-18T00:00:00.000Z',
+    };
+    let stored: unknown;
+    mockQuery.mockImplementation(async (sql, args) => {
+      if (sql.includes('FROM pre_market_settings')) return [settings];
+      if (sql.includes('INSERT INTO pre_market_reports')) {
+        stored = { id: 'rep-1', payload: JSON.parse(args[8]), results: {} };
+      }
+      if (sql.includes('FROM pre_market_reports r')) return stored ? [stored] : [];
+      if (sql.includes('RETURNING channel')) return [{ channel: 'feishu' }];
+      return [];
+    });
 
     await runPreMarketReports('hk', new Date('2026-12-18T01:00:00.000Z'));
 
     expect(mockRedisSet).toHaveBeenCalledWith(
       'pre_market:report:u1:hk:2026-12-18',
-      '1',
-      { NX: true, EX: 172800 },
+      expect.any(String),
+      { NX: true, EX: 300 },
     );
+    expect(mockRedisSet).toHaveBeenCalledTimes(1);
+    expect(redisClient.eval).toHaveBeenCalledWith(expect.any(String), {
+      keys: ['pre_market:report:u1:hk:2026-12-18'], arguments: [mockRedisSet.mock.calls[0][1], 'done'],
+    });
     expect(mockPushNotification).toHaveBeenCalledTimes(1);
     const [, payload] = mockPushNotification.mock.calls[0];
     expect(payload.eventType).toBe('pre_market');
     expect(payload.title).toContain('港股盘前市场分析');
     expect(payload.body).toContain('重点看科技股与美债利率');
+  });
+
+  test('P05 missing or malformed storage never defaults to automatic delivery', async () => {
+    mockQuery.mockRejectedValueOnce(new Error('offline'));
+    await expect(getPreMarketSettings('x')).rejects.toMatchObject({ status: 503 });
+    mockQuery.mockResolvedValueOnce([{ enabledMarkets: ['bad'] }]);
+    await expect(getPreMarketSettings('x')).rejects.toMatchObject({ status: 503 });
+    mockQuery.mockResolvedValueOnce([{ updatedAt: 'not-a-date' }]);
+    await expect(upsertPreMarketSettings('x', { enabledMarkets: [] })).rejects.toMatchObject({ status: 503 });
+    mockGetAllUsers.mockResolvedValue([{ id: 'u1', isActive: true, notificationChannels: ['feishu'] }]);
+    mockQuery.mockRejectedValueOnce(new Error('offline'));
+    await runPreMarketReports('hk');
+    expect(mockRedisSet).not.toHaveBeenCalled();
+    expect(mockPushNotification).not.toHaveBeenCalled();
+  });
+
+  test('P09 generation failure releases only this claim and sends nothing', async () => {
+    mockGetAllUsers.mockResolvedValue([{ id: 'u1', isActive: true, notificationChannels: ['feishu'] }]);
+    mockGetBenchmarks.mockImplementationOnce(() => { throw new Error('generation failed'); });
+    await runPreMarketReports('hk');
+    expect(mockPushNotification).not.toHaveBeenCalled();
+    const [key, owner] = mockRedisSet.mock.calls[0];
+    expect(redisClient.eval).toHaveBeenCalledWith(expect.any(String), { keys: [key], arguments: [owner, 'release'] });
   });
 });

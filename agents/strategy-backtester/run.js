@@ -274,15 +274,14 @@ async function main() {
   console.log(`[strategy-backtester] 结果已写入 ${OUTPUT_FILE}`);
   
   // 写入数据库
-  const db = require('sqlite3').verbose();
-  const database = new db.Database(path.join(process.cwd(), 'memory-store/marketplayer.db'));
+  const { transaction, historyStore } = require('../harness/utils/sqlite');
   
   const runId = `st_${Date.now()}`;
-  database.run(`
+  transaction(historyStore(), [{ sql: `
     INSERT INTO backtest_runs 
     (run_id, strategy_version_id, symbol, market, start_date, end_date, initial_capital, final_capital, annual_return, sharpe, max_drawdown, win_rate, profit_factor, trade_count, created_by, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `, [
+  `, params: [
     runId,
     'strategy_level',
     'MULTI',  // 多股票策略
@@ -299,12 +298,7 @@ async function main() {
     allTrades.length,
     'strategy-backtester',
     new Date().toISOString()
-  ], function(err) {
-    if (err) console.error('写入失败:', err.message);
-    else console.log('[strategy-backtester] 已写入 memory-store');
-  });
-  
-  database.close(() => {
+  ] }]);
     console.log('\n---OUTPUT---');
     console.log(JSON.stringify({
       type: 'strategy_backtest',
@@ -322,15 +316,14 @@ async function main() {
       max_drawdown: maxDrawdown,
       trade_count: allTrades.length
     });
-  });
 }
 
 // 发送 hypothesis 验证结果通知
 function sendHypothesisNotification(params, result) {
   try {
-    // 路径: agents/strategy-backtester -> ../../dist/services/feishu/bot
+    const FEISHU_USER_OPEN_ID = process.env.MP_AGENT_FEISHU_USER;
+    if (!FEISHU_USER_OPEN_ID) return;
     const { sendMessageToUser } = require('../../dist/services/feishu/bot');
-    const FEISHU_USER_OPEN_ID = 'ou_3d8c36452b5a0ca480873393ad876e12';
     
     // 基准值
     const BENCHMARK_WIN = 0.556;
@@ -367,7 +360,7 @@ function sendHypothesisNotification(params, result) {
   }
 }
 
-main().catch(err => {
+if (require.main === module) main().catch(err => {
   console.error('[strategy-backtester] 错误:', err.message);
   process.exit(1);
 });

@@ -7,16 +7,14 @@
 
 const fs = require('fs');
 const path = require('path');
-const db = require('sqlite3').verbose();
-
-const DATABASE = path.join(process.cwd(), 'memory-store/marketplayer.db');
+const { transaction, historyStore } = require('../utils/sqlite');
 
 // 发送飞书通知
 async function sendFeishuMessage(message) {
   try {
-    // 路径: agents/harness/trigger-engine -> ../../dist/services/feishu/bot
+    const FEISHU_USER_OPEN_ID = process.env.MP_AGENT_FEISHU_USER;
+    if (!FEISHU_USER_OPEN_ID) return;
     const { sendMessageToUser } = require('../../../dist/services/feishu/bot');
-    const FEISHU_USER_OPEN_ID = 'ou_3d8c36452b5a0ca480873393ad876e12';
     await sendMessageToUser(FEISHU_USER_OPEN_ID, { text: message });
     console.log('[weekly-summary] 飞书通知已发送');
   } catch (e) {
@@ -27,48 +25,17 @@ async function sendFeishuMessage(message) {
 async function main() {
   console.log('[weekly-summary] 生成周报...');
   
-  const database = new db.Database(DATABASE);
   const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
   const dateStr = new Date().toISOString().split('T')[0];
   
-  // 1. 本周学习动作
-  const learningActions = [];
-  await new Promise((resolve) => {
-    database.all("SELECT * FROM learning_actions WHERE created_at > ? ORDER BY created_at DESC", [weekAgo], (err, rows) => {
-      if (!err) learningActions.push(...rows);
-      resolve();
-    });
-  });
-  
-  // 2. 本周回测结果
-  const backtestRuns = [];
-  await new Promise((resolve) => {
-    database.all("SELECT * FROM backtest_runs WHERE created_at > ? ORDER BY created_at DESC", [weekAgo], (err, rows) => {
-      if (!err) backtestRuns.push(...rows);
-      resolve();
-    });
-  });
-  
-  // 3. 本周策略版本
-  const strategyVersions = [];
-  await new Promise((resolve) => {
-    database.all("SELECT * FROM strategy_versions WHERE created_at > ? ORDER BY created_at DESC", [weekAgo], (err, rows) => {
-      if (!err) strategyVersions.push(...rows);
-      resolve();
-    });
-  });
-  
-  // 4. 当前最优版本
-  let bestVersion = { version_id: 'v1.0.1-filtered', win_rate: 0.556, sharpe: 2.57 };
-  await new Promise((resolve) => {
-    database.get("SELECT * FROM backtest_runs WHERE strategy_version_id = 'strategy_level' ORDER BY win_rate DESC, sharpe DESC LIMIT 1", [], (err, row) => {
-      if (!err && row) bestVersion = row;
-      resolve();
-    });
-  });
-  
-  database.close();
-  
+  const [learningActions, backtestRuns, strategyVersions, bestVersions] = transaction(historyStore(), [
+    { sql: 'SELECT * FROM learning_actions WHERE created_at > ? ORDER BY created_at DESC', params: [weekAgo] },
+    { sql: 'SELECT * FROM backtest_runs WHERE created_at > ? ORDER BY created_at DESC', params: [weekAgo] },
+    { sql: 'SELECT * FROM strategy_versions WHERE created_at > ? ORDER BY created_at DESC', params: [weekAgo] },
+    { sql: "SELECT * FROM backtest_runs WHERE strategy_version_id='strategy_level' ORDER BY win_rate DESC, sharpe DESC LIMIT 1" },
+  ]).map(result => result.rows);
+  const bestVersion = bestVersions[0] || {};
+
   // 整理 hypothesis 列表
   const hypothesesList = learningActions.map(h => {
     const params = JSON.parse(h.new_params || '{}');
@@ -104,7 +71,7 @@ ${failedHypotheses}
 
 策略演进：
  ${versionUpgrade}
- 当前最优版本：${bestVersion.strategy_version_id || 'v1.0.1'}
+ 当前最优版本：${bestVersion.strategy_version_id || 'N/A'}
  当前最优胜率：${bestVersion.win_rate ? (bestVersion.win_rate * 100).toFixed(1) : 'N/A'}%
  当前最优Sharpe：${bestVersion.sharpe ? bestVersion.sharpe.toFixed(2) : 'N/A'}
 
@@ -127,7 +94,7 @@ ${failedHypotheses}
   );
 }
 
-main().catch(err => {
+if (require.main === module) main().catch(err => {
   console.error('[weekly-summary] 错误:', err.message);
   process.exit(1);
 });

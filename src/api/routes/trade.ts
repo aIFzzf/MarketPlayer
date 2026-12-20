@@ -20,6 +20,7 @@ import {
   listPreMarketReports,
   preMarketMarketSchema,
   preMarketSettingsUpdateSchema,
+  preMarketRecipient,
   pushPreMarketReport,
   resolveEffectiveStrategyPrompt,
   upsertPreMarketSettings,
@@ -41,6 +42,7 @@ import { directOrderSchema, orderOptionsSchema, placeDirectOrder, confirmDeliver
   cancelEntryOrder, closeProtection, TradeError } from '../../services/trading';
 
 import { previewOrder } from '../../services/trading/order-preview';
+import { Order, publicOrder } from '../../models/order';
 import { resolveReconciliationOrder } from '../../services/trading/orders';
 import {
   dualSleeveAutoStartSchema,
@@ -132,8 +134,10 @@ router.put('/trade/pre-market/settings', endpoint(async (req, res) => {
   res.set('Cache-Control', 'no-store').json(settings);
 }));
 router.get('/trade/pre-market/report', endpoint(async (req, res) => {
-  const market = preMarketMarketSchema.parse(req.query.market ?? 'hk');
-  const override = typeof req.query.strategyPrompt === 'string' ? req.query.strategyPrompt.slice(0, 2000) : undefined;
+  const { market, strategyPrompt: override } = z.object({
+    market: preMarketMarketSchema.default('hk'),
+    strategyPrompt: z.string().trim().max(2000).optional(),
+  }).strict().parse(req.query);
   const settings = await getPreMarketSettings(userId(res));
   const strategyPrompt = resolveEffectiveStrategyPrompt(settings, market, override);
   const report = await buildPreMarketReport({ market, strategyPrompt });
@@ -143,13 +147,15 @@ router.post('/trade/pre-market/push', endpoint(async (req, res) => {
   const body = z.object({
     market: preMarketMarketSchema.default('hk'),
     strategyPrompt: z.string().trim().max(2000).optional(),
+    requestId: z.string().uuid().optional(),
   }).strict().parse(req.body ?? {});
-  const user = await db.getUserById(userId(res));
-  if (!user) throw new TradeError(404, 'User not found');
+  const user = await preMarketRecipient(userId(res));
   const settings = await getPreMarketSettings(user.id);
   const strategyPrompt = resolveEffectiveStrategyPrompt(settings, body.market, body.strategyPrompt);
-  const report = await buildPreMarketReport({ market: body.market, strategyPrompt });
-  const pushed = await pushPreMarketReport(user, report);
+  const pushed = await pushPreMarketReport(user, {
+    source: 'manual', market: body.market, requestId: body.requestId, strategyPrompt,
+    build: () => buildPreMarketReport({ market: body.market, strategyPrompt }),
+  });
   res.set('Cache-Control', 'no-store').json(pushed);
 }));
 router.get('/trade/pre-market/history', endpoint(async (req, res) => {
@@ -295,29 +301,32 @@ router.get('/trade/overview', endpoint(async (_req, res) => {
     }),
     query('SELECT s.* FROM signals s WHERE EXISTS (SELECT 1 FROM signal_deliveries d WHERE d.signal_id = s.id AND d.user_id = $1) ORDER BY s.created_at DESC LIMIT 50', [id]),
     query('SELECT * FROM signal_deliveries WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 50', [id]),
-    query('SELECT * FROM orders WHERE user_id = $1 ORDER BY created_at DESC LIMIT 50', [id]),
-    db.getPositionProtections(id, 'active'),
+    query<Order>(`SELECT * FROM orders WHERE user_id=$1 AND (
+      review_required OR status IN ('pending','submitted','partial_filled','reconciliation') OR
+      id IN (SELECT id FROM orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50)
+    ) ORDER BY created_at DESC`, [id]),
+    db.getPositionProtections(id, ['pending_entry', 'active', 'triggered']),
     query<NewsItem>(recentEventsSql, [150]),
   ]);
   const enrichedNews = (await translateNewsItemsToChinese(workbenchNews(recentNews))).map(item => ({
     ...item,
     impactAnalysis: analyzeNewsImpact(item),
   }));
-  res.set('Cache-Control', 'no-store').json({ accountSnapshot, signals, deliveries, orders, protections,
+  res.set('Cache-Control', 'no-store').json({ accountSnapshot, signals, deliveries, orders: orders.map(publicOrder), protections,
     recentNews: enrichedNews });
 }));
 router.post('/trade/orders/preview', endpoint(async (req, res) => {
   res.set('Cache-Control', 'no-store').json(await previewOrder(userId(res), directOrderSchema.parse(req.body)));
 }));
 router.post('/trade/orders', endpoint(async (req, res) => {
-  res.status(201).json(await placeDirectOrder(userId(res), directOrderSchema.parse(req.body)));
+  res.status(201).json(publicOrder(await placeDirectOrder(userId(res), directOrderSchema.parse(req.body))));
 }));
 for (const action of ['confirm', 'adjust'] as const) {
   router.post(`/trade/deliveries/:id/${action}`, endpoint(async (req, res) => {
     const id = idSchema.parse(req.params.id);
     const options = orderOptionsSchema.parse(req.body ?? {});
     if (action === 'adjust' && Object.keys(options).length === 0) throw new TradeError(400, 'Adjustment required');
-    res.status(201).json(await confirmDeliveryOrder(userId(res), id, options));
+    res.status(201).json(publicOrder(await confirmDeliveryOrder(userId(res), id, options)));
   }));
 }
 router.post('/trade/deliveries/:id/ignore', endpoint(async (req, res) => {
@@ -327,11 +336,14 @@ router.post('/trade/deliveries/:id/ignore', endpoint(async (req, res) => {
 router.post('/trade/orders/:id/cancel', endpoint(async (req, res) => {
   res.status(202).json(await cancelEntryOrder(userId(res), idSchema.parse(req.params.id)));
 }));
-const resolveReconciliationSchema = z.object({ resolution: z.enum(['cancelled', 'filled']) }).strict();
+const resolveReconciliationSchema = z.object({
+  resolution: z.enum(['cancelled', 'filled']), version: z.number().int().nonnegative(),
+  filledQuantity: z.number().finite().nonnegative(), evidenceRef: z.string().trim().min(1).max(256),
+}).strict();
 router.post('/trade/orders/:id/resolve-reconciliation', endpoint(async (req, res) => {
   const id = idSchema.parse(req.params.id);
-  const { resolution } = resolveReconciliationSchema.parse(req.body ?? {});
-  res.set('Cache-Control', 'no-store').json(await resolveReconciliationOrder(userId(res), id, resolution));
+  const evidence = resolveReconciliationSchema.parse(req.body ?? {});
+  res.set('Cache-Control', 'no-store').json(publicOrder(await resolveReconciliationOrder(userId(res), id, evidence)));
 }));
 router.post('/trade/protections/:id/close', endpoint(async (req, res) => {
   res.status(202).json(await closeProtection(userId(res), idSchema.parse(req.params.id)));

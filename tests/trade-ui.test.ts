@@ -856,6 +856,80 @@ function notificationHarness() {
   return h;
 }
 
+function preMarketHarness() {
+  const h = notificationHarness(), original = h.fetchMock.getMockImplementation()!;
+  const settings = { enabledMarkets: [] as string[], strategyPrompt: 'saved', hkPrompt: 'specific' };
+  const report = { title: '港股盘前', benchmarksCount: 2, sections: [], generatedAt: '2026-12-18T00:00:00Z' };
+  const ok = (data: unknown) => ({ ok: true, status: 200, json: async () => data });
+  const unavailable = { ok: false, status: 503, json: async () => ({ error: '存储不可用' }) };
+  const read = jest.fn(async () => ok(settings));
+  const save = jest.fn(async (patch: object) => ok(Object.assign(settings, patch)));
+  const send = jest.fn(async () => ok({ report, results: { email: { status: 'sent' } } }));
+  h.context.crypto = { randomUUID: jest.fn(() => '00000000-0000-4000-8000-000000000123') };
+  h.fetchMock.mockImplementation(async (url: string, options: any) => {
+    if (url === '/api/trade/pre-market/settings') return options.method === 'PUT' ? save(JSON.parse(options.body)) : read();
+    if (url.startsWith('/api/trade/pre-market/report?')) return ok(report);
+    if (url === '/api/trade/pre-market/push') return send();
+    return original(url, options);
+  });
+  return { ...h, settings, read, save, send, ok, report, unavailable };
+}
+
+it('P05 protects drafts on failed pre-market reads and confirms a lost PUT response by reading back the edited fields', async () => {
+  const h = preMarketHarness();
+  h.read.mockResolvedValueOnce(h.unavailable);
+  h.run('trade-app.js'); await settleUI();
+  h.get('pre-market-open').fire('click'); await settleUI();
+  expect(h.get('pre-market-save-settings').disabled).toBe(true);
+  expect(h.get('pre-market-status').textContent).toContain('存储不可用');
+  h.get('pre-market-save-settings').fire('click'); expect(h.save).not.toHaveBeenCalled();
+  h.get('pre-market-refresh').fire('click'); await settleUI();
+  expect(h.get('pre-market-enable-us').checked).toBe(false);
+  h.get('pre-market-strategy-prompt').value = 'draft';
+  h.save.mockResolvedValueOnce(h.unavailable);
+  h.get('pre-market-save-settings').fire('click'); await settleUI();
+  expect(h.get('pre-market-status').textContent).toContain('保留草稿');
+  expect(h.get('pre-market-strategy-prompt').value).toBe('draft');
+  expect(h.save).toHaveBeenCalledWith({ strategyPrompt: 'draft' });
+  h.save.mockImplementationOnce(async patch => {
+    Object.assign(h.settings, patch);
+    throw new Error('response lost');
+  });
+  h.get('pre-market-save-settings').fire('click'); await settleUI();
+  expect(h.get('pre-market-status').textContent).toContain('重新读取并确认');
+  h.get('pre-market-enable-us').checked = true;
+  h.get('pre-market-save-settings').fire('click'); await settleUI();
+  expect(h.save).toHaveBeenLastCalledWith({ enabledMarkets: ['us'] });
+  h.get('pre-market-enable-us').checked = false;
+  h.get('pre-market-strategy-prompt').value = '';
+  h.get('pre-market-save-settings').fire('click'); await settleUI();
+  expect(h.save).toHaveBeenLastCalledWith({ enabledMarkets: [], strategyPrompt: '' });
+  expect(h.settings.hkPrompt).toBe('specific');
+  expect(h.fetchMock).toHaveBeenCalledWith('/api/trade/pre-market/settings',
+    expect.objectContaining({ method: 'PUT', signal: expect.any(AbortSignal) }));
+});
+
+it('P07/P10 previews disabled automatic markets without sending and reuses a manual request ID after an uncertain response', async () => {
+  const h = preMarketHarness();
+  h.run('trade-app.js'); await settleUI();
+  h.get('pre-market-open').fire('click'); await settleUI();
+  expect(h.fetchMock).toHaveBeenCalledWith('/api/trade/pre-market/report?market=hk', expect.objectContaining({ method: 'GET' }));
+  expect(h.send).not.toHaveBeenCalled();
+  expect(h.get('pre-market-push').disabled).toBe(false);
+  h.send.mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce(h.ok({
+    report: h.report, results: { email: { status: 'unknown' } },
+  }));
+  h.get('pre-market-push').fire('click'); h.get('pre-market-push').fire('click'); await settleUI();
+  expect(h.send).toHaveBeenCalledTimes(1);
+  h.get('pre-market-push').fire('click'); await settleUI();
+  expect(h.get('pre-market-status').textContent).toContain('结果待核对');
+  expect(h.context.crypto.randomUUID).toHaveBeenCalledTimes(1);
+  const bodies = h.fetchMock.mock.calls.filter(([url]) => url === '/api/trade/pre-market/push')
+    .map(([, options]) => JSON.parse(options.body));
+  expect(bodies).toEqual(Array(2).fill({ market: 'hk', requestId: '00000000-0000-4000-8000-000000000123' }));
+  expect(h.save).not.toHaveBeenCalled();
+});
+
 const dailyReviewFixture = {
   generatedAt: '2026-12-10T00:00:00.000Z', title: '每日市场复盘 · 2026-12-10', benchmarksCount: 20,
   sections: ['全球大盘', '大宗商品', '美元与美债', '主要汇率', '重点快讯摘要'].map(title => ({ title,
@@ -1285,7 +1359,7 @@ it('hydrates recent news, merges live news, loads a linked signal and toggles co
   expect(h.get('active-orders').children).toHaveLength(6);
   const links = h.get('active-orders').children.flatMap(card => card.children).filter(child => child.tagName === 'a');
   expect(links.map(link => link.href)).toEqual(['longbridge://trade?symbol=AAPL']);
-  expect(h.get('active-orders').textContent).toContain('failed');
+  expect(h.get('active-orders').textContent).toContain('委托失败');
   h.context.MarketAuth.clear();
   expect(h.get('active-orders').textContent).toContain('暂无订单历史');
   expect(h.get('news-feed').textContent).not.toContain(newsItem.title);
@@ -2754,6 +2828,67 @@ it('synchronizes topbar account pill, privacy masking and compact authenticated 
   expect(h.get('pill-ws-dot').dataset.status).toBe('disconnected');
 });
 
+it('keeps waiting and triggered protections visible and prevents another close until the residual is confirmed', async () => {
+  const h = multiAccountHarness();
+  const baseFetch = h.fetchMock.getMockImplementation()!;
+  const active = { id: 'p1', symbol: 'AAPL', market: 'us', status: 'active', quantity: 100, entryOrderId: 'entry' };
+  const waiting = { ...active, id: 'p2', symbol: 'TSLA', status: 'pending_entry' };
+  let stage = 'initial';
+  let closes = 0;
+  h.fetchMock.mockImplementation(async (url: string, options = {}) => {
+    if (url === '/api/trade/protections/p1/close') {
+      closes++;
+      stage = 'disconnected';
+      return { ok: true, status: 202, json: async () => ({
+        closeRequested: true, protectionId: 'p1', orderId: 'exit-1', status: 'submitted',
+      }) };
+    }
+    if (url !== '/api/trade/overview') return baseFetch(url, options);
+    if (stage === 'disconnected') throw new Error('overview disconnected');
+    const cleared = stage === 'cleared';
+    const exit = { id: 'exit-1', orderRole: 'exit', symbol: 'AAPL', market: 'us', quantity: 100,
+      status: cleared || stage === 'dispute' ? 'cancelled' : 'reconciliation', reviewRequired: stage === 'dispute',
+      filledQuantity: cleared ? 20 : 0, protectionId: active.id };
+    const protection = stage === 'initial' ? active : { ...active, takeProfitOrderId: exit.id,
+      quantity: cleared ? 80 : 100, status: stage === 'review' ? 'triggered' : 'active' };
+    return { ok: true, status: 200, json: async () => ({
+      orders: stage === 'initial' ? [] : [exit], protections: [protection, waiting], recentNews: [],
+    }) };
+  });
+  h.run('trade-app.js'); await settleUI();
+  const panel = h.get('active-protections');
+  const close = () => panel.children.flatMap(card => card.children).filter(button => button.dataset.action === 'close');
+  const click = h.context.document.addEventListener.mock.calls.find(([type]: [string]) => type === 'click')[1];
+  expect(panel.textContent).toContain('TSLA · 等待入场成交');
+  expect(close()).toHaveLength(1);
+  const target = close()[0];
+  click({ target }); click({ target });
+  await settleUI();
+  expect(close()[0].disabled).toBe(true);
+  click({ target });
+  expect(closes).toBe(1);
+  // Even a snapshot with a stale active protection must respect its unresolved exit.
+  stage = 'stale';
+  h.get('refresh').fire('click'); await settleUI();
+  expect(close()[0].disabled).toBe(true);
+  stage = 'review';
+  h.get('refresh').fire('click'); await settleUI();
+  expect(panel.textContent).toContain('请先核对券商结果');
+  expect(panel.textContent).toContain('平仓单号 exit-1');
+  expect(close()).toHaveLength(0);
+  click({ target });
+  expect(closes).toBe(1);
+  stage = 'dispute';
+  h.get('refresh').fire('click'); await settleUI();
+  expect(close()[0].disabled).toBe(true);
+  expect(panel.textContent).toContain('请先核对券商结果');
+  stage = 'cleared';
+  h.get('refresh').fire('click'); await settleUI();
+  expect(panel.textContent).toContain('数量 80');
+  expect(close()[0].disabled).toBe(false);
+  expect(closes).toBe(1);
+});
+
 it('renders reconciliation unlock actions and resolves locked orders via API', async () => {
   const calls: Array<{ url: string; body?: string }> = [];
   let orderStatus = 'reconciliation';
@@ -2769,7 +2904,7 @@ it('renders reconciliation unlock actions and resolves locked orders via API', a
           accountSnapshot: { broker: 'longbridge', totalAssets: 10000, availableCash: 5000, positions: [], totalPositionPct: 0, source: 'live' },
           signals: [],
           deliveries: [],
-          orders: [{ id: 'rec-order-1', symbol: 'AAPL.US', market: 'us', direction: 'buy', quantity: 10, filledQuantity: 0, status: orderStatus, orderRole: 'entry', createdAt: new Date().toISOString() }],
+          orders: [{ id: 'rec-order-1', version: 3, symbol: 'AAPL.US', market: 'us', direction: 'buy', quantity: 10, filledQuantity: 0, status: orderStatus, orderRole: 'entry', createdAt: new Date().toISOString() }],
           protections: [],
           recentNews: [],
         }),
@@ -2781,7 +2916,7 @@ it('renders reconciliation unlock actions and resolves locked orders via API', a
       return {
         ok: true,
         status: 200,
-        json: async () => ({ id: 'rec-order-1', symbol: 'AAPL.US', market: 'us', direction: 'buy', quantity: 10, filledQuantity: 0, status: orderStatus, orderRole: 'entry' }),
+        json: async () => ({ id: 'rec-order-1', version: 3, symbol: 'AAPL.US', market: 'us', direction: 'buy', quantity: 10, filledQuantity: 0, status: orderStatus, orderRole: 'entry' }),
       };
     }
     return baseFetch(url, options);
@@ -2790,10 +2925,12 @@ it('renders reconciliation unlock actions and resolves locked orders via API', a
   h.run('trade-app.js'); await settleUI();
 
   const activeOrders = h.get('active-orders');
-  const buttons: any[] = [];
+  const inputs: UIElement[] = [];
+  const buttons: UIElement[] = [];
   const collect = (node: any) => {
     if (!node) return;
     if (String(node.tagName || '').toLowerCase() === 'button') buttons.push(node);
+    if (String(node.tagName || '').toLowerCase() === 'input') inputs.push(node);
     for (const child of node.children || []) collect(child);
   };
   collect(activeOrders);
@@ -2801,13 +2938,19 @@ it('renders reconciliation unlock actions and resolves locked orders via API', a
   const filledBtn = buttons.find(btn => btn.textContent === '标记已成交/解锁');
   expect(cancelBtn).toBeDefined();
   expect(filledBtn).toBeDefined();
-  expect(cancelBtn.dataset.action).toBe('resolve-reconciliation-cancelled');
-  expect(filledBtn.dataset.action).toBe('resolve-reconciliation-filled');
+  expect(cancelBtn!.dataset.action).toBe('resolve-reconciliation-cancelled');
+  expect(filledBtn!.dataset.action).toBe('resolve-reconciliation-filled');
 
   const click = h.context.document.addEventListener.mock.calls.find(([type]: [string]) => type === 'click')[1];
   click({ target: cancelBtn });
   await settleUI();
+  expect(calls.some(c => c.url.endsWith('/resolve-reconciliation'))).toBe(false);
+  expect(inputs).toHaveLength(2);
+  inputs[0].value = '0';
+  inputs[1].value = 'receipt-01';
+  click({ target: cancelBtn });
+  await settleUI();
   const resolveCall = calls.find(c => c.url === '/api/trade/orders/rec-order-1/resolve-reconciliation');
   expect(resolveCall).toBeDefined();
-  expect(JSON.parse(resolveCall!.body!)).toEqual({ resolution: 'cancelled' });
+  expect(JSON.parse(resolveCall!.body!)).toEqual({ resolution: 'cancelled', version: 3, filledQuantity: 0, evidenceRef: 'receipt-01' });
 });

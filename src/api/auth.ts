@@ -46,10 +46,18 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   }
 }
 
+class AuthStorageError extends Error {}
+
 // Older admin tokens use a Discord snowflake; trade resources use the database UUID.
 export async function resolveTradingAuth(auth: AuthPayload): Promise<AuthPayload> {
-  const user = /^\d+$/.test(auth.userId)
-    ? await getUserByDiscordId(auth.userId) : await getUserById(auth.userId);
+  let user: User | null;
+  try {
+    user = /^\d+$/.test(auth.userId)
+      ? await getUserByDiscordId(auth.userId) : await getUserById(auth.userId);
+  } catch (error) {
+    if ((error as { code?: string })?.code === '22P02') throw new Error('Trading user unavailable');
+    throw new AuthStorageError('用户信息暂不可用，请稍后重试');
+  }
   if (!user?.isActive) throw new Error('Trading user unavailable');
   return { ...auth, userId: user.id };
 }
@@ -58,6 +66,10 @@ export function requireTradingAuth(req: Request, res: Response, next: NextFuncti
     void resolveTradingAuth(res.locals.auth as AuthPayload).then(auth => {
       res.locals.auth = auth;
       next();
-    }).catch(() => { res.status(401).json({ error: 'Trading user unavailable' }); });
+    }).catch(error => {
+      // A failed lookup must not invalidate the browser session and erase drafts.
+      if (error instanceof AuthStorageError) res.status(503).json({ error: error.message });
+      else res.status(401).json({ error: 'Trading user unavailable' });
+    });
   });
 }

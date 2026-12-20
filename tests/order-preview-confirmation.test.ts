@@ -1,3 +1,4 @@
+import { mockOrderStorage, orderWrites } from './fixtures/order-storage';
 jest.mock('../src/services/trading/preview-store', () => jest.requireActual('./fixtures/preview-store'));
 import express from 'express';
 import { Server } from 'http';
@@ -5,7 +6,7 @@ import { AddressInfo } from 'net';
 import jwt from 'jsonwebtoken';
 import tradeRoutes from '../src/api/routes/trade';
 import * as db from '../src/db/queries';
-import { queryOne, transaction } from '../src/db/postgres';
+import { queryOne } from '../src/db/postgres';
 import { getSecurityInfo } from '../src/services/market-data';
 import { BinanceMcpClient } from '../src/services/binance/mcp-client';
 import { decrypt } from '../src/utils/encryption';
@@ -36,7 +37,7 @@ jest.mock('../src/utils/encryption', () => ({ decrypt: jest.fn(), encrypt: jest.
 jest.mock('../src/services/binance/oauth', () => ({ ...jest.requireActual('../src/services/binance/oauth'), ensureBinanceOAuth: jest.fn(async (_user, credentials) => credentials) }));
 jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'preview-test-secret', COLD_START_MODE: false } }));
 jest.mock('../src/db/queries');
-jest.mock('../src/db/postgres', () => ({ queryOne: jest.fn(), query: jest.fn(), transaction: jest.fn() }));
+jest.mock('../src/db/postgres', () => ({ withSessionLock: jest.fn(), queryOne: jest.fn(), query: jest.fn(), transaction: jest.fn() }));
 jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
 jest.mock('../src/services/market-data', () => ({ getLatestPrice: jest.fn(async () => 100), getSecurityInfo: jest.fn() }));
 jest.mock('../src/services/trading/quantity', () => ({ ...jest.requireActual('../src/services/trading/quantity'), getQuantityRule: jest.fn() }));
@@ -84,7 +85,7 @@ beforeEach(() => {
   jest.mocked(db.createSignalDelivery).mockResolvedValue({ id: 'delivery', userId: owner, orderToken: 'token', status: 'pending' } as never);
   jest.mocked(db.createOrder).mockImplementation(async order => ({ ...order, id: 'order', status: 'pending', retryCount: 0 } as never));
   jest.mocked(acquireDistributedLock).mockResolvedValue(true);
-  jest.mocked(transaction).mockImplementation(async run => run({ query: jest.fn() } as never));
+  mockOrderStorage();
 });
 afterEach(() => { jest.restoreAllMocks(); });
 async function api(suffix: string, body: unknown, identity: string | null = owner) {
@@ -304,7 +305,7 @@ it('blocks nonfinite account cash and disconnection between preview and confirma
 });
 
 const actualLongbridgeMcp = jest.requireActual<typeof import('../src/services/longbridge/mcp-client')>('../src/services/longbridge/mcp-client');
-function oauthLongbridge() {
+function oauthLongbridge(executed = 10) {
   jest.mocked(getLongbridgeCredentials).mockResolvedValue({ authType: 'oauth_mcp', accessToken: 'secret', mcpUrl: 'https://mcp.longbridge.com', orderMode: 'B' } as never);
   jest.mocked(LongbridgeMcpClient.prototype.callTool).mockResolvedValue({ data: { confirmation_code: 'official-code' } });
   jest.mocked(getLongbridgeContext).mockResolvedValue(new actualLongbridgeMcp.LongbridgeMcpContext('https://mcp.longbridge.com', 'secret', owner));
@@ -312,7 +313,7 @@ function oauthLongbridge() {
   adapter.executeOrder.mockImplementation(executeLongbridgeOrder);
   return jest.spyOn(actualLongbridgeMcp.LongbridgeMcpClient.prototype, 'callTool').mockImplementation(async name => {
     if (name === 'submit_order') return { order_id: 'oauth-order' };
-    if (name === 'order_detail') return { order_id: 'oauth-order', status: 'Filled', executed_quantity: '10', executed_price: '100' };
+    if (name === 'order_detail') return { order_id: 'oauth-order', status: 'Filled', executed_quantity: String(executed), executed_price: '100' };
     throw new Error('Unexpected tool');
   });
 }
@@ -332,7 +333,7 @@ it('executes the consumed OAuth preview with its stored code, invalidates positi
   expect(getLongbridgeSnapshot).toHaveBeenCalledWith(owner, true);
   expect(call).toHaveBeenCalledWith('order_detail', { order_id: 'oauth-order' });
   expect(order).toMatchObject({ status: 'filled', brokerOrderId: 'oauth-order', filledQuantity: 10, executedPrice: 100 });
-  expect(db.updateOrderStatus).toHaveBeenCalledWith('order', 'filled', expect.objectContaining({ filledQuantity: 10 }));
+  expect(orderWrites()).toContainEqual(expect.objectContaining({ id: 'order', status: 'filled', filledQuantity: 10 }));
   await expect(placeDirectOrder(owner, terms)).rejects.toMatchObject({ status: 409 });
   expect(call.mock.calls.filter(([name]) => name === 'submit_order')).toHaveLength(1);
 });
@@ -444,12 +445,23 @@ it('supports market orders (MO) in schema, preview, fingerprint binding, and ord
   await placeDirectOrder(owner, { ...moInput, previewToken: preview.previewToken, confirmed: true });
   expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({
     orderType: 'MO', referencePrice: 100, limitPrice: undefined,
+  }), expect.objectContaining({ query: expect.any(Function) }));
+});
+
+it('quarantines a broker overfill and retains its real reference', async () => {
+  oauthLongbridge(10);
+  const terms = { ...input, entryPrice: undefined, direction: 'sell' as const, quantity: 5, orderType: 'MO' as const };
+  const preview = await previewOrder(owner, terms);
+  await expect(placeDirectOrder(owner, { ...terms, previewToken: preview.previewToken, confirmed: true }))
+    .rejects.toMatchObject({ status: 409 });
+  expect(orderWrites()).toContainEqual(expect.objectContaining({
+    status: 'reconciliation', brokerOrderId: 'oauth-order', sendState: 'unknown', filledQuantity: 0,
   }));
 });
 
 it('maps MO orders without price for Longbridge OAuth MCP, Futu MCP (official and legacy), and Binance MCP', async () => {
   // 1. Longbridge OAuth MCP
-  const lbCall = oauthLongbridge();
+  const lbCall = oauthLongbridge(5);
   const moInput: DirectOrderInput = { symbol: 'AAPL', market: 'us', direction: 'sell', quantity: 5, orderType: 'MO' };
   const lbPreview = await previewOrder(owner, moInput);
   const [previewTool, previewArgs] = jest.mocked(LongbridgeMcpClient.prototype.callTool).mock.calls[0];

@@ -8,11 +8,9 @@
  * 输出：signal_candidates 表
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
-import pg from 'pg';
-
-const { Pool } = pg;
+const fs = require('fs');
+const path = require('path');
+const { pool } = require('../harness/utils/pg');
 
 // 基本面筛选条件
 const FUNDAMENTAL_CRITERIA = {
@@ -25,10 +23,6 @@ const FUNDAMENTAL_CRITERIA = {
   fcf_positive: true
 };
 
-// 数据库连接
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://trading_user:password@localhost:5432/trading_bot'
-});
 
 async function query(sql, params) {
   const result = await pool.query(sql, params);
@@ -322,4 +316,4 @@ async function main() {
   console.log('\n✅ 长线策略筛选完成\n');
 }
 
-main().catch(console.error);
+if (require.main === module) main().catch(console.error);

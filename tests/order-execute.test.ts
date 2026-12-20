@@ -1,3 +1,4 @@
+import { mockOrderStorage, orderWrites, expectDeliveryWrite } from './fixtures/order-storage';
 import { queueBinding } from '../src/services/trading/queued-intent';
 import { sizeOrder } from '../src/services/trading/validation';
 import { stepExecuteOrder } from '../src/queues/steps/order-execute';
@@ -13,8 +14,8 @@ import { AccountSnapshot } from '../src/models/position';
 import { Order } from '../src/models/order';
 
 jest.mock('../src/config', () => ({ config: { PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'B' } }));
-jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), createOrder: jest.fn(), updateDeliveryStatus: jest.fn(), updateOrderStatus: jest.fn(), updateOrderRetryCount: jest.fn() }));
-jest.mock('../src/db/postgres', () => ({ queryOne: jest.fn() }));
+jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), createOrder: jest.fn(), updateDeliveryStatus: jest.fn(), }));
+jest.mock('../src/db/postgres', () => ({ withSessionLock: jest.fn(), queryOne: jest.fn(), transaction: jest.fn() }));
 jest.mock('../src/services/market-data', () => ({ getLatestPrice: jest.fn(), getSecurityInfo: jest.fn() }));
 jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
 jest.mock('../src/services/sl-tp/engine', () => ({ slTpEngine: { createProtection: jest.fn(), poll: jest.fn(async () => {}) } }));
@@ -23,8 +24,8 @@ jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), warn: jest.
 
 const user = { id: 'user', isActive: true } as User;
 const signal = { id: 'signal', symbol: '700.HK', market: 'hk', direction: 'long', suggestedPositionPct: 20, status: 'sent', expiresAt: new Date(Date.now() + 3600_000) } as Signal;
-const delivery = { id: 'delivery', userId: 'user', status: 'confirmed' } as SignalDelivery;
-const snapshot = { broker: 'longbridge', source: 'live', totalAssets: 100000, currency: 'HKD' } as AccountSnapshot;
+const delivery = { id: 'delivery', userId: 'user', orderToken: 'token', status: 'confirmed' } as SignalDelivery;
+const snapshot = { broker: 'longbridge', source: 'live', totalAssets: 100000, currency: 'HKD', positions: [], totalPositionPct: 0, availableCash: 100000, fetchedAt: new Date() } as AccountSnapshot;
 const risk = { status: 'pass' } as RiskCheckResult;
 const adapter = { broker: 'longbridge' as const, executeOrder: jest.fn(), cancelOrder: jest.fn(),
   invalidatePositionCache: jest.fn(async () => {}), getAccountSnapshot: jest.fn(), getAccountSnapshotForOrder: jest.fn() };
@@ -41,19 +42,21 @@ beforeEach(async () => {
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(32);
   jest.mocked(marketData.getSecurityInfo).mockResolvedValue({ lotSize: 100 } as marketData.SecurityInfo);
   jest.mocked(db.createOrder).mockImplementation(async data => ({ ...data, id: 'entry', status: 'pending', retryCount: 0 } as Order));
-  adapter.executeOrder.mockResolvedValue({ success: true, mode: 'B', orderStatus: 'submitted', brokerOrderId: 'broker', deepLink: 'longbridge://order' });
+  mockOrderStorage();
+  adapter.executeOrder.mockResolvedValue({ success: true, mode: 'B', orderStatus: 'handoff', deepLink: 'longbridge://order' });
 });
 
 it.each([
   ['hk', 100, 600], ['a', 100, 600], ['us', 1, 625],
 ] as const)('sizes %s orders from price and rounds down to lots of %i', async (market, lot, quantity) => {
+  const symbol = market === 'us' ? 'AAPL.US' : market === 'a' ? '600000.SH' : signal.symbol;
   const marketSnapshot = { ...snapshot, currency: market === 'hk' ? 'HKD' : market === 'a' ? 'CNY' : 'USD' };
-  const sized = await sizeOrder(signal.symbol, market, marketSnapshot, { positionPct: 20 }, user.id);
+  const sized = await sizeOrder(symbol, market, marketSnapshot, { positionPct: 20 }, user.id);
   expect(sized.quantity).toBe(quantity);
-  await stepExecuteOrder(user, { ...signal, market }, { ...delivery,
-    queuedIntent: { ...delivery.queuedIntent!, market, quantity } }, marketSnapshot, risk);
-  expect(marketData.getLatestPrice).toHaveBeenCalledWith(signal.symbol, market);
-  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity, referencePrice: 32 }));
+  await stepExecuteOrder(user, { ...signal, symbol, market }, { ...delivery,
+    queuedIntent: { ...delivery.queuedIntent!, symbol, market, quantity } }, marketSnapshot, risk);
+  expect(marketData.getLatestPrice).toHaveBeenCalledWith(symbol, market);
+  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity, referencePrice: 32 }), expect.objectContaining({ query: expect.any(Function) }));
   expect(quantity % lot).toBe(0);
   expect(getBrokerAdapter).toHaveBeenCalledWith('longbridge');
 });
@@ -63,7 +66,7 @@ it('honors actual HK board lots and adjusted percentage', async () => {
   const sized = await sizeOrder(signal.symbol, signal.market, snapshot, { positionPct: 35 }, user.id);
   await stepExecuteOrder(user, signal, { ...delivery, adjustedPositionPct: 35,
     queuedIntent: { ...delivery.queuedIntent!, quantity: sized.quantity } }, snapshot, risk);
-  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 1000 }));
+  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 1000 }), expect.objectContaining({ query: expect.any(Function) }));
 });
 
 it.each([0, -1, NaN, Infinity, null])('fails before creating/submitting an order for invalid price %s', async price => {
@@ -80,14 +83,16 @@ it('rejects quantities below a lot', async () => {
 
 it('persists deepLink in its dedicated column', async () => {
   await stepExecuteOrder(user, signal, delivery, snapshot, risk);
-  expect(db.updateOrderStatus).toHaveBeenCalledWith('entry', 'submitted', expect.objectContaining({ deepLink: 'longbridge://order' }));
-  expect(db.updateOrderStatus).not.toHaveBeenCalledWith('entry', 'submitted', expect.objectContaining({ failureMessage: expect.anything() }));
+  expect(orderWrites()).toEqual([expect.objectContaining({
+    id: 'entry', status: 'handoff', deepLink: 'longbridge://order', brokerOrderId: undefined, failureMessage: undefined,
+  })]);
+  expectDeliveryWrite('delivery', 'handoff');
 });
 
 it('requires a fresh confirmation after a broker failure and never retries automatically', async () => {
   adapter.executeOrder.mockResolvedValueOnce({ success: false, failureType: 'retryable', failureMessage: 'network' });
   await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 1, maxAttempts: 3 })).rejects.toThrow('待核对');
-  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'reconciliation');
+  expectDeliveryWrite('delivery', 'reconciliation');
   jest.mocked(queryOne).mockResolvedValue({ id: 'entry', broker: 'longbridge', status: 'failed', failureType: 'retryable' });
   await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 2, maxAttempts: 3 })).rejects.toThrow('fresh user confirmation');
   expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
@@ -101,14 +106,15 @@ it('rejects unconfirmed queue deliveries before any broker call', async () => {
 it.each(['price_deviation', 'insufficient_funds'])('marks terminal %s failures after the allowed attempt', async failureType => {
   adapter.executeOrder.mockResolvedValue({ success: false, failureType, failureMessage: 'failed' });
   await expect(stepExecuteOrder(user, signal, delivery, snapshot, risk, { attempt: 1, maxAttempts: 3 })).rejects.toThrow('failed');
-  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'order_failed');
+  expectDeliveryWrite('delivery', 'order_failed');
 });
 
 it('never resubmits a broker-accepted entry when a worker resumes', async () => {
   jest.mocked(queryOne).mockResolvedValue({ id: 'entry', broker: 'longbridge', brokerOrderId: 'accepted', status: 'submitted' });
   await stepExecuteOrder(user, signal, delivery, snapshot, risk);
   expect(adapter.executeOrder).not.toHaveBeenCalled();
-  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'order_placed');
+  expect(queryOne).toHaveBeenCalledWith(expect.stringContaining("status='confirmed' AND order_token=$4"),
+    ['delivery','order_placed','user','token','entry','submitted']);
 });
 
 it('creates pending protection before Mode A entry submission', async () => {

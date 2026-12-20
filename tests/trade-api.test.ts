@@ -1,3 +1,4 @@
+import { mockOrderStorage, orderWrites, expectDeliveryWrite } from './fixtures/order-storage';
 jest.mock('../src/services/trading/preview-store', () => jest.requireActual('./fixtures/preview-store'));
 import { getLongbridgeOrderMode } from '../src/services/longbridge/connection';
 import { getQuantityRule } from '../src/services/trading/quantity';
@@ -38,10 +39,10 @@ jest.mock('../src/config', () => ({ config: {
 jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), getUserById: jest.fn(), getUserByDiscordId: jest.fn(), getManualPositions: jest.fn(),
   getUserByEmail: jest.fn(), upsertUserByEmail: jest.fn(), getRecentNews: jest.fn(),
   getDelivery: jest.fn(), getSignal: jest.fn(), createSignal: jest.fn(), createSignalDelivery: jest.fn(), createOrder: jest.fn(),
-  getOrder: jest.fn(), updateOrderStatus: jest.fn(), updateDeliveryStatus: jest.fn(),
+  getOrder: jest.fn(), updateDeliveryStatus: jest.fn(),
   getPositionProtections: jest.fn(), getPositionProtection: jest.fn(), createUser: jest.fn(),
 }));
-jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(),
+jest.mock('../src/db/postgres', () => ({ withSessionLock: jest.fn(), query: jest.fn(), queryOne: jest.fn(),
   transaction: jest.fn(async (fn: (client: { query: jest.Mock }) => Promise<unknown>) => fn({ query: jest.fn() })),
 }));
 jest.mock('../src/services/market-data', () => ({ getQuote: jest.fn(), getCandlesticks: jest.fn(), getSecurityInfo: jest.fn(),
@@ -67,7 +68,7 @@ const signal = { id: 'signal', symbol: 'AAPL', market: 'us', direction: 'long', 
   takeProfitPct: 12, status: 'sent', expiresAt: new Date(Date.now() + 3600_000) } as Signal;
 const delivery = { id: resourceId, userId: owner, signalId: signal.id, status: 'pending', orderToken: 'token' } as SignalDelivery;
 const order = { id: resourceId, userId: owner, deliveryId: resourceId, broker: 'longbridge', symbol: 'AAPL', market: 'us',
-  direction: 'buy', quantity: 10, referencePrice: 100, orderRole: 'entry', brokerOrderId: 'broker-order', status: 'submitted' } as Order;
+  direction: 'buy', quantity: 10, referencePrice: 100, orderRole: 'entry', executionMode: 'A', version: 3, brokerOrderId: 'broker-order', status: 'submitted' } as Order;
 const snapshot = { broker: 'longbridge', totalAssets: 100_000, availableCash: 50_000, positions: [], totalPositionPct: 0, fetchedAt: new Date(), source: 'live' as const };
 const risk = { projectedSinglePositionPct: 5, projectedTotalPositionPct: 5, status: 'pass', blockReasons: [], warningMessages: [] } as unknown as RiskCheckResult;
 const adapter = { broker: 'longbridge' as const, getAccountSnapshot: jest.fn(), getAccountSnapshotForOrder: jest.fn(),
@@ -88,6 +89,58 @@ async function api<T = Record<string, unknown>>(path: string, body?: unknown, au
     body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, body: await response.json() as T };
 }
+
+async function savePreMarketSettings(input: object) {
+  return fetch(base + '/api/trade/pre-market/settings', {
+    method: 'PUT', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+it('P03 reads and writes pre-market settings only for the authenticated user', async () => {
+  expect((await api('/trade/pre-market/settings', undefined, null)).status).toBe(401);
+  expect((await api('/trade/pre-market/settings')).body.enabledMarkets).toEqual(['hk', 'us']);
+  const row = { enabledMarkets: ['us'], strategyPrompt: 'common', hkPrompt: '', usPrompt: 'special', updatedAt: new Date(0) };
+  jest.mocked(query).mockResolvedValue([row]);
+  const response = await savePreMarketSettings({ enabledMarkets: ['us'], strategyPrompt: 'common', usPrompt: 'special' });
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO pre_market_settings'),
+    [owner, ['us'], 'common', undefined, 'special']);
+  const saved = await response.json();
+  expect(saved).toEqual({ ...row, updatedAt: row.updatedAt.toISOString() });
+  expect((await api('/trade/pre-market/settings')).body).toEqual(saved);
+});
+
+it('P05 distinguishes invalid pre-market requests from corrupt or unavailable storage', async () => {
+  for (const input of [{}, { enabledMarkets: ['bad'] }, { enabledMarkets: ['us', 'us'] }, { strategyPrompt: null }, { userId: other }]) {
+    expect((await savePreMarketSettings(input)).status).toBe(400);
+  }
+  expect((await api('/trade/pre-market/report?market=bad')).status).toBe(400);
+  expect((await api('/trade/pre-market/push', { requestId: 'bad' })).status).toBe(400);
+  jest.mocked(query).mockResolvedValueOnce([{ enabledMarkets: ['bad'] }]).mockRejectedValue(new Error('database unavailable'));
+  expect((await api('/trade/pre-market/settings')).status).toBe(503);
+  expect((await savePreMarketSettings({ enabledMarkets: [] })).status).toBe(503);
+  expect((await api('/trade/pre-market/report')).status).toBe(503);
+  expect((await api('/trade/pre-market/push', { market: 'hk' })).status).toBe(503);
+  expect(marketData.getBenchmarks).not.toHaveBeenCalled();
+  expect(pushNotification).not.toHaveBeenCalled();
+});
+
+it('P06/P10 rejects opted-out manual pushes and scopes history and receipts to the current user', async () => {
+  jest.mocked(db.getUserById).mockResolvedValue({ ...activeUser, notificationPreferences: { events: { pre_market: false } } });
+  expect((await api('/trade/pre-market/push', {}, null)).status).toBe(401);
+  expect((await api('/trade/pre-market/push', { market: 'hk' })).status).toBe(409);
+  expect((await api('/trade/pre-market/history?market=bad')).status).toBe(400);
+  expect(pushNotification).not.toHaveBeenCalled();
+  const results = { email: { status: 'sent' }, webhook: { status: 'unknown' } };
+  jest.mocked(query).mockResolvedValue([{ id: resourceId, source: 'manual', requestKey: 'manual:' + resourceId,
+    payload: { title: 'report', market: 'us' }, results }]);
+  const response = await api('/trade/pre-market/history?market=us&limit=2');
+  expect(query).toHaveBeenCalledWith(expect.stringContaining('WHERE r.user_id = $1'), [owner, 'us', 2]);
+  expect(response.body.reports).toEqual([{ id: resourceId, source: 'manual', requestId: resourceId,
+    title: 'report', market: 'us', results }]);
+});
 
 it('authenticates daily review endpoints and pushes only to the resolved current user', async () => {
   expect((await api('/trade/market-review', undefined, null)).status).toBe(401);
@@ -152,15 +205,13 @@ beforeEach(() => {
   jest.mocked(db.getManualPositions).mockResolvedValue([]);
   jest.mocked(db.createSignal).mockResolvedValue(signal);
   jest.mocked(db.createSignalDelivery).mockResolvedValue(delivery);
-  jest.mocked(db.createOrder).mockImplementation(async data => ({ ...order, ...data }));
+  jest.mocked(db.createOrder).mockImplementation(async data => ({ ...order, ...data, brokerOrderId: undefined, status: 'pending', version: 0 }));
   jest.mocked(db.getOrder).mockResolvedValue({ ...order });
   jest.mocked(db.getPositionProtections).mockResolvedValue([]);
   jest.mocked(db.getPositionProtection).mockResolvedValue({ id: resourceId, userId: owner, status: 'active' } as PositionProtection);
   jest.mocked(query).mockResolvedValue([]);
   jest.mocked(queryOne).mockImplementation(async sql => sql.startsWith('UPDATE') ? { ...delivery, status: 'confirmed' } : null);
-  // resetAllMocks also clears the transaction implementation.
-  const { transaction } = jest.requireMock('../src/db/postgres') as { transaction: jest.Mock };
-  transaction.mockImplementation(async (fn: (client: { query: jest.Mock }) => Promise<unknown>) => fn({ query: jest.fn() }));
+  mockOrderStorage();
   jest.mocked(getBrokerAdapter).mockReturnValue(adapter);
   adapter.getAccountSnapshotForOrder.mockImplementation(async () => ({ ...snapshot, broker: jest.mocked(getBrokerAdapter).mock.results.at(-1)?.value?.broker ?? 'longbridge' }));
   adapter.invalidatePositionCache.mockResolvedValue(undefined);
@@ -220,14 +271,14 @@ it('returns the live account and owner-scoped recent activity', async () => {
     if (sql.includes('FROM news_items')) expect(sql).toContain('ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT $1');
     else expect(params).toEqual([owner]);
   }
-  expect(db.getPositionProtections).toHaveBeenCalledWith(owner, 'active');
+  expect(db.getPositionProtections).toHaveBeenCalledWith(owner, ['pending_entry', 'active', 'triggered']);
 });
 
 it('places a direct order with a custom entry and SL/TP prices and trailing stop', async () => {
   const result = await api('/trade/orders', { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10,
     entryPrice: 100, stopLossPrice: 95, takeProfitPrice: 120, trailingStopPct: 3 });
   expect(result.status).toBe(201);
-  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 10, referencePrice: 100, limitPrice: 100 }));
+  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 10, referencePrice: 100, limitPrice: 100 }), expect.objectContaining({ query: expect.any(Function) }));
   const protectionSignal = jest.mocked(slTpEngine.createProtection).mock.calls[0][1];
   expect(Number(protectionSignal.stopLossPct)).toBeCloseTo(5);
   expect(Number(protectionSignal.takeProfitPct)).toBeCloseTo(20);
@@ -266,7 +317,7 @@ it('rounds percentage orders to board lots and blocks invalid protection values 
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(10);
   adapter.getAccountSnapshotForOrder.mockResolvedValueOnce({ ...snapshot, currency: 'HKD' });
   expect((await api('/trade/orders', { symbol: '700', market: 'hk', direction: 'buy', positionPct: 5 })).status).toBe(201);
-  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 500 }));
+  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 500 }), expect.objectContaining({ query: expect.any(Function) }));
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(100);
   const input = { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 100 };
   expect((await api('/trade/orders', { ...input, stopLossPrice: 110 })).status).toBe(400);
@@ -282,7 +333,7 @@ it('confirms and adjusts owned deliveries without changing the shared signal', a
   expect((await api(`/trade/deliveries/${resourceId}/confirm`, { stopLossPct: 4 })).status).toBe(201);
   expect(slTpEngine.createProtection).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ stopLossPct: 4, takeProfitPct: 12 }));
   expect((await api(`/trade/deliveries/${resourceId}/adjust`, { positionPct: 2, entryPrice: 100 })).status).toBe(201);
-  expect(db.createOrder).toHaveBeenLastCalledWith(expect.objectContaining({ quantity: 20 }));
+  expect(db.createOrder).toHaveBeenLastCalledWith(expect.objectContaining({ quantity: 20 }), expect.objectContaining({ query: expect.any(Function) }));
   jest.mocked(db.getSignal).mockResolvedValue({ ...signal, expiresAt: new Date(0) });
   expect((await api(`/trade/deliveries/${resourceId}/confirm`, {})).status).toBe(409);
 });
@@ -305,7 +356,7 @@ it('rejects duplicate confirmations, ignores pending deliveries, and enforces ow
 it('cancels entries using broker confirmation and delegates manual close to the OCO engine', async () => {
   expect((await api(`/trade/orders/${resourceId}/cancel`, {})).status).toBe(202);
   expect(adapter.cancelOrder).toHaveBeenCalledWith(expect.objectContaining({ id: owner }), 'broker-order', { symbol: 'AAPL', market: 'us' });
-  expect(db.updateOrderStatus).toHaveBeenCalledWith(resourceId, 'cancelled', expect.anything());
+  expect(orderWrites()).toContainEqual(expect.objectContaining({ id: resourceId, status: 'cancelled' }));
   expect((await api(`/trade/protections/${resourceId}/close`, {})).status).toBe(202);
   expect(slTpEngine.closePositionNow).toHaveBeenCalledWith(resourceId);
   jest.mocked(db.getOrder).mockResolvedValue({ ...order, orderRole: 'stop_loss' });
@@ -313,38 +364,44 @@ it('cancels entries using broker confirmation and delegates manual close to the 
 });
 
 it('resolves owned reconciliation orders to cancelled or filled and rejects invalid states/owners', async () => {
+  const evidence = { version: 3, filledQuantity: 0, evidenceRef: 'broker-receipt-42' };
   const recOrder = { ...order, status: 'reconciliation' as const, filledQuantity: 0 };
   jest.mocked(db.getOrder).mockResolvedValue(recOrder);
   jest.mocked(db.getDelivery).mockResolvedValue({ ...delivery, status: 'reconciliation' });
 
-  const cancelled = await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'cancelled' });
+  const path = `/trade/orders/${resourceId}/resolve-reconciliation`;
+  expect((await api(path, { resolution: 'filled' })).status).toBe(400);
+  expect((await api(path, { ...evidence, version: 2, resolution: 'cancelled' })).status).toBe(409);
+  expect((await api(path, { ...evidence, resolution: 'filled', filledQuantity: 1 })).status).toBe(400);
+  expect(orderWrites()).toHaveLength(0);
+  const cancelled = await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { ...evidence, resolution: 'cancelled' });
   expect(cancelled.status).toBe(200);
   expect(cancelled.body.status).toBe('cancelled');
-  expect(db.updateOrderStatus).toHaveBeenCalledWith(resourceId, 'cancelled', expect.objectContaining({ failureMessage: expect.stringContaining('已撤单') }));
-  expect(db.updateDeliveryStatus).toHaveBeenCalledWith(resourceId, 'order_failed');
+  expect(orderWrites()).toContainEqual(expect.objectContaining({ id: resourceId, status: 'cancelled', version: 3, filledQuantity: 0 }));
+  expectDeliveryWrite(resourceId, 'order_failed');
 
   jest.mocked(db.getOrder).mockResolvedValue(recOrder);
   jest.mocked(db.getDelivery).mockResolvedValue({ ...delivery, status: 'reconciliation' });
-  const filled = await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'filled' });
+  const filled = await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { ...evidence, resolution: 'filled', filledQuantity: recOrder.quantity });
   expect(filled.status).toBe(200);
   expect(filled.body.status).toBe('filled');
-  expect(db.updateOrderStatus).toHaveBeenCalledWith(resourceId, 'filled', expect.objectContaining({ filledQuantity: recOrder.quantity }));
-  expect(db.updateDeliveryStatus).toHaveBeenCalledWith(resourceId, 'completed');
+  expect(orderWrites()).toContainEqual(expect.objectContaining({ id: resourceId, status: 'filled', filledQuantity: recOrder.quantity }));
+  expectDeliveryWrite(resourceId, 'completed');
 
   // Invalid resolution payload -> 400
   expect((await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'submitted' })).status).toBe(400);
   // Non-reconciliation order -> 409
   jest.mocked(db.getOrder).mockResolvedValue({ ...order, status: 'submitted' });
-  expect((await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'cancelled' })).status).toBe(409);
+  expect((await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { ...evidence, resolution: 'cancelled' })).status).toBe(409);
   // Foreign order -> 404
   jest.mocked(db.getOrder).mockResolvedValue({ ...recOrder, userId: other });
-  expect((await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { resolution: 'cancelled' })).status).toBe(404);
+  expect((await api(`/trade/orders/${resourceId}/resolve-reconciliation`, { ...evidence, resolution: 'cancelled' })).status).toBe(404);
 });
 
 it('reports broker rejections and never marks accepted cancellation as final without detail', async () => {
   adapter.executeOrder.mockResolvedValue({ success: false, mode: 'A', failureType: 'insufficient_funds', failureMessage: 'no cash' });
   expect((await api('/trade/orders', { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10 })).status).toBe(502);
-  expect(db.updateDeliveryStatus).toHaveBeenCalledWith(resourceId, 'order_failed');
+  expectDeliveryWrite(resourceId, 'order_failed');
   adapter.orderDetail.mockResolvedValue({ orderId: 'broker-order', status: 'submitted', filledQuantity: 0 });
   const response = await api(`/trade/orders/${resourceId}/cancel`, {});
   expect(response.status).toBe(202);

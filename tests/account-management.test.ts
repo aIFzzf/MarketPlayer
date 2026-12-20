@@ -350,7 +350,7 @@ it('isolates unavailable summary data and sanitizes database failures', async ()
   expect(result.text).not.toContain(credentials.accessToken);
   jest.mocked(queryOne).mockRejectedValueOnce(new Error(credentials.appSecret));
   result = await api('/broker');
-  expect(result.status).toBe(401); // Active-user authentication fails closed when the database is unavailable.
+  expect(result.status).toBe(503); // Deny access but keep a valid session on a transient storage failure.
   expect(result.text).not.toContain(credentials.appSecret);
 });
 

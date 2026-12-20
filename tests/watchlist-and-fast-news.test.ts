@@ -13,7 +13,7 @@ import cron from 'node-cron';
 import tradeRouter from '../src/api/routes/trade';
 import * as db from '../src/db/queries';
 import { getPool, query, queryOne } from '../src/db/postgres';
-import { runMigrations } from '../src/db/migrations/runner';
+import { migrationFiles, runMigrations } from '../src/db/migrations/runner';
 import { getQuote } from '../src/services/market-data';
 import { getMarketAnalysis } from '../src/services/market-data/analysis';
 import { toYahooSymbol } from '../src/services/market-data/public-fallback';
@@ -31,6 +31,8 @@ jest.mock('../src/config', () => ({ config: {
   ENABLE_AI_SIGNAL: true, NEWS_MAX_AGE_HOURS: 48,
 } }));
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
+jest.mock('../src/db/migrations/validate-pre-market', () => ({ validatePreMarket: jest.fn() }));
+jest.mock('../src/db/migrations/validate-order-safety', () => ({ validateOrderSafetySchema: jest.fn() }));
 jest.mock('axios');
 jest.mock('../src/services/market-data', () => ({
   normalizeSymbol: jest.requireActual('../src/services/market-data/symbol').normalizeSymbol,
@@ -137,7 +139,7 @@ it('registers migration 009 for replay and declares tables, defaults, uniqueness
   await runMigrations();
   await runMigrations();
   expect(client.query.mock.calls.filter(([text]) => text === sql)).toHaveLength(2);
-  expect(client.release).toHaveBeenCalledTimes(client.query.mock.calls.length);
+  expect(client.release).toHaveBeenCalledTimes(2 * migrationFiles.length);
 });
 
 it('searches Yahoo by company name with bounded requests and returns only supported, canonical listings', async () => {

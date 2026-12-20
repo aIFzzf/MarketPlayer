@@ -146,7 +146,8 @@ it.each(['B', 'C'] as const)('respects LONGBRIDGE_ORDER_MODE=%s before executing
     { ...order, userId: 'user-oauth' },
     { confirmed: true, preview: {} as never },
   );
-  expect(result).toMatchObject({ success: true, mode, orderStatus: 'submitted' });
+  expect(result).toMatchObject({ success: true, mode, orderStatus: mode === 'B' ? 'handoff' : 'notify_only' });
+  expect(result.brokerOrderId).toBeUndefined();
   if (mode === 'B') expect(result.deepLink).toContain('longbridge://trade/order?');
   expect(mockContext.submitOrder).not.toHaveBeenCalled();
 });

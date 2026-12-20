@@ -332,8 +332,8 @@
         <button id="pre-market-tab-us" type="button" class="secondary" data-market="us">🇺🇸 美股盘前</button>
       </div>
       <div class="pre-market-auto-flags">
-        <label class="checkbox"><input id="pre-market-enable-hk" type="checkbox" checked>自动推送港股</label>
-        <label class="checkbox"><input id="pre-market-enable-us" type="checkbox" checked>自动推送美股</label>
+        <label class="checkbox"><input id="pre-market-enable-hk" type="checkbox" disabled>自动推送港股</label>
+        <label class="checkbox"><input id="pre-market-enable-us" type="checkbox" disabled>自动推送美股</label>
       </div>
     </div>
     <label class="pre-market-prompt-box" for="pre-market-strategy-prompt">
@@ -341,7 +341,7 @@
       <textarea id="pre-market-strategy-prompt" rows="3" maxlength="2000" placeholder="例如：重点评估美债利率与人民币汇率对恒生科技和纳指的影响；偏防守风格，优先提醒高波动风险和关键支撑位。"></textarea>
     </label>
     <div class="actions">
-      <button id="pre-market-save-settings" type="button" class="secondary" disabled>保存策略方向</button>
+      <button id="pre-market-save-settings" type="button" class="secondary" disabled>保存盘前设置</button>
       <button id="pre-market-refresh" type="button" class="secondary" disabled>生成 / 刷新报告</button>
       <button id="pre-market-push" type="button" class="primary" disabled>立即推送到手机/飞书</button>
     </div>

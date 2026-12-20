@@ -2,36 +2,67 @@ name: CI
 
 on:
   pull_request:
-    branches:
-      - v2-refactor
-      - main
+    branches: [v2-refactor, main]
+
+permissions:
+  contents: read
 
 jobs:
   verify:
     name: Typecheck, Build, Lint & Test
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: mp_test
+          POSTGRES_PASSWORD: mp_ci_only
+          POSTGRES_DB: marketplayer_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mp_test -d marketplayer_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      MP_TEST_POSTGRES_URL: postgresql://mp_test:mp_ci_only@127.0.0.1:5432/marketplayer_ci
+      MP_DEPLOY_ENVIRONMENT: verification
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npx tsc --noEmit
-
-      - name: Build
-        run: npm run build
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Run tests
-        run: npm test
+      - run: npm ci
+      - name: Start isolated Redis
+        run: |
+          if ! command -v redis-server >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y redis-server
+          fi
+          socket="$RUNNER_TEMP/mp-redis.sock"
+          redis-server --port 0 --unixsocket "$socket" --unixsocketperm 700 \
+            --dir "$RUNNER_TEMP" --save "" --appendonly no --daemonize yes
+          redis-cli -s "$socket" ping
+          echo "MP_TEST_REDIS_SOCKET=$socket" >> "$GITHUB_ENV"
+          echo "MP_VERIFY_DIR=$RUNNER_TEMP/mp-verification" >> "$GITHUB_ENV"
+      - name: Verify build and required suites
+        run: npm run verify:phase1
+      - name: Store unsigned test evidence and the matching build
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mp-verification/phase1.json
+            ${{ runner.temp }}/mp-verification/marketplayer.tar.gz
+          retention-days: 7
+          if-no-files-found: error
+      - name: Stop test Redis
+        if: always()
+        run: |
+          if [ -S "$RUNNER_TEMP/mp-redis.sock" ]; then
+            redis-cli -s "$RUNNER_TEMP/mp-redis.sock" shutdown nosave
+          fi

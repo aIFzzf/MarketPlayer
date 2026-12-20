@@ -79,8 +79,7 @@ function executePlanB(order: Order): LongbridgeOrderResult {
   return {
     success: true,
     mode: 'B',
-    orderStatus: 'submitted',
-    brokerOrderId: `LB-DEEPLINK-${Date.now()}`,
+    orderStatus: 'handoff',
     deepLink,
   };
 }
@@ -91,8 +90,7 @@ function executePlanC(order: Order): LongbridgeOrderResult {
   return {
     success: true,
     mode: 'C',
-    orderStatus: 'submitted',
-    brokerOrderId: `LB-MANUAL-${Date.now()}`,
+    orderStatus: 'notify_only',
   };
 }
 

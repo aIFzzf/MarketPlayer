@@ -6,8 +6,11 @@ const fs = require('fs');
 const path = require('path');
 
 // 加载配置
-const config = require('../../config/system.config');
+const config = require('../../../config/system.config');
 
+const { loadKlines, recentEnough } = require('../data-agent/run');
+const { startRun, bindSignal } = require('../../harness/gates/candidate');
+const { digest } = require('../../harness/gates/policy');
 const INPUT_FILE = path.join(process.cwd(), 'agents/fin-chain/data-agent/output.json');
 const OUTPUT_FILE = path.join(process.cwd(), 'agents/fin-chain/quant-agent/output.json');
 
@@ -25,14 +28,11 @@ const PARAMS = {
 function checkMarketEnvironment(market) {
   if (market !== '美股') return { signal_allowed: true, market_status: 'risk_on' };
   
-  const spyPath = path.join(process.cwd(), 'data/cache/klines/us_SPY.json');
-  if (!fs.existsSync(spyPath)) return { signal_allowed: true, market_status: 'unknown' };
-  
-  const spyData = JSON.parse(fs.readFileSync(spyPath, 'utf-8'));
-  const klines = spyData.klines || [];
-  
-  if (klines.length < 60) return { signal_allowed: true, market_status: 'unknown' };
-  
+  const klines = loadKlines('SPY', market);
+  if (klines.length < 60 || !recentEnough(klines, market, Date.now(), config.strategy.max_hold_days)) {
+    return { signal_allowed: true, market_status: 'unknown' };
+  }
+
   // 计算 SPY MA50
   const ma50Slice = klines.slice(-50);
   const spyMa50 = ma50Slice.map(k => parseFloat(k.close)).reduce((a, b) => a + b) / 50;
@@ -248,7 +248,7 @@ function generateSignal(symbol, market, klines) {
   
   return {
     type: 'quant_signal',
-    strategy_version: 'v2_ma_rsi_atr',
+    strategy_version: config.strategy.version,
     symbol,
     market,
     direction,
@@ -287,20 +287,10 @@ async function main() {
   const marketEnv = checkMarketEnvironment(marketData.market);
   
   const quantSignals = [];
+  const run = startRun(marketData.market, 'paper', marketEnv.market_status);
   
   for (const symbol of marketData.symbols) {
-    let klines = [];
-    const dataDir = path.join(process.cwd(), 'data/cache/klines');
-    const market = marketData.market;
-    let fileName = market === '美股' ? `us_${symbol}.json` : 
-                   market === '港股' ? `hk_${symbol}.json` : `cn_${symbol}.json`;
-    const filePath = path.join(dataDir, fileName);
-    
-    if (fs.existsSync(filePath)) {
-      const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-      klines = data.klines || data || [];
-    }
-    
+    const klines = loadKlines(symbol, marketData.market, run.issued_at);
     if (klines.length < 30) continue;
     
     const signal = generateSignal(symbol, marketData.market, klines);
@@ -318,7 +308,7 @@ async function main() {
         continue;
       }
       
-      quantSignals.push(signal);
+      quantSignals.push(bindSignal(run, { ...signal, data_digest: digest(klines) }));
       console.log(`[quant-agent] 生成信号: ${symbol} ${signal.direction} conf=${signal.confidence.toFixed(2)} score=${signal.signal_strength.toFixed(2)} [${signal.reason_tags.join(',')}]`);
     }
   }
@@ -333,7 +323,7 @@ async function main() {
       signals_generated: quantSignals.length
     },
     market_environment: marketEnv,  // 新增字段
-    signals: quantSignals,
+    run, signals: quantSignals,
     timestamp: new Date().toISOString()
   }, null, 2));
   
@@ -356,7 +346,8 @@ async function main() {
   }
 }
 
-main().catch(err => {
+module.exports = { generateSignal, checkMarketEnvironment };
+if (require.main === module) main().catch(err => {
   console.error('[quant-agent] 错误:', err.message);
   process.exit(1);
 });

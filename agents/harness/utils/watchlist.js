@@ -1,7 +1,6 @@
 /**
  * Watchlist 工具 - 从数据库获取股票池
  */
-require('dotenv').config();
 const { query } = require('./pg');
 
 /**

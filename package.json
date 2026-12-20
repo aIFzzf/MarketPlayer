@@ -14,6 +14,7 @@
     "cost-report": "ts-node src/scripts/cost-report.ts",
     "generate-keys": "node scripts/generate-keys.js",
     "test": "jest",
+    "verify:phase1": "node scripts/verify-phase1.cjs",
     "lint": "eslint src --ext .ts",
     "mcp-server": "node scripts/mcp-news-server.js",
     "mcp": "ts-node src/mcp/server.ts",

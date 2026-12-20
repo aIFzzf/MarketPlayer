@@ -1,3 +1,4 @@
+import { orderAccountBinding as bindingDigest } from './order-mode';
 import { savePreview, takePreview, isReserved, reserve } from './preview-store';
 import { createHash, randomBytes } from 'crypto';
 import * as db from '../../db/queries';
@@ -34,17 +35,15 @@ function identity(userId: string, token: string, input: DirectOrderInput) {
   return JSON.stringify([userId, token, fingerprint(input)]);
 }
 const bindings = new WeakMap<OrderPreview, string>();
-async function bindingDigest(userId: string, broker: OrderPreview['broker']) {
-  const account = await db.getBrokerAccount(userId, broker);
-  return createHash('sha256').update(JSON.stringify([account?.id, account?.encryptedCredentials])).digest('hex');
-}
 export async function verifyPreviewBinding(userId: string, preview: OrderPreview) {
   if (bindings.get(preview) !== await bindingDigest(userId, preview.broker)) {
     throw new TradeError(409, 'Broker binding changed; request a fresh preview');
   }
 }
 function fingerprint(input: DirectOrderInput): string {
-  const { previewToken: _token, confirmed: _confirmed, ...terms } = input;
+  const terms = { ...input };
+  delete terms.previewToken;
+  delete terms.confirmed;
   const canonical = { ...terms, broker: input.broker ?? 'longbridge', orderType: input.orderType ?? 'LO' };
   return createHash('sha256').update(JSON.stringify(Object.entries(canonical).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
 }

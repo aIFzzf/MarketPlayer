@@ -2,11 +2,18 @@ import { randomUUID } from 'crypto';
 import { Order, PositionProtection } from '../../models/order';
 import { Signal } from '../../models/signal';
 import * as db from '../../db/queries';
-import { query, queryOne, transaction } from '../../db/postgres';
+import { query, queryOne, withSessionLock } from '../../db/postgres';
 import { getBrokerAdapter, BrokerOrderUpdate } from '../broker';
 import { authorizeMcpOrderPreview, McpExecutionConfirmation } from '../broker/order-confirmation';
 import { orderPayload } from '../broker/mcp-order';
-import { getLongbridgeCredentials } from '../longbridge/connection';
+import { getLongbridgeCredentials, getLongbridgeOrderMode } from '../longbridge/connection';
+import { TradeError } from '../trading/errors';
+import { assertSubmissionsEnabled, isBrokerOrder, orderAccountBinding } from '../trading/order-mode';
+import { sendOrderOnce } from '../trading/submission';
+import { boundSnapshot, reservationSnapshotStart } from '../trading/reservations';
+import { applyOrderUpdate } from '../trading/order-state';
+import { pollOrder } from '../trading/order-poll';
+import { prepareExit, remainingExitQuantity, validateClosingEntry, validateProtectionLeg } from '../trading/exit-reconciliation';
 import { ensureLongbridgeOAuth } from '../longbridge/oauth';
 import { LongbridgeMcpClient } from '../longbridge/mcp-client';
 import { normalizeSymbol } from '../market-data/symbol';
@@ -71,14 +78,6 @@ export class SlTpEngine {
     } catch (error) { logger.warn('Protection event deferred', error); }
   }
 
-  private async updateOrderState(id: string, status: Order['status'], data: Partial<Order> = {}): Promise<void> {
-    await db.updateOrderStatus(id, status, data);
-    try {
-      const current = await db.getOrder(id);
-      if (current) publishTradingEvent('order', { ...current, ...data, status }, current.userId);
-    } catch (error) { logger.warn('Order event deferred', error); }
-  }
-
   start(): Promise<void> {
     if (this.starting) return this.starting;
     this.starting = this.startEngine().finally(() => { this.starting = undefined; });
@@ -88,18 +87,16 @@ export class SlTpEngine {
   private async startEngine(): Promise<void> {
     if (this.timer || config.COLD_START_MODE) return;
     this.stopped = false;
-    // A failed push connection must not disable recovery polling.
-    await this.connectOrderUpdates();
-    if (this.stopped) return;
     this.timer = setInterval(() => { void this.poll().catch(error => logger.error('SL/TP poll failed', error)); }, 5000);
     this.timer.unref();
     await this.poll();
   }
 
-  private async connectOrderUpdates(userId?: string): Promise<void> {
-    const key = userId ?? '__env__';
+  private async connectOrderUpdates(userId: string): Promise<void> {
+    const key = userId;
     if (this.orderSubscriptions.has(key)) return;
     try {
+      await orderAccountBinding(userId, 'longbridge', true);
       const adapter = getBrokerAdapter('longbridge');
       const unsubscribe = await adapter.subscribeOrderUpdates?.(update => {
         void this.handleOrderUpdate(update, userId).catch(error => logger.error('SL/TP order update failed', error));
@@ -143,10 +140,13 @@ export class SlTpEngine {
   }
 
   async createProtection(entry: Order, signal: Signal): Promise<PositionProtection | null> {
-    if (entry.broker !== 'longbridge' || ![signal.stopLossPct, signal.takeProfitPct, signal.trailingStopPct].some(value => value != null)) return null;
+    if (entry.broker !== 'longbridge' || entry.deepLink || (entry.executionMode && entry.executionMode !== 'A') ||
+        ![signal.stopLossPct, signal.takeProfitPct, signal.trailingStopPct].some(value => value != null)) return null;
     for (const value of [signal.stopLossPct, signal.takeProfitPct, signal.trailingStopPct]) {
       if (value != null && (!Number.isFinite(Number(value)) || Number(value) <= 0 || Number(value) >= 100)) throw new Error('Protection percentages must be between 0 and 100');
     }
+    const binding = await orderAccountBinding(entry.userId, entry.broker, true);
+    if (entry.accountBinding && entry.accountBinding !== binding) throw new TradeError(409, 'Protection account changed');
     const existing = await db.getPositionProtectionByEntryOrder(entry.id);
     if (existing) return existing;
     const price = Number(entry.referencePrice);
@@ -167,18 +167,19 @@ export class SlTpEngine {
   private openProtections(): Promise<PositionProtection[]> {
     return query<PositionProtection>(`SELECT p.* FROM position_protections p
       JOIN orders o ON o.id = p.entry_order_id
-      WHERE o.broker = 'longbridge' AND (p.status IN ('pending_entry', 'active')
+      JOIN users u ON u.id = p.user_id AND u.is_active
+      JOIN broker_accounts b ON b.user_id = p.user_id AND b.broker = o.broker AND b.is_active
+      WHERE o.broker = 'longbridge' AND o.user_id = p.user_id AND o.deep_link IS NULL
+        AND (o.execution_mode IS NULL OR o.execution_mode = 'A') AND (p.status IN ('pending_entry', 'active')
         OR (p.status = 'triggered' AND p.take_profit_order_id IS NOT NULL))`);
   }
 
-  // Transaction-scoped advisory locks serialize quotes, push, polling and manual closes
-  // across all worker processes without an expiring lock during broker I/O.
+  // A session lock serializes projection and manual close without holding a transaction during broker I/O.
   private async locked<T>(id: string, work: (protection: PositionProtection) => Promise<T>): Promise<T | undefined> {
     if (this.stopped) return undefined;
     // Limit this process to one outstanding advisory lock so quote bursts cannot
     // occupy the entire connection pool waiting for the same protection.
-    const result = this.operationQueue.then(() => transaction(async client => {
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`protection:${id}`]);
+    const result = this.operationQueue.then(() => withSessionLock(`protection:${id}`, async () => {
       const protection = await db.getPositionProtection(id);
       return protection ? work(protection) : undefined;
     }));
@@ -187,55 +188,60 @@ export class SlTpEngine {
   }
 
   async handleOrderUpdate(update: BrokerOrderUpdate, userId?: string): Promise<void> {
-    if (this.stopped) return;
-    const order = await queryOne<Order>('SELECT * FROM orders WHERE broker = $1 AND broker_order_id = $2'
-      + (userId ? ' AND user_id = $3' : ''), userId ? ['longbridge', update.orderId, userId] : ['longbridge', update.orderId]);
-    if (!order || this.stopped) return; // A fill may arrive before submitOrder returns; polling reconciles it.
-    let matched = false;
-    for (const protection of await this.openProtections()) {
-      if (this.stopped) return;
-      if (![protection.entryOrderId, protection.stopLossOrderId, protection.takeProfitOrderId].includes(order.id)) continue;
-      matched = true;
-      await this.locked(protection.id, current => this.applyUpdate(current, order, update));
+    if (this.stopped || !userId || !Number.isFinite(update.filledQuantity)) return;
+    // Broker references are scoped to an authenticated account and may be reused by other users.
+    const order = await queryOne<Order>(`WITH matches AS (
+      SELECT o.*, EXISTS (SELECT 1 FROM order_review_issues i WHERE i.order_id = o.id
+        AND i.resolved_at IS NULL) AS needs_review FROM orders o WHERE broker = $1 AND broker_order_id = $2
+      AND user_id = $3 LIMIT 2
+    ) SELECT * FROM matches WHERE NOT needs_review AND (SELECT COUNT(*) FROM matches) = 1`,
+    ['longbridge', update.orderId, userId]);
+    if (!order || !isBrokerOrder(order) || this.stopped) return;
+    if (update.status === 'partial_filled' && update.filledQuantity === 0) return;
+    const binding = await orderAccountBinding(userId, order.broker, true);
+    if (order.accountBinding && order.accountBinding !== binding) return;
+    const changed = await applyOrderUpdate(order, update.status, {
+      executedPrice: update.executedPrice, filledQuantity: update.filledQuantity,
+    }, { skipProjection: true });
+    if (!changed) return;
+    if (Number(changed.filledQuantity) > Number(order.filledQuantity ?? 0)) {
+      await getBrokerAdapter(changed.broker).invalidatePositionCache(changed.userId)
+        .catch(error => logger.warn('Position cache refresh deferred', error));
     }
-    if (!this.stopped && !matched && !(order.status === 'filled' && update.status !== 'filled')
-      && !(['cancelled', 'failed'].includes(order.status) && ['submitted', 'partial_filled'].includes(update.status))) {
-      await this.updateOrderState(order.id, update.status, {
-        executedPrice: update.executedPrice, filledQuantity: Math.max(Number(order.filledQuantity ?? 0), update.filledQuantity),
-      });
-    }
+    await this.projectOrder(changed);
   }
 
-  private async applyUpdate(p: PositionProtection, order: Order, update: BrokerOrderUpdate): Promise<void> {
-    const fresh = await db.getOrder(order.id) ?? order;
-    if (fresh.status === 'filled' && update.status !== 'filled') return;
-    if (['cancelled', 'failed'].includes(fresh.status) && ['submitted', 'partial_filled'].includes(update.status)) return;
-    const effectiveFilledQty = Math.max(Number(fresh.filledQuantity ?? 0), Number(update.filledQuantity ?? 0));
-    await this.updateOrderState(order.id, update.status, {
-      executedPrice: update.executedPrice, filledQuantity: effectiveFilledQty,
-    });
+  /** Mirror only committed outcomes. Exit projection already happened inside the order transaction. */
+  async projectOrder(order: Order): Promise<void> {
+    if (this.stopped || order.broker !== 'longbridge' || order.orderRole === 'exit') return;
+    const match = await queryOne<{ id: string }>(`SELECT id FROM position_protections WHERE user_id = $1
+      AND $2::uuid IN (entry_order_id, stop_loss_order_id, take_profit_order_id)
+      AND status IN ('pending_entry', 'active', 'triggered')`, [order.userId, order.id]);
+    if (match) await this.locked(match.id, p => this.projectLocked(p, order.id));
+  }
+
+  private async projectLocked(p: PositionProtection, orderId: string): Promise<void> {
+    const order = await db.getOrder(orderId);
+    if (!order || order.userId !== p.userId || order.orderRole === 'exit' || order.status === 'reconciliation') return;
+    const effectiveFilledQty = Number(order.filledQuantity ?? 0);
+    if (!Number.isFinite(effectiveFilledQty) || effectiveFilledQty < 0 || effectiveFilledQty > Number(order.quantity)) return;
     if (order.id === p.entryOrderId && p.status === 'pending_entry') {
       if (
-        (update.status === 'filled' && effectiveFilledQty > 0)
-        || (update.status === 'partial_filled' && effectiveFilledQty > 0)
-        || ((update.status === 'cancelled' || update.status === 'failed') && effectiveFilledQty > 0)
+        ['filled', 'partial_filled', 'cancelled', 'failed'].includes(order.status)
+        && effectiveFilledQty > 0 && isBrokerOrder(order)
       ) {
-        await this.activate(p, {
-          ...fresh,
-          executedPrice: update.executedPrice ?? fresh.executedPrice,
-          filledQuantity: effectiveFilledQty,
-          status: update.status,
-        });
-      } else if (update.status === 'cancelled' || update.status === 'failed') {
+        await this.activate(p, order);
+      } else if (order.status === 'cancelled' || order.status === 'failed') {
         await this.updateProtectionState(p.id, { status: 'cancelled' });
         this.clearAlertCooldowns(p.id);
       }
-    } else if (order.id === p.entryOrderId && p.status === 'active') {
+    } else if (order.id === p.entryOrderId && p.status === 'active' && !p.takeProfitOrderId) {
+      // After any exit, quantity is the residual, never the full original entry fill.
       const updates: Partial<PositionProtection> = {};
-      if (effectiveFilledQty > Number(p.quantity)) {
+      if (!p.stopLossOrderId && effectiveFilledQty > Number(p.quantity)) {
         updates.quantity = effectiveFilledQty;
       }
-      const nextExecPrice = Number(update.executedPrice);
+      const nextExecPrice = Number(order.executedPrice);
       const prevEntryPrice = Number(p.entryPrice);
       if (Number.isFinite(nextExecPrice) && nextExecPrice > 0 && Number.isFinite(prevEntryPrice) && prevEntryPrice > 0 && nextExecPrice !== prevEntryPrice) {
         const ratio = nextExecPrice / prevEntryPrice;
@@ -246,19 +252,19 @@ export class SlTpEngine {
       if (Object.keys(updates).length > 0) {
         await this.updateProtectionState(p.id, updates);
       }
-      if (update.status === 'filled') {
-        await db.updateDeliveryStatus(fresh.deliveryId, 'completed');
+    } else if (order.id === p.stopLossOrderId && p.status === 'active' && effectiveFilledQty > 0) {
+      const remaining = await remainingExitQuantity(p, undefined, order.id);
+      if (order.status === 'filled') {
+        // A confirmed stop wins the OCO race. Never submit a competing exit.
+        await this.updateProtectionState(p.id, { status: 'triggered', quantity: remaining });
+        await this.notify({ ...p, status: 'triggered', quantity: remaining }, 'stop_loss', order.executedPrice);
+        await this.unwatchQuotes(p.id);
+      } else if (remaining !== Number(p.quantity)) {
+        await this.updateProtectionState(p.id, { quantity: remaining });
       }
-    } else if (order.id === p.stopLossOrderId && update.status === 'filled' && p.status !== 'triggered' && p.status !== 'completed') {
-      // Broker stop won the OCO race: never submit another exit.
-      await this.updateProtectionState(p.id, { status: 'triggered' });
-      await this.notify({ ...p, status: 'triggered' }, 'stop_loss', update.executedPrice);
+    } else if (order.id === p.takeProfitOrderId && order.status === 'filled') {
+      await this.updateProtectionState(p.id, { status: 'completed', quantity: 0 });
       await this.unwatchQuotes(p.id);
-      await getBrokerAdapter('longbridge').invalidatePositionCache(p.userId);
-    } else if (order.id === p.takeProfitOrderId && update.status === 'filled') {
-      await this.updateProtectionState(p.id, { status: 'completed' });
-      await this.unwatchQuotes(p.id);
-      await getBrokerAdapter('longbridge').invalidatePositionCache(p.userId);
     }
   }
 
@@ -275,9 +281,6 @@ export class SlTpEngine {
     await this.updateProtectionState(p.id, { status: activated.status, entryPrice: fillPrice, quantity: activated.quantity,
       stopLossPrice, takeProfitPrice, highWaterMark: fillPrice });
     await this.notify(activated, 'activated');
-    if (entry.status !== 'partial_filled') {
-      await db.updateDeliveryStatus(entry.deliveryId, 'completed');
-    }
     await this.watchQuotes(p);
   }
 
@@ -321,73 +324,147 @@ export class SlTpEngine {
     });
   }
 
-  /** Manual close uses exactly the same cancellation barrier as TP/trailing. */
-  async closePosition(id: string): Promise<void> {
-    if (this.stopped) return;
-    await this.locked(id, async p => {
-      if (p.status === 'active') await this.closeLocked(p);
+  async closePosition(id: string): Promise<Order | undefined> {
+    if (this.stopped) throw new TradeError(409, 'Protection engine is not running');
+    const initial = await db.getPositionProtection(id);
+    if (!initial) return undefined;
+    return this.locked(id, async p => {
+      if (p.userId !== initial.userId || p.entryOrderId !== initial.entryOrderId) {
+        throw new TradeError(409, 'Protection changed before close');
+      }
+      if (p.takeProfitOrderId) {
+        const previous = await db.getOrder(p.takeProfitOrderId);
+        if (!previous || previous.userId !== p.userId || previous.parentOrderId !== p.entryOrderId ||
+            !['exit', 'take_profit'].includes(previous.orderRole ?? '') || (previous.protectionId && previous.protectionId !== p.id)) {
+          throw new TradeError(409, 'Exit link requires reconciliation');
+        }
+        // A concurrent close may already have settled by the time this lock is available.
+        if (p.status === 'triggered' || initial.status === 'triggered' || initial.takeProfitOrderId !== p.takeProfitOrderId ||
+            ['pending', 'submitted', 'partial_filled', 'reconciliation'].includes(previous.status) ||
+            previous.sendState === 'sending' || previous.sendState === 'unknown') return previous;
+      }
+      if (p.status !== 'active') return undefined;
+      return this.closeLocked(p);
     });
   }
 
-  async closePositionNow(id: string): Promise<void> {
-    await this.closePosition(id);
+  async closePositionNow(id: string): Promise<Order | undefined> {
+    return this.closePosition(id);
   }
 
-  private async closeLocked(p: PositionProtection, event: ProtectionNotificationEvent = 'closed', price?: number): Promise<void> {
-    const adapter = getBrokerAdapter('longbridge');
+  private async closeLocked(p: PositionProtection): Promise<Order | undefined> {
+    assertSubmissionsEnabled();
     const user = await db.getUserById(p.userId);
-    if (!user || !adapter.orderDetail) throw new Error('Cannot verify broker cancellation');
-    let remaining = Number(p.quantity);
+    const entry = await db.getOrder(p.entryOrderId);
+    if (!user?.isActive || !entry) {
+      throw new TradeError(409, 'Active user and Longbridge entry are required to close');
+    }
+    validateClosingEntry(p, entry);
+    const accountBinding = await orderAccountBinding(p.userId, entry.broker, true);
+    if ((entry.accountBinding && accountBinding !== entry.accountBinding) || await getLongbridgeOrderMode(p.userId) !== 'A') {
+      throw new TradeError(409, 'Entry account or execution mode changed; verify before closing');
+    }
+    const baseAdapter = getBrokerAdapter('longbridge');
+    const adapter = await baseAdapter.prepareOrder?.(p.userId) ?? baseAdapter;
+    if (adapter.broker !== entry.broker) throw new TradeError(409, 'Exit broker changed');
+    const credentials = await getLongbridgeCredentials(p.userId);
+    if (!credentials) throw new TradeError(409, 'Longbridge account unavailable');
+    const oauth = 'authType' in credentials && credentials.authType === 'oauth_mcp' ? credentials : null;
+    if (oauth && config.LONGBRIDGE_ORDER_MODE !== 'A') {
+      throw new TradeError(409, 'OAuth exits require direct execution');
+    }
     if (p.stopLossOrderId) {
+      await remainingExitQuantity(p, undefined, p.stopLossOrderId);
       const stop = await db.getOrder(p.stopLossOrderId);
-      if (!stop?.brokerOrderId) throw new Error('Broker stop ID missing; refusing exit');
-      let detail = await adapter.orderDetail(stop.brokerOrderId, p.userId);
+      if (!stop?.brokerOrderId || stop.orderRole !== 'stop_loss' || !isBrokerOrder(stop) || !adapter.orderDetail ||
+          stop.deliveryId !== entry.deliveryId || (stop.accountBinding && stop.accountBinding !== accountBinding)) {
+        throw new TradeError(409, 'Cannot verify broker stop; refusing exit');
+      }
+      validateProtectionLeg(p, stop, false);
+      const stopId = stop.brokerOrderId;
+      let observed = Number(stop.filledQuantity ?? 0);
+      const verifyStopAccount = async () => {
+        if (await orderAccountBinding(p.userId, entry.broker, true) !== accountBinding) {
+          throw new TradeError(409, 'Stop account changed during cancellation');
+        }
+      };
+      const readStop = async () => {
+        await verifyStopAccount();
+        const detail = await adapter.orderDetail!(stopId, p.userId);
+        if (!detail || detail.orderId !== stopId || !Number.isFinite(detail.filledQuantity) ||
+            !['submitted', 'partial_filled', 'filled', 'cancelled'].includes(detail.status) ||
+            (detail.status === 'filled' && detail.filledQuantity !== Number(stop.quantity)) ||
+            detail.filledQuantity < observed || detail.filledQuantity > Number(stop.quantity)) {
+          throw new TradeError(409, 'Conflicting stop details; reconcile before closing');
+        }
+        observed = detail.filledQuantity;
+        return detail;
+      };
+      let detail = await readStop();
       if (detail.status !== 'filled' && detail.status !== 'cancelled') {
-        const result = await adapter.cancelOrder(user, stop.brokerOrderId);
-        if (!result.success) throw new Error(result.failureMessage ?? 'Stop cancellation failed');
-        // An accepted cancel request is not a final cancellation. Poll before exiting.
+        if (['filled', 'cancelled', 'failed', 'reconciliation'].includes(stop.status)) {
+          throw new TradeError(409, 'Conflicting stop status; reconcile before closing');
+        }
+        await verifyStopAccount();
+        assertSubmissionsEnabled();
+        const result = await adapter.cancelOrder(user, stopId);
+        if (!result.success || (result.brokerOrderId && result.brokerOrderId !== stopId)) {
+          throw new TradeError(409, result.failureMessage ?? 'Stop cancellation failed');
+        }
+        // An accepted cancellation is not the final broker outcome.
         for (let attempt = 0; attempt < 10; attempt++) {
-          detail = await adapter.orderDetail(stop.brokerOrderId, p.userId);
+          detail = await readStop();
           if (detail.status === 'cancelled' || detail.status === 'filled') break;
           await new Promise(resolve => setTimeout(resolve, 200));
         }
       }
-      await this.applyUpdate(p, stop, detail);
-      if (detail.status === 'filled') return;
-      if (detail.status !== 'cancelled') throw new Error('Stop cancellation not confirmed; exit withheld');
-      remaining -= detail.filledQuantity;
-    }
-    if (remaining <= 0) { await this.updateProtectionState(p.id, { status: 'triggered' }); return; }
-    // A persisted exit is also an idempotency barrier after restart or a lost response.
-    if (p.takeProfitOrderId) {
-      const existingExit = await db.getOrder(p.takeProfitOrderId);
-      if (!existingExit || existingExit.status !== 'failed' || existingExit.brokerOrderId) {
-        throw new Error('Exit already exists; reconcile its status before resubmitting');
+      await verifyStopAccount();
+      const observedStop = await applyOrderUpdate(stop, detail.status, {
+        executedPrice: detail.executedPrice, filledQuantity: detail.filledQuantity,
+      }, { skipProjection: true });
+      if (observedStop && Number(observedStop.filledQuantity) > Number(stop.filledQuantity)) {
+        await adapter.invalidatePositionCache(p.userId).catch(error => logger.warn('Stop cache refresh deferred', error));
+      }
+      await this.projectLocked(p, stop.id);
+      const persisted = await db.getOrder(stop.id);
+      if (detail.status === 'filled' || persisted?.status === 'filled') return undefined;
+      if (detail.status !== 'cancelled' || persisted?.status !== 'cancelled' ||
+          Number(persisted.filledQuantity) !== detail.filledQuantity) {
+        throw new TradeError(409, 'Stop cancellation not confirmed; exit withheld');
       }
     }
-    const entry = await db.getOrder(p.entryOrderId);
-    if (!entry) throw new Error('Entry order missing');
-    const exitDirection: 'buy' | 'sell' = p.direction === 'long' ? 'sell' : 'buy';
+    const remaining = await remainingExitQuantity(p);
+    if (!remaining) {
+      await this.updateProtectionState(p.id, { status: 'completed', quantity: 0 });
+      return undefined;
+    }
+    const exitDirection = p.direction === 'long' ? 'sell' : 'buy';
     const normalizedSymbol = normalizeSymbol(p.symbol, p.market);
-    let confirmationCode: string | undefined;
-    if (typeof db.getBrokerAccount === 'function') {
-      const credentials = await getLongbridgeCredentials(p.userId);
-      if (credentials && 'authType' in credentials && credentials.authType === 'oauth_mcp') {
-        const ready = await ensureLongbridgeOAuth(p.userId, credentials);
-        const client = new LongbridgeMcpClient(ready.mcpUrl, ready.accessToken);
-        const mcpPreview = orderPayload(await client.callTool('submit_order', {
-          symbol: normalizedSymbol,
-          side: exitDirection === 'buy' ? 'Buy' : 'Sell',
-          order_type: 'MO',
-          submitted_quantity: String(remaining),
-          time_in_force: 'Day',
-        }));
-        const code = mcpPreview.confirmation_code ?? mcpPreview.confirmationCode;
-        if (typeof code !== 'string' || !code.trim()) throw new Error('Longbridge official exit preview unavailable');
-        confirmationCode = code;
-      }
+    const startedAt = await reservationSnapshotStart();
+    const snapshot = boundSnapshot(await adapter.getAccountSnapshotForOrder(user.id), startedAt);
+    const position = snapshot.positions
+      .filter(item => {
+        if (item.market !== p.market) return false;
+        try { return normalizeSymbol(item.symbol, item.market) === normalizedSymbol; } catch { return false; }
+      })
+      .reduce((total, item) => total + Number(item.quantity), 0);
+    if (snapshot.broker !== entry.broker || snapshot.source !== 'live' || !Number.isFinite(position) ||
+        (p.direction === 'long' ? position : -position) < remaining) {
+      throw new TradeError(409, 'Live position does not cover this exit');
     }
-    const exitPrice = price ?? Number(p.entryPrice ?? 0);
+    let confirmationCode: string | undefined;
+    if (oauth) {
+      const ready = await ensureLongbridgeOAuth(p.userId, oauth);
+      const client = new LongbridgeMcpClient(ready.mcpUrl, ready.accessToken);
+      const mcpPreview = orderPayload(await client.callTool('submit_order', {
+        symbol: normalizedSymbol, side: exitDirection === 'buy' ? 'Buy' : 'Sell', order_type: 'MO',
+        submitted_quantity: String(remaining), time_in_force: 'Day',
+      }));
+      const code = mcpPreview.confirmation_code ?? mcpPreview.confirmationCode;
+      if (typeof code !== 'string' || !code.trim()) throw new Error('Longbridge official exit preview unavailable');
+      confirmationCode = code;
+    }
+    const exitPrice = Number(p.entryPrice ?? 0);
     const exitPreview: OrderPreview = {
       previewToken: randomUUID(),
       broker: 'longbridge',
@@ -407,33 +484,21 @@ export class SlTpEngine {
     };
     authorizeMcpOrderPreview(p.userId, exitPreview);
     const confirmation: McpExecutionConfirmation = { confirmed: true, preview: exitPreview };
-    const exit = await db.createOrder({
-      deliveryId: entry.deliveryId, userId: p.userId, broker: 'longbridge', symbol: p.symbol, market: p.market,
-      direction: exitDirection, quantity: remaining,
-      orderRole: 'exit', parentOrderId: entry.id, ocoGroupId: p.ocoGroupId, orderType: 'MO', timeInForce: 'Day',
-    });
-    let result;
-    try {
-      result = await adapter.executeOrder(user, exit, confirmation);
-    } catch (err) {
-      const failureMessage = err instanceof Error ? err.message : String(err);
-      await this.updateOrderState(exit.id, 'failed', { failureType: 'retryable', failureMessage });
-      throw err;
+    if (await orderAccountBinding(user.id, entry.broker, true) !== accountBinding || await getLongbridgeOrderMode(user.id) !== 'A') {
+      throw new TradeError(409, 'Order binding changed during exit checks');
     }
-    if (!result.success || result.mode !== 'A' || !result.brokerOrderId) {
-      await this.updateOrderState(exit.id, 'failed', {
-        failureType: result.failureType,
-        failureMessage: result.failureMessage,
-      });
-      throw new Error(result.failureMessage ?? 'Exit placement failed');
+    const exit = await prepareExit(p, entry, remaining, accountBinding, snapshot);
+    const submitted = await sendOrderOnce(exit, () =>
+      adapter.executeOrder(user, { ...exit, symbol: normalizedSymbol }, confirmation));
+    if (submitted.status === 'failed') {
+      throw new TradeError(502, submitted.failureMessage ?? 'Exit rejected', { orderId: exit.id, status: submitted.status });
     }
-    await this.updateOrderState(exit.id, result.orderStatus ?? 'submitted', {
-      brokerOrderId: result.brokerOrderId, executedPrice: result.executedPrice, filledQuantity: result.executedQty,
-    });
-    const nextStatus = result.orderStatus === 'filled' ? 'completed' : 'triggered';
-    await this.updateProtectionState(p.id, { takeProfitOrderId: exit.id, status: nextStatus });
-    await this.notify({ ...p, status: nextStatus, quantity: remaining }, event, price ?? result.executedPrice);
-    await adapter.invalidatePositionCache(p.userId);
+    if (['submitted', 'partial_filled', 'filled'].includes(submitted.status)) {
+      const status = submitted.status === 'filled' ? 'completed' : 'triggered';
+      await this.notify({ ...p, status, quantity: remaining }, 'closed', submitted.executedPrice);
+    }
+    await adapter.invalidatePositionCache(p.userId).catch(error => logger.warn('Exit cache invalidation deferred', error));
+    return submitted;
   }
 
   /** Recover pending entries and active legs on restart, and cover missed push events. */
@@ -447,22 +512,37 @@ export class SlTpEngine {
     if (this.stopped || this.polling) return;
     this.polling = true;
     try {
-      await this.connectOrderUpdates();
-      for (const p of await this.openProtections()) {
+      const protections = await this.openProtections();
+      // An exit can settle in a different worker, outside this instance's quote callbacks.
+      const open = new Set(protections.map(p => p.id));
+      for (const id of this.quoteSubscriptions.keys()) {
+        if (!open.has(id)) await this.unwatchQuotes(id).catch(error => logger.warn('Quote cleanup deferred', error));
+      }
+      for (const p of protections) {
         if (this.stopped) break;
         try {
           await this.connectOrderUpdates(p.userId);
+          let entryFilled = 0;
           for (const id of [p.entryOrderId, p.stopLossOrderId, p.takeProfitOrderId]) {
             if (!id) continue;
             const order = await db.getOrder(id);
-            const adapter = getBrokerAdapter('longbridge');
-            if (order?.brokerOrderId && adapter.orderDetail) {
-              await this.handleOrderUpdate(await adapter.orderDetail(order.brokerOrderId, order.userId), order.userId);
-            } else if (order && id === p.entryOrderId && (order.status === 'failed' || order.status === 'cancelled')) {
-              // BullMQ may still retry a retryable entry; keep its protection pending.
-              if (order.failureType !== 'retryable') await this.locked(p.id, async current => {
-                if (current.status === 'pending_entry') await this.updateProtectionState(p.id, { status: 'cancelled' });
-              });
+            if (!order || order.userId !== p.userId || order.broker !== 'longbridge') continue;
+            const needsPoll = isBrokerOrder(order) && ['submitted', 'partial_filled', 'reconciliation'].includes(order.status);
+            if (needsPoll) await pollOrder(order);
+            // A crash can occur just after the order commits but before its protection is projected.
+            if (id === p.entryOrderId || id === p.stopLossOrderId) {
+              const latest = needsPoll ? await db.getOrder(id) : order;
+              if (latest && id === p.entryOrderId) entryFilled = Number(latest.filledQuantity ?? 0);
+              if (latest && (
+                (p.status === 'pending_entry' && ['failed', 'cancelled', 'partial_filled', 'filled'].includes(latest.status)) ||
+                (p.status === 'active' && id === p.entryOrderId && !p.takeProfitOrderId && !p.stopLossOrderId &&
+                  Number(latest.filledQuantity) > Number(p.quantity)) ||
+                (p.status === 'active' && id === p.stopLossOrderId && (latest.status === 'filled' ||
+                  (!p.takeProfitOrderId && Number(latest.filledQuantity) > 0 &&
+                    entryFilled - Number(latest.filledQuantity) !== Number(p.quantity))))
+              )) {
+                await this.locked(p.id, current => this.projectLocked(current, id));
+              }
             }
           }
           const current = await db.getPositionProtection(p.id);

@@ -14,7 +14,7 @@ export interface FutuOrderResult {
   brokerOrderId?: string;
   executedPrice?: number;
   executedQty?: number;
-  orderStatus?: 'submitted' | 'filled' | 'partial_filled' | 'failed' | 'cancelled';
+  orderStatus?: 'handoff' | 'notify_only' | 'submitted' | 'filled' | 'partial_filled' | 'failed' | 'cancelled';
   deepLink?: string;
   failureType?: 'retryable' | 'price_deviation' | 'insufficient_funds' | 'system_error';
   failureMessage?: string;
@@ -29,7 +29,8 @@ export async function executeFutuOrder(user: User, order: Order): Promise<FutuOr
   switch (config.FUTU_ORDER_MODE) {
     case 'A': {
       const result = await executeFutuOrderPlanA(user, order);
-      if (!result.success && config.FUTU_FALLBACK_TO_PLAN_B) {
+      if (!result.success && !result.brokerOrderId && config.FUTU_FALLBACK_TO_PLAN_B &&
+          (result.failureType === 'price_deviation' || result.failureType === 'insufficient_funds')) {
         logger.warn(`Plan A failed, fallback to Plan B. reason=${result.failureMessage}`);
         return executeFutuOrderPlanB(order);
       }
@@ -58,8 +59,7 @@ export async function executeFutuOrderPlanB(order: Order): Promise<FutuOrderResu
   return {
     success: true,
     mode: 'B',
-    orderStatus: 'submitted',
-    brokerOrderId: `DEEPLINK-${Date.now()}`,
+    orderStatus: 'handoff',
     deepLink,
   };
 }
@@ -70,8 +70,7 @@ export async function executeFutuOrderPlanC(order: Order): Promise<FutuOrderResu
   return {
     success: true,
     mode: 'C',
-    orderStatus: 'submitted',
-    brokerOrderId: `MANUAL-${Date.now()}`,
+    orderStatus: 'notify_only',
   };
 }
 

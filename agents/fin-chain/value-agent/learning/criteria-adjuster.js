@@ -10,13 +10,8 @@
  * - logCriteriaChange() - 记录调整到 value_criteria_history 表
  */
 
-const { Pool } = require('pg');
+const { pool } = require('../../../harness/utils/pg');
 
-const pool = new Pool({
-  database: 'trading_bot',
-  user: 'zhengzefeng',
-  password: 'password',
-});
 
 // 默认选股标准
 const DEFAULT_CRITERIA = {

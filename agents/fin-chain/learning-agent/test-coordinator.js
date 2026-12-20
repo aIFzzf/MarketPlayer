@@ -6,9 +6,9 @@
  * Usage: node test-learning-coordinator.js
  */
 
-import { LearningCoordinator } from './coordinator';
-
 async function test() {
+  require('ts-node/register/transpile-only');
+  const { default: LearningCoordinator } = require('./coordinator');
   console.log('🧪 Testing Learning Coordinator...\n');
 
   try {
@@ -46,4 +46,4 @@ async function test() {
   }
 }
 
-test();
+if (require.main === module) test().catch(err => { console.error(err.message); process.exitCode = 1; });

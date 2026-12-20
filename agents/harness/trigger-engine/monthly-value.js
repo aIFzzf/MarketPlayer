@@ -9,7 +9,7 @@
  * 5. 记录学习结果
  */
 
-const { Pool } = require('pg');
+const { pool } = require('../utils/pg');
 const fs = require('fs');
 const path = require('path');
 
@@ -33,23 +33,15 @@ const CONFIG = {
   ACCURACY_THRESHOLD: 0.60,
 };
 
-// 数据库连接
-const pool = new Pool({
-  database: 'trading_bot',
-  user: 'zhengzefeng',
-  password: 'password',
-});
 
 // 输出目录
 const OUTPUT_DIR = path.join(__dirname, '../../../data/fundamental');
-
-console.log('🧊 Monthly Value Learning');
-console.log('==========================\n');
 
 /**
  * 主流程
  */
 async function main() {
+  console.log('Monthly Value Learning');
   try {
     // 1. 获取最新财务数据
     console.log('📥 Step 1: 获取财务数据...');
@@ -355,4 +347,4 @@ async function logLearningResult(evaluation, accuracy, adjusted, candidates) {
 }
 
 // 运行
-main().catch(console.error);
+if (require.main === module) main().catch(console.error);

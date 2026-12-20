@@ -8,6 +8,17 @@ export interface Order {
   market: TradingMarket;
   direction: 'buy' | 'sell';
   quantity: number;
+  intentId?: string;
+  protectionId?: string | null;
+  sendState?: 'prepared' | 'sending' | 'settled' | 'unknown';
+  executionMode?: 'A' | 'B' | 'C' | null;
+  localReference?: string | null;
+  accountBinding?: string | null;
+  version?: number;
+  reviewRequired?: boolean;
+  pollLeaseToken?: string | null;
+  notificationChannels?: Record<string, 'sent' | 'failed' | 'skipped' | 'unknown'> | null;
+  notificationState?: 'pending' | 'sent' | 'failed' | 'unknown' | null;
   orderRole?: OrderRole;
   parentOrderId?: string | null;
   ocoGroupId?: string | null;
@@ -31,6 +42,15 @@ export interface Order {
   preOrderRiskCheck?: any;
   createdAt: Date;
   updatedAt: Date;
+}
+
+// API and event consumers need the business version, not the worker lease or account fingerprint.
+export function publicOrder(order: Order) {
+  const view = { ...order };
+  delete view.accountBinding;
+  delete view.pollLeaseToken;
+  delete view.intentId;
+  return view;
 }
 
 export type OrderRole = 'entry' | 'stop_loss' | 'take_profit' | 'exit';
@@ -65,6 +85,8 @@ export interface PositionProtection {
 }
 
 export type OrderStatus =
+  | 'handoff'
+  | 'notify_only'
   | 'pending'
   | 'reconciliation'
   | 'submitted'

@@ -102,7 +102,7 @@ beforeEach(() => {
   jest.mocked(trading.placeDirectOrder).mockResolvedValue(order);
   jest.mocked(trading.cancelEntryOrder).mockResolvedValue({ orderId: id, status: 'submitted', cancellationRequested: true });
   jest.mocked(trading.createSignalFromAnalysis).mockResolvedValue(signal);
-  jest.mocked(trading.closeProtection).mockResolvedValue({ protectionId: id, closeRequested: true });
+  jest.mocked(trading.closeProtection).mockResolvedValue({ protectionId: id, closeRequested: true, orderId: 'exit-1', status: 'submitted' });
   jest.mocked(broker.getAccountSnapshotForOrder).mockResolvedValue(snapshot);
   jest.mocked(checkRisk).mockResolvedValue({ status: 'pass' } as Awaited<ReturnType<typeof checkRisk>>);
 });
@@ -247,7 +247,7 @@ it('scopes protection queries by user and delegates closing to the shared OCO wo
   expect((await tool('get_protections', { userId, status: 'active' })).body).toEqual({ protections: [protection], total: 1 });
   expect(db.getPositionProtections).toHaveBeenCalledWith(userId, 'active');
   expect((await tool('get_protections', { userId, status: 'invalid' })).status).toBe(400);
-  expect((await tool('close_protection', { userId, protectionId: id })).body).toEqual({ protectionId: id, closeRequested: true });
+  expect((await tool('close_protection', { userId, protectionId: id })).body).toEqual({ protectionId: id, closeRequested: true, orderId: 'exit-1', status: 'submitted' });
   expect(trading.closeProtection).toHaveBeenCalledWith(userId, id);
   jest.mocked(trading.closeProtection).mockRejectedValue(new trading.TradeError(404, 'Protection not found'));
   expect((await tool('close_protection', { userId, protectionId: id })).status).toBe(404);

@@ -3,8 +3,7 @@
  * 每5分钟执行，开盘时段高频扫描
  */
 
-const { execSync } = require('child_process');
-const NODE_BIN = '/usr/local/bin/node';
+const { route } = require('../routing-policy/routing-policy');
 
 function isMarketOpen() {
     const now = new Date();
@@ -27,19 +26,10 @@ function isMarketOpen() {
     return false;
 }
 
-console.log('[scan-events] 高频事件扫描启动');
-
-if (!isMarketOpen()) {
-    console.log('[scan-events] 非交易时段，跳过');
-    process.exit(0);
+function main() {
+    if (!isMarketOpen()) return { decision: 'skip', reason: 'market_closed' };
+    return route({ workflow: 'scan_events', priority: 'high' });
 }
 
-try {
-    const cmd = `${NODE_BIN} agents/harness/routing-policy/routing-policy.js '{"workflow":"scan_events","priority":"high"}'`;
-    const result = execSync(cmd, { cwd: process.cwd(), encoding: 'utf-8' });
-    console.log(result);
-} catch (e) {
-    console.error('scan-events 执行失败:', e.message);
-}
-
-console.log('[scan-events] 扫描完成');
+if (require.main === module) console.log('[scan-events]', main());
+module.exports = { main };

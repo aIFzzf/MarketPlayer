@@ -54,7 +54,7 @@ async function main() {
   console.log('[alert] 当前仅输出到文件');
 }
 
-main().catch(err => {
+if (require.main === module) main().catch(err => {
   console.error('[alert] 错误:', err.message);
   process.exit(1);
 });

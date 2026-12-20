@@ -16,6 +16,10 @@ const mockClientCtor = jest.fn((options?: unknown) => ({
   channels: { fetch: jest.fn() },
 }));
 
+// The proxy tests never enqueue reminders. Importing the real worker here
+// would connect to the developer's Redis instance and keep Jest running.
+jest.mock('../src/queues/remind-queue', () => ({ remindQueue: { add: jest.fn() } }));
+
 jest.mock('discord.js', () => {
   const actual = jest.requireActual('discord.js');
   return {

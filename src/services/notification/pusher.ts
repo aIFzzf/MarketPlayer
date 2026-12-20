@@ -47,12 +47,11 @@ import {
   buildNewsOnlyEmailHtml,
 } from '../email/formatter';
 
-async function publishOrderUpdate(id: string, userId: string): Promise<Order | null> {
+async function readOrderForNotice(id: string, userId: string): Promise<Order | null> {
   try {
     const order = id ? await getOrder(id) : null;
-    if (order) publishTradingEvent('order', order, userId);
-    return order;
-  } catch (error) { logger.warn('Order notification event deferred', error); }
+    return order?.userId === userId ? order : null;
+  } catch (error) { logger.warn('Order notice details unavailable', error); }
   return null;
 }
 
@@ -333,9 +332,9 @@ export async function sendTextToUser(user: User, text: string, payload = createN
 export async function pushOrderNotification(
   delivery: SignalDelivery, content: string, components: ActionRowBuilder<ButtonBuilder>[] = [],
   cta?: { label: string; url: string },
-): Promise<void> {
+): Promise<DeliveryResults> {
   const user = await getUserById(delivery.userId);
-  if (!user) return;
+  if (!user) return {};
   const signal = await getSignal(delivery.signalId).catch(() => null);
   const payload = createNotificationPayload('order', 'MarketPlayer 订单状态', content, {
     signalId: delivery.signalId, market: signal?.market, symbol: signal?.symbol, deliveryId: delivery.id,
@@ -343,7 +342,7 @@ export async function pushOrderNotification(
   if (cta) components = [...components, new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setLabel(cta.label).setURL(discordBrokerLink(cta.url)).setStyle(ButtonStyle.Link),
   )];
-  await pushNotification(user, payload, { overrides: {
+  return pushNotification(user, payload, { overrides: {
     discord: async () => {
       if (delivery.discordChannelId && delivery.discordMessageId) {
         await editMessage(delivery.discordChannelId, delivery.discordMessageId, { content, components });
@@ -381,7 +380,6 @@ export async function notifyOrderRetry(
   reason?: string
 ): Promise<void> {
   try {
-    await publishOrderUpdate(orderId, delivery.userId);
     await pushOrderNotification(delivery, `⏳ 订单正在自动重试（${retryCount}/${maxRetries}）\n订单ID: ${orderId}\n原因: ${reason ?? '网络或服务暂时不可用'}`);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -397,7 +395,7 @@ export async function notifyOrderSucceeded(
   deepLink?: string
 ): Promise<void> {
   try {
-    const order = await publishOrderUpdate(orderId, delivery.userId);
+    const order = await readOrderForNotice(orderId, delivery.userId);
     const signal = await getSignal(delivery.signalId).catch(error => {
       logger.warn('Order signal summary unavailable', error);
       return null;
@@ -413,7 +411,8 @@ export async function notifyOrderSucceeded(
       ? '请点击下方按钮前往券商完成下单。'
       : `状态: ${status}${executedPrice !== undefined ? `\n成交均价: ${executedPrice}` : ''}`;
 
-    await pushOrderNotification(delivery, `✅ 订单处理成功\n订单ID: ${orderId}\n${summary}\n${detail}`, [],
+    const heading = link ? '待操作，请前往券商确认' : '订单处理结果';
+    await pushOrderNotification(delivery, `${heading}\n订单ID: ${orderId}\n${summary}\n${detail}`, [],
       link ? { label: '前往券商下单', url: link } : undefined);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -453,38 +452,8 @@ export async function notifyOrderFailed(
   reason?: string
 ): Promise<void> {
   try {
-    await publishOrderUpdate(orderId, delivery.userId);
-    const row = new ActionRowBuilder<ButtonBuilder>();
-    row.addComponents(
-      new ButtonBuilder()
-        .setCustomId(`retry_order:${delivery.id}:${delivery.orderToken}`)
-        .setLabel('🔁 重试下单')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId(`abandon:${delivery.id}:${delivery.orderToken}`)
-        .setLabel('❌ 放弃')
-        .setStyle(ButtonStyle.Secondary),
-    );
-
-    if (failureType === 'price_deviation') {
-      row.addComponents(
-        new ButtonBuilder()
-          .setCustomId(`confirm:${delivery.id}:${delivery.orderToken}`)
-          .setLabel('✅ 按市价再试')
-          .setStyle(ButtonStyle.Success),
-      );
-    }
-
-    if (failureType === 'insufficient_funds') {
-      row.addComponents(
-        new ButtonBuilder()
-          .setCustomId(`adjust:${delivery.id}:${delivery.orderToken}`)
-          .setLabel('✏️ 调整仓位后确认')
-          .setStyle(ButtonStyle.Secondary),
-      );
-    }
-
-    await pushOrderNotification(delivery, `❌ 订单处理失败\n订单ID: ${orderId}\n类型: ${failureType ?? 'system_error'}\n原因: ${reason ?? '未知错误'}\n请选择补救操作：`, [row]);
+    await pushOrderNotification(delivery,
+      `订单未成功提交\n订单ID: ${orderId}\n类型: ${failureType ?? 'system_error'}\n原因: ${reason ?? '未知错误'}\n请核实订单状态。如需再次委托，请重新预览并确认。`);
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : String(error);
     logger.error(`notifyOrderFailed failed for order ${orderId}: ${msg}`);
