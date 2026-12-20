@@ -1570,3 +1570,123 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Syndicated Retail Blog & Weekly/Annual Cumulative Recap Guard', () => {
+  const syndicatedAndRecapLeaks: Array<[string, Partial<NewsItem>]> = [
+    [
+      'TIKR blog weekly surge recap (Super Micro +21% in a week)',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管 Lutnick 称走私芯片可能通过“戴尔或 Super Micro 等”包装商进行，但 Super Micro 股价一周内飙升 21%',
+        content: 'Key Takeaways\n\nSuper Micro stock gained 21% in the past week.\n\n原始标题: Super Micro Soars 21% in a Week Even as Lutnick Says Smuggled Chips Likely Went Through Packagers Like Dell or Super Micro',
+        url: 'https://www.tikr.com/blog/super-micro-soars-21-in-a-week-even-as-lutnick-says-smuggled-chips-likely-went-through-packagers-like-dell-or-super-micro?ref=yahoofinance',
+        market: 'us',
+      },
+    ],
+    [
+      'TIKR blog weekly analyst wrap (Reddit +14% in a week)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'B. Riley 表示，Reddit 的更新“平息”了 Google 交易猜测，一周内飙升 14%',
+        content: 'Key Takeaways\n\nReddit stock rose 14% in the past week.\n\n原始标题: Reddit Soars 14% in a Week as Its Update “Puts to Rest” Google Deal Speculation, Per B. Riley',
+        url: 'https://www.tikr.com/blog/reddit-soars-14-in-a-week-as-its-update-puts-to-rest-google-deal-speculation-per-b-riley?ref=yahoofinance',
+        market: 'us',
+      },
+    ],
+    [
+      'TIKR blog Tesla used-car commentary mentioning falling deliveries',
+      {
+        source: 'yahoo_finance_us',
+        title: '马斯克：搭载 AI4 的二手 Model S 或 X “最终将超过原价”特斯拉交付量下降需要这样做',
+        content: '原始标题: Musk: Used Model S or X With AI4 Will Ultimately Exceed Their Original Price. Tesla\'s Falling Deliveries Need That.',
+        url: 'https://www.tikr.com/blog/musk-used-model-s-or-x-with-ai4-will-ultimately-exceed-their-original-price-teslas-falling-deliveries-need-that?ref=yahoofinance',
+        market: 'us',
+      },
+    ],
+    [
+      'TIKR blog YTD return hook (Chevron +28.7% in 2026)',
+      {
+        source: 'yahoo_finance_us',
+        title: '雪佛龙 2026 年股价上涨 28.7%。德克萨斯州刚刚清理了其 2.67 吉瓦的微软发电厂',
+        content: '原始标题: Chevron Is Up 28.7% in 2026. Texas Just Cleared Its 2.67-Gigawatt Microsoft Power Plant.',
+        url: 'https://www.tikr.com/blog/chevron-is-up-28-7-in-2026-texas-just-cleared-its-2-67-gigawatt-microsoft-power-plant?ref=yahoofinance',
+        market: 'us',
+      },
+    ],
+    [
+      'Stocktwits weekly multi-stock voices roundup',
+      {
+        source: 'yahoo_finance_us',
+        title: '霍华德·卢特尼克 (Howard Lutnick) 盘问 Nvidia 在中国的芯片销售情况，贾西 (Jassy) 警告纽约退出，马斯克本周规划了 Grok 的下一代车型：Mag 7 Voices',
+        content: '原始标题: Howard Lutnick Grilled Over Nvidia China Chip Sales, Jassy Warns of NYC Exit, Musk Maps Out Grok\'s Next Models: Mag 7 Voices This Week',
+        url: 'https://stocktwits.com/news-articles/markets/equity/howard-lutnick-grilled-over-nvidia-china-chip-sales/cNdIMtaRad4',
+        market: 'us',
+      },
+    ],
+    [
+      'Trefis retrospective jump-fade blog',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Nvidia 周四上涨 12%。过去的一半跳跃已褪色',
+        content: '原始标题: Nvidia Stock Jumped 12% Thursday — 8 Of Its Last 16 Big Jumps Were Gone Within A Month',
+        url: 'https://www.trefis.com/stock/nvda/articles/636161/nvidia-stock-jumped-12-thursday-8-of-its-last-16-big-jumps-were-gone-within-a-month/2026-12-18?.tsrc=rss',
+        market: 'us',
+      },
+    ],
+    [
+      'Weekly cumulative price recap from non-blog URL',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Super Micro 股价一周内飙升 21%',
+        content: '原始标题: Super Micro Soars 21% in a Week',
+        url: 'https://finance.yahoo.com/news/super-micro-soars-21-in-a-week-123456.html',
+        market: 'us',
+      },
+    ],
+    [
+      'Annual worst-year crypto wrap from non-blog URL',
+      {
+        source: 'yahoo_finance_btc',
+        title: '2026 年是加密货币自 FTX 以来最糟糕的一年：比特币下跌 47%',
+        content: '原始标题: 2026 Was Crypto\'s Worst Year Since FTX: Bitcoin Down 47%',
+        url: 'https://www.thestreet.com/crypto/investing/2026-was-cryptos-worst-year-since-ftx-bitcoin-down-47?.tsrc=rss',
+        market: 'btc',
+      },
+    ],
+  ];
+
+  it.each(syndicatedAndRecapLeaks)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows single-session >=5% mega-cap moves and institutional catalysts', () => {
+    const genuine = [
+      {
+        source: 'reuters',
+        title: '美光科技单日股价暴跌 10.18%，受内存价格指引下调拖累',
+        content: '原始标题: Micron shares plunge 10.18% after weaker memory guidance',
+        url: 'https://www.reuters.com/technology/micron-shares-plunge-2026-12-18/',
+        market: 'us' as const,
+      },
+      {
+        source: 'bloomberg',
+        title: '市场暴跌 20% 后，华尔街对中国股市的押注出现了偏差',
+        content: '原始标题: Wall Street\'s China Stock Bets Go Awry After 20% Market Rout',
+        url: 'https://www.bloomberg.com/news/articles/2026-12-20/wall-street-s-china-stock-bets-go-awry-after-20-market-rout',
+        market: 'us' as const,
+      },
+    ];
+
+    for (const item of genuine) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
