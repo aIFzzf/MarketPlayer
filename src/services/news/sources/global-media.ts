@@ -3,6 +3,7 @@ import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { isQuoteOrSectionStub } from '../quality-filter';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -229,6 +230,25 @@ export function getGlobalMediaSourceTier(source: string): SourceTier | undefined
 const OPINION_OR_SPAM_PATTERN =
   /^\s*(?:opinion|editorial|commentary|op-ed|letters?\s+to\s+the\s+editor|sponsored|advertorial)\s*:/i;
 
+const TITLE_CASE_ENTITY_RE = /^[A-Z][A-Za-z.'&-]{0,24}(?:\s+[A-Z][A-Za-z.'&-]{0,24}){0,3}$/;
+const HEADLINE_ACTION_VERB_RE =
+  /\b(?:cuts?|hikes?|raises?|lowers?|rises?|falls?|drops?|surges?|plunges?|jumps?|tumbles?|soars?|slumps?|slides?|beats?|misses?|warns?|files?|halts?|approves?|rejects?|signs?|buys?|sells?|wins?|loses?|opens?|closes?|rebounds?|rallies?|holds?|keeps?|pauses?|bans?|blocks?|sues?|probes?|sets?|plans?|seeks?|backs?|faces?|calls?|says?)\b/i;
+
+function isGoogleNewsProfileStub(
+  title: string,
+  cleanContent: string | undefined,
+  feed: GlobalMediaFeedConfig,
+): boolean {
+  if (!feed.url.includes('news.google.com')) return false;
+  if (!TITLE_CASE_ENTITY_RE.test(title) || HEADLINE_ACTION_VERB_RE.test(title)) return false;
+  if (!cleanContent) return true;
+  const strippedContent = feed.stripPublisherSuffix
+    ? cleanContent.replace(feed.stripPublisherSuffix, '').trim()
+    : cleanContent.trim();
+  const contentWithoutSource = strippedContent.replace(/\s+(?:CNBC|Reuters|Bloomberg(?:\.com)?)\s*$/i, '').trim();
+  return !contentWithoutSource || contentWithoutSource.toLowerCase() === title.toLowerCase();
+}
+
 const SYMBOL_PATTERNS: [string, RegExp][] = [
   ['AAPL', /\b(?:Apple|AAPL)\b/i],
   ['NVDA', /\b(?:Nvidia|NVDA)\b|英伟达/i],
@@ -296,6 +316,12 @@ export function parseGlobalMediaRssItems(
 
     const canonicalUrl = canonicalizeNewsUrl(item.link) || item.link;
     const cleanContent = stripHtml(item.description || '') || undefined;
+    if (
+      isQuoteOrSectionStub({ title, content: cleanContent, url: canonicalUrl, source: feed.source })
+      || isGoogleNewsProfileStub(title, cleanContent, feed)
+    ) {
+      continue;
+    }
     const market = classifyGlobalMediaMarket(title, cleanContent || '', feed.defaultMarket);
 
     results.push({

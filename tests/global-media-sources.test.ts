@@ -125,6 +125,39 @@ describe('Global Authoritative Media Sources', () => {
     });
   });
 
+  it('drops CNBC stock quote pages, section index pages, and Google News bare profile stubs', () => {
+    const cnbcFeed: GlobalMediaFeedConfig = {
+      id: 'cnbc_test',
+      source: 'cnbc',
+      sourceTier: 'tier1',
+      url: 'https://news.google.com/rss/search?q=site:cnbc.com+(markets+OR+stocks)+when:1d&hl=en-US&gl=US&ceid=US:en',
+      format: 'rss',
+      defaultMarket: 'us',
+      limit: 20,
+      stripPublisherSuffix: /\s+[-–—]\s+CNBC\s*$/i,
+    };
+
+    const xml = rssDoc(
+      rssItem("Check out On Holding AG's stock price (ONON) in real time - CNBC", 'https://news.google.com/rss/articles/quote-1', { description: "Check out On Holding AG's stock price (ONON) in real time   CNBC" }),
+      rssItem('TSLA, AMZN, NVDA - Stock Price, Quote - CNBC', 'https://news.google.com/rss/articles/quote-2'),
+      rssItem('Transportation News: Airlines, Autos, Roads and Rails - CNBC', 'https://news.google.com/rss/articles/sec-1'),
+      rssItem('Politics & Policy - CNBC', 'https://news.google.com/rss/articles/sec-2'),
+      rssItem('Latest News - CNBC', 'https://news.google.com/rss/articles/sec-3'),
+      rssItem('Jensen Huang - CNBC', 'https://news.google.com/rss/articles/prof-1', { description: 'Jensen Huang &nbsp;&nbsp; CNBC' }),
+      rssItem('Howard Lutnick - CNBC', 'https://news.google.com/rss/articles/prof-2', { description: 'Howard Lutnick &nbsp;&nbsp; CNBC' }),
+      rssItem('BILL Holdings - CNBC', 'https://news.google.com/rss/articles/prof-3', { description: 'BILL Holdings &nbsp;&nbsp; CNBC' }),
+      rssItem('Nvidia Quote - CNBC', 'https://www.cnbc.com/quotes/NVDA'),
+      rssItem('Fed Holds Rates Steady - CNBC', 'https://news.google.com/rss/articles/real-1', { description: 'Fed Holds Rates Steady   CNBC' }),
+      rssItem('New Berkshire buys push its Delta stake above 10% - CNBC', 'https://news.google.com/rss/articles/real-2', { description: 'New Berkshire buys push its Delta stake above 10%   CNBC' }),
+    );
+
+    const items = parseGlobalMediaRssItems(xml, cnbcFeed);
+    expect(items.map(item => item.title)).toEqual([
+      'Fed Holds Rates Steady',
+      'New Berkshire buys push its Delta stake above 10%',
+    ]);
+  });
+
   it('parses WallstreetCN live JSON wire and classifies macro/a/hk/btc accurately', () => {
     const wscnFeed: GlobalMediaFeedConfig = {
       id: 'wscn_test',
