@@ -174,7 +174,7 @@ function isTransientNetworkError(error: unknown): boolean {
   const code = (error as { code?: unknown }).code;
   if (typeof code === 'string' && TRANSIENT_SOCKET_CODES.has(code)) return true;
   const message = (error as { message?: unknown }).message;
-  return typeof message === 'string' && /socket disconnected before secure TLS|ECONNRESET|socket hang up/i.test(message);
+  return typeof message === 'string' && /socket disconnected before secure TLS|ECONNRESET|socket hang up|Opening handshake has timed out|Unexpected server response/i.test(message);
 }
 
 if (require.main === module) {
