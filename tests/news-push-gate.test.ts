@@ -1570,3 +1570,135 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Retail Blog Punditry, Mid-Sentence Explainers & Forward Crypto Rally Speculation Push Guard', () => {
+  const leakedCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Motley Fool retrospective Fed rate-hike essay',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普总统选择凯文·沃什来降息。相反，美联储已经两次加息——并且预计还会有两次加息。',
+        content: '原始标题: President Trump Picked Kevin Warsh to Cut Interest Rates. Instead, the Fed Has Raised Them Twice — and Sees 2 More Hikes Coming',
+        url: 'https://www.fool.com/investing/2026/12/20/president-trump-picked-kevin-warsh-to-cut-interest-rates-instead-the-fed-has-raised-them-twice-and-sees-2-more-hikes-coming/',
+        market: 'us',
+      },
+    ],
+    [
+      '24/7 Wall St political jawboning referencing Fed rate-hike hawk',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普表示他“想”解雇美联储加息鹰派丽莎·库克',
+        content: "原始标题: Trump Says He'd Like to Fire Lisa Cook, the Fed's Rate-Hike Hawk",
+        url: 'https://247wallst.com/investing/2026/12/19/trump-says-hed-like-to-fire-lisa-cook-the-feds-rate-hike-hawk/',
+        market: 'us',
+      },
+    ],
+    [
+      'Political firing wish mentioning rate-hike hawk on syndicated wire',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普表示他“想”解雇美联储加息鹰派丽莎·库克',
+        content: "原始标题: Trump Says He'd Like to Fire Lisa Cook, the Fed's Rate-Hike Hawk",
+        url: 'https://finance.yahoo.com/news/trump-says-hed-like-to-fire-lisa-cook-12345.html',
+        market: 'us',
+      },
+    ],
+    [
+      'Mid-sentence "but here\'s why" explainer clickbait',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Netflix 股价已下跌 45%，交易价格低廉，但这就是为什么需要谨慎的原因',
+        content: "原始标题: Netflix Stock Has Fallen 45% and Trades Cheap, But Here's Why Caution Is Warranted",
+        url: 'https://www.barchart.com/story/news/9366530/netflix-stock-has-fallen-45-and-trades-cheap-but-heres-why-caution-is-warranted',
+        market: 'us',
+      },
+    ],
+    [
+      'Forward-looking crypto chart prediction ("flashes rare signal ahead of 26% rally")',
+      {
+        source: 'yahoo_finance_btc',
+        title: '比特币在圣诞节上涨 26% 之前发出罕见信号',
+        content: '原始标题: Bitcoin Flashes Rare Signal Ahead of 26% Christmas Relief Rally',
+        url: 'https://beincrypto.com/bitcoin-cycle-pattern-christmas-relief-rally/',
+        market: 'btc',
+      },
+    ],
+    [
+      'Class-action settlement claim promo',
+      {
+        source: 'yahoo_finance_us',
+        title: '拥有其中一款 iPhone？索取 Apple 2.5 亿美元的份额',
+        content: "原始标题: Own One of These iPhones? Claim Your Share of Apple's $250 Million Settlement",
+        market: 'us',
+      },
+    ],
+    [
+      'Non-financial football match result',
+      {
+        source: 'reuters',
+        title: '拉菲尼亚梅开二度帮助10人巴萨击败皇家社会并领先11分',
+        content: '原始标题: Raphinha brace helps 10-man Barca beat Real Sociedad to go 11 points clear',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(leakedCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects class-action promos and sports match wraps in ingestion isHighSignalNews', () => {
+    expect(isHighSignalNews({
+      source: 'yahoo_finance_us',
+      title: '拥有其中一款 iPhone？索取 Apple 2.5 亿美元的份额',
+      content: "原始标题: Own One of These iPhones? Claim Your Share of Apple's $250 Million Settlement",
+    }).pass).toBe(false);
+    expect(isHighSignalNews({
+      source: 'reuters',
+      title: '拉菲尼亚梅开二度帮助10人巴萨击败皇家社会并领先11分',
+      content: '原始标题: Raphinha brace helps 10-man Barca beat Real Sociedad to go 11 points clear',
+    }).pass).toBe(false);
+  });
+
+  it('still passes real Fed decisions, mega-cap >5% catalysts, and factual Bitcoin >5% moves', () => {
+    const validCases: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: '美联储将基准利率上调25个基点，符合市场预期',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'yahoo_finance_us',
+          title: '尽管 Lutnick 称走私芯片可能通过“戴尔或 Super Micro 等”包装商进行，但 Super Micro 股价一周内飙升 21%',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'coindesk',
+          title: 'Bitcoin surges 7.4% to $98,500 after spot ETF inflows top $650 million',
+          market: 'btc',
+        },
+        'crypto_shock',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of validCases) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
