@@ -1,6 +1,7 @@
 import cron, { ScheduledTask } from 'node-cron';
 import { config } from '../../config';
 import { getAllUsers } from '../../db/queries';
+import { selectBroadcastSubscribers } from '../../models/user';
 import { redisClient } from '../../db/redis';
 import { logger } from '../../utils/logger';
 import {
@@ -18,12 +19,9 @@ const pending = new Set<Promise<void>>();
 
 /** Redis failure skips delivery: a process-local fallback cannot prevent duplicates. */
 export async function runPreMarketReports(market: PreMarketMarket, now = new Date()): Promise<void> {
-  const users = (await getAllUsers()).filter(
-    user =>
-      user.isActive &&
-      (user.notificationChannels ?? ['discord']).length > 0 &&
-      user.notificationPreferences?.events?.pre_market !== false,
-  );
+  const users = selectBroadcastSubscribers(await getAllUsers(), 'pre_market', {
+    requireExplicitChannels: false,
+  });
   if (!users.length) return;
 
   const snapshot = await collectPreMarketSnapshot(now);

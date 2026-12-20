@@ -115,12 +115,18 @@ it('atomically deduplicates concurrent scheduler runs per user and Shanghai date
   expect(pushNotification).toHaveBeenCalledTimes(2);
 });
 
-it('builds once for eligible users, skips opt-outs/inactive users and deduplicates each user independently', async () => {
+it('builds once for eligible users, skips opt-outs/inactive/synthetic users and deduplicates each user independently', async () => {
   jest.mocked(getAllUsers).mockResolvedValue([user, { ...user, id: 'user-2' },
+    { ...user, id: 'bt-1', discordUserId: 'paper-bt-weekly-momentum' },
+    { ...user, id: 'bt-2', discordUserId: 'paper-backtest-fib-pullback' },
+    { ...user, id: 'test-1', discordUserId: 'test_user_123' },
     { ...user, id: 'off', notificationPreferences: { events: { daily_review: false } } },
     { ...user, id: 'inactive', isActive: false }, { ...user, id: 'no-channel', notificationChannels: [] }]);
   await runDailyReview(); expect(getBenchmarks).toHaveBeenCalledTimes(1);
   expect(pushNotification).toHaveBeenCalledTimes(2);
+  expect(redisClient.set).not.toHaveBeenCalledWith(expect.stringContaining('bt-1'), expect.anything(), expect.anything());
+  expect(redisClient.set).not.toHaveBeenCalledWith(expect.stringContaining('bt-2'), expect.anything(), expect.anything());
+  expect(redisClient.set).not.toHaveBeenCalledWith(expect.stringContaining('test-1'), expect.anything(), expect.anything());
   await runDailyReview(); expect(pushNotification).toHaveBeenCalledTimes(2);
 });
 

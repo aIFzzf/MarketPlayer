@@ -344,36 +344,47 @@ async function handleRemind(
   await interaction.reply({ content: '⏰ 好的，将在 30 分钟后提醒您此信号', ephemeral: true });
 }
 
+/** Checks whether a Discord user identifier is a 17-20 digit numeric snowflake. */
+export function isDiscordSnowflake(userId: unknown): userId is string {
+  return typeof userId === 'string' && /^\d{17,20}$/.test(userId.trim());
+}
+
 // 推送信号给单个用户（gateway 可用时走 discord.js，否则降级 REST）
 export async function sendSignalToUser(
   userId: string,
   message: any
 ): Promise<{ messageId: string; channelId: string } | null> {
+  const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
+  if (!isDiscordSnowflake(normalizedUserId)) {
+    logger.warn(`Skipping Discord DM for non-snowflake userId: ${normalizedUserId || '<empty>'}`);
+    return null;
+  }
+
   if (discordClient.isReady()) {
     try {
       const timeout = new Promise<never>((_, rej) =>
         setTimeout(() => rej(new Error('gateway send timeout')), 8000)
       );
       const send = (async () => {
-        const user = await discordClient.users.fetch(userId);
+        const user = await discordClient.users.fetch(normalizedUserId);
         const dm = await user.createDM();
         return dm.send(message);
       })();
       const sent = await Promise.race([send, timeout]);
       return { messageId: sent.id, channelId: sent.channelId };
     } catch (err: any) {
-      logger.warn(`Gateway DM failed for user ${userId}: ${err.message}, falling back to REST`);
+      logger.warn(`Gateway DM failed for user ${normalizedUserId}: ${err.message}, falling back to REST`);
     }
   }
 
   // 降级：通过 REST API 直接创建 DM 并发消息
   try {
-    logger.info(`Falling back to REST DM for user ${userId}`);
+    logger.info(`Falling back to REST DM for user ${normalizedUserId}`);
     const rest = new REST(buildDiscordRestOptions()).setToken(config.DISCORD_BOT_TOKEN);
 
     // 创建 DM 频道
     const dmChannel = await rest.post(Routes.userChannels(), {
-      body: { recipient_id: userId },
+      body: { recipient_id: normalizedUserId },
     }) as any;
 
     // REST 发送同样支持卡片和链接按钮。
@@ -389,7 +400,7 @@ export async function sendSignalToUser(
     const sent = await rest.post(Routes.channelMessages(dmChannel.id), { body }) as any;
     return { messageId: sent.id, channelId: dmChannel.id };
   } catch (err) {
-    logger.error(`Failed to send REST DM to user ${userId}:`, err);
+    logger.error(`Failed to send REST DM to user ${normalizedUserId}:`, err);
     return null;
   }
 }

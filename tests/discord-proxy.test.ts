@@ -27,6 +27,7 @@ jest.mock('discord.js', () => {
 
 import {
   buildDiscordRestOptions,
+  isDiscordSnowflake,
   resetDiscordProxyCacheForTests,
   resolveDiscordProxyUrl,
   sendSignalToUser,
@@ -123,5 +124,26 @@ describe('Discord REST proxy support', () => {
     expect(passedOptions?.version).toBe('10');
     expect(passedOptions?.agent).toBeInstanceOf(ProxyAgent);
     expect(mockRestPost).toHaveBeenCalledTimes(2);
+  });
+
+  test('isDiscordSnowflake validates 17-20 digit numeric IDs and rejects synthetic/malformed IDs', () => {
+    expect(isDiscordSnowflake('1028509142110978089')).toBe(true);
+    expect(isDiscordSnowflake(' 1028509142110978089 ')).toBe(true);
+    expect(isDiscordSnowflake('paper-bt-weekly-momentum-reserve')).toBe(false);
+    expect(isDiscordSnowflake('paper-backtest-fib-pullback')).toBe(false);
+    expect(isDiscordSnowflake('test_user_123')).toBe(false);
+    expect(isDiscordSnowflake('12345')).toBe(false);
+    expect(isDiscordSnowflake('')).toBe(false);
+    expect(isDiscordSnowflake(null)).toBe(false);
+  });
+
+  test('sendSignalToUser skips gateway and REST calls for non-snowflake user IDs', async () => {
+    clientReady = true;
+    for (const invalidId of ['paper-bt-weekly-momentum', 'paper-backtest-fib-pullback', 'test_user_123', '']) {
+      await expect(sendSignalToUser(invalidId, 'Test alert')).resolves.toBeNull();
+    }
+    expect(mockUsersFetch).not.toHaveBeenCalled();
+    expect(mockRestCtor).not.toHaveBeenCalled();
+    expect(mockRestPost).not.toHaveBeenCalled();
   });
 });

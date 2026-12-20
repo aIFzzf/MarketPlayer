@@ -40,7 +40,8 @@ import { getAccountSnapshot } from '../src/services/broker';
 import { runWeeklyEventsPush } from '../src/services/scheduler/weekly-events';
 import macroRouter from '../src/api/routes/macro';
 import apiRouter, { resetAuthRateLimiter } from '../src/api/routes/index';
-import '../src/queues/delivery-queue';
+import { deliveryQueue } from '../src/queues/delivery-queue';
+import { processDelivery, processNewsOnly } from '../src/queues/news-queue';
 
 const root = path.join(__dirname, '..');
 
@@ -218,6 +219,48 @@ describe('Phase 1 Security & Core Infrastructure P0 fixes', () => {
       await expect(
         deliveryWorkerDef!.processor({ data: { type: 'signal', signalId: 'sig-tg', userId: 'usr-tg' } }),
       ).rejects.toThrow('Push failed for signal sig-tg user usr-tg on all channels');
+
+      jest.clearAllMocks();
+      jest.mocked(queryOne).mockResolvedValueOnce({
+        id: 'usr-bt',
+        discordUserId: 'paper-bt-weekly-momentum',
+        isActive: true,
+        notificationChannels: ['discord'],
+      });
+      await expect(
+        deliveryWorkerDef!.processor({ data: { type: 'signal', signalId: 'sig-tg', userId: 'usr-bt' } }),
+      ).resolves.toBeUndefined();
+      expect(getAccountSnapshot).not.toHaveBeenCalled();
+      expect(pushSignalToUser).not.toHaveBeenCalled();
+    });
+
+    it('excludes synthetic users when enqueueing signal and news-only deliveries', async () => {
+      jest.mocked(queryOne).mockResolvedValueOnce({ id: 'sig-1', symbol: 'AAPL', market: 'us', direction: 'long' });
+      jest.mocked(query).mockResolvedValueOnce([
+        { id: 'real-1', discordUserId: '1028509142110978089', isActive: true },
+        { id: 'bt-1', discordUserId: 'paper-bt-weekly-momentum', isActive: true },
+        { id: 'bt-2', discordUserId: 'paper-backtest-fib-pullback', isActive: true },
+        { id: 'tst-1', discordUserId: 'test_user_123', isActive: true },
+      ]);
+      const addBulkSpy = jest.mocked(deliveryQueue.addBulk);
+      addBulkSpy.mockClear();
+
+      await processDelivery('sig-1');
+      expect(addBulkSpy).toHaveBeenCalledTimes(1);
+      expect(addBulkSpy).toHaveBeenCalledWith([
+        { name: 'push', data: { type: 'signal', signalId: 'sig-1', userId: 'real-1' } },
+      ]);
+
+      addBulkSpy.mockClear();
+      jest.mocked(query).mockResolvedValueOnce([
+        { id: 'real-1', discordUserId: '1028509142110978089', isActive: true },
+        { id: 'bt-1', discordUserId: 'paper-bt-weekly-momentum', isActive: true },
+      ]);
+      await processNewsOnly('news-1', { shouldSignal: false, summary: 'summary', impact: 'neutral' } as any);
+      expect(addBulkSpy).toHaveBeenCalledTimes(1);
+      expect(addBulkSpy).toHaveBeenCalledWith([
+        { name: 'push', data: { type: 'news-only', newsItemId: 'news-1', userId: 'real-1', analysis: expect.any(Object) } },
+      ]);
     });
   });
 
@@ -275,6 +318,44 @@ describe('Phase 1 Security & Core Infrastructure P0 fixes', () => {
       expect(res.sentUsers).toBe(0);
       expect(query).not.toHaveBeenCalled();
       expect(pushNotification).not.toHaveBeenCalled();
+    });
+
+    it('excludes synthetic backtest and test users when runWeeklyEventsPush broadcasts', async () => {
+      jest.mocked(query).mockResolvedValueOnce([
+        {
+          id: 'real-user-1',
+          discordUserId: '1028509142110978089',
+          isActive: true,
+          notificationChannels: ['discord'],
+        },
+        {
+          id: 'bt-user-1',
+          discordUserId: 'paper-bt-weekly-momentum',
+          isActive: true,
+          notificationChannels: ['discord'],
+        },
+        {
+          id: 'bt-user-2',
+          discordUserId: 'paper-backtest-fib-pullback',
+          isActive: true,
+          notificationChannels: ['discord'],
+        },
+        {
+          id: 'test-user-1',
+          discordUserId: 'test_user_123',
+          isActive: true,
+          notificationChannels: ['discord'],
+        },
+      ]);
+      jest.mocked(pushNotification).mockResolvedValue({ discord: { status: 'sent' } } as any);
+
+      const res = await runWeeklyEventsPush({ lookaheadDays: 7 });
+      expect(res.sentUsers).toBe(1);
+      expect(pushNotification).toHaveBeenCalledTimes(1);
+      expect(pushNotification).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'real-user-1' }),
+        expect.any(Object),
+      );
     });
   });
 });
