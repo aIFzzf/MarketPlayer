@@ -239,6 +239,65 @@ describe('Yahoo chart adapter', () => {
     expect(await publicFallback.quote('AAPL', 'us')).toBeNull();
     expect(await publicFallback.candlesticks('AAPL', 'us', '1d')).toEqual([]);
   });
+
+  it('cools down Yahoo after HTTP 403/429 and falls back to Eastmoney K-lines across US, HK, A, commodity, and index', async () => {
+    const eastmoneyRows = [
+      '2026-12-17,326.05,328.73,329.90,324.96,62634391',
+      '2026-12-18,331.72,337.76,338.80,326.33,146212118',
+    ];
+    jest.mocked(axios.get).mockImplementation(async (url, cfg) => {
+      if (String(url).includes('query1.finance.yahoo.com')) {
+        throw Object.assign(new Error('Request failed with status code 403'), { response: { status: 403 } });
+      }
+      const secid = (cfg as { params?: { secid?: string } })?.params?.secid;
+      if (secid === '105.KO') return { data: { data: null } };
+      if (secid === '105.AAPL' && (cfg as { params?: { klt?: number } })?.params?.klt === 5) {
+        return { data: { data: { klines: ['2026-12-19 04:55,337.415,337.970,338.320,335.170,2477197'] } } };
+      }
+      return { data: { data: { klines: eastmoneyRows } } };
+    });
+
+    // First call hits Yahoo 403, enters cooldown, probes Eastmoney 105.KO (miss) -> 106.KO (hit)
+    const koBars = await publicFallback.candlesticks('KO.US', 'us', '1d');
+    expect(koBars).toEqual([
+      { timestamp: Date.parse('2026-12-17T00:00:00Z') / 1000, open: 326.05, high: 329.9, low: 324.96, close: 328.73, volume: 62634391 },
+      { timestamp: Date.parse('2026-12-18T00:00:00Z') / 1000, open: 331.72, high: 338.8, low: 326.33, close: 337.76, volume: 146212118 },
+    ]);
+    expect(axios.get).toHaveBeenCalledWith(expect.stringContaining('query1.finance.yahoo.com'), expect.any(Object));
+    expect(axios.get).toHaveBeenCalledWith(expect.stringContaining('push2his.eastmoney.com'),
+      expect.objectContaining({ params: expect.objectContaining({ secid: '106.KO', klt: 101 }) }));
+
+    // Subsequent calls during Yahoo cooldown must skip Yahoo and reuse cached US secid 106.KO
+    jest.mocked(axios.get).mockClear();
+    const koQuote = await publicFallback.quote('KO.US', 'us');
+    expect(koQuote).toEqual({
+      symbol: 'KO.US',
+      market: 'us',
+      price: 337.76,
+      prevClose: 328.73,
+      timestamp: Date.parse('2026-12-18T00:00:00Z') / 1000,
+      open: 331.72,
+      high: 338.8,
+      low: 326.33,
+      volume: 146212118,
+    });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(axios.get).not.toHaveBeenCalledWith(expect.stringContaining('query1.finance.yahoo.com'), expect.any(Object));
+
+    // Verify HK, A-share, commodity, index, and 5m intraday timestamp parsing during cooldown
+    await publicFallback.candlesticks('700.HK', 'hk', '1w');
+    await publicFallback.candlesticks('600519.SH', 'a', '1m');
+    await publicFallback.candlesticks('GC=F', 'commodity', '1d');
+    await publicFallback.candlesticks('^HSTECH', 'index', '1d');
+    const intraday = await publicFallback.fiveMinuteBars('AAPL.US', 'us');
+    expect(intraday).toEqual([
+      { timestamp: Date.parse('2026-12-19T04:55:00+08:00') / 1000, open: 337.415, high: 338.32, low: 335.17, close: 337.97, volume: 2477197 },
+    ]);
+    const calledSecids = jest.mocked(axios.get).mock.calls.map(
+      ([, cfg]) => (cfg as { params?: { secid?: string } })?.params?.secid,
+    );
+    expect(calledSecids).toEqual(['106.KO', '116.00700', '1.600519', '101.GC00Y', '124.HSTECH', '105.AAPL']);
+  });
 });
 
 describe('provider routing and Redis caching', () => {
