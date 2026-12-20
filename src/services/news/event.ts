@@ -92,6 +92,9 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['opec', /\bopec\+?\b|欧佩克/i],
   ['sec', /\bsec\b|美国证监会|证监会/i],
   ['fda', /\bfda\b/i],
+  ['congress', /\b(?:senate|house(?:\s+of\s+representatives)?|congress(?:ional)?|lawmakers?|parliament)\b|参议院|众议院|国会|议员|议会/i],
+  ['legislation', /\b(?:bills?|legislations?|lawmakers?)\b|法案|立法|一揽子计划/i],
+  ['approve', /\b(?:approv(?:e[sd]?|ing)|enact(?:ed|s|ing)?)\b|(?:参议院|众议院|国会|议会|监管|sec|fda).{0,20}(?:批准|通过)|(?:批准|通过).{0,12}(?:法案|立法|议案|协议|交易|计划)|\b(?:senate|house|congress|parliament|lawmakers?)\b.{0,30}\bpass(?:ed|es|ing)?\b|\bpass(?:ed|es|ing)?\b.{0,20}\b(?:bill|legislation|act|package)\b|获批/i],
 
   // Mega-cap / Key Assets
   ['nvda', /\b(?:nvidia|nvda)\b|英伟达|辉达/i],
@@ -354,7 +357,9 @@ interface SemanticRecord {
 }
 
 const semanticWindowByScope = new Map<string, SemanticRecord[]>();
+const scopeLocks = new Map<string, Promise<void>>();
 const MAX_RECORDS_PER_SCOPE = 500;
+const MAX_REDIS_RECENT_RECORDS = 150;
 
 function pruneScope(scope: string, now: number): SemanticRecord[] {
   const existing = semanticWindowByScope.get(scope);
@@ -367,6 +372,91 @@ function pruneScope(scope: string, now: number): SemanticRecord[] {
 
 export function resetSemanticDedupCacheForTests(): void {
   semanticWindowByScope.clear();
+  scopeLocks.clear();
+}
+
+async function withScopeLock<T>(scope: string, work: () => Promise<T>): Promise<T> {
+  const prev = scopeLocks.get(scope) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  scopeLocks.set(scope, current);
+  await prev.catch(() => {});
+  try {
+    return await work();
+  } finally {
+    release();
+    if (scopeLocks.get(scope) === current) {
+      scopeLocks.delete(scope);
+    }
+  }
+}
+
+function toCompactFingerprint(fp: SemanticFingerprint): SemanticFingerprint {
+  return {
+    normalizedTitle: '',
+    canonicalTokens: fp.canonicalTokens,
+    lexicalTokens: fp.lexicalTokens,
+    numericSignatures: fp.numericSignatures,
+    isPreview: fp.isPreview,
+    fingerprintKey: fp.fingerprintKey,
+  };
+}
+
+function parseRecentRedisRecords(raw: string | null, now: number): SemanticRecord[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const active: SemanticRecord[] = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== 'object') continue;
+      const candidate = entry as Partial<SemanticRecord>;
+      const fp = candidate.fingerprint;
+      if (
+        typeof candidate.expiresAt !== 'number'
+        || candidate.expiresAt <= now
+        || !fp
+        || !Array.isArray(fp.canonicalTokens)
+        || !Array.isArray(fp.lexicalTokens)
+        || !Array.isArray(fp.numericSignatures)
+      ) {
+        continue;
+      }
+      active.push({
+        fingerprint: {
+          normalizedTitle: typeof fp.normalizedTitle === 'string' ? fp.normalizedTitle : '',
+          canonicalTokens: fp.canonicalTokens.filter((t): t is string => typeof t === 'string'),
+          lexicalTokens: fp.lexicalTokens.filter((t): t is string => typeof t === 'string'),
+          numericSignatures: fp.numericSignatures.filter((t): t is string => typeof t === 'string'),
+          isPreview: Boolean(fp.isPreview),
+          fingerprintKey: typeof fp.fingerprintKey === 'string' ? fp.fingerprintKey : null,
+        },
+        eventKey: typeof candidate.eventKey === 'string' ? candidate.eventKey : null,
+        expiresAt: candidate.expiresAt,
+      });
+    }
+    return active;
+  } catch {
+    return [];
+  }
+}
+
+function matchesSemanticRecord(
+  fp: SemanticFingerprint,
+  eventKey: string | null,
+  records: readonly SemanticRecord[],
+): boolean {
+  for (const record of records) {
+    if (eventKey && record.eventKey && record.eventKey === eventKey) {
+      return true;
+    }
+    if (areSemanticallyDuplicate(fp, record.fingerprint)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -379,76 +469,84 @@ export async function claimSemanticEvent(
   item: Partial<NewsItem>,
   ttlSeconds = SEMANTIC_DEDUP_WINDOW_SECONDS,
 ): Promise<boolean> {
-  const now = Date.now();
-  const fp = buildSemanticFingerprint(item);
-  const eventKey = item.eventKey?.trim() || null;
+  return withScopeLock(scope, async () => {
+    const now = Date.now();
+    const fp = buildSemanticFingerprint(item);
+    const eventKey = item.eventKey?.trim() || null;
 
-  // 1. Check in-memory 12h window (supports fuzzy Jaccard/entity-overlap matching across languages)
-  const recent = pruneScope(scope, now);
-  for (const record of recent) {
-    if (eventKey && record.eventKey && record.eventKey === eventKey) {
+    // 1. Check in-memory 12h window (supports fuzzy Jaccard/entity-overlap matching across languages)
+    const recent = pruneScope(scope, now);
+    if (matchesSemanticRecord(fp, eventKey, recent)) {
       return false;
     }
-    if (areSemanticallyDuplicate(fp, record.fingerprint)) {
-      return false;
-    }
-  }
 
-  // 2. Check Redis exact semantic fingerprint / canonical bucket / eventKey (12h TTL) when get + setEx are available
-  const hasRedisGetSetEx = typeof redisClient?.get === 'function' && typeof redisClient?.setEx === 'function';
-  if (hasRedisGetSetEx) {
-    try {
-      const redisKeys: string[] = [];
-      if (fp.fingerprintKey) redisKeys.push(`news:sem:${scope}:${fp.fingerprintKey}`);
-      if (eventKey) redisKeys.push(`news:evkey:${scope}:${eventKey}`);
+    // 2. Check Redis exact keys + persisted fuzzy semantic window (survives restarts and multi-worker deployments)
+    const hasRedisGetSetEx = typeof redisClient?.get === 'function' && typeof redisClient?.setEx === 'function';
+    if (hasRedisGetSetEx) {
+      try {
+        const redisKeys: string[] = [];
+        if (fp.fingerprintKey) redisKeys.push(`news:sem:${scope}:${fp.fingerprintKey}`);
+        if (eventKey) redisKeys.push(`news:evkey:${scope}:${eventKey}`);
 
-      for (const key of redisKeys) {
-        if (await redisClient.get(key)) {
-          return false;
-        }
-      }
-
-      let canonRedisKey: string | null = null;
-      let seenCanonFigures: string[][] = [];
-      if (fp.canonicalTokens.length >= 3) {
-        const canonHash = digest(['sem-canon:v1', fp.canonicalTokens, Boolean(fp.isPreview)]);
-        canonRedisKey = `news:sem:${scope}:c:${canonHash}`;
-        const rawCanon = await redisClient.get(canonRedisKey);
-        if (rawCanon) {
-          try {
-            const parsed = JSON.parse(rawCanon) as unknown;
-            if (Array.isArray(parsed)) {
-              seenCanonFigures = parsed.filter((entry): entry is string[] =>
-                Array.isArray(entry) && entry.every(item => typeof item === 'string'));
-              if (seenCanonFigures.some(prevSigs => !areFigureSetsConflicting(fp.numericSignatures, prevSigs))) {
-                return false;
-              }
-            }
-          } catch {
-            // Ignore malformed Redis entry and overwrite cleanly below.
+        for (const key of redisKeys) {
+          if (await redisClient.get(key)) {
+            return false;
           }
         }
-      }
 
-      for (const key of redisKeys) {
-        await redisClient.setEx(key, ttlSeconds, '1');
+        const recentRedisKey = `news:sem:${scope}:recent`;
+        const redisRecent = parseRecentRedisRecords(await redisClient.get(recentRedisKey), now);
+        if (matchesSemanticRecord(fp, eventKey, redisRecent)) {
+          return false;
+        }
+
+        let canonRedisKey: string | null = null;
+        let seenCanonFigures: string[][] = [];
+        if (fp.canonicalTokens.length >= 3) {
+          const canonHash = digest(['sem-canon:v1', fp.canonicalTokens, Boolean(fp.isPreview)]);
+          canonRedisKey = `news:sem:${scope}:c:${canonHash}`;
+          const rawCanon = await redisClient.get(canonRedisKey);
+          if (rawCanon) {
+            try {
+              const parsed = JSON.parse(rawCanon) as unknown;
+              if (Array.isArray(parsed)) {
+                seenCanonFigures = parsed.filter((entry): entry is string[] =>
+                  Array.isArray(entry) && entry.every(entryItem => typeof entryItem === 'string'));
+                if (seenCanonFigures.some(prevSigs => !areFigureSetsConflicting(fp.numericSignatures, prevSigs))) {
+                  return false;
+                }
+              }
+            } catch {
+              // Ignore malformed Redis entry and overwrite cleanly below.
+            }
+          }
+        }
+
+        for (const key of redisKeys) {
+          await redisClient.setEx(key, ttlSeconds, '1');
+        }
+        if (canonRedisKey) {
+          const nextCanonFigures = [...seenCanonFigures, fp.numericSignatures].slice(-10);
+          await redisClient.setEx(canonRedisKey, ttlSeconds, JSON.stringify(nextCanonFigures));
+        }
+        const nextRedisRecent = [
+          ...redisRecent,
+          { fingerprint: toCompactFingerprint(fp), eventKey, expiresAt: now + ttlSeconds * 1000 },
+        ].slice(-MAX_REDIS_RECENT_RECORDS);
+        await redisClient.setEx(recentRedisKey, ttlSeconds, JSON.stringify(nextRedisRecent));
+      } catch {
+        // Fall back to in-memory window when Redis is unavailable
       }
-      if (canonRedisKey) {
-        const nextCanonFigures = [...seenCanonFigures, fp.numericSignatures].slice(-10);
-        await redisClient.setEx(canonRedisKey, ttlSeconds, JSON.stringify(nextCanonFigures));
-      }
-    } catch {
-      // Fall back to in-memory window when Redis is unavailable
     }
-  }
 
-  // 3. Record in in-memory 12h window
-  const updated = [...recent, { fingerprint: fp, eventKey, expiresAt: now + ttlSeconds * 1000 }];
-  if (updated.length > MAX_RECORDS_PER_SCOPE) {
-    updated.splice(0, updated.length - MAX_RECORDS_PER_SCOPE);
-  }
-  semanticWindowByScope.set(scope, updated);
-  return true;
+    // 3. Record in in-memory 12h window
+    const updated = [...recent, { fingerprint: fp, eventKey, expiresAt: now + ttlSeconds * 1000 }];
+    if (updated.length > MAX_RECORDS_PER_SCOPE) {
+      updated.splice(0, updated.length - MAX_RECORDS_PER_SCOPE);
+    }
+    semanticWindowByScope.set(scope, updated);
+    return true;
+  });
 }
 
 // Only collapse high-confidence headline equivalents. Retain sign, percentage,
