@@ -1570,3 +1570,144 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Market Wraps, Chart Columns, Concessive Sales & Executive Approval Push Guards', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Alphabet EU tax article with concessive background sales figure (CN)',
+      {
+        source: 'reuters',
+        title: '尽管欧洲销售额达 1000 亿美元，Alphabet 在爱尔兰境外仍缴纳 3.62 亿美元欧盟税',
+        market: 'us',
+      },
+    ],
+    [
+      'Alphabet EU tax article with concessive background sales figure (EN)',
+      {
+        source: 'reuters',
+        title: 'Alphabet pays $362M EU tax outside Ireland despite $100 billion European sales',
+        market: 'us',
+      },
+    ],
+    [
+      'Bloomberg weekend Charting the Global Economy column (CN)',
+      {
+        source: 'bloomberg',
+        title: '绘制全球经济图：欧洲央行、日本央行加息',
+        market: 'macro',
+      },
+    ],
+    [
+      'Bloomberg weekend Charting the Global Economy column (EN)',
+      {
+        source: 'google_news_macro',
+        title: '绘制全球经济图：欧洲央行、日本央行加息 - 彭博社',
+        content: '原始标题: Charting the Global Economy: ECB, BOJ Raise Interest Rate - Bloomberg',
+        market: 'macro',
+      },
+    ],
+    [
+      'Bloomberg World Economy Latest weekend roundup',
+      {
+        source: 'bloomberg',
+        title: '世界经济最新动态：欧洲央行、日本央行年底加息',
+        content: '原始标题: World Economy Latest: ECB, BOJ Deliver Yearend Interest-Rate Hikes',
+        market: 'macro',
+      },
+    ],
+    [
+      'CNBC pundit Fed-speak summary (Steve Liesman)',
+      {
+        source: 'cnbc',
+        title: '史蒂夫·里斯曼（Steve Liesman）表示，美联储本周的大部分讲话都指向加息',
+        market: 'macro',
+      },
+    ],
+    [
+      'Weekly cumulative US semiconductor sector wrap',
+      {
+        source: 'wallstreetcn',
+        title: '本周，美股费城半导体指数累涨10.8%，存储芯片指数涨9.2%，光通信网络指数涨15.5%，半导体设备指数涨10.4%，科技股七巨头指数涨4.3%、超大市值科技股指数涨7.2%。标普累涨约3.3%，道指涨1.2%，纳斯达克100指数涨5.5%。',
+        market: 'us',
+      },
+    ],
+    [
+      'Daily index close wrap with constituent breakdown and weekly gain',
+      {
+        source: 'wallstreetcn',
+        title: '纳斯达克金龙中国指数初步收涨0.6%，本周累跌0.7%。热门中概股里，小鹏初步收涨6.4%，蔚来涨5.5%，理想涨2.7%，阿里巴巴涨0.3%，腾讯涨0.2%，日月光半导体跌1%。',
+        market: 'us',
+      },
+    ],
+    [
+      'Daily semiconductor index close wrap with weekly cumulative move and single-constituent drop',
+      {
+        source: 'wallstreetcn',
+        title: '美股标普500半导体及其设备指数收涨0.59%，报8976.49点，本周累计上涨10.92%，12月17日显著高开。 周五当天，成分股德州仪器收涨3.1%，思佳讯涨2.96%，英伟达涨2.5%表现第三，泰瑞达跌3.81%跌幅第二大，美光科技跌6.22%。',
+        market: 'us',
+      },
+    ],
+    [
+      'Routine subsidiary executive appointment regulatory approval',
+      {
+        source: 'wallstreetcn',
+        title: '江飚获批担任建信投资总裁',
+        market: 'a',
+      },
+    ],
+    [
+      'Think-tank baseline next-year GDP growth projection',
+      {
+        source: 'wallstreetcn',
+        title: '中国社科院：基准情形下明年我国GDP增速约为4.5%-4.6%',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine drug approvals, official GDP prints, and genuine single-day index shocks', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'FDA approves Eli Lilly obesity drug expansion',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '中国三季度GDP同比增长4.8%，高于预期',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '标普500指数涨超2%，道指涨超1%，纳指涨2.8%，纳斯达克100指数涨2.8%，半导体指数涨5.7%。',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
