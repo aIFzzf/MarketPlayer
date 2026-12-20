@@ -1570,3 +1570,110 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Macro Scenario Forecasts, Corporate Tax Filings, Crypto Signal Clickbait, and Retrospective Rout Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Think-tank baseline scenario GDP forecast (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '中国社科院：基准情形下明年我国GDP增速约为4.5%-4.6%',
+        market: 'macro',
+      },
+    ],
+    [
+      'Baseline scenario next-year GDP projection (EN)',
+      {
+        source: 'reuters',
+        title: 'Think tank sees baseline scenario for next year GDP growth around 4.5%',
+        market: 'macro',
+      },
+    ],
+    [
+      'Mega-cap routine tax filing with concessive sales figure (CN + EN)',
+      {
+        source: 'reuters',
+        title: '尽管欧洲销售额达 1000 亿美元，Alphabet 在爱尔兰境外仍缴纳 3.62 亿美元欧盟税',
+        content: 'Alphabet pays $362 million in EU tax outside Ireland despite $100 billion in European sales   Reuters',
+        market: 'us',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'Crypto chart-pattern clickbait referencing historical 26% rally',
+      {
+        source: 'yahoo_finance_btc',
+        title: '比特币在圣诞节上涨 26% 之前发出罕见信号',
+        content: '原始标题: Bitcoin is Flashing a Rare Signal That Preceded a 26% Christmas Rally',
+        url: 'https://beincrypto.com/bitcoin-cycle-pattern-christmas-relief-rally/',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Retrospective market-rout commentary (Bloomberg CN + EN)',
+      {
+        source: 'bloomberg',
+        title: '市场暴跌 20% 后，华尔街对中国股市的押注出现了偏差',
+        content: '原始标题: Wall Street’s China Stock Bets Go Awry After 20% Market Rout',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine GDP data prints, mega-cap earnings, and live >=5% crypto/equity moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '中国三季度GDP同比增长4.8%，高于预期4.6%',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Alphabet Q4 revenue beats estimates at $100 billion, EPS tops consensus',
+          market: 'us',
+          symbols: ['GOOGL'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'coindesk',
+          title: 'Bitcoin surges 7.4% above $105,000 after spot ETF inflow record',
+          market: 'btc',
+          symbols: ['BTC'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: '纳斯达克100指数暴跌 5.2%，科技股重挫',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
