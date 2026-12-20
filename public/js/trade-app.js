@@ -75,7 +75,8 @@
   const notificationFields = ['barkUrl', 'ntfyTopic', 'telegramChatId', 'email', 'feishuOpenId', 'webhookUrl'];
   const notificationEvents = ['news', 'signal', 'order', 'protection', 'daily_review', 'pre_market'];
   let dailyReview = null, dailyReviewBusy = false, dailyReviewRevision = 0;
-  let preMarketMarket = 'hk', preMarketReport = null, preMarketBusy = false, preMarketRevision = 0;
+  let preMarketMarket = 'hk', preMarketBusy = false, preMarketRevision = 0;
+  let preMarketSettings = null, preMarketPendingPush = null;
   let notificationSettings = null;
   let notificationRevision = 0;
   let notificationBusy = false;
@@ -98,7 +99,18 @@
   };
   const current = item => item.market === state.market && sameSymbol(item.symbol, state.symbol, state.market);
   const selectedSignal = () => state.signals.find(signal => signal.id === state.selected?.signalId);
-  const upsert = (list, item) => { if (!item?.id) return; const i = list.findIndex(row => row.id === item.id); if (i < 0) list.unshift(item); else list[i] = { ...list[i], ...item }; if (list.length > 100) list.length = 100; };
+  const upsert = (list, item) => {
+    if (!item?.id) return;
+    const i = list.findIndex(row => row.id === item.id);
+    if (i < 0) list.unshift(item);
+    else if (list !== state.orders || (item.version ?? 0) >= (list[i].version ?? 0)) list[i] = { ...list[i], ...item };
+    if (list.length > 100 && list !== state.orders) list.length = 100;
+    if (list === state.orders) {
+      for (let j = list.length - 1; j >= 100; j--) {
+        if (!list[j].reviewRequired && !['pending','submitted','partial_filled','reconciliation'].includes(list[j].status)) list.splice(j, 1);
+      }
+    }
+  };
   const node = (tag, text, className) => { const el = document.createElement(tag); if (text != null) el.textContent = text; if (className) el.className = className; return el; };
   const notice = (message, error = false) => { $('notice').textContent = message; $('notice').className = 'notice' + (error ? ' error' : ''); };
   function setMonetary(el, rawText) {
@@ -304,6 +316,7 @@
     return !signal || ['cancelled', 'expired'].includes(signal.status) || (signal.expiresAt && new Date(signal.expiresAt).getTime() <= Date.now());
   }
   function actionable(delivery, ignore = false) {
+    if (!ignore && delivery && state.orders.some(o => o.deliveryId === delivery.id && o.orderRole === 'entry')) return false;
     return delivery && ['pending', 'order_failed'].includes(delivery.status) && (ignore || !expiry(state.signals.find(signal => signal.id === delivery.signalId)));
   }
   const currentDirection = () => ($('direction').value === 'sell' ? 'sell' : 'buy');
@@ -518,21 +531,67 @@
       host.append(card);
     });
   }
+  const reconciliationInputs = new Map();
+  function orderMessage(order) {
+    if (order.reviewRequired) return '待核对 · ' + (order.failureMessage || '券商成交记录存在冲突');
+    if (order.status === 'handoff') return '待操作，请前往券商完成委托';
+    if (order.status === 'notify_only') {
+      const text = { pending: '待发送', sent: '已发送', failed: '发送失败', unknown: '发送结果待核实' };
+      return '仅提醒，未提交委托 · ' + (text[order.notificationState] || text.unknown);
+    }
+    if (order.status === 'reconciliation') return '待核对，请先向券商确认，勿重复提交';
+    return ({ submitted: '已提交委托', partial_filled: '部分成交', filled: '已成交',
+      pending: '等待处理', cancelled: '已撤单', failed: '委托失败' })[order.status] || order.status;
+  }
+  function protectionCloseState(p) {
+    const pending = ['pending', 'submitted', 'partial_filled', 'reconciliation'];
+    const entry = p.entryOrderId && state.orders.find(order => order.id === p.entryOrderId);
+    const exit = state.orders.find(order => (order.reviewRequired || pending.includes(order.status)) && (
+      order.id === p.takeProfitOrderId || (order.orderRole === 'exit' && (
+        order.protectionId === p.id || (p.entryOrderId && order.parentOrderId === p.entryOrderId)
+      ))
+    ));
+    const id = exit?.id || p.takeProfitOrderId;
+    if (entry?.reviewRequired || exit?.reviewRequired ||
+        (p.stopLossOrderId && state.orders.some(order => order.id === p.stopLossOrderId && order.reviewRequired))) {
+      return { label: '请先核对券商结果，勿重复平仓', id };
+    }
+    if (p.status === 'pending_entry') return { label: '等待入场成交' };
+    if (exit || p.status === 'triggered') {
+      const label = exit?.status === 'reconciliation' ? '请先核对券商结果，勿重复平仓'
+        : id ? '平仓委托处理中' : '止损已触发';
+      return { label, id };
+    }
+    if (entry && pending.includes(entry.status)) return { label: '等待入场单最终成交数量' };
+    if (state.requested.has('protection:' + p.id)) return { label: '已请求平仓，等待回报' };
+    return { label: '保护跟踪中', canClose: p.status === 'active' && Number(p.quantity) > 0 };
+  }
   function renderMonitor() {
     const orders = $('active-orders'); orders.replaceChildren();
-    const active = orderView === 'history' ? state.orders : state.orders.filter(order => ['pending', 'submitted', 'partial_filled', 'reconciliation'].includes(order.status));
+    const active = orderView === 'history' ? state.orders : state.orders.filter(order => order.reviewRequired || ['pending', 'submitted', 'partial_filled', 'reconciliation', 'handoff', 'notify_only'].includes(order.status));
     if (!active.length) orders.append(node('p', orderView === 'history' ? '暂无订单历史' : '暂无活动委托', 'empty'));
     active.forEach(order => {
       const card = node('article', null, 'monitor-card');
-      card.append(node('strong', order.symbol + ' · ' + (order.direction === 'buy' ? '买入' : '卖出')), node('p', (order.status === 'reconciliation' ? '待核对，请先向券商确认，勿重复提交' : order.status) + ' · ' + number(order.filledQuantity || 0) + ' / ' + number(order.quantity) + ' · ' + (order.orderRole || 'entry'), 'muted'));
+      card.append(node('strong', order.symbol + ' · ' + (order.direction === 'buy' ? '买入' : '卖出')), node('p', orderMessage(order) + ' · ' + number(order.filledQuantity || 0) + ' / ' + number(order.quantity) + ' · ' + (order.orderRole || 'entry'), 'muted'));
       const deepLink = window.DashUtils.safeUrl(order.deepLink, true);
       if (deepLink) { const link = node('a', 'Mode B · 打开券商 ↗', 'secondary'); link.href = deepLink; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
       card.append(node('p', stamp(order.createdAt) + (order.failureMessage ? ' · ' + order.failureMessage : ''), 'muted'));
-      const cancellable = (!order.orderRole || order.orderRole === 'entry') && ['submitted', 'partial_filled'].includes(order.status) && order.brokerOrderId && !order.deepLink;
+      const cancellable = !order.reviewRequired && order.executionMode === 'A' && !/^(?:LB-)?(?:MANUAL|DEEPLINK)-/i.test(order.brokerOrderId) && (!order.orderRole || order.orderRole === 'entry') && ['submitted', 'partial_filled'].includes(order.status) && order.brokerOrderId && !order.deepLink;
       if (cancellable) card.append(button(state.requested.has('order:' + order.id) ? '已请求撤单 · 等待回报' : 'Cancel Order · 撤单', 'cancel', order.id, state.requested.has('order:' + order.id)));
-      if (order.status === 'reconciliation') {
+      if (order.status === 'reconciliation' || order.reviewRequired) {
         const actions = node('div', null, 'actions');
         const resolving = state.requested.has('reconcile:' + order.id);
+        let fields = reconciliationInputs.get(order.id);
+        if (!fields || fields.version !== order.version) {
+          const qty = node('input');
+          qty.type = 'number'; qty.min = String(order.filledQuantity || 0); qty.max = String(order.quantity);
+          qty.step = '0.000001'; qty.placeholder = '券商累计成交量';
+          const ref = node('input');
+          ref.maxLength = 256; ref.placeholder = '核对依据或回执编号';
+          fields = { qty, ref, version: order.version };
+          reconciliationInputs.set(order.id, fields);
+        }
+        card.append(fields.qty, fields.ref);
         actions.append(
           button(resolving ? '处理中…' : '标记已撤单/解锁', 'resolve-reconciliation-cancelled', order.id, resolving),
           button(resolving ? '处理中…' : '标记已成交/解锁', 'resolve-reconciliation-filled', order.id, resolving),
@@ -546,9 +605,11 @@
     if (!live.length) protections.append(node('p', '暂无活动保护', 'empty'));
     live.forEach(p => {
       const card = node('article', null, 'monitor-card');
-      const title = button(p.symbol + ' · ' + p.status, 'load-protection', p.id); title.className = 'feed-title'; title.disabled = false;
+      const close = protectionCloseState(p);
+      const title = button(p.symbol + ' · ' + close.label, 'load-protection', p.id); title.className = 'feed-title'; title.disabled = false;
       card.append(title, node('p', '数量 ' + number(p.quantity) + ' · Entry ' + price(p.entryPrice)), node('p', 'SL ' + price(p.stopLossPrice) + ' / TP ' + price(p.takeProfitPrice) + ' / 移动 ' + number(p.trailingStopPct) + '%', 'muted'));
-      if (p.status === 'active') card.append(button(state.requested.has('protection:' + p.id) ? '已请求平仓 · 等待回报' : 'Close Protection · OCO 平仓', 'close', p.id, state.requested.has('protection:' + p.id)));
+      if (close.id) card.append(node('p', '平仓单号 ' + close.id, 'muted'));
+      if (p.status === 'active') card.append(button(close.canClose ? '手动平仓' : '暂不可平仓', 'close', p.id, !close.canClose));
       protections.append(card);
     });
     chart?.setActivity(state.orders.filter(current), state.signals.filter(current));
@@ -1179,15 +1240,33 @@
   }
   function preMarketControls() {
     const auth = !!state.token;
+    const editable = auth && !!preMarketSettings && !preMarketBusy;
     $('pre-market-open').disabled = !auth;
-    $('pre-market-save-settings').disabled = !auth || preMarketBusy;
+    for (const field of ['enable-hk', 'enable-us', 'strategy-prompt', 'tab-hk', 'tab-us', 'save-settings', 'push']) {
+      $('pre-market-' + field).disabled = !editable;
+    }
     $('pre-market-refresh').disabled = !auth || preMarketBusy;
-    $('pre-market-push').disabled = !auth || preMarketBusy;
+    $('pre-market-refresh').textContent = preMarketSettings ? '生成 / 刷新报告' : '重新加载设置';
     $('pre-market-tab-hk').classList.toggle('active', preMarketMarket === 'hk');
     $('pre-market-tab-us').classList.toggle('active', preMarketMarket === 'us');
   }
+  function displayPreMarketSettings(settings) {
+    if (!Array.isArray(settings?.enabledMarkets) || typeof settings?.strategyPrompt !== 'string') {
+      throw new Error('盘前设置无效，请重新加载。');
+    }
+    preMarketSettings = settings;
+    $('pre-market-strategy-prompt').value = settings.strategyPrompt;
+    $('pre-market-enable-hk').checked = settings.enabledMarkets.includes('hk');
+    $('pre-market-enable-us').checked = settings.enabledMarkets.includes('us');
+  }
+  function preMarketPromptOverride() {
+    const prompt = $('pre-market-strategy-prompt').value.trim();
+    return prompt === preMarketSettings.strategyPrompt ? undefined : prompt;
+  }
+  function samePreMarketMarkets(left, right) {
+    return Array.isArray(right) && ['hk', 'us'].every(m => left.includes(m) === right.includes(m));
+  }
   function renderPreMarketReport(report) {
-    preMarketReport = report;
     $('pre-market-title').textContent = report.title;
     const aiTag = report.aiStatus === 'completed'
       ? ('AI 研判已生成' + (report.aiModel ? ' (' + report.aiModel + ')' : ''))
@@ -1202,16 +1281,17 @@
     });
   }
   async function loadPreMarketReport(market = preMarketMarket) {
-    if (!state.token) return;
+    if (!state.token || preMarketBusy) return;
+    if (!preMarketSettings) return openPreMarket();
     preMarketMarket = market;
     const session = state.session, revision = ++preMarketRevision;
     preMarketBusy = true; preMarketControls();
     $('pre-market-sections').replaceChildren();
     featureStatus('pre-market-status', '正在生成' + (market === 'hk' ? '港股' : '美股') + '盘前宏观与大盘分析…');
     try {
-      const promptVal = ($('pre-market-strategy-prompt').value || '').trim();
+      const promptVal = preMarketPromptOverride();
       const qs = new URLSearchParams({ market });
-      if (promptVal) qs.set('strategyPrompt', promptVal);
+      if (promptVal !== undefined) qs.set('strategyPrompt', promptVal);
       const report = await api('/api/trade/pre-market/report?' + qs.toString());
       if (session !== state.session || revision !== preMarketRevision) return;
       renderPreMarketReport(report);
@@ -1225,19 +1305,17 @@
     }
   }
   async function openPreMarket() {
-    if (!state.token || $('pre-market-modal').open) return;
+    if (!state.token || preMarketBusy || ($('pre-market-modal').open && preMarketSettings)) return;
     const session = state.session, revision = ++preMarketRevision;
-    preMarketReport = null; preMarketBusy = true;
+    preMarketBusy = true;
     $('pre-market-sections').replaceChildren(); $('pre-market-generated').textContent = '';
-    $('pre-market-modal').showModal(); preMarketControls();
+    if (!$('pre-market-modal').open) $('pre-market-modal').showModal();
+    preMarketControls();
     featureStatus('pre-market-status', '正在加载盘前分析配置…');
     try {
       const settings = await api('/api/trade/pre-market/settings');
       if (session !== state.session || revision !== preMarketRevision) return;
-      $('pre-market-strategy-prompt').value = settings.strategyPrompt || '';
-      const enabled = Array.isArray(settings.enabledMarkets) ? settings.enabledMarkets : ['hk', 'us'];
-      $('pre-market-enable-hk').checked = enabled.includes('hk');
-      $('pre-market-enable-us').checked = enabled.includes('us');
+      displayPreMarketSettings(settings);
       preMarketBusy = false; preMarketControls();
       await loadPreMarketReport(preMarketMarket);
     } catch (error) {
@@ -1248,42 +1326,75 @@
     }
   }
   async function savePreMarketSettings() {
-    if (!state.token || preMarketBusy) return;
+    if (!state.token || preMarketBusy || !preMarketSettings) return;
     const session = state.session, revision = ++preMarketRevision;
     preMarketBusy = true; preMarketControls();
     featureStatus('pre-market-status', '正在保存分析策略方向…');
+    const patch = { strategyPrompt: preMarketPromptOverride() };
     try {
       const enabledMarkets = [];
       if ($('pre-market-enable-hk').checked) enabledMarkets.push('hk');
       if ($('pre-market-enable-us').checked) enabledMarkets.push('us');
-      const strategyPrompt = ($('pre-market-strategy-prompt').value || '').trim();
-      await api('/api/trade/pre-market/settings', { enabledMarkets, strategyPrompt }, 'PUT');
+      if (!samePreMarketMarkets(enabledMarkets, preMarketSettings.enabledMarkets)) {
+        patch.enabledMarkets = enabledMarkets;
+      }
+      if (patch.strategyPrompt === undefined && !patch.enabledMarkets) {
+        featureStatus('pre-market-status', '设置没有变化。');
+        return;
+      }
+      const saved = await api('/api/trade/pre-market/settings', patch, sessionAbort.signal, 'PUT');
       if (session !== state.session || revision !== preMarketRevision) return;
-      featureStatus('pre-market-status', '已保存！后续每次开盘前自动推送都会按该策略方向重点分析。');
+      displayPreMarketSettings(saved);
+      featureStatus('pre-market-status', saved.enabledMarkets.length ? '盘前设置已保存。' : '已关闭所有市场的自动推送。');
     } catch (error) {
-      if (session === state.session && revision === preMarketRevision && error.name !== 'AbortError') {
-        featureStatus('pre-market-status', error.message, true);
+      if (session !== state.session || revision !== preMarketRevision || error.name === 'AbortError') return;
+      // The server may have committed a PUT whose response was lost. Never
+      // overwrite the current draft unless all edited fields are confirmed.
+      const saved = await api('/api/trade/pre-market/settings').catch(() => null);
+      if (session !== state.session || revision !== preMarketRevision) return;
+      if (Array.isArray(saved?.enabledMarkets) && typeof saved.strategyPrompt === 'string' &&
+          (patch.strategyPrompt === undefined || saved.strategyPrompt === patch.strategyPrompt) &&
+          (!patch.enabledMarkets || samePreMarketMarkets(patch.enabledMarkets, saved.enabledMarkets))) {
+        displayPreMarketSettings(saved);
+        featureStatus('pre-market-status', '已重新读取并确认盘前设置。');
+      } else {
+        featureStatus('pre-market-status', error.message + ' · 保存尚未确认，已保留草稿，请重试。', true);
       }
     } finally {
       if (session === state.session && revision === preMarketRevision) { preMarketBusy = false; preMarketControls(); }
     }
   }
+  function preMarketRequestId() {
+    if (window.crypto.randomUUID) return window.crypto.randomUUID();
+    // randomUUID is restricted to secure contexts, including localhost.
+    const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    return Array.from(bytes, (byte, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + byte.toString(16).padStart(2, '0')).join('');
+  }
   async function pushPreMarket() {
-    if (!state.token || preMarketBusy) return;
+    if (!state.token || preMarketBusy || !preMarketSettings) return;
     const session = state.session, revision = ++preMarketRevision;
     preMarketBusy = true; preMarketControls();
     featureStatus('pre-market-status', '正在生成并推送' + (preMarketMarket === 'hk' ? '港股' : '美股') + '盘前报告…');
     try {
-      const strategyPrompt = ($('pre-market-strategy-prompt').value || '').trim();
-      const body = strategyPrompt ? { market: preMarketMarket, strategyPrompt } : { market: preMarketMarket };
+      const strategyPrompt = preMarketPromptOverride();
+      if (preMarketPendingPush?.session !== session || preMarketPendingPush.market !== preMarketMarket ||
+          preMarketPendingPush.strategyPrompt !== strategyPrompt) {
+        preMarketPendingPush = { session, market: preMarketMarket, strategyPrompt, requestId: preMarketRequestId() };
+      }
+      const { requestId } = preMarketPendingPush;
+      const body = { market: preMarketMarket, strategyPrompt, requestId };
       const data = await api('/api/trade/pre-market/push', body);
       if (session !== state.session || revision !== preMarketRevision) return;
       renderPreMarketReport(data.report);
       const deliveries = Object.entries(data.results || {});
-      const labels = { sent: '已发送', failed: '失败', skipped: '已跳过' };
+      const labels = { sent: '已发送', failed: '失败', skipped: '已跳过', unknown: '结果待核对，请先检查接收渠道', pending: '等待发送' };
+      const unresolved = deliveries.some(([, result]) => ['unknown', 'pending'].includes(result.status));
+      if (!unresolved) preMarketPendingPush = null;
       featureStatus('pre-market-status', deliveries.length
         ? deliveries.map(([channel, result]) => channel + '：' + (labels[result.status] || '未知')).join(' · ')
-        : '未启用通知渠道，请在通知设置中配置。', deliveries.some(([, result]) => result.status === 'failed'));
+        : '未启用通知渠道，请在通知设置中配置。', unresolved || deliveries.some(([, result]) => result.status === 'failed'));
     } catch (error) {
       if (session === state.session && revision === preMarketRevision && error.name !== 'AbortError') {
         featureStatus('pre-market-status', error.message, true);
@@ -1293,7 +1404,10 @@
     }
   }
   function clearPreMarket() {
-    preMarketRevision++; preMarketReport = null; preMarketBusy = false;
+    preMarketRevision++; preMarketBusy = false; preMarketSettings = null;
+    if (preMarketPendingPush?.session !== state.session) preMarketPendingPush = null;
+    $('pre-market-strategy-prompt').value = '';
+    $('pre-market-enable-hk').checked = $('pre-market-enable-us').checked = false;
     $('pre-market-sections').replaceChildren(); $('pre-market-generated').textContent = '';
     $('pre-market-title').textContent = '🌅 盘前市场分析报告'; featureStatus('pre-market-status', ''); preMarketControls();
   }
@@ -1437,6 +1551,8 @@
   async function refreshOverview() {
     if (!state.token || overviewPending) return;
     overviewPending = true;
+    // A snapshot that began before a close completed must not unlock the button.
+    const closesToRefresh = state.busy ? [] : [...state.requested].filter(key => key.startsWith('protection:'));
     void refreshBenchmarks();
     const session = state.session;
     try {
@@ -1445,6 +1561,7 @@
       showAccountSummary({ ...(overview.status === 'fulfilled' ? overview.value : {}), ...(summary.status === 'fulfilled' ? summary.value : {}) });
       if (overview.status === 'rejected') throw overview.reason;
       const data = overview.value;
+      if (Array.isArray(data.protections)) closesToRefresh.forEach(key => state.requested.delete(key));
       // Merge an overview with WS updates received while the forced snapshot was in flight.
       ['signals', 'deliveries', 'orders', 'protections'].forEach(key => {
         const incoming = data[key] || [];
@@ -1747,7 +1864,7 @@
       const result = await api('/api/trade/orders', { ...pending.payload, confirmed: true, previewToken: pending.previewToken });
       if (session !== state.session) return;
       upsert(state.orders, result); dismissOrderConfirmation();
-      notice('已提交委托 · 请以订单及保护回报为准。');
+      notice(orderMessage(result) + ' · 请以订单及保护回报为准。');
     } catch (error) {
       if (session === state.session && error.name !== 'AbortError') featureStatus('order-confirm-status', error.message + ' · 请检查最新状态；请求不会自动重试。', true);
     } finally {
@@ -1863,10 +1980,20 @@
         upsert(state.orders, result);
         const deliveryId = path === '/api/trade/orders' ? null : path.split('/')[4];
         const delivery = state.deliveries.find(item => item.id === deliveryId);
-        if (delivery) delivery.status = 'order_placed';
+        if (delivery) delivery.status = result.status === 'filled' ? 'completed'
+          : ['submitted','partial_filled'].includes(result.status) ? 'order_placed' : result.status;
+        message = orderMessage(result);
       }
       if (path.endsWith('/ignore')) upsert(state.deliveries, result);
-      if (path.endsWith('/resolve-reconciliation')) upsert(state.orders, result);
+      if (path.endsWith('/resolve-reconciliation')) {
+        reconciliationInputs.delete(result.id);
+        upsert(state.orders, result);
+      }
+      if (path.endsWith('/close')) {
+        if (result.status === 'reconciliation') message = orderMessage(result);
+        if (result.orderId) message += ' · 平仓单号 ' + result.orderId;
+        if (!result.closeRequested) message = '未新增平仓委托，请核实保护状态';
+      }
       notice(message + ' · 请以订单及保护回报为准。');
     } catch (error) {
       if (session === state.session && error.name !== 'AbortError') notice(error.message + ' · 请检查最新状态；请求不会自动重试。', true);
@@ -1901,7 +2028,7 @@
     state.socket?.close(); state.socket = null; overviewPending = false;
     ['signals', 'deliveries', 'orders', 'protections', 'news', 'benchmarks'].forEach(key => { state[key] = []; });
     benchmarkFilter = 'all'; renderBenchmarks(); $('benchmarks-status').textContent = '登录后加载基准行情';
-    state.overviewEvents = {}; state.requested.clear(); state.selected = null; state.quote = null; state.pendingLevels = null;
+    state.overviewEvents = {}; state.requested.clear(); reconciliationInputs.clear(); state.selected = null; state.quote = null; state.pendingLevels = null;
     state.accountData = {}; state.brokerStatuses = {};
     $('auth-status').textContent = '尚未连接'; setWsStatus('未连接', 'disconnected');
     ['net-assets', 'available-cash', 'pill-net-assets'].forEach(id => { setMonetary($(id), '—'); });
@@ -2142,10 +2269,25 @@
     else if (action === 'resolve-reconciliation-cancelled' || action === 'resolve-reconciliation-filled') {
       const resolution = action === 'resolve-reconciliation-filled' ? 'filled' : 'cancelled';
       const label = resolution === 'filled' ? '已成交' : '已撤单';
-      if (typeof window.confirm === 'function' && !window.confirm(`确认已在券商端核实该笔委托为「${label}」并解锁？`)) return;
-      void mutate('/api/trade/orders/' + encodeURIComponent(id) + '/resolve-reconciliation', { resolution }, `已标记${label}并解锁`, 'reconcile:' + id);
+      const fields = reconciliationInputs.get(id);
+      const order = state.orders.find(item => item.id === id);
+      const evidenceRef = fields?.ref.value?.trim();
+      const filledQuantity = Number(fields?.qty.value);
+      if (!order || !fields || !evidenceRef || !fields.qty.value?.trim() || !Number.isFinite(filledQuantity) ||
+          filledQuantity < Number(order.filledQuantity || 0) || filledQuantity > Number(order.quantity) ||
+          (resolution === 'filled') !== (filledQuantity === Number(order.quantity))) {
+        notice('请按券商回执填写累计成交量和核对依据。已成交须填写全部数量。', true); return;
+      }
+      if (!window.confirm(`确认券商回执为「${label}」，累计成交 ${filledQuantity}？`)) return;
+      void mutate('/api/trade/orders/' + encodeURIComponent(id) + '/resolve-reconciliation',
+        { resolution, version: fields.version, filledQuantity, evidenceRef }, `已核对为${label}`, 'reconcile:' + id);
     }
-    else if (action === 'close') void mutate('/api/trade/protections/' + encodeURIComponent(id) + '/close', {}, '已请求 OCO 平仓', 'protection:' + id);
+    else if (action === 'close') {
+      const p = state.protections.find(item => item.id === id);
+      if (!p || !state.token || state.busy || !protectionCloseState(p).canClose) return;
+      state.requested.add('protection:' + id);
+      void mutate('/api/trade/protections/' + encodeURIComponent(id) + '/close', {}, '已请求平仓', 'protection:' + id);
+    }
     else if (action === 'load-protection') {
       const p = state.protections.find(item => item.id === id); if (!p) return;
       fillTicket({ ...p, direction: p.direction === 'long' ? 'long' : 'short' });

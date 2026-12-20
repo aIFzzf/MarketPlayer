@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { config } from '../../config';
-import { NOTIFICATION_CHANNELS, User } from '../../models/user';
+import { normalizeNotificationEvents, NOTIFICATION_CHANNELS, User } from '../../models/user';
 import { isEmailConfigured } from '../email/mailer';
 import { normalizeBarkEndpoint } from './channels/bark';
 
@@ -86,17 +86,7 @@ export const notificationPreferencesSchema = z.object({
     dailyReview: z.boolean().optional(),
     pre_market: z.boolean().optional(),
     preMarket: z.boolean().optional(),
-  }).strict().transform(events => {
-    const { dailyReview, preMarket, ...rest } = events;
-    const normalized = { ...rest };
-    if (dailyReview !== undefined && normalized.daily_review === undefined) {
-      normalized.daily_review = dailyReview;
-    }
-    if (preMarket !== undefined && normalized.pre_market === undefined) {
-      normalized.pre_market = preMarket;
-    }
-    return normalized;
-  }).optional(),
+  }).strict().transform(normalizeNotificationEvents).optional(),
   minUrgency: z.enum(['low', 'normal', 'high', 'critical']).optional(),
   bark: z.object({ group: z.string().trim().min(1).max(100).optional(),
     sound: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional() }).strict().optional(),

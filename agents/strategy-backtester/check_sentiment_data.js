@@ -2,15 +2,8 @@
  * 检查情绪数据状态
  */
 
-const { Pool } = require('pg');
+const { pool } = require('../harness/utils/pg');
 
-const pool = new Pool({
-  host: 'localhost',
-  port: 5432,
-  database: 'trading_bot',
-  user: 'zhengzefeng',
-  password: 'password'
-});
 
 async function checkSentimentData() {
   console.log('='.repeat(60));
@@ -134,4 +127,4 @@ async function checkSentimentData() {
   }
 }
 
-checkSentimentData();
+if (require.main === module) checkSentimentData();

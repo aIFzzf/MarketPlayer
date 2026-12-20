@@ -8,8 +8,8 @@
  * - 飞书通知
  */
 
-import { query } from '../../src/db/postgres';
-import { logger } from '../../src/utils/logger';
+import { query } from '../../../src/db/postgres';
+import { logger } from '../../../src/utils/logger';
 
 interface LearningResult {
   strategy: 'short_term' | 'long_term' | 'value' | 'system';

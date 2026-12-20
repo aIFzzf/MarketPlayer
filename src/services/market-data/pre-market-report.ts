@@ -1,28 +1,19 @@
-import { z } from 'zod';
 import { config } from '../../config';
-import { query } from '../../db/postgres';
 import { getRecentNews } from '../../db/queries';
-import { User } from '../../models/user';
 import { logger } from '../../utils/logger';
 import { AIProviderFactory } from '../ai/base';
 import { priorityNews } from '../news/quality-filter';
-import { publishTradingEvent } from '../notification/events';
-import { createNotificationPayload } from '../notification/payload';
-import { DeliveryResults } from '../notification/types';
 import { getBenchmarks } from './index';
 import { getMacroLeiOverview, MacroLeiOverview } from './macro-lei';
 import { BenchmarkSnapshot, Quote } from './types';
+import type { PreMarketMarket, PreMarketSettings } from './pre-market-store';
 
-export const PRE_MARKET_MARKETS = ['hk', 'us'] as const;
-export type PreMarketMarket = typeof PRE_MARKET_MARKETS[number];
-
-export interface PreMarketSettings {
-  enabledMarkets: PreMarketMarket[];
-  strategyPrompt: string;
-  hkPrompt: string;
-  usPrompt: string;
-  updatedAt?: string;
-}
+export {
+  PRE_MARKET_MARKETS, DEFAULT_PRE_MARKET_SETTINGS, preMarketMarketSchema,
+  preMarketSettingsUpdateSchema, getPreMarketSettings, upsertPreMarketSettings,
+  type PreMarketMarket, type PreMarketSettings,
+} from './pre-market-store';
+export { pushPreMarketReport, listPreMarketReports, preMarketRecipient } from './pre-market-delivery';
 
 export interface PreMarketSection {
   id: 'ai_analysis' | 'macro' | 'broad_market' | 'cross_market' | 'events' | 'news';
@@ -56,27 +47,9 @@ export interface PreMarketDataSnapshot {
   newsAvailable: boolean;
 }
 
-export const preMarketMarketSchema = z.enum(PRE_MARKET_MARKETS);
-
-export const preMarketSettingsUpdateSchema = z.object({
-  enabledMarkets: z.array(preMarketMarketSchema)
-    .refine(items => new Set(items).size === items.length, 'Duplicate markets')
-    .optional(),
-  strategyPrompt: z.string().trim().max(2000).optional(),
-  hkPrompt: z.string().trim().max(2000).optional(),
-  usPrompt: z.string().trim().max(2000).optional(),
-}).strict().refine(data => Object.keys(data).length > 0, 'At least one setting is required');
-
 const MARKET_META: Record<PreMarketMarket, { label: string; timeZone: string; openLabel: string }> = {
   hk: { label: '港股', timeZone: 'Asia/Hong_Kong', openLabel: '09:30 HKT' },
   us: { label: '美股', timeZone: 'America/New_York', openLabel: '09:30 ET' },
-};
-
-export const DEFAULT_PRE_MARKET_SETTINGS: PreMarketSettings = {
-  enabledMarkets: ['hk', 'us'],
-  strategyPrompt: '',
-  hkPrompt: '',
-  usPrompt: '',
 };
 
 export function preMarketReportDate(market: PreMarketMarket, date = new Date()): string {
@@ -99,130 +72,6 @@ export function resolveEffectiveStrategyPrompt(
   const marketSpecific = market === 'hk' ? settings.hkPrompt.trim() : settings.usPrompt.trim();
   if (marketSpecific) parts.push(`[${MARKET_META[market].label}专项] ${marketSpecific}`);
   return parts.join('\n');
-}
-
-function normalizeMarkets(value: unknown): PreMarketMarket[] {
-  if (!Array.isArray(value)) return [...DEFAULT_PRE_MARKET_SETTINGS.enabledMarkets];
-  const valid = value.filter((item): item is PreMarketMarket => item === 'hk' || item === 'us');
-  return [...new Set(valid)];
-}
-
-export async function getPreMarketSettings(userId: string): Promise<PreMarketSettings> {
-  try {
-    const rows = await query<{
-      enabled_markets: string[] | null;
-      strategy_prompt: string | null;
-      hk_prompt: string | null;
-      us_prompt: string | null;
-      updated_at: Date | string | null;
-    }>(
-      `SELECT enabled_markets, strategy_prompt, hk_prompt, us_prompt, updated_at
-       FROM pre_market_settings WHERE user_id = $1`,
-      [userId],
-    );
-    const row = rows[0];
-    if (!row) return { ...DEFAULT_PRE_MARKET_SETTINGS };
-    return {
-      enabledMarkets: normalizeMarkets(row.enabled_markets),
-      strategyPrompt: row.strategy_prompt ?? '',
-      hkPrompt: row.hk_prompt ?? '',
-      usPrompt: row.us_prompt ?? '',
-      updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
-    };
-  } catch (error) {
-    logger.warn(`Failed to load pre-market settings for user ${userId}, falling back to defaults`, error);
-    return { ...DEFAULT_PRE_MARKET_SETTINGS };
-  }
-}
-
-export async function upsertPreMarketSettings(
-  userId: string,
-  input: z.infer<typeof preMarketSettingsUpdateSchema>,
-): Promise<PreMarketSettings> {
-  const current = await getPreMarketSettings(userId);
-  const next: PreMarketSettings = {
-    enabledMarkets: input.enabledMarkets ?? current.enabledMarkets,
-    strategyPrompt: input.strategyPrompt ?? current.strategyPrompt,
-    hkPrompt: input.hkPrompt ?? current.hkPrompt,
-    usPrompt: input.usPrompt ?? current.usPrompt,
-  };
-  const rows = await query<{
-    enabled_markets: string[];
-    strategy_prompt: string;
-    hk_prompt: string;
-    us_prompt: string;
-    updated_at: Date | string;
-  }>(
-    `INSERT INTO pre_market_settings (user_id, enabled_markets, strategy_prompt, hk_prompt, us_prompt, updated_at)
-     VALUES ($1, $2, $3, $4, $5, NOW())
-     ON CONFLICT (user_id) DO UPDATE SET
-       enabled_markets = EXCLUDED.enabled_markets,
-       strategy_prompt = EXCLUDED.strategy_prompt,
-       hk_prompt = EXCLUDED.hk_prompt,
-       us_prompt = EXCLUDED.us_prompt,
-       updated_at = NOW()
-     RETURNING enabled_markets, strategy_prompt, hk_prompt, us_prompt, updated_at`,
-    [userId, next.enabledMarkets, next.strategyPrompt, next.hkPrompt, next.usPrompt],
-  );
-  const row = rows[0];
-  return {
-    enabledMarkets: normalizeMarkets(row.enabled_markets),
-    strategyPrompt: row.strategy_prompt,
-    hkPrompt: row.hk_prompt,
-    usPrompt: row.us_prompt,
-    updatedAt: new Date(row.updated_at).toISOString(),
-  };
-}
-
-export async function savePreMarketReport(userId: string, report: PreMarketReport): Promise<string | undefined> {
-  try {
-    const rows = await query<{ id: string }>(
-      `INSERT INTO pre_market_reports
-       (user_id, market, report_date, title, strategy_prompt, ai_status, ai_model, summary_text, payload)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING id`,
-      [
-        userId,
-        report.market,
-        report.reportDate,
-        report.title,
-        report.strategyPrompt,
-        report.aiStatus,
-        report.aiModel ?? null,
-        report.summaryText,
-        JSON.stringify(report),
-      ],
-    );
-    return rows[0]?.id;
-  } catch (error) {
-    logger.warn(`Failed to persist pre-market report for user ${userId}`, error);
-    return undefined;
-  }
-}
-
-export async function listPreMarketReports(
-  userId: string,
-  options: { market?: PreMarketMarket; limit?: number } = {},
-): Promise<PreMarketReport[]> {
-  const limit = Math.min(50, Math.max(1, options.limit ?? 15));
-  const params: unknown[] = [userId];
-  let where = 'user_id = $1';
-  if (options.market) {
-    params.push(options.market);
-    where += ` AND market = $${params.length}`;
-  }
-  params.push(limit);
-  const rows = await query<{ id: string; payload: PreMarketReport | string }>(
-    `SELECT id, payload FROM pre_market_reports
-     WHERE ${where}
-     ORDER BY created_at DESC
-     LIMIT $${params.length}`,
-    params,
-  );
-  return rows.map(row => {
-    const parsed = typeof row.payload === 'string' ? JSON.parse(row.payload) as PreMarketReport : row.payload;
-    return { ...parsed, id: row.id };
-  });
 }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -526,30 +375,4 @@ export async function buildPreMarketReport(options: {
     macroScore: snapshot.macro?.regimeSummary.score,
     macroLabel: snapshot.macro?.regimeSummary.label,
   };
-}
-
-export async function pushPreMarketReport(
-  user: User,
-  report: PreMarketReport,
-  options: { persist?: boolean } = {},
-): Promise<{ report: PreMarketReport; results: DeliveryResults }> {
-  let savedId = report.id;
-  if (options.persist !== false) {
-    savedId = await savePreMarketReport(user.id, report);
-  }
-  const finalReport = savedId ? { ...report, id: savedId } : report;
-  const payload = createNotificationPayload('pre_market', finalReport.title, finalReport.summaryText, {
-    market: finalReport.market,
-    reportDate: finalReport.reportDate,
-    generatedAt: finalReport.generatedAt,
-    benchmarksCount: finalReport.benchmarksCount,
-    aiStatus: finalReport.aiStatus,
-    url: '/trade.html',
-  });
-  const { pushNotification } = await import('../notification/pusher');
-  const results = await pushNotification(user, payload);
-  if (user.notificationPreferences?.events?.pre_market !== false) {
-    publishTradingEvent('pre_market', { report: finalReport, results }, user.id);
-  }
-  return { report: finalReport, results };
 }

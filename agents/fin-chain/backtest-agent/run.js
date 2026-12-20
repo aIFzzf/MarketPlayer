@@ -2,119 +2,87 @@
  * backtest-agent - 回测验证 Agent
  * 职责：
  * 1. 读取 quant-agent 的信号输出
- * 2. 用历史数据跑回测（从信号产生时间点开始）
+ * 2. 按日期重放已完成的历史日线，只使用同方向、同版本的完整交易
  * 3. 输出回测结果写入 backtest_runs 表 (PostgreSQL)
  * 4. 把结果传给 evaluator-agent
  */
 
 const fs = require('fs');
 const path = require('path');
-const { insert, query } = require('../../harness/utils/pg');
+const { insert, close } = require('../../harness/utils/pg');
+const { loadKlines, completedBars, recentEnough } = require('../data-agent/run');
+const { generateSignal } = require('../quant-agent/run');
+const { subject } = require('../../harness/gates/candidate');
+const { digest } = require('../../harness/gates/policy');
 
 const INPUT_FILE = path.join(process.cwd(), 'agents/fin-chain/quant-agent/output.json');
 const OUTPUT_FILE = path.join(process.cwd(), 'agents/fin-chain/backtest-agent/output.json');
 
-const PARAMS = {
-  initial_capital: 100000,
-  stop_loss_pct: 0.05,
-  profit_target_pct: 0.12,
-  max_hold_days: 10
-};
-
+// Replay the existing generator with only the prefix visible at each close.
+// Use the next open for entry and the historical signal's own exit rules.
+// A single position is marked to each close. Idle sessions have zero return.
 function runBacktest(symbol, klines, signal) {
-  if (klines.length < 100) return null;
-  
-  let signalDateStr = new Date().toISOString().split('T')[0];
-  if (signal.timestamp) {
-    signalDateStr = new Date(signal.timestamp).toISOString().split('T')[0];
+  const bound = subject.safeParse(signal);
+  if (!bound.success || signal.symbol !== symbol) return null;
+  const at = Date.parse(signal.timestamp);
+  if (!(at >= Date.parse(signal.issued_at) && at <= Date.now() && at < Date.parse(signal.expires_at))) return null;
+  const bars = completedBars(klines, signal.market, signal.timestamp);
+  if (bars.length < 100 || signal.data_digest !== digest(bars)) return null;
+  const current = generateSignal(symbol, signal.market, bars);
+  if (!current || !recentEnough(bars, signal.market, signal.timestamp, current.exit_rule.max_hold_days)) return null;
+  for (const key of ['direction', 'strategy_version', 'confidence', 'entry_rule', 'exit_rule']) {
+    if (signal[key] == null || digest(current[key]) !== digest(signal[key])) return null;
   }
-  
-  let signalIdx = klines.length - 1;
-  for (let i = 0; i < klines.length; i++) {
-    const klineDate = klines[i].date || klines[i].time;
-    if (klineDate && klineDate >= signalDateStr) {
-      signalIdx = i;
-      break;
-    }
-  }
-  
-  if (signalIdx < 0) signalIdx = 0;
-  
-  const entryPrice = parseFloat(klines[signalIdx].close);
-  const entryDate = klines[signalIdx].date || klines[signalIdx].time;
-  
-  let capital = PARAMS.initial_capital;
-  let position = capital / entryPrice;
-  let trades = [];
+
+  let equity = 1;
+  let peak = 1;
   let maxDrawdown = 0;
-  let peakCapital = position * entryPrice;
-  
-  const endIdx = Math.min(signalIdx + PARAMS.max_hold_days, klines.length - 1);
-  let holdDaysTotal = 0;
-  
-  for (let i = signalIdx; i <= endIdx; i++) {
-    const date = klines[i].date || klines[i].time;
-    const close = parseFloat(klines[i].close);
-    const currentValue = position * close;
-    
-    if (currentValue > peakCapital) peakCapital = currentValue;
-    const drawdown = (peakCapital - currentValue) / peakCapital;
-    if (drawdown > maxDrawdown) maxDrawdown = drawdown;
-    
-    const hDays = i - signalIdx;
-    const pnlPct = (currentValue - PARAMS.initial_capital) / PARAMS.initial_capital;
-    
-    if (pnlPct < -PARAMS.stop_loss_pct) {
-      capital = position * close;
-      trades.push({ type: 'SELL', date, price: close, pnl: pnlPct, reason: 'stop_loss', hold_days: hDays });
-      position = 0;
-      holdDaysTotal = hDays;
-      break;
+  const returns = [];
+  const trades = [];
+  const side = signal.direction === 'long' ? 1 : -1;
+  let i = 30;
+  while (i < bars.length) {
+    const prior = generateSignal(symbol, signal.market, bars.slice(0, i));
+    if (!prior || prior.direction !== signal.direction || prior.strategy_version !== signal.strategy_version) {
+      returns.push(0);
+      i++;
+      continue;
     }
-    
-    if (pnlPct > PARAMS.profit_target_pct) {
-      capital = position * close;
-      trades.push({ type: 'SELL', date, price: close, pnl: pnlPct, reason: 'profit_target', hold_days: hDays });
-      position = 0;
-      holdDaysTotal = hDays;
-      break;
-    }
-    
-    if (i === endIdx && position > 0) {
-      capital = position * close;
-      trades.push({ type: 'SELL', date, price: close, pnl: pnlPct, reason: 'max_hold_days', hold_days: hDays });
-      position = 0;
-      holdDaysTotal = hDays;
-    }
+    const { stop_loss_pct, profit_target_pct, max_hold_days } = prior.exit_rule;
+    // Require a complete potential holding window, including when a favorable
+    // early exit can already be seen. Do not select samples by their outcome.
+    if (i + max_hold_days > bars.length) break;
+    const entry = i;
+    const initial = equity;
+    let pnl;
+    do {
+      pnl = side * (bars[i].close / bars[entry].open - 1);
+      const value = initial * (1 + pnl);
+      if (!(value > 0) || !Number.isFinite(value)) return null;
+      returns.push(value / equity - 1);
+      equity = value;
+      peak = Math.max(peak, equity);
+      maxDrawdown = Math.max(maxDrawdown, 1 - equity / peak);
+      i++;
+    } while (pnl >= -stop_loss_pct && pnl <= profit_target_pct && i - entry < max_hold_days);
+    trades.push({
+      signal_date: bars[entry - 1].date, entry_date: bars[entry].date,
+      exit_date: bars[i - 1].date, direction: prior.direction, pnl,
+    });
   }
-  
-  const finalCapital = capital;
-  const totalReturn = (finalCapital - PARAMS.initial_capital) / PARAMS.initial_capital;
-  const totalHoldDays = holdDaysTotal || (endIdx - signalIdx);
-  const annualReturn = totalReturn * (252 / Math.max(totalHoldDays, 1));
-  
-  const returns = trades.filter(t => t.pnl !== undefined).map(t => t.pnl);
-  const avgReturn = returns.length > 0 ? returns.reduce((a, b) => a + b, 0) / returns.length : 0;
-  const stdReturn = returns.length > 1 ? Math.sqrt(returns.map(r => Math.pow(r - avgReturn, 2)).reduce((a, b) => a + b, 0) / (returns.length - 1)) : 0;
-  const sharpe = stdReturn > 0 ? (annualReturn - 0.02) / stdReturn : 0;
-  
-  const wins = returns.filter(r => r > 0).length;
-  const winRate = returns.length > 0 ? wins / returns.length : 0;
-  
-  const avgWin = returns.filter(r => r > 0).reduce((a, b) => a + b, 0) / (wins || 1);
-  const avgLoss = Math.abs(returns.filter(r => r < 0).reduce((a, b) => a + b, 0) / (Math.max(returns.length - wins, 1)));
-  const profitFactor = avgLoss > 0 ? avgWin / avgLoss : 0;
-  
+  if (trades.length < 2) return null;
+  const mean = returns.reduce((sum, r) => sum + r, 0) / returns.length;
+  const variance = returns.reduce((sum, r) => sum + (r - mean) ** 2, 0) / (returns.length - 1);
+  if (!(variance > 0)) return null;
+  const annual_return = equity ** (252 / returns.length) - 1;
+  const sharpe = (mean - 0.02 / 252) * Math.sqrt(252 / variance);
+  if (![annual_return, sharpe].every(Number.isFinite)) return null;
   return {
-    id: `bt_${Date.now()}_${symbol}`,
-    strategy_params: JSON.stringify({ version: signal.strategy_version }),
-    symbols_tested: [signal.symbol],
-    win_rate: winRate,
-    sharpe_ratio: sharpe,
-    max_drawdown: maxDrawdown,
-    trade_count: trades.length,
-    test_period: `${entryDate} - ${klines[endIdx].date || klines[endIdx].time}`,
-    created_at: new Date()
+    id: 'bt_' + signal.candidate_id, ...bound.data,
+    annual_return, sharpe, strategy_params: JSON.stringify({ version: signal.strategy_version }),
+    symbols_tested: [signal.symbol], win_rate: trades.filter(t => t.pnl > 0).length / trades.length,
+    sharpe_ratio: sharpe, max_drawdown: maxDrawdown, trade_count: trades.length, trades,
+    test_period: bars[30].date + ' - ' + bars[i - 1].date, created_at: new Date(),
   };
 }
 
@@ -132,18 +100,7 @@ async function main() {
   const backtestResults = [];
   
   for (const signal of signals) {
-    let klines = [];
-    const dataDir = path.join(process.cwd(), 'data/cache/klines');
-    const market = signal.market;
-    const fileName = market === '美股' ? `us_${signal.symbol}.json` : 
-                   market === '港股' ? `hk_${signal.symbol}.json` : `cn_${signal.symbol}.json`;
-    const filePath = path.join(dataDir, fileName);
-    
-    if (fs.existsSync(filePath)) {
-      const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-      klines = data.klines || data || [];
-    }
-    
+    const klines = loadKlines(signal.symbol, signal.market, signal.timestamp);
     if (klines.length < 100) {
       console.log(`[backtest-agent] 跳过 ${signal.symbol}: 数据不足`);
       continue;
@@ -162,7 +119,11 @@ async function main() {
   // 写入 PostgreSQL
   for (const result of backtestResults) {
     try {
-      await insert('backtest_runs', result);
+      // The legacy PostgreSQL table has no dispatch metadata columns.
+      const { id, strategy_params, symbols_tested, win_rate, sharpe_ratio, max_drawdown,
+        trade_count, test_period, created_at } = result;
+      await insert('backtest_runs', { id, strategy_params, symbols_tested, win_rate, sharpe_ratio,
+        max_drawdown, trade_count, test_period, created_at });
       console.log(`[backtest-agent] 已写入 PostgreSQL: ${result.id}`);
     } catch (err) {
       console.error(`[backtest-agent] 写入失败: ${err.message}`);
@@ -190,7 +151,8 @@ async function main() {
   }, null, 2));
 }
 
-main().catch(err => {
+module.exports = { runBacktest };
+if (require.main === module) main().finally(close).catch(err => {
   console.error('[backtest-agent] 错误:', err.message);
   process.exit(1);
 });

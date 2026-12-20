@@ -3,8 +3,7 @@
  * 验证状态流转，记录到 state_transitions 表
  */
 
-const fs = require('fs');
-const path = require('path');
+const { transaction, memoryStore } = require('./utils/sqlite');
 
 // 信号状态机
 const SIGNAL_STATES = [
@@ -83,7 +82,7 @@ function validateTransition(objectType, fromStatus, toStatus) {
     }
     
     const allowed = validFrom[fromStatus];
-    if (!allowed) {
+    if (!Array.isArray(allowed)) {
         return { valid: false, reason: `${fromStatus} 无有效流转` };
     }
     
@@ -97,7 +96,7 @@ function validateTransition(objectType, fromStatus, toStatus) {
 // 主函数
 async function main() {
     const args = process.argv.slice(2);
-    if (args.length < 3) {
+    if (args.length < 5) {
         console.log('用法: node state-machine.js signal/strategy_version <object_id> <from_status> <to_status> <triggered_by> [reason]');
         console.log('示例: node state-machine.js signal sc_xxx intel_collected research_generated data-agent 收集数据');
         process.exit(1);
@@ -115,21 +114,13 @@ async function main() {
     // 记录
     const transition = recordTransition(objectType, objectId, fromStatus, toStatus, triggeredBy, reason || '状态机流转');
     
-    // 写入数据库
-    const sqlite3 = require('sqlite3');
-    const db = new sqlite3.Database(path.join(process.cwd(), 'memory-store.db'));
-    
-    db.run('''INSERT INTO state_transitions VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
-        [transition.id, transition.object_type, transition.object_id, transition.from_status, 
-         transition.to_status, transition.triggered_by, transition.reason, transition.timestamp],
-        function(err) {
-            if (err) {
-                console.error('写入失败:', err.message);
-                process.exit(1);
-            }
-            console.log('已写入 state_transitions');
-            db.close();
-        });
+    // A transition records history only. It is not an executable permit.
+    transaction(memoryStore(), [{
+        sql: 'INSERT INTO state_transitions VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        params: Object.values(transition), require_change: true,
+    }]);
+    console.log('已写入 state_transitions');
 }
 
-main();
+if (require.main === module) main().catch(err => { console.error(err.message); process.exitCode = 1; });
+module.exports = { validateTransition, recordTransition };

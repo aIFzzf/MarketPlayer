@@ -34,7 +34,7 @@ export async function queueBinding(userId: string, broker: QueuedIntent['broker'
 
 export async function verifyQueuedIntent(delivery: SignalDelivery, signal: Signal): Promise<QueuedIntent> {
   const intent = delivery.queuedIntent;
-  if (!intent || intent.broker !== config.PREFERRED_BROKER || intent.symbol !== signal.symbol ||
+  if (!intent || (intent.orderType != null && !['LO','MO'].includes(intent.orderType)) || intent.broker !== config.PREFERRED_BROKER || intent.symbol !== signal.symbol ||
       intent.market !== signal.market || intent.direction !== (signal.direction === 'long' ? 'buy' : 'sell') ||
       !Number.isFinite(intent.quantity) || intent.quantity <= 0 || !Number.isFinite(intent.price) || intent.price <= 0 ||
       intent.expires !== new Date(signal.expiresAt).getTime() || intent.expires <= Date.now() ||

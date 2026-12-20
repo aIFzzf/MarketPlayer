@@ -141,13 +141,12 @@ it('uses the persisted deepLink and preserves executed price without a link', as
   expect(jest.mocked(editMessage).mock.calls[1][2]).toMatchObject({ content: expect.stringContaining('成交均价: 102'), components: [] });
 });
 
-it('updates the original Feishu card and retains order recovery actions', async () => {
+it('updates the original Feishu card without offering to replay an existing entry', async () => {
   await notifyOrderFailed(delivery, 'order', 'insufficient_funds', '余额不足');
   const [id, card] = jest.mocked(updateMessage).mock.calls[0];
   expect(id).toBe(delivery.feishuMessageId);
-  expect(card.elements[1].actions).toEqual(expect.arrayContaining([
-    expect.objectContaining({ value: { action: 'adjust', deliveryId: delivery.id, orderToken: delivery.orderToken } }),
-  ]));
+  expect(JSON.stringify(card)).toContain('重新预览并确认');
+  expect(JSON.stringify(card)).not.toMatch(/retry_order|adjust|按市价再试/);
 });
 
 it('sends a new Feishu card when no previous message exists', async () => {

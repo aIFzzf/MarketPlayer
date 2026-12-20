@@ -3,20 +3,10 @@
  * 对比基准策略 vs 情绪增强策略
  */
 
-const { Pool } = require('pg');
+const { pool } = require('../harness/utils/pg');
 const fs = require('fs');
 const path = require('path');
 
-const pool = new Pool({
-  host: 'localhost',
-  port: 5432,
-  database: 'trading_bot',
-  user: 'zhengzefeng',
-  password: 'password'
-});
-
-// 加载向量化回测引擎
-const backtestEngine = require('../../src/backtest/vectorized-engine');
 
 // 情绪阈值配置
 const SENTIMENT_CONFIG = {
@@ -129,6 +119,8 @@ async function applySentimentFilter(signals, klines, symbol) {
  * 运行回测对比
  */
 async function runBacktestComparison() {
+  // This optional research tool is outside the enabled decision chains.
+  const backtestEngine = require('../../src/backtest/vectorized-engine');
   console.log('='.repeat(60));
   console.log('情绪因子回测对比');
   console.log('='.repeat(60));
@@ -300,4 +292,4 @@ function calculateReturns(klines, signals) {
 }
 
 // 运行回测
-runBacktestComparison();
+if (require.main === module) runBacktestComparison().catch(err => { console.error(err.message); process.exitCode = 1; });

@@ -1,3 +1,4 @@
+import { mockOrderStorage, orderWrites, expectDeliveryWrite } from './fixtures/order-storage';
 jest.mock('../src/services/trading/preview-store', () => jest.requireActual('./fixtures/preview-store'));
 import { verifyQueuedIntent } from '../src/services/trading/queued-intent';
 import { previewOrder } from '../src/services/trading/order-preview';
@@ -5,7 +6,7 @@ import { getLongbridgeOrderMode } from '../src/services/longbridge/connection';
 import { getQuantityRule } from '../src/services/trading/quantity';
 import { confirmDeliveryOrder, placeDirectOrder as submitDirectOrder, ignoreDelivery, abandonDelivery, cancelEntryOrder, closeProtection } from '../src/services/trading/orders';
 import * as db from '../src/db/queries';
-import { queryOne, transaction } from '../src/db/postgres';
+import { queryOne, withSessionLock } from '../src/db/postgres';
 import { config } from '../src/config';
 import { getBrokerAdapter } from '../src/services/broker';
 import { TradeError } from '../src/services/trading/validation';
@@ -21,10 +22,10 @@ import { Order, PositionProtection } from '../src/models/order';
 jest.mock('../src/services/longbridge/connection', () => ({ getLongbridgeCredentials: jest.fn(async () => null), getLongbridgeOrderMode: jest.fn(async () => config.LONGBRIDGE_ORDER_MODE) }));
 jest.mock('../src/config', () => ({ config: { PREFERRED_BROKER: 'longbridge', LONGBRIDGE_ORDER_MODE: 'A', COLD_START_MODE: false } }));
 jest.mock('../src/db/queries', () => ({ getBrokerAccount: jest.fn(), getUserById: jest.fn(), getDelivery: jest.fn(), getSignal: jest.fn(), getManualPositions: jest.fn(),
-  createSignal: jest.fn(), createSignalDelivery: jest.fn(), createOrder: jest.fn(), updateDeliveryStatus: jest.fn(), updateOrderStatus: jest.fn(),
+  createSignal: jest.fn(), createSignalDelivery: jest.fn(), createOrder: jest.fn(), updateDeliveryStatus: jest.fn(),
   getOrder: jest.fn(), getPositionProtection: jest.fn(),
 }));
-jest.mock('../src/db/postgres', () => ({ queryOne: jest.fn(), transaction: jest.fn() }));
+jest.mock('../src/db/postgres', () => ({ withSessionLock: jest.fn(), queryOne: jest.fn(), transaction: jest.fn() }));
 jest.mock('../src/services/trading/quantity', () => ({ ...jest.requireActual('../src/services/trading/quantity'), getQuantityRule: jest.fn() }));
 jest.mock('../src/services/broker', () => ({ getBrokerAdapter: jest.fn() }));
 jest.mock('../src/services/market-data', () => ({ getLatestPrice: jest.fn(), getSecurityInfo: jest.fn() }));
@@ -61,7 +62,6 @@ beforeEach(() => {
   jest.mocked(getQuantityRule).mockResolvedValue({ step: 1, note: 'Test lot' });
   jest.mocked(db.getBrokerAccount).mockImplementation(async (_id, broker) => ({ id: 'account', isActive: true, broker, encryptedCredentials: '' } as never));
   config.LONGBRIDGE_ORDER_MODE = 'A'; config.COLD_START_MODE = false;
-  jest.mocked(transaction).mockImplementation(async fn => fn({ query: lockQuery } as unknown as Parameters<Parameters<typeof transaction>[0]>[0]));
   jest.mocked(acquireDistributedLock).mockResolvedValue(true);
   jest.mocked(releaseDistributedLock).mockResolvedValue(undefined);
   jest.mocked(db.getUserById).mockResolvedValue(user);
@@ -75,6 +75,7 @@ beforeEach(() => {
   jest.mocked(getBrokerAdapter).mockReturnValue(adapter);
   adapter.getAccountSnapshotForOrder.mockImplementation(async () => ({ ...snapshot, broker: jest.mocked(getBrokerAdapter).mock.results.at(-1)?.value?.broker ?? 'longbridge' }));
   adapter.invalidatePositionCache.mockResolvedValue(undefined);
+  mockOrderStorage(lockQuery);
   adapter.executeOrder.mockResolvedValue({ success: true, mode: 'A', brokerOrderId: 'broker-entry', orderStatus: 'submitted' });
   jest.mocked(marketData.getLatestPrice).mockResolvedValue(100);
   jest.mocked(marketData.getSecurityInfo).mockResolvedValue(null);
@@ -85,9 +86,10 @@ beforeEach(() => {
 it('confirms with protection persisted before submission, invalidates cache and publishes scoped events', async () => {
   const placed = await confirmDeliveryOrder(user.id, delivery.id, { stopLossPct: 3 });
   expect(placed.status).toBe('submitted');
-  expect(lockQuery).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['trading:user']);
+  expect(withSessionLock).toHaveBeenCalledWith('trading:user', expect.any(Function));
+  expect(lockQuery).toHaveBeenCalledWith(expect.stringContaining('pg_advisory_xact_lock'), ['reserve:user:longbridge']);
   expect(queryOne).toHaveBeenCalledWith(expect.stringMatching(/UPDATE signal_deliveries[\s\S]*status IN \('pending', 'order_failed'\)[\s\S]*s.expires_at > NOW\(\)/),
-    ['delivery', 'user', 5, false, 'token', false, null]);
+    ['delivery', 'user', 5, false, 'token', false, null, 'token'], expect.objectContaining({ query: lockQuery }));
   expect(slTpEngine.createProtection).toHaveBeenCalledWith(expect.objectContaining({ orderRole: 'entry' }), expect.objectContaining({ stopLossPct: 3, takeProfitPct: 10, trailingStopPct: 2 }));
   expect(jest.mocked(slTpEngine.createProtection).mock.invocationCallOrder[0]).toBeLessThan(adapter.executeOrder.mock.invocationCallOrder[0]);
   expect(adapter.invalidatePositionCache).toHaveBeenCalledWith(user.id);
@@ -130,7 +132,7 @@ it.each([{ suggestedPositionPct: 101 }, { suggestedPositionPct: NaN }, { stopLos
 it('accepts PostgreSQL decimal percentages and validates adjusted delivery percentages', async () => {
   jest.mocked(db.getDelivery).mockResolvedValue({ ...delivery, adjustedPositionPct: '2.50' as unknown as number });
   await confirmDeliveryOrder(user.id, delivery.id);
-  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 25 }));
+  expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ quantity: 25 }), expect.objectContaining({ query: expect.any(Function) }));
   jest.mocked(db.getDelivery).mockResolvedValue({ ...delivery, adjustedPositionPct: -1 });
   await expect(confirmDeliveryOrder(user.id, delivery.id)).rejects.toMatchObject({ status: 400 });
 });
@@ -146,7 +148,8 @@ it('checks owner and current delivery status', async () => {
 it('rejects an existing entry and a lost atomic claim without submitting', async () => {
   jest.mocked(queryOne).mockResolvedValueOnce(entry);
   await expect(confirmDeliveryOrder(user.id, delivery.id)).rejects.toThrow('already has an order');
-  jest.mocked(queryOne).mockResolvedValue(null);
+  jest.mocked(queryOne).mockImplementation(async sql =>
+    sql.includes('clock_timestamp() AS started_at') ? { startedAt: new Date() } : null);
   await expect(confirmDeliveryOrder(user.id, delivery.id)).rejects.toThrow('already handled');
   expect(adapter.executeOrder).not.toHaveBeenCalled();
 });
@@ -200,7 +203,7 @@ it.each(['B', 'C'] as const)('does not create automatic protection in Mode %s', 
 
 it('uses the shared validation and protection flow for direct orders', async () => {
   await placeDirectOrder(user.id, { symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 10, stopLossPct: 3 });
-  expect(db.createSignal).toHaveBeenCalledWith(expect.objectContaining({ stopLossPct: 3 }));
+  expect(db.createSignal).toHaveBeenCalledWith(expect.objectContaining({ stopLossPct: 3 }), expect.objectContaining({ query: expect.any(Function) }));
   expect(slTpEngine.createProtection).toHaveBeenCalled();
 });
 
@@ -217,7 +220,7 @@ it.each([undefined, 'longbridge', 'futu', 'binance'] as const)('routes direct or
     expect(getBrokerAdapter).toHaveBeenCalledWith(selected);
     expect(prepareOrder).toHaveBeenCalledWith(user.id);
     expect(placed.broker).toBe(selected);
-    expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ broker: selected }));
+    expect(db.createOrder).toHaveBeenCalledWith(expect.objectContaining({ broker: selected }), expect.objectContaining({ query: expect.any(Function) }));
     expect(adapter.executeOrder).toHaveBeenCalledWith(user, expect.objectContaining({ broker: selected }), expect.objectContaining({ confirmed: true }));
     expect(checkRisk).toHaveBeenCalledWith(expect.objectContaining({ accountSnapshot: expect.objectContaining({ ...snapshot, broker: selected }) }));
     if (selected !== 'longbridge') expect(slTpEngine.createProtection).not.toHaveBeenCalled();
@@ -276,11 +279,11 @@ it('uses atomic state transitions for ignore and abandon', async () => {
 });
 
 it('requires broker confirmation for entry cancellation and refuses protective legs', async () => {
-  jest.mocked(db.getOrder).mockResolvedValue({ ...entry, status: 'submitted', brokerOrderId: 'broker-entry' });
+  jest.mocked(db.getOrder).mockResolvedValue({ ...entry, status: 'submitted', executionMode: 'A', version: 1, brokerOrderId: 'broker-entry' });
   adapter.cancelOrder.mockResolvedValue({ success: true });
   adapter.orderDetail.mockResolvedValue({ orderId: 'broker-entry', status: 'submitted', filledQuantity: 0 });
   expect(await cancelEntryOrder(user.id, entry.id)).toMatchObject({ status: 'submitted', cancellationRequested: true });
-  expect(db.updateOrderStatus).not.toHaveBeenCalledWith(entry.id, 'cancelled', expect.anything());
+  expect(orderWrites()).not.toContainEqual(expect.objectContaining({ id: entry.id, status: 'cancelled' }));
   jest.mocked(db.getOrder).mockResolvedValue({ ...entry, orderRole: 'stop_loss' });
   await expect(cancelEntryOrder(user.id, entry.id)).rejects.toMatchObject({ status: 409 });
 });
@@ -326,6 +329,6 @@ it('marks lost broker replies for reconciliation without resubmitting', async ()
   adapter.executeOrder.mockRejectedValueOnce(new Error('connection reset'));
   await expect(confirmDeliveryOrder(user.id, delivery.id)).rejects.toThrow('待核对');
   expect(adapter.executeOrder).toHaveBeenCalledTimes(1);
-  expect(db.updateOrderStatus).toHaveBeenCalledWith('entry', 'reconciliation', expect.anything());
-  expect(db.updateDeliveryStatus).toHaveBeenCalledWith('delivery', 'reconciliation');
+  expect(orderWrites()).toContainEqual(expect.objectContaining({ id: 'entry', status: 'reconciliation', sendState: 'unknown' }));
+  expectDeliveryWrite('delivery', 'reconciliation');
 });

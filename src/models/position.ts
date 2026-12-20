@@ -20,6 +20,8 @@ export interface AccountSnapshot {
   fetchedAt: Date;
   source: 'live' | 'cache';
   currency?: string;        // Account totals use this currency
+  /** Only IDs explicitly confirmed by the broker as already deducted from this snapshot's available balances. */
+  reflectedBrokerOrderIds?: string[];
   /** Native currency/coin units; these rows are already included in account totals. */
   cashByCurrency?: { currency: string; availableCash: number; totalCash?: number }[];
   unrealizedPnl?: number;

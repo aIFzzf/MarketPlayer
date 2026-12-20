@@ -277,7 +277,7 @@ describe('rule actions and cooldown', () => {
     expect(await evaluateTradingRule(owner, id)).toMatchObject({ matched: true, status: 'signal_created', signalId: 'signal' });
     expect(placeOrder).not.toHaveBeenCalled();
     expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO signal_deliveries'),
-      ['signal', owner, expect.any(String), '{}', expect.any(Date), 'ignored']);
+      ['signal', owner, expect.any(String), '{}', expect.any(Date), 'ignored'], undefined);
     expect(publishTradingEvent).toHaveBeenCalledWith('signal', expect.objectContaining({ ruleId: id, dryRun }), owner);
     expect(notificationRegistry.dispatch).toHaveBeenCalledWith(user, expect.objectContaining({ eventType: 'signal' }));
   });
@@ -293,7 +293,7 @@ describe('rule actions and cooldown', () => {
     rules[0] = { ...baseRule, dryRun: false, positionPct: '5.00' as unknown as number, stopLossPct: null, takeProfitPct: null };
     await evaluateTradingRule(owner, id);
     expect(placeOrder).not.toHaveBeenCalled();
-    expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO signals'), expect.arrayContaining([5, 4.5, 9]));
+    expect(queryOne).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO signals'), expect.arrayContaining([5, 4.5, 9]), undefined);
   });
   it('prevents repeated and concurrent matches, permitting another trigger at exactly 15 minutes', async () => {
     const results = await Promise.all([evaluateTradingRule(owner, id), evaluateTradingRule(owner, id)]);

@@ -20,90 +20,39 @@ const RULES = {
   min_win_rate: 0.40
 };
 
-// 风险评估
-function evaluateRisk(evalResult) {
-  const e = evalResult;
-  
-  let result = 'pass';
-  let riskLevel = 'low';
-  let reason = '';
-  let overrideRequired = false;
-  
-  // 检查 Sharpe
-  if (e.sharpe < RULES.min_sharpe) {
-    result = 'fail';
-    riskLevel = 'high';
-    reason = `Sharpe=${e.sharpe.toFixed(2)} 低于阈值 ${RULES.min_sharpe}`;
-    overrideRequired = true;
-  }
-  
-  // 检查回撤
-  else if (e.max_drawdown > RULES.max_drawdown) {
-    result = 'fail';
-    riskLevel = 'high';
-    reason = `回撤=${(e.max_drawdown*100).toFixed(1)}% 超过阈值 ${(RULES.max_drawdown*100)}%`;
-    overrideRequired = true;
-  }
-  
-  // 检查胜率
-  else if (e.win_rate < RULES.min_win_rate) {
-    result = 'fail';
-    riskLevel = 'mid';
-    reason = `胜率=${(e.win_rate*100).toFixed(1)}% 低于阈值 ${(RULES.min_win_rate*100)}%`;
-    overrideRequired = true;
-  }
-  
-  // 检查 verdict
-  else if (e.verdict === 'discard') {
-    result = 'fail';
-    riskLevel = 'mid';
-    reason = `评估 verdict=discard，分数=${e.score}`;
-    overrideRequired = true;
-  }
-  
-  // 通过
-  if (result === 'pass') {
-    if (e.sharpe >= 1.5 && e.max_drawdown <= 0.10) {
-      riskLevel = 'low';
-      reason = '各项指标优秀';
-    } else if (e.sharpe >= 1.0 || e.max_drawdown <= 0.15) {
-      riskLevel = 'low';
-      reason = '指标良好';
-    } else {
-      riskLevel = 'mid';
-      reason = '指标一般但通过审核';
-    }
-  }
-  
-  // 计算建议仓位
-  let positionHint = null;
-  if (result === 'pass') {
-    if (riskLevel === 'low') {
-      positionHint = 0.3;
-    } else if (riskLevel === 'mid') {
-      positionHint = 0.15;
-    }
-  }
-  
-  // 生成止损规则
-  let stopLossRule = null;
-  if (result === 'pass') {
-    stopLossRule = {
-      stop_loss_pct: 0.05,
-      profit_target_pct: 0.12,
-      trailing_stop: true
-    };
-  }
-  
+const { normalizeBacktest } = require('../../harness/gates/candidate');
+const { isCurrent } = require('../../harness/gates/policy');
+const { evaluateSignal } = require('../evaluator-agent/run');
+
+function evaluateRisk(row) {
+  const base = {
+    type: 'risk_result', run_id: row?.run_id, candidate_id: row?.candidate_id, eval_id: row?.eval_id,
+    scope: row?.scope, symbol: row?.symbol, market: row?.market, strategy_version: row?.strategy_version,
+    input_digest: row?.input_digest, timestamp: row?.timestamp,
+  };
+  const deny = (reason, eligible = false) => ({
+    ...base, result: 'fail', reason, risk_level: 'high', override_required: eligible,
+    position_hint: null, stop_loss_rule: null,
+  });
+  if (row?.level !== 'signal') return deny('not_signal');
+  if (row.verdict === 'rejected' || row.verdict === 'discard') return deny(row.verdict);
+  if (row.verdict === 'keep') return deny('research_only');
+  const evidence = normalizeBacktest(row);
+  if (!evidence) return deny('invalid_evidence');
+  if (!isCurrent(row.issued_at, row.expires_at)) return deny('expired_or_future');
+  if (row.verdict !== 'candidate_' + row.scope) return deny('invalid_verdict_or_scope');
+  const expected = evaluateSignal(evidence);
+  if (expected.eval_id !== row.eval_id || expected.verdict !== row.verdict ||
+      expected.score !== row.score || expected.timestamp !== row.timestamp) return deny('evaluation_mismatch');
+  if (row.sharpe < RULES.min_sharpe) return deny('low_sharpe', true);
+  if (row.max_drawdown > RULES.max_drawdown) return deny('excessive_drawdown', true);
+  if (row.win_rate < RULES.min_win_rate) return deny('low_win_rate', true);
+
+  const low = row.sharpe >= 1 || row.max_drawdown <= 0.15;
   return {
-    type: 'risk_result',
-    result,
-    reason,
-    risk_level: riskLevel,
-    position_hint: positionHint,
-    stop_loss_rule: stopLossRule,
-    override_required: overrideRequired,
-    timestamp: new Date().toISOString()
+    ...base, result: 'pass', reason: 'risk_pass', risk_level: low ? 'low' : 'mid',
+    position_hint: low ? 0.3 : 0.15, override_required: false,
+    stop_loss_rule: { stop_loss_pct: 0.05, profit_target_pct: 0.12, trailing_stop: true },
   };
 }
 
@@ -116,6 +65,7 @@ async function main() {
   
   const input = JSON.parse(fs.readFileSync(INPUT_FILE, 'utf-8'));
   const evaluations = input.evaluations;
+  if (!Array.isArray(evaluations)) throw new Error('Invalid evaluation input');
   
   console.log(`[risk-agent] 正在审核 ${evaluations.length} 个候选信号...`);
   
@@ -125,19 +75,13 @@ async function main() {
   
   for (const evalResult of evaluations) {
     const risk = evaluateRisk(evalResult);
-    riskResults.push({
-      ...risk,
-      symbol: evalResult.symbol,
-      eval_id: evalResult.eval_id,
-      run_id: evalResult.run_id
-    });
-    
+    riskResults.push(risk);
     if (risk.result === 'pass') {
       passCount++;
-      console.log(`[risk-agent] ${evalResult.symbol}: PASS (${risk.risk_level}) - ${risk.reason}`);
+      console.log(`[risk-agent] ${risk.symbol}: PASS (${risk.risk_level}) - ${risk.reason}`);
     } else {
       failCount++;
-      console.log(`[risk-agent] ${evalResult.symbol}: FAIL (${risk.risk_level}) - ${risk.reason}`);
+      console.log(`[risk-agent] ${risk.symbol}: FAIL (${risk.risk_level}) - ${risk.reason}`);
     }
   }
   
@@ -178,7 +122,8 @@ async function main() {
   }, null, 2));
 }
 
-main().catch(err => {
+module.exports = { evaluateRisk };
+if (require.main === module) main().catch(err => {
   console.error('[risk-agent] 错误:', err.message);
   process.exit(1);
 });

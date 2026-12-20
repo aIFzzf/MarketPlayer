@@ -1,5 +1,4 @@
-import { transaction } from '../../db/postgres';
-import * as db from '../../db/queries';
+import { withSessionLock, queryOne } from '../../db/postgres';
 import { Order } from '../../models/order';
 import { Signal, SignalDelivery, DeliveryStatus, RiskCheckResult } from '../../models/signal';
 import { getLongbridgeCredentials, getLongbridgeOrderMode } from '../longbridge/connection';
@@ -9,11 +8,8 @@ import { slTpEngine } from '../sl-tp/engine';
 import { publishTradingEvent } from '../notification/events';
 import { TradeError } from './validation';
 
-// Business writes use their normal connections so a broker acceptance remains durable
-// even if a later reconciliation fails and this lock transaction rolls back.
 export async function withUserTradingLock<T>(userId: string, run: () => Promise<T>): Promise<T> {
-  return transaction(async client => {
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`trading:${userId}`]);
+  return withSessionLock(`trading:${userId}`, async () => {
     const lockKey = `lock:order:${userId}`;
     if (!await acquireDistributedLock(lockKey, 600)) throw new TradeError(409, 'Another order is being processed');
     try { return await run(); }
@@ -27,9 +23,15 @@ export function requireAcceptedRisk(risk: RiskCheckResult, overrideWarning = fal
   }
 }
 
-export async function setDeliveryStatus(delivery: Pick<SignalDelivery, 'id' | 'userId'>, status: DeliveryStatus): Promise<void> {
-  await db.updateDeliveryStatus(delivery.id, status);
-  publishTradingEvent('delivery', { ...delivery, status }, delivery.userId);
+// A worker that lost its response may only restore a still-confirmed delivery
+// for the same intent. A newer fill or manual reconciliation wins.
+export async function restoreDeliveryStatus(delivery: SignalDelivery, order: Order, status: DeliveryStatus): Promise<void> {
+  const saved = await queryOne<SignalDelivery>(`UPDATE signal_deliveries d SET status=$2
+    WHERE id=$1 AND user_id=$3 AND status='confirmed' AND order_token=$4
+    AND EXISTS (SELECT 1 FROM orders o WHERE o.id=$5 AND o.delivery_id=d.id AND o.user_id=d.user_id
+      AND o.order_role='entry' AND o.status=$6 AND (o.intent_id IS NULL OR o.intent_id=d.order_token))
+    RETURNING *`, [delivery.id,status,delivery.userId,delivery.orderToken,order.id,order.status]);
+  if (saved) publishTradingEvent('delivery', saved, delivery.userId);
 }
 
 export async function createEntryProtection(order: Order, signal: Signal): Promise<boolean> {

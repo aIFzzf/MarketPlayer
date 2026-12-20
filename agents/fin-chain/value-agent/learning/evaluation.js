@@ -7,17 +7,12 @@
  * - getRecentPredictions(months) - 获取最近N个月的预测记录
  */
 
-const { Pool } = require('pg');
+const { pool } = require('../../../harness/utils/pg');
 const fs = require('fs');
 const path = require('path');
 
 const OUTPUT_DIR = path.join(process.cwd(), 'data/fundamental');
 
-const pool = new Pool({
-  database: 'trading_bot',
-  user: 'zhengzefeng',
-  password: 'password',
-});
 
 class ValueEvaluator {
   /**

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { placeDirectOrder, cancelEntryOrder, orderOptionsSchema, TradeError } from '../../services/trading';
 import { queryOne } from '../../db/postgres';
-import { Order } from '../../models/order';
+import { Order, publicOrder } from '../../models/order';
 import { config } from '../../config';
 
 const executeSchema = orderOptionsSchema.extend({
@@ -14,7 +14,7 @@ const executeSchema = orderOptionsSchema.extend({
 export async function execute_longbridge_order(params: z.infer<typeof executeSchema>) {
   const { userId, referencePrice, ...input } = executeSchema.parse(params);
   if (config.PREFERRED_BROKER !== 'longbridge') throw new TradeError(409, 'Longbridge must be the preferred broker');
-  return placeDirectOrder(userId, input.orderType === 'MO' ? input : { ...input, entryPrice: input.entryPrice ?? referencePrice });
+  return publicOrder(await placeDirectOrder(userId, input.orderType === 'MO' ? input : { ...input, entryPrice: input.entryPrice ?? referencePrice }));
 }
 
 const cancelSchema = z.object({

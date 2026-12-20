@@ -1,116 +1,68 @@
-/**
- * routing-policy - 路由策略脚本
- * 实现四条链路自动路由 + 去重 + 熔断
- */
+const fs = require('node:fs');
+const path = require('node:path');
+const { transaction, memoryStore } = require('../utils/sqlite');
+const { requestReload } = require('../hooks/deploy-hook');
 
-const fs = require('fs');
-const path = require('path');
+// The registry describes prerequisites, never an authorization to execute.
+const workflows = Object.freeze({
+  short_line: { chain: ['data-agent', 'quant-agent', 'backtest-agent', 'evaluator-agent', 'risk-agent'], gate: 'risk-agent' },
+  long_value: { chain: ['data-agent', 'value-agent', 'evaluator-agent'], research: true },
+  learning: { chain: ['evaluator-agent', 'strategy-learning-agent', 'backtest-agent', 'evaluator-agent'], async: true },
+  dev_sync: { chain: ['test-agent', 'ops-agent'], gate: 'test-agent' },
+  scan_events: { chain: ['data-agent', 'quant-agent', 'market-agent'], research: true },
+  scan_portfolio: { disabled: 'portfolio_chain_not_registered' },
+  weekly_value: { disabled: 'weekly_value_chain_not_registered' },
+});
 
-const STATE_FILE = path.join(process.cwd(), 'agents/harness/routing-policy/state.json');
-const LOG_FILE = path.join(process.cwd(), 'agents/harness/routing-policy/routing.log');
+function route(trigger, { daily = false, store = memoryStore(), now = new Date() } = {}) {
+  const workflow = trigger?.workflow === 'dev' ? 'dev_sync' : trigger?.workflow;
+  if (typeof workflow !== 'string' || !Object.hasOwn(workflows, workflow)) {
+    return { decision: 'reject', reason: 'unknown_workflow' };
+  }
+  const rule = workflows[workflow];
+  if (rule.disabled) return { decision: 'disabled', reason: rule.disabled };
+  const market = trigger.market ?? (daily ? '全局' : '美股');
+  if (!['美股', '港股', 'A股', '全局'].includes(market)) return { decision: 'reject', reason: 'unknown_market' };
+  const plan = {
+    decision: rule.gate ? 'pending_gate' : 'scheduled', workflow, market, chain: [...rule.chain],
+    blocking: !!rule.gate, gate: rule.gate, researchOnly: !!rule.research,
+    execution: rule.async ? 'async' : 'sync',
+  };
 
-// 加载状态
-function loadState() {
-    if (!fs.existsSync(STATE_FILE)) {
-        return { triggers: {}, fusebreaks: {} };
-    }
-    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf-8'));
+  // Only a matching test permit can claim a build. A rejected request must
+  // never consume the slot of the next valid build.
+  if (workflow === 'dev_sync') return plan;
+  const window = daily ? now.toISOString().slice(0, 10) :
+    [now.getFullYear(), now.getMonth() + 1, now.getDate(), now.getHours()].join('-');
+  const key = [workflow, market, window].join('_');
+  const stateFile = path.join(daily ? path.resolve(__dirname, '../../fin-chain/routing-policy') : __dirname, 'state.json');
+  const old = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : {};
+  const fuse = old.fusebreaks?.[workflow + '_' + market];
+  if (fuse?.failures >= 3 && now.getTime() - fuse.last_failure < 86400000) {
+    return { decision: 'fusebreak', reason: 'fusebreak_active' };
+  }
+  const skip = { decision: 'skip', reason: 'duplicate_trigger', key };
+  if (old.triggers?.[key]) return skip;
+  const [, claim] = transaction(store, [
+    { sql: 'CREATE TABLE IF NOT EXISTS workflow_claims (id TEXT PRIMARY KEY, claimed_at TEXT NOT NULL)' },
+    { sql: 'INSERT INTO workflow_claims VALUES (?, ?) ON CONFLICT(id) DO NOTHING',
+      params: [(daily ? 'daily:' : 'hourly:') + key, now.toISOString()] },
+  ]);
+  return claim.changes ? { ...plan, key, triggerKey: key } : skip;
 }
 
-// 保存状态
-function saveState(state) {
-    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+async function handle(trigger, options) {
+  const plan = route(trigger, options);
+  if (plan.workflow !== 'dev_sync') return plan;
+  return requestReload(trigger, options);
 }
 
-// 日志
-function log(msg) {
-    const ts = new Date().toISOString();
-    fs.appendFileSync(LOG_FILE, `[${ts}] ${msg}\n`);
-    console.log(`[routing] ${msg}`);
+async function main(daily = false) {
+  const result = await handle(JSON.parse(process.argv[2] || '{}'), { daily });
+  console.log('---OUTPUT---\n' + JSON.stringify(result, null, 2));
+  if (result.decision === 'reject' || (result.status && result.status !== 'completed')) process.exitCode = 1;
 }
 
-// 路由决策
-function route(trigger) {
-    const state = loadState();
-    const { market, workflow } = trigger;
-    // 去重检查 (小时级别)
-const now = new Date();
-const hourKey = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}-${now.getHours()}`;
-const key = `${workflow}_${market}_${hourKey}`;
-    if (state.triggers[key]) {
-        return { decision: 'skip', reason: 'duplicate_trigger', key };
-    }
-    
-    // 熔断检查 (short_line)
-    if (workflow === 'short_line') {
-        // 检查最近3次
-        // TODO: 查 backtest_runs 表
-        // 这里简化：跳过
-    }
-    
-    // 标记触发
-    state.triggers[key] = {
-        triggered_at: new Date().toISOString(),
-        workflow,
-        market
-    };
-    saveState(state);
-    
-    // 路由
-    let chain = [];
-    switch (workflow) {
-        case 'short_line':
-            chain = ['data-agent', 'quant-agent', 'backtest-agent', 'evaluator-agent', 'risk-agent', 'fin-commander', 'market-agent'];
-            log(`short_line -> ${chain.join(' -> ')}`);
-            break;
-        case 'long_value':
-            chain = ['data-agent', 'value-agent', 'evaluator-agent', 'risk-agent', 'fin-commander', 'market-agent'];
-            log(`long_value -> ${chain.join(' -> ')}`);
-            break;
-        case 'learning':
-            chain = ['evaluator-agent', 'strategy-learning-agent', 'backtest-agent', 'evaluator-agent'];
-            log(`learning -> ${chain.join(' -> ')} (异步)`);
-            break;
-        case 'dev_sync':
-            chain = ['test-agent', 'ops-agent', 'deploy-hook'];
-            log(`dev_sync -> ${chain.join(' -> ')}`);
-            break;
-        case 'scan_events':
-            chain = ['data-agent', 'quant-agent', 'market-agent'];
-            log(`scan_events -> ${chain.join(' -> ')}`);
-            break;
-        default:
-            return { decision: 'reject', reason: 'unknown_workflow' };
-    }
-    
-    return {
-        decision: 'approve',
-        workflow,
-        market,
-        chain,
-        execution: workflow === 'learning' ? 'async' : 'sync',
-        key
-    };
-}
+if (require.main === module) main().catch(err => { console.error(err.message); process.exitCode = 1; });
 
-// 主函数
-async function main() {
-    const input = process.argv[2];
-    if (!input) {
-        console.log('用法: node routing-policy.js {"market":"美股","workflow":"short_line"}');
-        process.exit(1);
-    }
-    
-    const trigger = JSON.parse(input);
-    trigger.market = trigger.market || '美股';
-    trigger.workflow = trigger.workflow || 'short_line';
-    
-    log(`收到触发: ${trigger.market} ${trigger.workflow}`);
-    
-    const result = route(trigger);
-    
-    console.log('\n---OUTPUT---');
-    console.log(JSON.stringify(result, null, 2));
-}
-
-main();
+module.exports = { workflows, route, handle, main };

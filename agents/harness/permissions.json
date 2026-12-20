@@ -35,6 +35,24 @@
     "approve": [],
     "execute": []
   },
+  "test-agent": {
+    "read": ["ci_report"],
+    "propose": [],
+    "approve": ["test_result"],
+    "execute": []
+  },
+  "dev-commander": {
+    "read": ["ci_report"],
+    "propose": [],
+    "approve": ["override"],
+    "execute": []
+  },
+  "ops-agent": {
+    "read": ["test_result"],
+    "propose": [],
+    "approve": [],
+    "execute": ["reload"]
+  },
   "commander": {
     "read": ["全局"],
     "propose": ["override"],

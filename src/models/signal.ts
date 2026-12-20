@@ -48,6 +48,8 @@ export interface SignalDelivery {
 }
 
 export type DeliveryStatus =
+  | 'handoff'
+  | 'notify_only'
   | 'pending'
   | 'reconciliation'
   | 'sent'

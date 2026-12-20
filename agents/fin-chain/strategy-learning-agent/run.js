@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 
+const { transaction, historyStore, memoryStore } = require('../../harness/utils/sqlite');
 const OUTPUT_FILE = path.join(process.cwd(), 'agents/fin-chain/strategy-learning-agent/output.json');
 
 // 分析历史评估数据
@@ -49,7 +50,7 @@ function analyzePastLearning(learningActions) {
   };
   
   for (const action of learningActions) {
-    const params = JSON.parse(action.new_params || '{}');
+    const params = paramsOf(action.new_params);
     const key = `${params.rsi_oversold}_${params.ma_short}_${params.ma_long}`;
     if (!history.explored_directions[key]) {
       history.explored_directions[key] = { count: 0, params };
@@ -65,7 +66,7 @@ function analyzePastVersions(strategyVersions) {
   const versions = {};
   for (const v of strategyVersions) {
     versions[v.version_id] = {
-      params: JSON.parse(v.params || '{}'),
+      params: paramsOf(v.params),
       status: v.status,
       created_at: v.created_at
     };
@@ -213,131 +214,73 @@ ${Object.keys(result.history.explored_directions || {}).join(', ') || '无'}
   console.log('[strategy-learning] MEMORY.md 已更新');
 }
 
-// Main
-async function main() {
-  const { query, insert } = require('../../../harness/utils/pg');
-  
-  // 1. 读取历史评估（从PostgreSQL）
-  let evaluations = [];
-  try {
-    evaluations = await query("SELECT id, symbol, score, verdict, sharpe_ratio as sharpe, win_rate, created_at FROM evaluation_results ORDER BY created_at ASC");
-  } catch (e) {
-    console.log('[strategy-learning] 暂无评估数据');
+function paramsOf(value) {
+  return typeof value === 'string' ? JSON.parse(value) : value || {};
+}
+
+function planLearning(evaluations, learningActions, strategyVersions) {
+  const stats = analyzeHistory(evaluations);
+  const history = analyzePastLearning(learningActions);
+  const versions = analyzePastVersions(strategyVersions);
+  const current = strategyVersions[0] ? paramsOf(strategyVersions[0].params) : {
+    ma_short: 5, ma_long: 20, rsi_period: 14, rsi_oversold: 30,
+    rsi_overbought: 70, atr_period: 14, atr_multiplier: 2,
+  };
+  return {
+    action_type: 'learning_action', stats, history, versions: Object.keys(versions),
+    hypotheses: generateHypothesis(stats, current, history, versions),
+    timestamp: new Date().toISOString(),
+  };
+}
+
+// Only the independent learning job reads the committed opening runs. It
+// has no write access to the dispatch ledger or dependency in the open path.
+function openingEvaluations(store) {
+  if (!fs.existsSync(store)) return [];
+  const read = sql => transaction(store, [{ sql }], { readOnly: true })[0].rows;
+  if (!read("SELECT 1 FROM sqlite_master WHERE type='table' AND name='candidate_runs'").length) return [];
+  return read(`SELECT json_extract(item.value, '$.evaluation') AS evaluation
+    FROM candidate_runs r, json_each(r.evidence) item`).map(row => JSON.parse(row.evaluation));
+}
+
+function learnFromHistory(store = historyStore(), runs = memoryStore()) {
+  const [evaluations, actions, versions] = transaction(store, [
+    { sql: 'SELECT eval_id, timestamp, score, verdict, sharpe, win_rate FROM evaluation_results ORDER BY timestamp ASC' },
+    { sql: 'SELECT * FROM learning_actions ORDER BY created_at DESC LIMIT 20' },
+    { sql: 'SELECT * FROM strategy_versions ORDER BY created_at DESC LIMIT 10' },
+  ]).map(result => result.rows);
+  const byId = new Map();
+  for (const row of [...evaluations, ...openingEvaluations(runs)]) {
+    if (row?.eval_id && [row.score, row.sharpe, row.win_rate].every(Number.isFinite)) byId.set(row.eval_id, row);
   }
-  
-  console.log(`[strategy-learning] 读取了 ${evaluations.length} 条评估记录`);
-  }, () => {
-    console.log('[strategy-learning] 读取 ' + evaluations.length + ' 条评估记录');
-    
-    // 2. 读取历史学习动作
-    const learningActions = [];
-    database.each("SELECT * FROM learning_actions ORDER BY created_at DESC LIMIT 20", (err, row) => {
-      if (err) { console.error('Error:', err.message); return; }
-      learningActions.push({
-        action_id: row.action_id,
-        action_type: row.action_type,
-        new_params: row.new_params,
-        hypothesis: row.hypothesis,
-        created_at: row.created_at
-      });
-    }, () => {
-      console.log('[strategy-learning] 读取 ' + learningActions.length + ' 条历史学习动作');
-      
-      // 3. 读取历史策略版本
-      const strategyVersions = [];
-      database.each("SELECT * FROM strategy_versions ORDER BY created_at DESC LIMIT 10", (err, row) => {
-        if (err) { console.error('Error:', err.message); return; }
-        strategyVersions.push({
-          version_id: row.version_id,
-          params: row.params,
-          status: row.status,
-          created_at: row.created_at
-        });
-      }, () => {
-        console.log('[strategy-learning] 读取 ' + strategyVersions.length + ' 个历史策略版本');
-        
-        // 分析
-        const stats = analyzeHistory(evaluations);
-        const history = analyzePastLearning(learningActions);
-        const versions = analyzePastVersions(strategyVersions);
-        
-        console.log('[strategy-learning] 统计: discard=' + stats.discard + 
-          ', avg_score=' + stats.avg_score.toFixed(1) + 
-          ', trend=' + stats.trend);
-        
-        // 当前参数（从最新版本或默认）
-        const currentParams = strategyVersions.length > 0 
-          ? JSON.parse(strategyVersions[0].params || '{}')
-          : {
-              ma_short: 5,
-              ma_long: 20,
-              rsi_period: 14,
-              rsi_oversold: 30,
-              rsi_overbought: 70,
-              atr_period: 14,
-              atr_multiplier: 2.0
-            };
-        
-        // 生成 hypothesis
-        const hypotheses = generateHypothesis(stats, currentParams, history, versions);
-        console.log('[strategy-learning] 生成 ' + hypotheses.length + ' 个 hypothesis');
-        
-        // 构建结果
-        const result = {
-          action_type: 'learning_action',
-          stats,
-          history,
-          versions: Object.keys(versions),
-          hypotheses,
-          timestamp: new Date().toISOString()
-        };
-        
-        // 写入 output.json
-        fs.writeFileSync(OUTPUT_FILE, JSON.stringify(result, null, 2));
-        console.log('[strategy-learning] 写入 ' + OUTPUT_FILE);
-        
-        // 写入 PostgreSQL
-        for (const h of hypotheses) {
-          const data = {
-            id: h.action_id,
-            hypothesis: h.hypothesis + ' | ' + (h.reasoning || ''),
-            confidence: h.confidence,
-            reasoning: h.reasoning || '',
-            new_params: JSON.stringify(h.new_params || {}),
-            based_on_versions: JSON.stringify(h.based_on_versions || []),
-            previous_attempts: JSON.stringify([]),
-            created_at: new Date()
-          };
-          
-          try {
-            await insert('learning_actions', data);
-            console.log(`[strategy-learning] 已写入 learning_actions: ${h.action_id}`);
-          } catch (err) {
-            console.error(`[strategy-learning] 写入失败: ${err.message}`);
-          }
-        }
-        
-        // 更新 MEMORY.md
-        updateMemory(result);
-        
-        database.close(function() {
-          console.log('[strategy-learning] 完成');
-          console.log('\n---OUTPUT---');
-          console.log(JSON.stringify(result, null, 2));
-          
-          // 发送飞书通知
-          sendLearningNotification(result, stats);
-        });
-      });
-    });
-  });
+  const result = planLearning(
+    [...byId.values()].sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp))),
+    actions, versions,
+  );
+  transaction(store, result.hypotheses.map(h => ({
+    sql: 'INSERT INTO learning_actions (action_id, base_version_id, action_type, new_params, hypothesis, confidence, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    params: [h.action_id, versions[0]?.version_id, h.action_type, JSON.stringify(h.new_params),
+      h.hypothesis, h.confidence, result.timestamp],
+    require_change: true,
+  })));
+  return result;
+}
+
+async function main() {
+  const result = learnFromHistory();
+  fs.writeFileSync(OUTPUT_FILE, JSON.stringify(result, null, 2));
+  updateMemory(result);
+  console.log('---OUTPUT---');
+  console.log(JSON.stringify(result));
+  await sendLearningNotification(result, result.stats);
 }
 
 // 发送学习更新通知
-function sendLearningNotification(result, stats) {
+async function sendLearningNotification(result, stats) {
   try {
-    const { sendMessageToUser } = require('../../dist/services/feishu/bot');
-    const FEISHU_USER_OPEN_ID = 'ou_3d8c36452b5a0ca480873393ad876e12';
+    const FEISHU_USER_OPEN_ID = process.env.MP_AGENT_FEISHU_USER;
+    if (!FEISHU_USER_OPEN_ID) return;
+    const { sendMessageToUser } = require('../../../dist/services/feishu/bot');
     const dateStr = new Date().toISOString().split('T')[0];
     
     // 历史版本信息
@@ -367,18 +310,19 @@ function sendLearningNotification(result, stats) {
 ${hypothesisList}
 
 历史参照：
- 当前版本 v1.0.1 胜率 55.6%
+ 最近版本 ${result.versions[0] || '无'}
  历史版本：${versionHistory}
  这个方向上次尝试过吗：${(result.history?.explored_directions || {}).keys ? '是' : '否'}`;
 
-    sendMessageToUser(FEISHU_USER_OPEN_ID, { text: message });
+    await sendMessageToUser(FEISHU_USER_OPEN_ID, { text: message });
     console.log('[strategy-learning] 飞书通知已发送');
   } catch (e) {
     console.log('[strategy-learning] 飞书通知失败:', e.message);
   }
 }
 
-main().catch(function(err) {
+module.exports = { planLearning, learnFromHistory };
+if (require.main === module) main().catch(function(err) {
   console.error('[strategy-learning] 错误:', err.message);
   process.exit(1);
 });

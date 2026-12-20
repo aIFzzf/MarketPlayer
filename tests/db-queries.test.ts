@@ -1,6 +1,6 @@
 import { query, queryOne } from '../src/db/postgres';
 import {
-  createOrder, createSignal, updateOrder, updateOrderStatus, updateSignal, getActiveSignalForSymbol,
+  createOrder, createSignal, updateSignal, getActiveSignalForSymbol,
   createPositionProtection, getPositionProtection, getPositionProtectionByEntryOrder,
   getPositionProtections, updatePositionProtection, deletePositionProtection, createNewsItem,
 } from '../src/db/queries';
@@ -15,7 +15,7 @@ beforeEach(() => {
 describe('M1 persistence', () => {
   it('keeps legacy order creation defaults and persists explicit protection metadata', async () => {
     await createOrder({ symbol: 'AAPL', quantity: 10 });
-    expect(jest.mocked(queryOne).mock.calls[0][1]?.slice(9)).toEqual([
+    expect(jest.mocked(queryOne).mock.calls[0][1]?.slice(9, 18)).toEqual([
       'entry', undefined, undefined, 'MO', 'Day', undefined, undefined, 0, undefined,
     ]);
     await createOrder({
@@ -23,7 +23,7 @@ describe('M1 persistence', () => {
       orderType: 'MIT', timeInForce: 'GTC', triggerPrice: 90, limitPrice: 89,
       filledQuantity: 2, deepLink: 'https://broker.example/order',
     });
-    expect(jest.mocked(queryOne).mock.calls[1][1]?.slice(9)).toEqual([
+    expect(jest.mocked(queryOne).mock.calls[1][1]?.slice(9, 18)).toEqual([
       'stop_loss', 'parent', 'oco', 'MIT', 'GTC', 90, 89, 2, 'https://broker.example/order',
     ]);
   });
@@ -38,19 +38,12 @@ describe('M1 persistence', () => {
     );
   });
 
-  it('updates new order fields via both update helpers, preserving zero and null', async () => {
-    await updateOrderStatus('order', 'partial_filled', { filledQuantity: 0, triggerPrice: null });
-    expect(query).toHaveBeenLastCalledWith(
-      expect.stringContaining('trigger_price = $2, filled_quantity = $3'),
-      ['partial_filled', null, 0, 'order'],
-    );
-    await updateOrder('order', { deepLink: null });
-    expect(query).toHaveBeenLastCalledWith(
-      'UPDATE orders SET deep_link = $1, updated_at = NOW() WHERE id = $2', [null, 'order'],
-    );
-    jest.mocked(query).mockClear();
-    await updateOrder('order', {});
-    expect(query).not.toHaveBeenCalled();
+  it('round-trips broker terms as numbers and rejects precision loss', async () => {
+    jest.mocked(queryOne).mockResolvedValue({ quantity: '10.000000', limitPrice: '91.50', filledQuantity: '0' });
+    await expect(createOrder({ quantity: 10, limitPrice: 91.5 })).resolves.toEqual({
+      quantity: 10, limitPrice: 91.5, filledQuantity: 0,
+    });
+    await expect(createOrder({ quantity: 10.00000001 })).rejects.toThrow('precision');
   });
 
   it('creates pending protections and exposes reads by ID, entry order and user/status', async () => {

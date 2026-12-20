@@ -19,6 +19,7 @@ export interface NotificationChannel {
 export interface DeliveryResult extends NotificationReceipt {
   status: 'sent' | 'failed' | 'skipped';
   error?: string;
+  outcomeUnknown?: boolean;
 }
 export type DeliveryResults = Partial<Record<NotificationChannelName, DeliveryResult>>;
 export type ChannelOverrides = Partial<Record<NotificationChannelName, () => Promise<NotificationReceipt | null>>>;

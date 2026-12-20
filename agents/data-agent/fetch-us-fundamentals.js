@@ -145,4 +145,4 @@ async function main() {
   console.log(`\n✅ 完成: ${results.length}/${CONFIG.SYMBOLS.length}`);
 }
 
-main().catch(console.error);
+if (require.main === module) main().catch(console.error);

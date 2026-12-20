@@ -4,72 +4,10 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
-
-// 加载配置
-const config = require('../../config/system.config');
-
-// 飞书用户 open_id
-const FEISHU_USER_OPEN_ID = 'ou_3d8c36452b5a0ca480873393ad876e12';
-
-// 富途Python API下单
-async function placeFutuOrderPython(symbol, market, direction, quantity, price, trdEnv) {
-  return new Promise((resolve) => {
-    const code = symbol.includes('.') ? symbol : `${market}.${symbol}`;
-    const side = direction === 'buy' ? 'TrdSide.BUY' : 'TrdSide.SELL';
-    
-    const pythonCode = `
-from futu import *
-trd_ctx = OpenSecTradeContext(
-    filter_trdmarket=TrdMarket.US,
-    host='127.0.0.1',
-    port=11111,
-    security_firm=SecurityFirm.FUTUSECURITIES
-)
-ret, data = trd_ctx.place_order(
-    price=0,
-    qty=${quantity},
-    code='${code}',
-    trd_side=${side},
-    order_type=OrderType.MARKET,
-    trd_env=TrdEnv.SIMULATE
-)
-print('RESULT:', ret, '|', 'SUCCESS' if ret == 0 else str(data))
-if ret == 0:
-    print('ORDER_ID:', data['order_id'].iloc[0])
-trd_ctx.close()
-`;
-    
-    const child = spawn('python3', ['-c', pythonCode], {
-      env: { ...process.env, PYTHONPATH: '/Users/zhengzefeng/Library/Python/3.9/lib/python3.9/site-packages' }
-    });
-    
-    let stdout = '';
-    let stderr = '';
-    
-    child.stdout.on('data', (data) => { stdout += data.toString(); });
-    child.stderr.on('data', (data) => { stderr += data.toString(); });
-    
-    child.on('close', (code) => {
-      if (code === 0) {
-        const match = stdout.match(/RESULT: (.+)/);
-        if (match) {
-          const parts = match[1].split('|');
-          const ret = parseInt(parts[0]);
-          const orderIdMatch = stdout.match(/ORDER_ID:\s*(\S+)/);
-          const orderId = (ret === 0 && orderIdMatch) ? orderIdMatch[1] : null;
-          resolve({ success: ret === 0, orderId: orderId, message: parts[1]?.trim() || 'unknown' });
-        } else {
-          resolve({ success: false, message: stdout });
-        }
-      } else {
-        resolve({ success: false, message: stderr || stdout });
-      }
-    });
-    
-    child.on('error', (err) => resolve({ success: false, message: err.message }));
-  });
-}
+const config = require('../../../config/system.config');
+const { digest } = require('../../harness/gates/policy');
+const { normalizeBacktest } = require('../../harness/gates/candidate');
+const { transaction, historyStore } = require('../../harness/utils/sqlite');
 
 const SIGNAL_BT_OUTPUT = path.join(process.cwd(), 'agents/fin-chain/backtest-agent/output.json');
 const STRATEGY_BT_OUTPUT = path.join(process.cwd(), 'agents/strategy-backtester/output.json');
@@ -82,33 +20,18 @@ const INDUSTRY_BLACKLIST = {
   'A股': []
 };
 
-// 评估规则（从配置文件读取）
-const THRESHOLDS = {
-  min_sharpe: config.benchmark.sharpe * 0.5,
-  min_win_rate: config.benchmark.win_rate * 0.6,
-  max_drawdown: config.benchmark.max_drawdown * 1.1,
-  min_annual_return: -0.10
-};
-
-// ========== 层1：信号级评估 ==========
+// Score only validated single-symbol evidence. Never infer missing metrics.
 function evaluateSignal(btResult) {
-  const s = btResult;
-  
-  // 行业黑名单过滤
-  const blacklist = INDUSTRY_BLACKLIST[s.market] || [];
-  if (blacklist.includes(s.symbol)) {
-    return {
-      level: 'signal',
-      eval_id: `sig_${Date.now()}_${s.symbol}`,
-      symbol: s.symbol,
-      market: s.market,
-      score: 0,
-      verdict: 'rejected',
-      reasons: ['行业黑名单: semiconductors'],
-      timestamp: new Date().toISOString()
-    };
+  const s = normalizeBacktest(btResult);
+  const market = btResult?.market;
+  const symbol = btResult?.symbol ?? btResult?.symbols_tested?.[0];
+  const id = 'sig_' + digest(s ?? btResult ?? null);
+  const base = { ...s, level: 'signal', eval_id: id, timestamp: s?.issued_at };
+  if (INDUSTRY_BLACKLIST[market]?.includes(symbol)) {
+    return { ...base, market, symbol, score: 0, verdict: 'rejected', reasons: ['行业黑名单'] };
   }
-  
+  if (!s) return { ...base, market, symbol, verdict: 'invalid', reasons: ['invalid_evidence'] };
+
   let score = 0;
   const reasons = [];
   
@@ -143,20 +66,7 @@ function evaluateSignal(btResult) {
   else if (score >= 60 && s.sharpe >= 0.5 && s.max_drawdown <= 0.20) verdict = 'candidate_paper';
   else if (score >= 40 && s.sharpe >= 0) verdict = 'keep';
   
-  return {
-    level: 'signal',
-    eval_id: `sig_${Date.now()}_${s.symbol}`,
-    symbol: s.symbol,
-    market: s.market || '美股',
-    sharpe: s.sharpe,
-    win_rate: s.win_rate,
-    max_drawdown: s.max_drawdown,
-    annual_return: s.annual_return,
-    score,
-    verdict,
-    reasons,
-    timestamp: new Date().toISOString()
-  };
+  return { ...base, score, verdict, reasons };
 }
 
 // ========== 层2：策略级评估 ==========
@@ -222,6 +132,7 @@ function evaluateStrategy(strategyResult) {
 // 主函数
 async function main() {
   const evaluations = [];
+  const strategyEvaluations = [];
   
   // ===== 层1：信号级评估 =====
   if (fs.existsSync(SIGNAL_BT_OUTPUT)) {
@@ -244,7 +155,7 @@ async function main() {
     console.log(`\n[evaluator] 层2: 策略级评估 ${strategyResult.total_trades} 笔交易...`);
     
     const evalResult = evaluateStrategy(strategyResult);
-    evaluations.push(evalResult);
+    strategyEvaluations.push(evalResult);
     
     console.log(`[evaluator] 策略整体: win_rate=${evalResult.win_rate.toFixed(2)} sharpe=${evalResult.sharpe.toFixed(2)} score=${evalResult.score} verdict=${evalResult.verdict}`);
   } else {
@@ -257,65 +168,40 @@ async function main() {
   fs.writeFileSync(OUTPUT_FILE, JSON.stringify({
     summary: {
       signal_evaluations: evaluations.filter(e => e.level === 'signal').length,
-      strategy_evaluations: evaluations.filter(e => e.level === 'strategy').length,
+      strategy_evaluations: strategyEvaluations.length,
       candidates_live: evaluations.filter(e => e.verdict === 'candidate_live').length,
       candidates_paper: evaluations.filter(e => e.verdict === 'candidate_paper').length,
       keep: evaluations.filter(e => e.verdict === 'keep').length,
       discard: evaluations.filter(e => e.verdict === 'discard').length
     },
     evaluations,
+    strategy_evaluations: strategyEvaluations,
     timestamp: new Date().toISOString()
   }, null, 2));
   
   console.log(`[evaluator] 结果已写入 ${OUTPUT_FILE}`);
   
-  // 写入 memory-store
-  const db = require('sqlite3').verbose();
-  const database = new db.Database(path.join(process.cwd(), 'memory-store/marketplayer.db'));
-  
-  for (const evalResult of evaluations) {
-    const table = evalResult.level === 'strategy' ? 'strategy_evaluations' : 'evaluation_results';
-    const sql = evalResult.level === 'strategy' 
-      ? `INSERT OR REPLACE INTO strategy_evaluations (eval_id, strategy_params, test_period, total_trades, symbols_tested, sharpe, win_rate, max_drawdown, score, verdict, reasons, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      : `INSERT OR REPLACE INTO evaluation_results (eval_id, strategy_version_id, symbol, market, sharpe, win_rate, max_drawdown, annual_return, score, verdict, reasons, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-    
-    const params = evalResult.level === 'strategy'
-      ? [evalResult.eval_id, JSON.stringify(evalResult.strategy_params), evalResult.test_period, evalResult.total_trades, evalResult.symbols_tested, evalResult.sharpe, evalResult.win_rate, evalResult.max_drawdown, evalResult.score, evalResult.verdict, JSON.stringify(evalResult.reasons), evalResult.timestamp]
-      : [evalResult.eval_id, 'signal_level', evalResult.symbol, evalResult.market, evalResult.sharpe || 0, evalResult.win_rate || 0, evalResult.max_drawdown || 0, evalResult.annual_return || 0, evalResult.score, evalResult.verdict, JSON.stringify(evalResult.reasons), evalResult.timestamp];
-    
-    database.run(sql, params, function(err) {
-      if (err) console.error(`写入${table}失败:`, err.message);
-    });
-  }
-  
-  database.close(() => {
-    console.log('[evaluator] 已写入 memory-store');
-  });
-  
-  // 对策略级 candidate 下单
-  const strategyCandidates = evaluations.filter(e => e.level === 'strategy' && (e.verdict === 'candidate_paper' || e.verdict === 'candidate_live'));
-  if (strategyCandidates.length > 0) {
-    console.log(`[evaluator] 策略级 ${strategyCandidates.length} 个候选，准备下单...`);
-    // 策略级下单逻辑可以后续添加
-  }
-  
-  console.log('\n---OUTPUT---');
-  console.log(JSON.stringify({
-    type: 'evaluation_result',
-    count: evaluations.length,
-    evaluations: evaluations.map(e => ({
-      level: e.level,
-      symbol: e.symbol || 'strategy',
-      score: e.score,
-      verdict: e.verdict,
-      win_rate: e.win_rate,
-      sharpe: e.sharpe
-    })),
-    timestamp: new Date().toISOString()
-  }, null, 2));
+  recordEvaluations(evaluations, strategyEvaluations);
+  console.log('---OUTPUT---');
+  console.log(JSON.stringify({ evaluations, strategy_evaluations: strategyEvaluations }));
 }
 
-main().catch(err => {
-  console.error('[evaluator] 错误:', err.message);
-  process.exit(1);
-});
+function recordEvaluations(evaluations, strategyEvaluations = [], store = historyStore()) {
+  const statements = [];
+  for (const evalResult of [...evaluations, ...strategyEvaluations]) {
+    if (evalResult.verdict === 'invalid' || !evalResult.timestamp) continue;
+    const sql = evalResult.level === 'strategy'
+      ? `INSERT OR REPLACE INTO strategy_evaluations (eval_id, strategy_params, test_period, total_trades, symbols_tested, sharpe, win_rate, max_drawdown, score, verdict, reasons, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      : `INSERT OR REPLACE INTO evaluation_results (eval_id, strategy_version_id, run_id, symbol, market, sharpe, win_rate, max_drawdown, annual_return, score, verdict, reasons, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    
+    const params = evalResult.level === 'strategy'
+      ? [evalResult.eval_id, JSON.stringify(evalResult.strategy_params), evalResult.test_period, evalResult.total_trades, Array.isArray(evalResult.symbols_tested) ? evalResult.symbols_tested.length : evalResult.symbols_tested, evalResult.sharpe, evalResult.win_rate, evalResult.max_drawdown, evalResult.score, evalResult.verdict, JSON.stringify(evalResult.reasons), evalResult.timestamp]
+      : [evalResult.eval_id, evalResult.strategy_version, evalResult.run_id, evalResult.symbol, evalResult.market, evalResult.sharpe, evalResult.win_rate, evalResult.max_drawdown, evalResult.annual_return, evalResult.score, evalResult.verdict, JSON.stringify(evalResult.reasons), evalResult.timestamp];
+    
+    statements.push({ sql, params });
+  }
+  if (statements.length) transaction(store, statements);
+}
+
+if (require.main === module) main().catch(err => { console.error(err.message); process.exitCode = 1; });
+module.exports = { evaluateSignal, evaluateStrategy, recordEvaluations };

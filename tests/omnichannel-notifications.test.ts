@@ -8,7 +8,7 @@ import path from 'path';
 import tradeRouter from '../src/api/routes/trade';
 import * as db from '../src/db/queries';
 import { queryOne, getPool } from '../src/db/postgres';
-import { runMigrations } from '../src/db/migrations/runner';
+import { migrationFiles, runMigrations } from '../src/db/migrations/runner';
 import { NotificationChannelName, User } from '../src/models/user';
 import { Signal, SignalDelivery, NewsItem, RiskCheckResult } from '../src/models/signal';
 import { PositionProtection } from '../src/models/order';
@@ -35,6 +35,8 @@ jest.mock('../src/config', () => ({ config: {
   TELEGRAM_BOT_TOKEN: 'private-bot-token', FEISHU_APP_ID: 'app',
 } }));
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
+jest.mock('../src/db/migrations/validate-pre-market', () => ({ validatePreMarket: jest.fn() }));
+jest.mock('../src/db/migrations/validate-order-safety', () => ({ validateOrderSafetySchema: jest.fn() }));
 jest.mock('../src/db/queries', () => ({ ...jest.requireActual('../src/db/queries'), getUserById: jest.fn(), getAllUsers: jest.fn() }));
 jest.mock('../src/services/discord/bot', () => ({ sendSignalToUser: jest.fn(), editMessage: jest.fn() }));
 jest.mock('../src/services/feishu/bot', () => ({ sendMessageToUser: jest.fn(), updateMessage: jest.fn() }));
@@ -68,6 +70,30 @@ beforeEach(() => {
   jest.mocked(sendSignalToUser).mockResolvedValue({ messageId: 'discord', channelId: 'dm' });
   jest.mocked(sendEmail).mockResolvedValue({ messageId: 'email' });
   jest.mocked(getLatestPrice).mockResolvedValue(123);
+});
+
+it('P06 preserves an explicit pre-market opt-out across spellings without filtering unrelated events', async () => {
+  const mobile = { ...user, notificationChannels: ['webhook', 'email'] as NotificationChannelName[] };
+  const report = createNotificationPayload('pre_market', '盘前', 'test');
+  for (const events of [{ pre_market: false }, { preMarket: false }, { pre_market: true, preMarket: false },
+    { pre_market: false, preMarket: true }]) {
+    const notificationPreferences = notificationPreferencesSchema.parse({ events: { ...events, signal: true } });
+    expect(notificationPreferences.events).toEqual({ pre_market: false, signal: true });
+    expect(await pushNotification({ ...mobile, notificationPreferences }, report)).toMatchObject({
+      webhook: { status: 'skipped' }, email: { status: 'skipped' },
+    });
+  }
+  expect(post).not.toHaveBeenCalled(); expect(sendEmail).not.toHaveBeenCalled();
+  expect(await pushNotification({ ...mobile, notificationPreferences: { events: { pre_market: false } } }, payload))
+    .toMatchObject({ webhook: { status: 'sent' }, email: { status: 'sent' } });
+});
+
+it('P10 marks missing pre-market receipts as uncertain without exposing transport errors', async () => {
+  const mobile = { ...user, notificationChannels: ['webhook', 'email'] as NotificationChannelName[] };
+  post.mockRejectedValueOnce(new Error('private-token'));
+  const result = await pushNotification(mobile, createNotificationPayload('pre_market', '盘前', 'test'));
+  expect(result).toMatchObject({ webhook: { status: 'failed', outcomeUnknown: true }, email: { status: 'sent' } });
+  expect(JSON.stringify(result)).not.toContain('private-token');
 });
 
 it('enables daily reviews by default, honors explicit opt-out and persists the event preference', async () => {
@@ -271,7 +297,7 @@ it('registers idempotent migration 008 on repeated migration runs', async () => 
   await runMigrations();
   await runMigrations();
   expect(client.query.mock.calls.filter(([text]) => text === sql)).toHaveLength(2);
-  expect(client.release).toHaveBeenCalledTimes(client.query.mock.calls.length);
+  expect(client.release).toHaveBeenCalledTimes(2 * migrationFiles.length);
 });
 
 let server: Server;

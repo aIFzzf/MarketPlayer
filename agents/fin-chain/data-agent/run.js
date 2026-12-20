@@ -19,24 +19,56 @@ const STOCK_POOL = {
   '港股': ['0700', '9988', '9999', 'JD', '6690']
 };
 
-// 读取 K线数据
-function loadKlines(symbol, market) {
-  let fileName;
-  if (market === '美股') {
-    fileName = `us_${symbol}.json`;
-  } else if (market === '港股') {
-    fileName = `hk_${symbol}.json`;
-  } else {
-    fileName = `cn_${symbol}.json`;
+const zones = { '美股': 'America/New_York', '港股': 'Asia/Hong_Kong', 'A股': 'Asia/Shanghai' };
+
+function exchangeDate(market, asOf) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: zones[market] }).format(new Date(asOf));
+}
+
+// A daily close is unavailable at the opening of its own exchange session.
+// The local cache contains both newest-first arrays and chronological rows.
+function completedBars(input, market, asOf = Date.now()) {
+  if (!Array.isArray(input) || !zones[market] || !Number.isFinite(new Date(asOf).getTime())) return [];
+  const cutoff = exchangeDate(market, asOf);
+  const byDate = new Map();
+  for (const row of input) {
+    const date = (row?.date ?? row?.time)?.toString().slice(0, 10);
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+        new Date(date).toISOString().slice(0, 10) !== date) return [];
+    if (date >= cutoff) continue;
+    if (byDate.has(date)) return [];
+    const bar = { date };
+    for (const key of ['open', 'high', 'low', 'close', 'volume']) {
+      const value = row[key];
+      if (typeof value !== 'number' && !(typeof value === 'string' && value.trim())) return [];
+      bar[key] = Number(value);
+      if (!Number.isFinite(bar[key])) return [];
+    }
+    if (bar.volume < 0 || bar.low <= 0 || bar.high < Math.max(bar.open, bar.close) ||
+        bar.low > Math.min(bar.open, bar.close)) return [];
+    byDate.set(date, bar);
   }
-  
-  const filePath = path.join(DATA_DIR, fileName);
-  if (!fs.existsSync(filePath)) {
-    return [];
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function recentEnough(bars, market, asOf, maxDays) {
+  if (!bars.length) return false;
+  const age = Date.parse(exchangeDate(market, asOf)) - Date.parse(bars.at(-1).date);
+  return age > 0 && age <= maxDays * 86400000;
+}
+
+function loadKlines(symbol, market, asOf = Date.now()) {
+  if (!/^[A-Z0-9.-]+$/.test(symbol)) return [];
+  const files = market === '美股' ? ['us_' + symbol] :
+    market === '港股' ? ['hk_' + symbol, 'hk_' + symbol.padStart(5, '0')] :
+    ['cn_' + symbol, 'a_' + symbol];
+  for (const file of files) {
+    const filename = path.join(DATA_DIR, file + '.json');
+    if (!fs.existsSync(filename)) continue;
+    const data = JSON.parse(fs.readFileSync(filename, 'utf8'));
+    return completedBars(data?.klines ?? data, market, asOf);
   }
-  
-  const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-  return data.klines || data || [];
+  return [];
 }
 
 // 获取最新的技术指标
@@ -216,7 +248,8 @@ async function main() {
   }
 }
 
-main().catch(err => {
+module.exports = { loadKlines, STOCK_POOL, completedBars, recentEnough };
+if (require.main === module) main().catch(err => {
   console.error('[data-agent] 错误:', err.message);
   process.exit(1);
 });

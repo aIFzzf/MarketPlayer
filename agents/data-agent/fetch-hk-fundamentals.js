@@ -115,4 +115,4 @@ async function main() {
   return results;
 }
 
-main().catch(console.error);
+if (require.main === module) main().catch(console.error);

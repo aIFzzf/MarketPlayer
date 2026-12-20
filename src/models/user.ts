@@ -11,6 +11,25 @@ export interface NotificationPreferences {
   ntfy?: { tags?: string[] };
   webhook?: { format?: 'json' | 'wecom' | 'dingtalk' | 'slack' };
 }
+
+type StoredEvents = NonNullable<NotificationPreferences['events']> & { preMarket?: boolean; dailyReview?: boolean };
+
+/** Both spellings occur in stored preferences. An explicit opt-out always wins. */
+export function normalizeNotificationEvents(events: StoredEvents): NonNullable<NotificationPreferences['events']> {
+  if (!events || typeof events !== 'object' || Array.isArray(events)) return { pre_market: false };
+  const { dailyReview, preMarket, ...canonical } = events;
+  if (dailyReview !== undefined && canonical.daily_review === undefined) canonical.daily_review = dailyReview;
+  if (preMarket !== undefined || canonical.pre_market !== undefined) {
+    canonical.pre_market = (preMarket === undefined || preMarket === true) &&
+      (canonical.pre_market === undefined || canonical.pre_market === true);
+  }
+  return canonical;
+}
+
+export function preMarketNotificationsEnabled(user: User): boolean {
+  const events = user.notificationPreferences?.events;
+  return events === undefined || normalizeNotificationEvents(events).pre_market !== false;
+}
 export type NotificationSettings = Pick<User, 'notificationChannels' | 'email' | 'feishuOpenId' |
   'telegramChatId' | 'barkUrl' | 'ntfyTopic' | 'webhookUrl' | 'notificationPreferences'>;
 export interface User {
@@ -69,6 +88,7 @@ export function getRiskLimits(user: User): RiskLimits {
 }
 
 export interface BrokerAccount {
+  bindingId?: string;
   id: string;
   userId: string;
   broker: 'futu' | 'longbridge' | 'a_stock' | 'binance';

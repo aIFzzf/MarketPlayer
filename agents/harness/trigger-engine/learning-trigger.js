@@ -10,8 +10,7 @@ const fs = require('fs');
 // 注入项目根目录到 module.paths
 module.paths.unshift(path.resolve(__dirname, '../../'));
 
-const { Pool } = require('pg');
-const pool = new Pool({ connectionString: process.env.DATABASE_URL || 'postgresql://trading_user:password@localhost:5432/trading_bot' });
+const { pool } = require('../utils/pg');
 
 // 加载配置
 const { strategy, benchmark, backtest } = require('../../../config/system.config');
@@ -243,32 +242,6 @@ async function sendFeishu(message) {
 }
 
 /**
- * 升级策略版本
- */
-async function upgradeStrategy(backtestResult, avgSharpe) {
-  const BENCHMARK_SHARPE = benchmark.sharpe;
-  
-  if (avgSharpe > BENCHMARK_SHARPE) {
-    console.log('[learning-trigger] 策略版本升级!Sharpe', avgSharpe, '>', BENCHMARK_SHARPE);
-    
-    await pool.query(`
-      INSERT INTO strategy_versions (id, version, status, parameters, win_rate, sharpe_ratio, max_drawdown, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
-    `, [
-      'sv_' + Date.now(),
-      'v1.1.0',
-      'candidate_paper',
-      JSON.stringify(CURRENT_PARAMS),
-      Math.min(99.9999, Math.max(0, backtestResult.win_rate)).toFixed(4),
-      Math.min(999.99, Math.max(-999.99, backtestResult.sharpe_ratio)).toFixed(4),
-      backtestResult.max_drawdown.toFixed(4)
-    ]);
-    
-    await sendFeishu(`🚀 策略版本升级候选\nv1.0.1 → v1.1.0\n新Sharpe ${avgSharpe.toFixed(2)} > 基准 ${BENCHMARK_SHARPE}`);
-  }
-}
-
-/**
  * 主函数
  */
 async function runLearningLoop() {
@@ -379,13 +352,6 @@ async function runLearningLoop() {
       JSON.stringify(['v1.0.1-filtered'])
     ]);
     
-    // 第4步：检查是否升级
-    const historyResult = await pool.query(`
-      SELECT sharpe_ratio FROM backtest_runs ORDER BY created_at DESC LIMIT 5
- `);
-    
-    const avgSharpe = historyResult.rows.reduce((sum, r) => sum + parseFloat(r.sharpe_ratio), 0) / historyResult.rows.length;
-    
     // 发送学习报告
     await sendFeishu(`
 📝 每日学习更新 ${new Date().toLocaleDateString()}
@@ -403,8 +369,7 @@ async function runLearningLoop() {
 置信度：${hypothesis.confidence}
 `);
     
-    // 检查升级
-    await upgradeStrategy(backtestResult, avgSharpe);
+    // 学习链仅提出下一轮假设，不批准当前候选。
     
     console.log('[learning-trigger] ========== 学习循环完成 ==========');
     
@@ -416,7 +381,7 @@ async function runLearningLoop() {
 }
 
 // 直接运行
-runLearningLoop();
+if (require.main === module) runLearningLoop();
 /**
  * 向量化回测调用 - 集成到 learning-trigger
  */
