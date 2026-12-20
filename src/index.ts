@@ -20,6 +20,7 @@ import { startPreMarketSchedulers, drainPreMarketSchedulers } from './services/s
 import { startWeeklyEventsScheduler, drainWeeklyEventsScheduler } from './services/scheduler/weekly-events';
 import { startQuantTrainerScheduler, drainQuantTrainerScheduler } from './services/scheduler/quant-trainer-scheduler';
 import { drainLoopJobs } from './services/quant/loop-job-manager';
+import { restoreDualSleeveAutoPaper, stopAllDualSleeveAutoPaper } from './services/quant/dual-sleeve-paper';
 import { logger } from './utils/logger';
 import { config } from './config';
 import { slTpEngine } from './services/sl-tp/engine';
@@ -100,6 +101,15 @@ export async function bootstrap() {
       mcpServer = await startMCPServer(mcpPort);
     }
 
+    // 9. 恢复持久化开启的双轨模拟盘自动运行任务
+    const restoredDualSleeveUsers = await restoreDualSleeveAutoPaper().catch((error: unknown) => {
+      logger.warn(`Failed to restore dual-sleeve auto paper users: ${error instanceof Error ? error.message : String(error)}`);
+      return [] as string[];
+    });
+    if (restoredDualSleeveUsers.length > 0) {
+      logger.info(`Restored dual-sleeve auto paper for ${restoredDualSleeveUsers.length} user(s)`);
+    }
+
     logger.info('MarketPlayer started successfully');
     
     // 优雅关闭
@@ -146,6 +156,7 @@ export function shutdown(): Promise<void> {
     await close('weekly events scheduler', () => drainWeeklyEventsScheduler());
     await close('quant trainer scheduler', () => drainQuantTrainerScheduler());
     await close('quant background loop jobs', () => drainLoopJobs());
+    await close('dual-sleeve auto paper', () => stopAllDualSleeveAutoPaper());
     const closingHttp = close('HTTP server', () => closeServer(apiServer.httpServer));
     const closingMcp = close('MCP server', () => closeServer(mcpServer));
     await close('WebSocket hub', () => apiServer.webSocketHub.shutdown());
