@@ -56,7 +56,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
+    /(?:^|[.?!:;]\s+|,\s+(?:but\s+|and\s+)?)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；，,]\s*(?:但|不过|然而|而)?|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
   ],
   [
     'retail_pundit_clickbait',
@@ -80,7 +80,11 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing|mag\s*7\s+voices)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+  ],
+  [
+    'technical_signal_clickbait',
+    /\b(?:flashes?|sends?|triggers?|prints?)\s+(?:a\s+)?rare\s+(?:bullish\s+|bearish\s+|buy\s+|sell\s+)?signal\b|发出罕见(?:看涨|看跌|买入|卖出)?信号/i,
   ],
   [
     'newsletter_or_digest',
@@ -217,7 +221,12 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|(?:过去|最近)?(?:一|两|三|四|1|2|3|4)?个?周内?|本周内?|一周以来|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+(?:week|month)|this\s+week|for\s+the\s+week|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+
+// Blank-check SPAC shells and non-mega-cap prior-session bounce/pullback recaps should not trigger price-move push alerts
+const SPAC_SHELL_RE = /(?:\bAcquisition\s+Corp\.?(?:\s+(?:II|III|IV|V|VI|\d+))?(?![A-Za-z0-9_])|\bSPAC\b)/i;
+const PRIOR_SESSION_REVERSAL_RE = /(?:在|继)\s*(?:周[一二三四五六日天]|上?周|昨日|前一日|此前).{0,8}(?:大幅|大)?(?:上涨|下跌|飙升|暴涨|暴跌|反弹)(?:之)?后|\bafter\s+(?:(?:monday|tuesday|wednesday|thursday|friday|yesterday)'s|a\s+sharp)\s+(?:rally|surge|jump|gain|drop|selloff|plunge)\b/i;
+const INDEX_AGGREGATE_EARNINGS_RE = /\b(?:s&p(?:\s+500)?|nasdaq|dow|index|market)\s+earnings\b|(?:标普|标准普尔)(?:\s*500)?(?:指数)?盈利|指数盈利|大盘盈利/i;
 
 function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
@@ -329,7 +338,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
-  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
+  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|同意|推迟|暂停|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
   if (geoSubject.test(text) && geoAction.test(text)) {
     const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
@@ -375,6 +384,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
   const isMegaCap = MEGA_CAP_RE.test(text);
   if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
+    && !INDEX_AGGREGATE_EARNINGS_RE.test(text)
     && earningsSubject.test(corpEarningsText)
     && earningsEvidence.test(corpEarningsText)) {
     const hasGuidanceOrBigMove = /\bguidance\b|指引/i.test(corpEarningsText) || hasMajorPriceMove5Pct(text);
@@ -428,9 +438,12 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
   // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
+  // Also exclude blank-check SPAC shell swings and non-mega-cap post-rally reversal recaps.
   const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
   const hasClauseMajorMove = priceMoveClauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
+    && !SPAC_SHELL_RE.test(clause)
+    && (!PRIOR_SESSION_REVERSAL_RE.test(clause) || MEGA_CAP_RE.test(clause))
     && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
       || MEGA_CAP_RE.test(clause)),
   );
