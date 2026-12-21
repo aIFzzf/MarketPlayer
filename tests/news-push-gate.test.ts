@@ -1570,3 +1570,131 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Former CB Officials, Fed-Firing Jawboning, and TIKR Blog Commentary Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Former BOJ official rate-hike and pause forecast (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '前日本央行官员：日本央行明年将加息至2.0%，随后暂停加息。（路透）',
+        market: 'macro',
+      },
+    ],
+    [
+      'Former central bank official rate forecast (EN)',
+      {
+        source: 'reuters',
+        title: 'Former BOJ official says Bank of Japan will hike rates to 2.0% next year',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political jawboning about wanting to fire Fed governor (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普表示他“想”解雇美联储加息鹰派丽莎·库克',
+        content: '原始标题: Trump Says He’d “Like” to Fire Lisa Cook, the Fed’s Rate-Hike Hawk',
+        market: 'us',
+        symbols: ['SPY'],
+      },
+    ],
+    [
+      'Additional rate-hike outlook commentary ("sees 2 more hikes coming")',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普总统选择凯文·沃什来降息。相反，美联储已经两次加息——并且预计还会有两次加息。',
+        content: '原始标题: President Trump Picked Kevin Warsh to Cut Interest Rates. Instead, the Fed Has Raised Them Twice -- and Sees 2 More Hikes Coming',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'TIKR blog counterfactual Nvidia margin commentary (with URL)',
+      {
+        source: 'yahoo_finance_us',
+        url: 'https://www.tikr.com/blog/nvidias-margin-beats-leaned-on-provision-releases-in-three-of-four-quarters-it-would-have-missed-the-midpoint-wsj-says',
+        title: '英伟达的利润率取决于供应的发布。 《华尔街日报》称，在四分之三的时间内，它“可能会错过中点”',
+        content: '原始标题: Nvidia’s Margin Beats Leaned on Provision Releases. In Three of Four Quarters, It “Would Have Missed the Midpoint,” WSJ Says',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Counterfactual Nvidia margin commentary (without TIKR URL)',
+      {
+        source: 'yahoo_finance_us',
+        title: '英伟达的利润率取决于供应的发布。 《华尔街日报》称，在四分之三的时间内，它“可能会错过中点”',
+        content: '原始标题: Nvidia’s Margin Beats Leaned on Provision Releases. In Three of Four Quarters, It “Would Have Missed the Midpoint,” WSJ Says',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'TIKR blog Musk used-car price speculation & vague delivery mention',
+      {
+        source: 'yahoo_finance_us',
+        url: 'https://www.tikr.com/blog/musk-used-model-s-or-x-with-ai4-will-ultimately-exceed-their-original-price-teslas-falling-deliveries-need-that',
+        title: '马斯克：搭载 AI4 的二手 Model S 或 X “最终将超过原价”特斯拉交付量下降需要这样做',
+        content: '原始标题: Musk: Used Model S or X With AI4 Will “Ultimately Exceed Their Original Price” — Tesla’s Falling Deliveries Need That',
+        market: 'us',
+        symbols: ['TSLA'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows active BOJ rate hikes, Fed rate decisions, and concrete mega-cap delivery misses', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: '日本央行宣布加息25个基点至0.75%',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Bank of Japan raises policy rate by 25 bps to 0.75%',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '特斯拉第四季度交付量同比下降12%，不及市场预期',
+          market: 'us',
+          symbols: ['TSLA'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+
+    // Actual removal headlines must not be misclassified as jawboning speculation.
+    const actualRemoval = scoreNewsImportance({
+      source: 'reuters',
+      title: 'Trump fires Fed Governor Lisa Cook, escalating central bank clash',
+      market: 'macro',
+    });
+    expect(actualRemoval.rejectReason).not.toBe('speculation');
+  });
+});
