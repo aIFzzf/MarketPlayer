@@ -1570,3 +1570,127 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('SPAC Shells, Weekly Trailing Moves, Comma Explainers, and Index-Earnings Punditry Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Blank-check SPAC post-rally reversal recap (Gesher Acquisition Corp. II)',
+      {
+        source: 'seekingalpha',
+        title: 'Gesher Acquisition Corp. II 在周五大幅上涨后暴跌 21%',
+        content: '原始标题: Gesher Acquisition Corp. II tumbles 21% after Friday surge',
+        market: 'us',
+      },
+    ],
+    [
+      'Blank-check SPAC 52-week low drop (Silicon Valley Acquisition Corp.)',
+      {
+        source: 'seekingalpha',
+        title: 'Silicon Valley Acquisition Corp.暴跌 46%，跌破 52 周低点',
+        content: '原始标题: Silicon Valley Acquisition Corp. plunges 46% to 52-week low',
+        market: 'us',
+      },
+    ],
+    [
+      'Comma-preceded "Here\'s Why" pundit explainer (CN + EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Netflix 股价已下跌 45%，交易价格低廉，但这就是为什么需要谨慎的原因',
+        content: '原始标题: Netflix Stock Is Down 45% and Trading Cheap, but Here\'s Why Caution Is Warranted',
+        market: 'us',
+        symbols: ['NFLX'],
+      },
+    ],
+    [
+      'Weekly trailing price-move recap (一周内飙升)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'B. Riley 表示，Reddit 的更新“平息”了 Google 交易猜测，一周内飙升 14%',
+        content: '原始标题: Reddit Shares Surge 14% in a Week as B. Riley Calms Google Deal Speculation',
+        market: 'us',
+        symbols: ['RDDT'],
+      },
+    ],
+    [
+      'Full-name S&P aggregate earnings punditry (标准普尔盈利)',
+      {
+        source: 'yahoo_finance_us',
+        title: '高盛表示，人工智能资本支出“约占 2026 年标准普尔盈利增长的一半”。任何资本支出削减都会影响整个指数',
+        market: 'us',
+      },
+    ],
+    [
+      'Mag 7 Voices roundup column',
+      {
+        source: 'yahoo_finance_us',
+        title: '霍华德·卢特尼克盘问 Nvidia 在中国的芯片销售情况，贾西警告纽约退出，马斯克本周规划了 Grok 的下一代车型：Mag 7 Voices',
+        market: 'us',
+      },
+    ],
+    [
+      'Seasonal technical-chart clickbait (rare signal)',
+      {
+        source: 'yahoo_finance_btc',
+        title: '比特币在圣诞节上涨 26% 之前发出罕见信号',
+        content: '原始标题: Bitcoin Flashes Rare Signal Before 26% Christmas Rally',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine delisting notices, major corporate deals, and G5/trade agreements', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'seekingalpha',
+          title: '纳斯达克发出退市通知，Curis股价暴跌',
+          content: '原始标题: Curis stock plunges after Nasdaq delisting notice',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'yahoo_finance_us',
+          title: '瑞致达股价因 20 年亚马逊核协议和 12 座反应堆海狸谷研究而飙升 6%',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: '英国和欧盟同意脱欧后电动汽车协议再次推迟关税',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '欧盟与英国暂停电动汽车贸易规则两年，以避免10%关税',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
