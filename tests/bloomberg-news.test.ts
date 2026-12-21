@@ -44,7 +44,7 @@ describe('Bloomberg RSS', () => {
     expect(items.map(item => item.title)).toEqual(['Tesla surges', 'Apple & Nvidia rally', 'Fed signals rate cut']);
     expect(items[1]).toMatchObject({ source: 'bloomberg', externalId: 'https://www.bloomberg.com/news/older',
       url: 'https://www.bloomberg.com/news/older', market: 'us', symbols: ['AAPL', 'NVDA', 'MSFT'],
-      content: '<p>Microsoft joins the rally.</p>', triggerType: 'news', aiProcessed: false,
+      content: 'Microsoft joins the rally.', triggerType: 'news', aiProcessed: false,
       publishedAt: new Date('2026-12-06T09:00:00Z') });
     expect(items[2].symbols).toEqual([]);
     for (const [, options] of fetchMock.mock.calls) {

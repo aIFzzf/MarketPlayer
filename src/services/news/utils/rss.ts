@@ -44,13 +44,78 @@ export function canonicalizeNewsUrl(rawUrl: string): string {
 }
 
 function decodeEntities(text: string): string {
-  const named: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
-  return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (entity, code: string) => {
+  const named: Record<string, string> = {
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
+    rsquo: '’',
+    lsquo: '‘',
+    rdquo: '”',
+    ldquo: '“',
+    mdash: '—',
+    ndash: '–',
+    hellip: '…',
+  };
+  return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|rsquo|lsquo|rdquo|ldquo|mdash|ndash|hellip);/gi, (entity, code: string) => {
     if (!code.startsWith('#')) return named[code.toLowerCase()] ?? entity;
     const point = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
     return point > 0 && point <= 0x10ffff && !(point >= 0xd800 && point <= 0xdfff)
       ? String.fromCodePoint(point) : entity;
   });
+}
+
+export function normalizeRssComparableText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/['"`“”‘’]/g, '')
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
+    .trim();
+}
+
+/** Strip HTML/XML markup and decode single- or double-encoded HTML entities into plain text. */
+export function stripHtmlToText(rawText: string | undefined | null): string {
+  if (!rawText) return '';
+  const decoded = decodeEntities(rawText);
+  const withoutTags = decoded
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ');
+  return decodeEntities(withoutTags)
+    .replace(/[\s\u00a0]+/g, ' ')
+    .trim();
+}
+
+/** Sanitize an RSS description into clean plain text and drop redundant Google News headline stubs. */
+export function sanitizeRssContent(
+  rawDescription: string | undefined | null,
+  headline?: string,
+): string | undefined {
+  if (!rawDescription?.trim()) return undefined;
+  const plain = stripHtmlToText(rawDescription);
+  if (!plain) return undefined;
+
+  const isGoogleStub = /https?:\/\/news\.google\.com\//i.test(rawDescription);
+  const linkCount = (rawDescription.match(/<a\b/gi) || []).length;
+  if (isGoogleStub && linkCount <= 1 && headline?.trim()) {
+    const cleanHeadline = stripHtmlToText(headline);
+    const normPlain = normalizeRssComparableText(plain);
+    const normHeadline = normalizeRssComparableText(cleanHeadline);
+    if (!normHeadline) return plain;
+    if (normPlain === normHeadline) return undefined;
+    if (normPlain.startsWith(normHeadline)) {
+      const trailing = normPlain.slice(normHeadline.length).trim();
+      const plainTail = plain.slice(cleanHeadline.length).trim();
+      const trailingWords = trailing ? trailing.split(/\s+/).length : 0;
+      if (trailing.length <= 32 && trailingWords <= 5 && !/[.!?](?:\s|$)|[。！？]/.test(plainTail)) {
+        return undefined;
+      }
+    }
+  }
+
+  return plain;
 }
 
 function extractText(xml: string, tag: string): string {

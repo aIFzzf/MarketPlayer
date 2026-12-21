@@ -2,7 +2,13 @@ import { proxyAwareFetch } from '../../../utils/http';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import {
+  canonicalizeNewsUrl,
+  normalizeRssComparableText,
+  parseRSSItems,
+  sanitizeRssContent,
+  stripHtmlToText,
+} from '../utils/rss';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -257,12 +263,8 @@ const MACRO_MARKET_PATTERN =
 const US_MARKET_PATTERN =
   /\b(?:s&p\s*500|nasdaq|dow\s+jones|wall\s+street|nyse|u\.s\.\s+stocks?|us\s+stocks?|apple|aapl|nvidia|nvda|tesla|tsla|microsoft|msft|amazon|amzn|alphabet|google|meta\s+platforms|spacex|broadcom|anthropic|openai|qualcomm|amd|oracle|palantir|earnings|guidance|ipo|sec\b)\b|美股|纳斯达克|标普|道指|华尔街|英伟达|苹果|特斯拉|微软|马斯克|博通|高通|甲骨文/i;
 
-function stripHtml(text: string): string {
-  return text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
 export function extractGlobalMediaSymbols(title: string, content = ''): string[] {
-  const text = `${title} ${stripHtml(content)}`;
+  const text = `${title} ${stripHtmlToText(content)}`;
   return SYMBOL_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([symbol]) => symbol);
 }
 
@@ -271,7 +273,7 @@ export function classifyGlobalMediaMarket(
   content: string,
   defaultMarket: Market,
 ): Market {
-  const text = `${title} ${stripHtml(content)}`;
+  const text = `${title} ${stripHtmlToText(content)}`;
 
   if (CRYPTO_MARKET_PATTERN.test(text)) return 'btc';
   if (A_SHARE_MARKET_PATTERN.test(text)) return 'a';
@@ -288,14 +290,14 @@ export function parseGlobalMediaRssItems(
 ): Partial<NewsItem>[] {
   const results: Partial<NewsItem>[] = [];
   for (const item of parseRSSItems(xml, feed.limit)) {
-    let title = stripHtml(item.title);
+    let title = stripHtmlToText(item.title);
     if (feed.stripPublisherSuffix) {
       title = title.replace(feed.stripPublisherSuffix, '').trim();
     }
     if (!title || OPINION_OR_SPAM_PATTERN.test(title)) continue;
 
     const canonicalUrl = canonicalizeNewsUrl(item.link) || item.link;
-    const cleanContent = stripHtml(item.description || '') || undefined;
+    const cleanContent = sanitizeRssContent(item.description, title);
     const market = classifyGlobalMediaMarket(title, cleanContent || '', feed.defaultMarket);
 
     results.push({
@@ -455,14 +457,6 @@ async function fetchSingleFeed(feed: GlobalMediaFeedConfig): Promise<Partial<New
   return task;
 }
 
-function normalizeTitleKey(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/['"`“”‘’]/g, '')
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
-    .trim();
-}
-
 export async function fetchGlobalMediaNews(
   market?: Market,
   feeds: GlobalMediaFeedConfig[] = GLOBAL_MEDIA_FEEDS,
@@ -495,7 +489,7 @@ export async function fetchGlobalMediaNews(
 
   for (const entry of tagged) {
     const { item } = entry;
-    const titleKey = item.title ? normalizeTitleKey(item.title) : '';
+    const titleKey = item.title ? normalizeRssComparableText(item.title) : '';
     const canonicalExternalId = item.externalId ? canonicalizeNewsUrl(item.externalId) : '';
     const canonicalUrl = item.url ? canonicalizeNewsUrl(item.url) : '';
     const keys = [

@@ -1,5 +1,5 @@
 import { RssFeedCache } from '../utils/rss-feed-cache';
-import { canonicalizeNewsUrl } from '../utils/rss';
+import { canonicalizeNewsUrl, sanitizeRssContent } from '../utils/rss';
 /**
  * 宏观经济数据源（新市场分类：'macro'）
  *
@@ -45,7 +45,7 @@ async function fetchMacroRSS(
       source: sourceName,
       externalId: canonicalUrl,
       title,
-      content: description || undefined,
+      content: sanitizeRssContent(description, title),
       url: canonicalUrl,
       market: 'macro',
       symbols,

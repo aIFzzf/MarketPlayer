@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems, sanitizeRssContent, stripHtmlToText } from '../utils/rss';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 
@@ -246,7 +246,7 @@ function isAllowedDomain(domain?: string): boolean {
 }
 
 export function stripPublisherSuffix(rawTitle: string): { cleanTitle: string; publisher?: string } {
-  const trimmed = stripHtml(rawTitle);
+  const trimmed = stripHtmlToText(rawTitle);
   const match = trimmed.match(/^(.*?)\s+[-–—|]\s+([^–—|]{2,60})$/);
   if (!match) return { cleanTitle: trimmed };
   const candidateTitle = match[1].trim();
@@ -414,12 +414,8 @@ export function isMarketMovingVipPost(text: string): VipMarketMatchResult {
   };
 }
 
-function stripHtml(text: string): string {
-  return text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
 function formatVipTitle(accountName: string, rawTitle: string): string {
-  const clean = stripHtml(rawTitle);
+  const clean = stripHtmlToText(rawTitle);
   const prefix = `[VIP·${accountName}] `;
   if (clean.startsWith(prefix)) return clean;
   if (/^\[VIP[·•][^\]]+\]\s*/.test(clean)) return clean;
@@ -644,7 +640,7 @@ async function fetchRssFeed(url: string, label: string, limit = 10): Promise<Raw
       return {
         externalId: canonicalUrl,
         title: item.title,
-        content: stripHtml(item.description || '') || undefined,
+        content: sanitizeRssContent(item.description, item.title),
         url: canonicalUrl,
         publishedAt: item.publishedAt,
         publisherName: meta?.publisherName,
