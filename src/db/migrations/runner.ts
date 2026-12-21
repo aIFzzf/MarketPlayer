@@ -28,6 +28,7 @@ export async function runMigrations(): Promise<void> {
     '021_trade_journal.sql',
     '022_research_committee.sql',
     '023_decision_history.sql',
+    '024_pre_market_reports.sql',
   ];
 
   logger.info('Starting database migrations...');
