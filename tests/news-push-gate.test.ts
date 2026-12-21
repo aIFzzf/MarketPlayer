@@ -1570,3 +1570,117 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Tracked Investigations, Large Recalls, Export Blacklists, and "的支持" Speculation Boundary', () => {
+  it('allows sovereign/regulatory investigations into tracked/mega-cap symbols and Commerce blacklists', async () => {
+    const investigation = makeNews({
+      source: 'bloomberg',
+      market: 'us',
+      symbols: ['NVDA'],
+      title: '新加坡通过新调查加大对 Megaspeed 的压力',
+      content: '原始标题: Singapore Tightens Pressure on Megaspeed With New Investigation',
+    });
+    const invScored = scoreNewsImportance(investigation);
+    expect(invScored.pushEligible).toBe(true);
+    expect(invScored.coreEventCategory).toBe('corporate_catalyst');
+    expect(invScored.score).toBeGreaterThanOrEqual(75);
+
+    const blacklist = makeNews({
+      source: 'cnbc',
+      market: 'us',
+      title: 'Commerce blacklists Megaspeed Indonesia, dozens more entities after Lutnick Senate hearing',
+    });
+    const blScored = scoreNewsImportance(blacklist);
+    expect(blScored.pushEligible).toBe(true);
+    expect(blScored.coreEventCategory).toBe('geopolitics_trade');
+    expect(blScored.score).toBeGreaterThanOrEqual(75);
+
+    await pushRawNewsToSubscribers(investigation);
+    await pushRawNewsToSubscribers(blacklist);
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows large-scale (>=10k units) or mega-cap recalls while blocking small/negated recalls', () => {
+    const bloombergRecall = scoreNewsImportance({
+      source: 'bloomberg',
+      market: 'us',
+      title: '江淮汽车召回25,000辆华为支持的豪华汽车后股价暴跌',
+      content: '原始标题: JAC Slumps After Recalling 25,000 Huawei-Backed Luxury Cars',
+    });
+    expect(bloombergRecall.pushEligible).toBe(true);
+    expect(bloombergRecall.coreEventCategory).toBe('corporate_catalyst');
+
+    const reutersRecall = scoreNewsImportance({
+      source: 'reuters',
+      market: 'us',
+      title: '中国江淮汽车因制动踏板缺陷召回超过 25,000 辆 Maextro 电动汽车',
+      content: "原始标题: China's JAC recalls over 25,000 Maextro EVs due to brake pedal flaw",
+    });
+    expect(reutersRecall.pushEligible).toBe(true);
+    expect(reutersRecall.coreEventCategory).toBe('corporate_catalyst');
+
+    const smallRecall = scoreNewsImportance({
+      source: 'reuters',
+      market: 'us',
+      title: 'Regional supplier recalls 250 office chairs over wheel bolt issue',
+    });
+    expect(smallRecall.pushEligible).toBe(false);
+    expect(smallRecall.rejectReason).toBe('no_core_catalyst');
+
+    const negatedRecall = scoreNewsImportance({
+      source: 'reuters',
+      market: 'us',
+      title: 'Tesla says no recall needed for steering software update',
+    });
+    expect(negatedRecall.pushEligible).toBe(false);
+  });
+
+  it('does not misclassify non-rate "的支持"/"support for" as speculation while still blocking rate advocacy and local non-market probes', () => {
+    const politicalSupport = scoreNewsImportance({
+      source: 'reuters',
+      market: 'us',
+      title: '马来西亚国阵联盟撤回对总理的支持，部长们辞职',
+    });
+    expect(politicalSupport.pushEligible).toBe(false);
+    expect(politicalSupport.rejectReason).toBe('no_core_catalyst');
+
+    const supportedDecision = scoreNewsImportance({
+      source: 'reuters',
+      market: 'macro',
+      title: '美联储宣布降息25个基点，获得多数委员的支持',
+    });
+    expect(supportedDecision.pushEligible).toBe(true);
+    expect(supportedDecision.coreEventCategory).toBe('central_bank');
+
+    const rateAdvocacyCn = scoreNewsImportance({
+      source: 'reuters',
+      market: 'macro',
+      title: '美联储理事重申对降息的支持',
+    });
+    expect(rateAdvocacyCn.pushEligible).toBe(false);
+    expect(rateAdvocacyCn.rejectReason).toBe('speculation');
+
+    const rateAdvocacyEn = scoreNewsImportance({
+      source: 'reuters',
+      market: 'macro',
+      title: 'Fed governor voices support for rate cut next quarter',
+    });
+    expect(rateAdvocacyEn.pushEligible).toBe(false);
+    expect(rateAdvocacyEn.rejectReason).toBe('speculation');
+
+    const localAgency = scoreNewsImportance({
+      source: 'wallstreetcn',
+      market: 'a',
+      title: '某市文旅局对涉事景区展开调查',
+    });
+    expect(localAgency.pushEligible).toBe(false);
+
+    const negatedProbe = scoreNewsImportance({
+      source: 'wallstreetcn',
+      market: 'us',
+      symbols: ['NVDA'],
+      title: '英伟达回应尚未展开调查传闻',
+    });
+    expect(negatedProbe.pushEligible).toBe(false);
+  });
+});
