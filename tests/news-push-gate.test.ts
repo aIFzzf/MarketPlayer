@@ -1570,3 +1570,109 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Sell-Side Bank Forecasts, Political-Test Commentary, Streak Recaps, and Reserve-Drop Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Sell-side bank Fed rate-hike forecast (Morgan Stanley / 大摩预计)',
+      {
+        source: 'wallstreetcn',
+        title: '大摩预计美联储将继续加息，无视与2018年的相似性',
+        content: '摩根士丹利在一份研究报告中表示，随着人工智能（AI）主导的投资扩大了全球需求，美联储将继续其加息周期。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Sell-side bank Fed forecast (English Morgan Stanley expects)',
+      {
+        source: 'bloomberg',
+        title: 'Morgan Stanley expects the Fed to continue raising rates despite 2018 parallels',
+        market: 'macro',
+      },
+    ],
+    [
+      'Long-horizon central bank political-test commentary (BOJ 2027)',
+      {
+        source: 'reuters',
+        title: '日本央行加息举措2027年面临政治考验',
+        content: '原始标题: Bank of Japan\'s rate-hike push faces political test in 2027',
+        market: 'macro',
+      },
+    ],
+    [
+      'Stock pullback & win-streak recap mentioning IPO (Anthropic Eyes / Win Streak)',
+      {
+        source: 'bloomberg',
+        title: 'Anthropic Eyes自IPO以来最严重跌幅，结束六天连胜',
+        content: 'Anthropic PBC shares fell sharply Monday.\n\n原始标题: Anthropic Eyes Worst Drop Since IPO, Snaps Six-Day Win Streak',
+        market: 'us',
+      },
+    ],
+    [
+      'Exchange BTC holdings drop + exchange token (KCS) move',
+      {
+        source: 'yahoo_finance_btc',
+        title: '自欧盟禁令以来，KuCoin 的比特币持有量下跌 14%，KCS 周一下跌 11%',
+        content: 'Bitcoin in KuCoin’s tracked wallets has fallen 14.2% since the EU banned transactions with the exchange, and its KCS token lost 11.2% in 24 hours on Monday.\n\n原始标题: KuCoin’s bitcoin holdings fall 14% since EU ban as KCS drops 11% on Monday',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'AP wire most-active-stocks table stub',
+      {
+        source: 'yahoo_finance_us',
+        title: 'BC-最活跃股票',
+        content: 'NEW YORK (AP) — prices for the Nasdaq composite...\n\n原始标题: BC-Most Active Stocks',
+        url: 'https://finance.yahoo.com/markets/stocks/articles/bc-most-active-stocks-153017986.html',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still rejects stock-table stubs in ingestion isHighSignalNews', () => {
+    expect(isHighSignalNews({
+      source: 'yahoo_finance_us',
+      title: 'BC-最活跃股票',
+      content: '原始标题: BC-Most Active Stocks',
+      market: 'us',
+    }).pass).toBe(false);
+  });
+
+  it('preserves genuine BTC >=5% market crash, mega-cap >=5% move, and genuine IPO filings', () => {
+    const genuine = [
+      {
+        source: 'cointelegraph',
+        title: '比特币跌破 4.6 万美元，24小时暴跌 8%',
+        content: '原始标题: Bitcoin plunges 8% below $46,000',
+        market: 'btc' as const,
+      },
+      {
+        source: 'reuters',
+        title: 'Nvidia shares plunge 10% after export curb order',
+        market: 'us' as const,
+      },
+      {
+        source: 'bloomberg',
+        title: 'Anthropic files for IPO on Nasdaq',
+        market: 'us' as const,
+      },
+    ];
+
+    for (const item of genuine) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
