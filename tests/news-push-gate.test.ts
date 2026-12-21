@@ -1570,3 +1570,97 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('A-share Volatility Clarification Notices, What-is-Moving Wraps, and Routine Generic NMPA Certificates', () => {
+  const leakedItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'A-share 3-day abnormal volatility notice with zero revenue disclaimer',
+      {
+        source: 'wallstreetcn',
+        title: '亚信集团：2026年12月17日、18日、21日连续3个交易日累计涨幅22.33%，累计涨幅偏离值23.36%，12月21日股价以涨停价收盘。截至公告披露日，公司不存在量子密码、量子技术相关在手订单，未产生营业收入，未对公司利润形成贡献。',
+        market: 'a',
+      },
+    ],
+    [
+      'A-share cumulative rally & turnover notice with immaterial revenue disclaimer',
+      {
+        source: 'wallstreetcn',
+        title: '三未信安：2026年11月10日至12月21日股价累计涨幅138.56%，日均换手率6.05%。抗量子密码产品尚未实现规模化收入，2026年前三季度相关收入为百万级、占营业收入比例较低，目前相关业务大多为小批量试点项目。',
+        market: 'a',
+      },
+    ],
+    [
+      'Investing.com What’s moving markets daily digest (Chinese)',
+      {
+        source: 'yahoo_finance_us',
+        title: '参议院通过人工智能芯片出口管制； OpenAI 暂停模型 - 是什么在推动市场发展',
+        content: 'Investing.com - Futures linked to the main U.S. stock indices point higher on Monday...',
+        market: 'us',
+      },
+    ],
+    [
+      'Investing.com What’s moving markets daily digest (English)',
+      {
+        source: 'investing',
+        title: 'Senate passes AI chip export controls; OpenAI pauses models - What’s moving markets',
+        market: 'us',
+      },
+    ],
+    [
+      'Routine domestic subsidiary NMPA generic tablet registration certificate',
+      {
+        source: 'wallstreetcn',
+        title: '中关村：下属公司北京华素制药股份有限公司收到国家药品监督管理局核准签发的《药品注册证书》，其研制的盐酸阿罗洛尔片（片剂，规格10mg）获批注册，适用于治疗原发性高血压（轻度-中度）、心绞痛、心动过速性心律失常、原发性震颤。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(leakedItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows innovative/FDA drug approvals and genuine single-day surges', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'eastmoney',
+          title: '复星医药：控股子公司药品获美国FDA突破性疗法认定并获批临床试验',
+          market: 'a',
+          symbols: ['600196'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '恒瑞医药：自主研发1类创新药获批上市，用于治疗晚期非小细胞肺癌',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '英伟达股价暴涨7.2%，单日市值创历史新高',
+          market: 'us',
+          symbols: ['NVDA.US'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

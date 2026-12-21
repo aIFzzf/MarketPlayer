@@ -80,7 +80,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|what['’]?s\s+moving\s+markets|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|[-—–]\s*是?什么在推动市场(?:发展)?\s*$|推动市场走势的因素\s*$/i,
   ],
   [
     'newsletter_or_digest',
@@ -217,7 +217,15 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+// A-share abnormal trading-volatility / risk-clarification notices disclaiming material revenue or orders
+const VOLATILITY_NOTICE_MARKER_RE = /(?:股票交易异常波动|连续\s*\d+\s*个交易日.{0,24}(?:累计涨幅|涨幅偏离值)|累计涨幅偏离值|日均换手率\s*\d+(?:\.\d+)?[%％]|股价(?:累计)?涨幅\s*\d+(?:\.\d+)?[%％].{0,40}换手率)/;
+const NO_MATERIAL_REVENUE_DISCLAIMER_RE = /(?:不存在.{0,20}(?:在手订单|相关订单|相关业务)|未产生(?:营业)?收入|未对(?:公司)?利润形成贡献|尚未实现规模化收入|占(?:公司)?(?:营业)?收入比例(?:较低|较小|极低)|尚处于.{0,10}(?:小批量|试点)阶段)/;
+
+// Routine domestic generic/supplemental NMPA registration notices lacking innovative/overseas catalysts
+const ROUTINE_NMPA_GENERIC_RE = /(?:药品注册证书|药品补充申请批准通知书|仿制药|一致性评价)/;
+const MATERIAL_DRUG_CATALYST_RE = /\b(?:fda|ema|pmda|mhra)\b|突破性疗法|优先审评|1类(?:创新)?药|创新药|临床试验|孤儿药/i;
+
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|连续\s*\d+\s*个交易日.{0,16}累计(?:涨幅|跌幅)|股价累计(?:涨幅|跌幅)|累计涨幅偏离值|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
 
 function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
@@ -269,6 +277,12 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
   if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {
     return 'routine_market_wrap';
+  }
+
+  if (VOLATILITY_NOTICE_MARKER_RE.test(cleanedCombined)
+    && NO_MATERIAL_REVENUE_DISCLAIMER_RE.test(cleanedCombined)
+    && !MEGA_CAP_RE.test(cleanedCombined)) {
+    return 'stock_volatility_clarification';
   }
 
   return null;
@@ -368,7 +382,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
       ' ',
     )
     .replace(
-      /(?:预计|预期|有望)(?:将)?对.{0,24}(?:公司)?(?:未来|后续|\d{4}年(?:度)?)?(?:经营)?业绩产生.{0,12}影响|\bexpected\s+to\s+(?:positively\s+)?impact\s+(?:future\s+)?(?:earnings|results|revenue)\b/gi,
+      /(?:预计|预期|有望)(?:将)?对.{0,24}(?:公司)?(?:未来|后续|\d{4}年(?:度)?)?(?:经营)?业绩产生.{0,12}影响|(?:未产生|尚未实现规模化|未形成|不产生).{0,12}(?:营业)?收入|未对(?:公司)?利润形成贡献|占(?:公司)?(?:营业)?收入比例(?:较低|较小|极低)|\bexpected\s+to\s+(?:positively\s+)?impact\s+(?:future\s+)?(?:earnings|results|revenue)\b/gi,
       ' ',
     );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
@@ -387,10 +401,16 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
-  const corpEventText = text.replace(
+  let corpEventText = text.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
+  if (ROUTINE_NMPA_GENERIC_RE.test(corpEventText)
+    && !MATERIAL_DRUG_CATALYST_RE.test(text)
+    && !MEGA_CAP_RE.test(text)
+    && dollarMillions < 1000) {
+    corpEventText = corpEventText.replace(/获批(?:注册)?/g, ' ');
+  }
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
     return {
