@@ -1570,3 +1570,117 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Local Non-Financial Enforcement, Syndicated Retail Blogs, and Mid-Sentence Explainer Guard', () => {
+  const leakedCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Local municipal postal administration investigation into unnamed courier',
+      {
+        source: 'wallstreetcn',
+        title: '青岛邮政管理部门依法对虚假“海外直邮”涉事快递企业立案调查',
+        content: '青岛市邮政管理局已依法对其立案调查。（央视）',
+        url: 'https://wallstreetcn.com/livenews/3218154',
+        market: 'macro',
+        symbols: [],
+      },
+    ],
+    [
+      'Motley Fool Fed rate-hike op-ed syndicated via Yahoo Finance',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普总统选择凯文·沃什来降息。相反，美联储已经两次加息——并且预计还会有两次加息。',
+        content: '原始标题: President Trump Picked Kevin Warsh to Cut Interest Rates. Instead, the Fed Has Raised Them Twice -- and Sees 2 More Hikes Coming.',
+        url: 'https://www.fool.com/investing/2026/12/20/president-trump-picked-kevin-warsh-to-cut-interest-rates-instead-the-fed-has-raised-them-twice-and-sees-2-more-hikes-coming/',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Motley Fool clickbait teaser on Tesla revenue',
+      {
+        source: 'yahoo_finance_us',
+        title: "Not Robotaxis. Not Energy. The Business Elon Musk Says Will Be 80% of Tesla's Revenue Doesn't Have a Single Paying Customer Yet.",
+        url: 'https://www.fool.com/investing/2026/12/18/not-robotaxis-not-energy-the-business-elon-musk-says-will-be-80-of-teslas-revenue-doesnt-have-a-single-paying-customer-yet/?.tsrc=rss',
+        market: 'us',
+        symbols: ['TSLA'],
+      },
+    ],
+    [
+      '24/7 Wall St syndicated commentary on Fed governor',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普表示他“想”解雇美联储加息鹰派丽莎·库克',
+        url: 'https://247wallst.com/investing/2026/12/19/trump-says-hed-like-to-fire-lisa-cook-the-feds-rate-hike-hawk/',
+        market: 'us',
+        symbols: [],
+      },
+    ],
+    [
+      'Mid-sentence "But Here’s Why" / "但这就是为什么" explainer',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Netflix 股价已下跌 45%，交易价格低廉，但这就是为什么需要谨慎的原因',
+        content: '原始标题: Netflix Stock Has Fallen 45% and Trades Cheap, But Here’s Why Caution Is Warranted',
+        url: 'https://finance.yahoo.com/news/netflix-stock-caution.html',
+        market: 'us',
+        symbols: ['NFLX'],
+      },
+    ],
+    [
+      'Comma-preceded Chinese "这就是为什么" explainer',
+      {
+        source: 'marketwatch',
+        title: '本周股市的大幅上涨如期而至。这些策略师认为，这就是为什么这种情况可能不会持续下去。',
+        content: "原始标题: This week's sharp stock market rally was right on schedule. Here's why it might not last, according to these strategists",
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(leakedCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows CSRC/listed-company investigations and authoritative rate decisions', () => {
+    const validInvestigations: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'eastmoney',
+          title: '被证监会立案调查 林州重机今日跌停',
+          market: 'a',
+          symbols: ['002535'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'eastmoney',
+          title: 'ST萃华：收到证监会立案调查通知书',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Fed holds rates steady at 5.25%-5.50%',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of validInvestigations) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
