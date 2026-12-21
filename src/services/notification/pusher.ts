@@ -142,9 +142,13 @@ function getQuotaBuckets(userId: string, now = new Date()) {
 }
 
 function hasRedisQuotaClient(): boolean {
-  return typeof redisClient?.get === 'function'
-    && typeof redisClient?.incr === 'function'
-    && typeof redisClient?.expire === 'function';
+  try {
+    return typeof redisClient?.get === 'function'
+      && typeof redisClient?.incr === 'function'
+      && typeof redisClient?.expire === 'function';
+  } catch {
+    return false;
+  }
 }
 
 async function hasNewsPushQuota(userId: string, importance: NewsImportanceScore): Promise<boolean> {

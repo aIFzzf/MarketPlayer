@@ -369,6 +369,14 @@ export function resetSemanticDedupCacheForTests(): void {
   semanticWindowByScope.clear();
 }
 
+function hasRedisSemanticClient(): boolean {
+  try {
+    return typeof redisClient?.get === 'function' && typeof redisClient?.setEx === 'function';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Claims a cross-source, cross-language semantic event within a 12-hour window.
  * Returns `true` if this is the first time the underlying event is seen in `scope`,
@@ -395,8 +403,7 @@ export async function claimSemanticEvent(
   }
 
   // 2. Check Redis exact semantic fingerprint / canonical bucket / eventKey (12h TTL) when get + setEx are available
-  const hasRedisGetSetEx = typeof redisClient?.get === 'function' && typeof redisClient?.setEx === 'function';
-  if (hasRedisGetSetEx) {
+  if (hasRedisSemanticClient()) {
     try {
       const redisKeys: string[] = [];
       if (fp.fingerprintKey) redisKeys.push(`news:sem:${scope}:${fp.fingerprintKey}`);
