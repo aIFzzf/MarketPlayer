@@ -34,9 +34,11 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   priorityNews(item: Partial<NewsItem>): NewsQualityResult;
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
   isRoutineDividendNotice(headlines: string[]): boolean;
+  isBareStatFragment(text: string): boolean;
+  matchNoiseStubReason(headlines: string[]): string | null;
 };
 
-export const { isDemoNews } = qualityFilter;
+export const { isDemoNews, isBareStatFragment } = qualityFilter;
 
 export function headlineKey(item: Partial<NewsItem>): string {
   const cleaned = stripHeadlineDecorations(item.title || '');
@@ -265,6 +267,11 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
   if (qualityFilter.isRoutineDividendNotice(cleanedHeadlines)) {
     return 'routine_dividend_notice';
+  }
+
+  const stubReason = qualityFilter.matchNoiseStubReason(cleanedHeadlines);
+  if (stubReason) {
+    return stubReason;
   }
 
   if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {

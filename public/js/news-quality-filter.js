@@ -12,6 +12,20 @@
   const fluff = /\b(commits? to|committed to|wins? awards?|named to|honored)\b|致力于|荣膺|荣获/i;
   const socialFluff = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
   const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;
+  const chineseDigestOrCalendar = /(?:^|[\s|｜])(?:华尔街见闻|财联社|东方财富|新浪|证券时报|每日|今日)?(?:财经)?早餐(?:\s*[|｜:：\d]|$)|(?:四大|三大)?证券报纸.{0,12}(?:头版头条|精华摘要)|头版头条内容精华摘要|^(?:提醒|预告)\s*[:：]\s*(?:日内|今日|本周|下周)?请重点关注/i;
+  const chineseEditorialOrClickbait = /(?:经济日报金观平|人民日报钟声|新华社新华时评|北京商报侃股|证券时报评论)\s*[:：]|^(?:北京商报|经济日报|证券日报|中国证券报|上海证券报)\s*[:：]\s*[^0-9\n]{4,30}(?:不可取|莫把|值得深思|不容忽视|事关重大|莫让|警惕)|(?:^|[，,\s])(?:大手笔|巨额|高额)分红.{0,6}(?:即将|马上|快要)到账/i;
+  const bareStatFragmentPattern = /^\s*[\u4e00-\u9fffA-Za-z·•_-]{1,8}\s+\d+(?:\.\d+)?\s*[%％][。.]?\s*$/;
+  const statMetricHint = /\b(?:cpi|ppi|gdp|pmi|pce|apr|apy|roe)\b|同比|环比|通胀|利率|失业率|增速|增长|下降|涨|跌|收益率|份额/i;
+  const isBareStatFragment = text => {
+    const s = (text || '').trim();
+    return Boolean(s) && bareStatFragmentPattern.test(s) && !statMetricHint.test(s);
+  };
+  const matchNoiseStubReason = headlines => {
+    if (headlines.some(h => isBareStatFragment(h))) return 'bare_stat_fragment';
+    if (headlines.some(h => chineseDigestOrCalendar.test(h))) return 'roundup_or_preview';
+    if (headlines.some(h => chineseEditorialOrClickbait.test(h))) return 'commentary_or_explainer';
+    return null;
+  };
   const productPr = /\b(launches?|unveils?|introduces?|rolls?\s+out|adds?\s+support\s+for|expands?\s+offering)\b|推出|上线|新增支持/i;
   const prWireSource = /fx\s*news\s*group|fxnewsgroup|finance\s*magnates|leaprate|pr\s*newswire|globenewswire|business\s*wire|accesswire|einpresswire/i;
   const prWireDateline = /\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
@@ -108,6 +122,10 @@
     if (roundupPreview.test(headline)) {
       return { pass: false, reason: 'roundup_or_preview', category: 'commentary' };
     }
+    const stubReason = matchNoiseStubReason(headlines);
+    if (stubReason) {
+      return { pass: false, reason: stubReason, category: 'commentary' };
+    }
     if (opinionSource.test(source) && sentiment.test(headline)) {
       return { pass: false, reason: 'source_opinion', category: 'commentary' };
     }
@@ -131,5 +149,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isBareStatFragment, matchNoiseStubReason };
 });

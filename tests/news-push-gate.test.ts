@@ -1522,6 +1522,31 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
         market: 'a',
       },
     ],
+    [
+      'Chinese morning digest wrap bundling macro catalyst keywords',
+      {
+        source: 'wallstreetcn',
+        title: '华尔街见闻早餐 | 2026年12月21日',
+        content: '美联储宣布降息25个基点，美国CPI同比上涨2.7%',
+        market: 'macro',
+      },
+    ],
+    [
+      'Newspaper op-ed commentary column mentioning rate cuts or tariffs',
+      {
+        source: 'wallstreetcn',
+        title: '经济日报金观平：稳妥应对关税冲击与美联储降息周期',
+        market: 'macro',
+      },
+    ],
+    [
+      'Bare numeric percentage fragment from live wire',
+      {
+        source: 'wallstreetcn',
+        title: '韩国 83.5%。',
+        market: 'macro',
+      },
+    ],
   ];
 
   it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
