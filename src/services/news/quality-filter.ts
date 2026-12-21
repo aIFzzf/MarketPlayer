@@ -52,7 +52,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:社论|评论|观点|专栏|解读|科普|盘点|深度|视频|直播|为什么|为何|如何|查看|一览|一图看懂|图解)[:：\s]?/u,
+    /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:社论|评论|观点|专栏|解读|科普|盘点|深度|视频|直播|为什么|为何|如何|查看|一览|一图看懂|图解)[:：\s]?|[（(]\s*(?:podcast|播客)\s*[)）]/iu,
   ],
   [
     'commentary_or_explainer',
@@ -120,7 +120,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
 const MARKET_RESEARCH_PR_RE = /\b(?:global\s+(?:market|strategic\s+business|industry)\s+report(?:\s+\d{4}(?:[-–]\d{4})?)?|market\s+(?:size|forecast|share)\s+report)\b|全球(?:战略业务|市场|行业)报告|\b(?:researchandmarkets(?:\.com)?|marketsandmarkets|grandviewresearch|mordorintelligence|technavio|reportlinker)\b|\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
 
 // Routine daily price recaps without concrete major catalyst (>=5% move, earnings, rate decision, etc.)
-const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌/i;
+const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌|(?:港股|A股|沪深|美股|欧股|亚太股市|日股|韩股)(?:今日|全天|早盘|午盘)?(?:收盘|收评|午评|早盘|盘前)[：:，,]\s*(?:三大指数|恒生(?:科技)?指数|上证指数|深证成指|创业板指|科创50|沪指|深成指|道指|标普|纳指|欧股|日经|多数|集体|涨跌|高开|低开|微涨|微跌|收涨|收跌)|三大指数(?:集体)?(?:收涨|收跌|高开|低开|平开|涨跌互现)|(?:恒生(?:科技)?指数|上证指数|深证成指|创业板指|科创50|沪指|深成指)(?:全天|半日|早盘|午盘|收盘)?(?:收涨|收跌|收报|高开|低开)\s*\d/i;
 
 // Minor regional central bank / non-market-moving personnel news
 const MINOR_REGIONAL_PERSONNEL_RE = /\b(?:ukraine|argentina|nigeria|egypt|kenya|peru|chile|colombia|romania|hungary|poland|czech|iceland|pakistan|sri\s+lanka|zambia|ghana)\b.{0,80}\b(?:central\s+bank\s+(?:chief|governor|head|official)|acting\s+central\s+bank|replace\s+(?:likely\s+next\s+)?acting)\b/i;
@@ -226,6 +226,20 @@ function hasMajorPriceMove5Pct(text: string): boolean {
 
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
 
+const CLAUSE_SPLIT_RE = /(?<!\d),(?!\d)|[，。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/;
+const MAJOR_PRICE_SUBJECT_RE = /(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i;
+
+// Keep subject and >=5% move in the same comma/sentence clause so small-cap movers inside a
+// market-close wrap never get paired with an earlier index name.
+function hasClauseMajorPriceMove(text: string): boolean {
+  return text
+    .split(CLAUSE_SPLIT_RE)
+    .some(clause =>
+      hasMajorPriceMove5Pct(clause)
+      && (MAJOR_PRICE_SUBJECT_RE.test(clause) || MEGA_CAP_RE.test(clause)),
+    );
+}
+
 function matchHardNoise(item: Partial<NewsItem>): string | null {
   const headlines = extractHeadlines(item);
   if (!headlines.length) return 'missing_title';
@@ -267,7 +281,7 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
     return 'routine_dividend_notice';
   }
 
-  if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {
+  if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasClauseMajorPriceMove(cleanedCombined)) {
     return 'routine_market_wrap';
   }
 
@@ -426,15 +440,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     }
   }
 
-  // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
-  // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
-  const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
-  const hasClauseMajorMove = priceMoveClauses.some(clause =>
-    hasMajorPriceMove5Pct(clause)
-    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
-      || MEGA_CAP_RE.test(clause)),
-  );
-  if (hasClauseMajorMove) {
+  if (hasClauseMajorPriceMove(text)) {
     return {
       category: 'corporate_catalyst',
       baseScore: MEGA_CAP_RE.test(text) ? 80 : 76,
