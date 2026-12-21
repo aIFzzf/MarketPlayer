@@ -1570,3 +1570,123 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Editorial Macro Columns, Reaction Wraps, Think-Tank Forecasts, Trailing Weekly Recaps, and Personnel Approvals', () => {
+  const leakedCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Bloomberg Charting the Global Economy column',
+      {
+        source: 'bloomberg',
+        title: '绘制全球经济图：欧洲央行、日本央行加息',
+        content: '原始标题: Charting the Global Economy: ECB, BOJ Hike',
+        market: 'macro',
+      },
+    ],
+    [
+      'Bloomberg World Economy Latest column',
+      {
+        source: 'bloomberg',
+        title: '世界经济最新动态：欧洲央行、日本央行年底加息',
+        market: 'macro',
+      },
+    ],
+    [
+      'Reuters investor reaction wrap',
+      {
+        source: 'reuters',
+        title: '投资者对日本央行加息决定的反应',
+        content: '原始标题: Investors react to Bank of Japan rate hike decision',
+        market: 'macro',
+      },
+    ],
+    [
+      'Think-tank baseline next-year GDP forecast',
+      {
+        source: 'wallstreetcn',
+        title: '中国社科院：基准情形下明年我国GDP增速约为4.5%-4.6%',
+        market: 'macro',
+      },
+    ],
+    [
+      'Yahoo Finance trailing 1-week move + deal speculation',
+      {
+        source: 'yahoo_finance_us',
+        title: 'B. Riley 表示，Reddit 的更新“平息”了 Google 交易猜测，一周内飙升 14%',
+        content: '原始标题: B. Riley Says Reddit Updates Quiet Google Deal Speculation, Surges 14% in a Week',
+        market: 'us',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'Weekly cumulative sector index recap',
+      {
+        source: 'wallstreetcn',
+        title: '周五（12月18日），美股光通信与网络指数涨0.67%，报85.18点，本周累计上涨16.01%。 周五当天，成分股AXT股份收涨6.9%',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine corporate executive appointment approval',
+      {
+        source: 'wallstreetcn',
+        title: '江飚获批担任建信投资总裁',
+        market: 'macro',
+      },
+    ],
+    [
+      'Domestic commodity futures close wrap mentioning apple futures',
+      {
+        source: 'wallstreetcn',
+        title: '商品期货收盘，液化气主力合约涨超5%，瓦楞原纸、多晶硅涨超4%，原油、苹果、甲醇、集运欧线涨超3%。焦炭跌超3%，焦煤跌超2%。',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(leakedCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine official GDP prints, regulatory drug/M&A approvals, and genuine Apple moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '中国第三季度GDP同比增长4.8%，预期4.7%',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'eastmoney',
+          title: '复星医药：控股子公司药品获美国FDA突破性疗法认定并获批临床试验',
+          market: 'a',
+          symbols: ['600196'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple shares surge 6.2% after quarterly iPhone sales beat estimates',
+          market: 'us',
+          symbols: ['AAPL'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
