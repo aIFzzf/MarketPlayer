@@ -567,6 +567,63 @@ describe('Per-User Push Rate Limiter & Structured Formatting', () => {
     expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(6);
   });
 
+  it('does not let earlier critical bursts across hours starve standard 24h quota', async () => {
+    const now = Date.now();
+    // Simulate 9 critical + 5 standard pushes in earlier hours (>1h ago, within 24h) -> total=14, stdDay=5
+    const seededEvents = [
+      ...Array.from({ length: 9 }, (_, i) => ({ ts: now - (i + 2) * 3600 * 1000, critical: true })),
+      ...Array.from({ length: 5 }, (_, i) => ({ ts: now - (i + 2) * 3600 * 1000, critical: false })),
+    ];
+    redisStore.set(`news:push:rate:events:${testUser.id}`, JSON.stringify(seededEvents));
+
+    const standards = [
+      makeNews({ source: 'google_news', title: 'Apple shares jump 6% after product demand surge', market: 'us', symbols: ['AAPL.US'] }),
+      makeNews({ source: 'google_news', title: 'FDA approves new treatment for cancer therapy', market: 'us', symbols: ['PFE.US'] }),
+      makeNews({ source: 'google_news', title: 'Company files for bankruptcy after debt default', market: 'us', symbols: ['XYZ.US'] }),
+    ];
+    for (const item of standards) {
+      await pushRawNewsToSubscribers(item);
+    }
+
+    // Standard quota (maxPerHour=3, maxPer24h=12) was not exhausted, so all 3 standard items must pass
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(3);
+
+    // 4th standard item in the same rolling hour is still blocked
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'google_news',
+      title: 'GameStop 申请发行 6 亿股新股',
+      market: 'us',
+      symbols: ['GME.US'],
+    }));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(3);
+  });
+
+  it('uses a rolling 24h window in Redis and recovers when Redis quota JSON is malformed', async () => {
+    const now = Date.now();
+    // 14 pushes from >24h ago must age out of the rolling 24h window automatically
+    const expiredEvents = Array.from({ length: 14 }, (_, i) => ({
+      ts: now - 24 * 3600 * 1000 - (i + 1) * 1000,
+      critical: i >= 12,
+    }));
+    redisStore.set(`news:push:rate:events:${testUser.id}`, JSON.stringify(expiredEvents));
+
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'reuters',
+      title: 'FOMC cuts interest rates by 50 bps in emergency decision',
+      market: 'macro',
+    }));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+
+    // Corrupted JSON in Redis must not throw or block delivery
+    redisStore.set(`news:push:rate:events:${testUser.id}`, '{corrupt-json');
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'bloomberg',
+      title: 'OPEC+ announces 2 million barrel oil output cut',
+      market: 'macro',
+    }));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(2);
+  });
+
   it('still allows concrete signed ceasefire agreements through geopolitics_trade', () => {
     const scored = scoreNewsImportance({
       source: 'reuters',
