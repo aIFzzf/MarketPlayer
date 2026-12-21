@@ -73,8 +73,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['ueda', /\bueda\b|植田和男/i],
 
   // Countries / Regions
-  ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概/i],
-  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美方|华盛顿|白宫/i],
+  ['china', /\b(?:china|chinese|beijing|prc)\b|中国|中國|北京(?!时间|時間)|中方|中概/i],
+  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美國|美方|华盛顿|華盛頓|白宫|白宮/i],
   ['eu', /\b(?:european\s+union|eurozone|eu\b)\b|欧盟|欧元区/i],
   ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
   ['iran', /\biran(?:ian)?\b|伊朗/i],
@@ -101,11 +101,15 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['googl', /\b(?:google|alphabet|googl)\b|谷歌/i],
   ['meta', /\b(?:meta\s+platforms|meta)\b/i],
   ['amzn', /\b(?:amazon|amzn|aws)\b|亚马逊/i],
-  ['tsmc', /\b(?:tsmc|tsm)\b|台积电/i],
+  ['tsmc', /\b(?:tsmc|tsm)\b|台积电|台積電/i],
   ['amd', /\bamd\b/i],
+  ['intel', /\b(?:intel|intc)\b|英特尔|英特爾/i],
   ['asml', /\basml\b|阿斯麦/i],
-  ['tencent', /\btencent\b|腾讯/i],
-  ['baba', /\b(?:alibaba|baba)\b|阿里巴巴|阿里/i],
+  ['tencent', /\btencent\b|腾讯|騰訊/i],
+  ['baba', /\b(?:alibaba|baba)\b|阿里巴巴|阿里(?!山)/i],
+  ['bytedance', /\bbytedance\b|字节跳动|字節跳動/i],
+  ['samsung', /\bsamsung\b|三星/i],
+  ['sk_hynix', /\bsk\s*hynix\b|sk海力士|海力士/i],
   ['btc', /\b(?:bitcoin|btc)\b|比特币/i],
   ['eth', /\b(?:ethereum|eth)\b|以太坊/i],
   ['gold', /\b(?:gold|bullion|xau(?:usd)?)\b|黄金/i],
@@ -113,11 +117,17 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['sp500', /\b(?:s&p\s*500|sp500|spy)\b|标普\s*500|标准普尔\s*500/i],
 
   // Core Catalysts / Actions
-  ['chip', /\b(?:computing\s+chips?|ai\s+chips?|semiconductors?|chips?|gpus?)\b|计算芯片|芯片|半导体|算力/i],
+  ['ai', /\b(?:artificial\s+intelligence|ai)\b|人工智能/i],
+  ['chip', /\b(?:computing\s+chips?|ai\s+chips?|semiconductors?|chips?|gpus?|memory\s+chips?)\b|计算芯片|芯片|半导体|半導體|算力|晶片|記憶體|内存/i],
   ['export', /\bexport(?:s|ed|ing)?\b|出口/i],
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
   ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制/i],
+  ['order_cut', /\b(?:cut(?:s|ting)?|slash(?:es|ing)?|reduc(?:e[sd]?|ing)|cancel(?:s|led|ing)?)\s+(?:[\w-]+\s+){0,3}orders?\b|(?:砍|削减|削減|缩减|縮減|取消).{0,16}(?:订单|訂單|长单|長單)/i],
+  ['trading_halt', /\b(?:trading\s+halt(?:ed)?|halt(?:s|ed)?\s+trading|suspend(?:s|ed|ing)?\s+trading)\b|停牌|复牌|復牌/i],
+  ['major_matter', /\bmajor\s+(?:matter|restructuring|transaction)\b|重大事项|重大事項|重大资产重组|筹划/i],
+  ['control_change', /\bchange\s+(?:of|in)\s+control\b|控制权变更|控制權變更|实际控制人|实控人/i],
+  ['equity_move', /\b(?:stocks?|shares?|equities)\s+(?:fall|drop|sink|slide|tumble|rally|surge|jump|rise)\b|(?:股票|股价|股價|板块|板塊).{0,8}(?:下跌|下挫|走低|暴跌|大跌|上涨|上漲|大涨|大漲|飙升|飆升)/i],
   ['rate_cut', /\b(?:rate\s+cuts?|cuts?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|slashes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|lowers?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|降息|下调(?:[\u4e00-\u9fff]{0,4})?利率|将利率下调/i],
   ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
   ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged)\b|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
@@ -154,6 +164,22 @@ const STOP_WORDS = new Set([
 
 const PREVIEW_OR_REMINDER_RE =
   /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
+
+const CORPORATE_ENTITY_TOKENS = new Set([
+  'nvda', 'aapl', 'tsla', 'msft', 'googl', 'meta', 'amzn', 'tsmc', 'amd',
+  'intel', 'asml', 'tencent', 'baba', 'bytedance', 'samsung', 'sk_hynix',
+]);
+
+const NON_ISSUER_PREFIX_RE = /^(?:提醒|预告|快讯|突发|独家|更新|整点回顾|点评|分析|观点|解读|观察|报道|市场|今天|今日|最新|重磅|消息|通知|研究显示|数据|机构|媒体|外媒|专家|业内|分析师|商务部|证监会|央行|美联储|欧洲央行|日本央行|中国央行|英国央行|国务院|发改委|财政部|工信部|两部门|美国参议院|参议院|众议院)$/;
+
+function extractCorporateIssuerPrefix(cleaned: string): string | null {
+  const m = cleaned.match(/^([*＊]?(?:ST)?[\u4e00-\u9fff]{2,8})\s*[:：]/u);
+  if (!m) return null;
+  const candidate = m[1].trim();
+  if (NON_ISSUER_PREFIX_RE.test(candidate)) return null;
+  if (/(?:社|报|台|网|局|委|部|院|所|厅|署|会|行)$/.test(candidate)) return null;
+  return candidate.toLowerCase();
+}
 
 export interface SemanticFingerprint {
   normalizedTitle: string;
@@ -205,6 +231,10 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
         canonicalSet.add('rate');
       }
     }
+  }
+  const issuerPrefix = extractCorporateIssuerPrefix(cleaned);
+  if (issuerPrefix) {
+    canonicalSet.add(`issuer:${issuerPrefix}`);
   }
 
   // Extract lexical tokens (English words >= 3 chars + CJK 2-grams) for fallback similarity
@@ -310,9 +340,30 @@ function hasConflictingFigures(a: SemanticFingerprint, b: SemanticFingerprint): 
   return areFigureSetsConflicting(a.numericSignatures, b.numericSignatures);
 }
 
+function extractCorporateEntities(fp: SemanticFingerprint): Set<string> {
+  const entities = new Set<string>();
+  for (const token of fp.canonicalTokens) {
+    if (CORPORATE_ENTITY_TOKENS.has(token) || token.startsWith('issuer:')) {
+      entities.add(token);
+    }
+  }
+  return entities;
+}
+
+function hasDisjointCorporateEntities(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const entitiesA = extractCorporateEntities(a);
+  const entitiesB = extractCorporateEntities(b);
+  if (!entitiesA.size || !entitiesB.size) return false;
+  for (const entity of entitiesA) {
+    if (entitiesB.has(entity)) return false;
+  }
+  return true;
+}
+
 export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFingerprint): number {
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return 0;
   if (hasConflictingFigures(a, b)) return 0;
+  if (hasDisjointCorporateEntities(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
   const canonicalJaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
   const lexicalJaccard = jaccardSimilarity(a.lexicalTokens, b.lexicalTokens);
@@ -328,6 +379,7 @@ export function areSemanticallyDuplicate(
 
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
   if (hasConflictingFigures(a, b)) return false;
+  if (hasDisjointCorporateEntities(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
   if (a.canonicalTokens.length >= 3 && b.canonicalTokens.length >= 3) {
@@ -340,6 +392,12 @@ export function areSemanticallyDuplicate(
 
   if (a.lexicalTokens.length >= 4 && b.lexicalTokens.length >= 4) {
     if (jaccardSimilarity(a.lexicalTokens, b.lexicalTokens) >= 0.72) return true;
+    if (Math.min(a.lexicalTokens.length, b.lexicalTokens.length) >= 6) {
+      const lexShared = a.lexicalTokens.filter(t => b.lexicalTokens.includes(t)).length;
+      if (lexShared >= 6 && overlapCoefficient(a.lexicalTokens, b.lexicalTokens) >= 0.78) {
+        return true;
+      }
+    }
   }
 
   return false;

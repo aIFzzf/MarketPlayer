@@ -134,4 +134,56 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates concise A-share flash headlines against verbose official filing notices for the same issuer', async () => {
+    const wscnNotice = {
+      source: 'wallstreetcn',
+      title: 'ST龙元：接相关方通知，正在筹划涉及公司的重大事项，公司股票自2026年12月21日开市起停牌，预计停牌不超过1个交易日，复牌日为2026年12月22日。该事项仍处筹划阶段，具体方案仍在商讨论证中，能否实施尚存较大不确定性。',
+    };
+    const eastmoneyFlash = {
+      source: 'eastmoney',
+      title: 'ST龙元：筹划重大事项 股票自12月21日起停牌',
+    };
+    const otherIssuerHalt = {
+      source: 'eastmoney',
+      title: '君亭酒店再度筹划控制权变更，12月21日起停牌，前次湖北文旅入主已终止',
+    };
+
+    const flashFp = buildSemanticFingerprint(eastmoneyFlash);
+    expect(flashFp.canonicalTokens).toEqual(expect.arrayContaining(['issuer:st龙元', 'major_matter', 'trading_halt']));
+    expect(areSemanticallyDuplicate(wscnNotice, eastmoneyFlash)).toBe(true);
+    expect(areSemanticallyDuplicate(eastmoneyFlash, otherIssuerHalt)).toBe(false);
+
+    expect(await claimSemanticEvent('push:cjk-flash', wscnNotice)).toBe(true);
+    expect(await claimSemanticEvent('push:cjk-flash', eastmoneyFlash)).toBe(false);
+    expect(await claimSemanticEvent('push:cjk-flash', otherIssuerHalt)).toBe(true);
+  });
+
+  it('does not falsely collapse distinct corporate or regional chip export stories via shared generic policy tokens', async () => {
+    const cnbcSenateBill = {
+      source: 'cnbc',
+      title: '参议院在英伟达丑闻中批准人工智能芯片出口管制法案，并将其发送给众议院',
+    };
+    const yahooHkOrderCuts = {
+      source: 'yahoo_finance_hk',
+      title: '美加大出口管制衝擊AI算力！阿里、騰訊與字節跳動齊砍三星SK海力士記憶體長單',
+    };
+    const bloombergJapanDip = {
+      source: 'bloomberg',
+      title: '由于担心美国出口管制，日本芯片设备股票下跌',
+    };
+
+    const hkFp = buildSemanticFingerprint(yahooHkOrderCuts);
+    expect(hkFp.canonicalTokens).toEqual(
+      expect.arrayContaining(['ai', 'baba', 'bytedance', 'chip', 'export', 'order_cut', 'restriction', 'samsung', 'sk_hynix', 'tencent']),
+    );
+
+    expect(areSemanticallyDuplicate(cnbcSenateBill, yahooHkOrderCuts)).toBe(false);
+    expect(areSemanticallyDuplicate(cnbcSenateBill, bloombergJapanDip)).toBe(false);
+    expect(areSemanticallyDuplicate(yahooHkOrderCuts, bloombergJapanDip)).toBe(false);
+
+    expect(await claimSemanticEvent('push:distinct-chip', cnbcSenateBill)).toBe(true);
+    expect(await claimSemanticEvent('push:distinct-chip', yahooHkOrderCuts)).toBe(true);
+    expect(await claimSemanticEvent('push:distinct-chip', bloombergJapanDip)).toBe(true);
+  });
 });
