@@ -681,4 +681,32 @@ describe('Bloomberg Market Classification Fix', () => {
       url: 'https://finance.eastmoney.com/a/202612183959010779.html',
     });
   });
+
+  it('drops bare numeric fragments and untitled chart captions from WallstreetCN Live while keeping valid flashes', () => {
+    const feed: GlobalMediaFeedConfig = {
+      id: 'wscn_test',
+      source: 'wallstreetcn',
+      sourceTier: 'tier1',
+      url: 'https://api.example.com/wscn',
+      format: 'wscn_json',
+      defaultMarket: 'macro',
+      limit: 10,
+    };
+
+    const items = parseWallstreetCNLiveItems(
+      {
+        data: {
+          items: [
+            { id: 3218148, title: '', content_text: '韩国 83.5%。', display_time: 1797439000 },
+            { id: 3218149, title: '', content_text: '中国即将发行或正在发行的地方政府债', display_time: 1797439000 },
+            { id: 3218147, title: '', content_text: '韩国12月进口20天同比 27.8%，前值 39.4%。', display_time: 1797439000 },
+            { id: 3218144, title: '', content_text: '石四药集团：阿奇霉素通过欧盟CEP认证。', display_time: 1797439000 },
+          ],
+        },
+      },
+      feed,
+    );
+
+    expect(items.map(i => i.externalId)).toEqual(['wscn:3218147', 'wscn:3218144']);
+  });
 });

@@ -241,4 +241,29 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    [{ title: '韩国 83.5%。', source: 'wallstreetcn' }, 'bare_stat_fragment'],
+    [{ title: '华尔街见闻早餐 | 2026年12月21日', content: '美联储降息预期升温，国债收益率走低', source: 'wallstreetcn' }, 'roundup_or_preview'],
+    [{ title: '东方财富财经早餐 12月21日周一', source: 'eastmoney' }, 'roundup_or_preview'],
+    [{ title: '12月21日国内四大证券报纸、重要财经媒体头版头条内容精华摘要', source: 'eastmoney' }, 'roundup_or_preview'],
+    [{ title: '提醒：日内请重点关注（以下均为北京时间）', source: 'wallstreetcn' }, 'roundup_or_preview'],
+    [{ title: '经济日报金观平：防止资本异化为创新“堵门人”', source: 'wallstreetcn' }, 'commentary_or_explainer'],
+    [{ title: '北京商报侃股：莫把机构调研当投资背书', source: 'eastmoney' }, 'commentary_or_explainer'],
+    [{ title: '北京商报：募资长期“躺平”不可取', source: 'eastmoney' }, 'commentary_or_explainer'],
+    [{ title: '大手笔分红 即将到账！', source: 'eastmoney' }, 'commentary_or_explainer'],
+  ])('filters out bare fragments, Chinese morning digests, calendar stubs, and op-eds: %j', (item, expectedReason) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it.each([
+    { title: '韩国12月进口20天同比 27.8%，前值 39.4%。', source: 'wallstreetcn' },
+    { title: '石四药集团：阿奇霉素通过欧盟CEP认证。', source: 'wallstreetcn' },
+    { title: '信达生物：拟15亿元现金全资收购浦合医药', source: 'eastmoney' },
+    { title: '美国CPI 3.2%', source: 'reuters' },
+  ])('preserves concrete data releases and company catalysts: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
 });
