@@ -1570,3 +1570,107 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Strategist Recommendations, Pre-Data Market Wraps, and Historical Retrospectives Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Sell-side strategist BoE rate-cycle recommendation (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '高盛策略师建议投资者押注英国央行加息周期接近尾声',
+        market: 'macro',
+      },
+    ],
+    [
+      'Sell-side strategist BoE rate-cycle recommendation (EN)',
+      {
+        source: 'bloomberg',
+        title: 'Goldman Sachs strategists recommend investors bet Bank of England rate hike cycle is nearing an end',
+        market: 'macro',
+      },
+    ],
+    [
+      'VIP pre-data inflation wrap ("ahead of key U.S. inflation data")',
+      {
+        source: 'vip_social',
+        title: '[VIP·美联储] 在美国关键通胀数据公布之前，美元走软，金价上涨',
+        content: 'Gold rises on softer dollar ahead of key U.S. inflation data   CNBC\n\n原始标题: [VIP·美联储] Gold rises on softer dollar ahead of key U.S. inflation data',
+        market: 'macro',
+        symbols: ['GC=F', 'SPY.US'],
+      },
+    ],
+    [
+      'English pre-CPI market wrap without VIP tag',
+      {
+        source: 'reuters',
+        title: 'Gold steady, dollar edges lower ahead of key US CPI report',
+        market: 'macro',
+      },
+    ],
+    [
+      'Historical retrospective column with truncated English snippet (CN)',
+      {
+        source: 'google_news_macro',
+        title: '美联储刚刚在 12 月的抛售期间加息。历史告诉我们 2027 年可能会发生什么。',
+        content: '<a href="https://news.google.com/rss/articles/example" target="_blank">The Fed Just Raised Rates During a December Sell</a>',
+        market: 'macro',
+      },
+    ],
+    [
+      'Historical retrospective column (EN)',
+      {
+        source: 'google_news_macro',
+        title: "The Fed Just Raised Rates During a December Selloff. Here's What History Says Could Happen in 2027.",
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    await pushVipBreakingNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine central bank rate decisions, inflation prints, and >=5% shocks ahead of macro releases', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '英国央行宣布维持基准利率在4.75%不变',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '美国11月CPI同比上涨2.7%，低于市场预期',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple shares plunge 8% ahead of US CPI release after supply warning',
+          market: 'us',
+          symbols: ['AAPL.US'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
