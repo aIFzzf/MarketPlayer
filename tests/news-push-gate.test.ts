@@ -1522,6 +1522,30 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
         market: 'a',
       },
     ],
+    [
+      'HK market close wrap with routine index move and small-cap >5% movers in later comma clauses',
+      {
+        source: 'wallstreetcn',
+        title: '港股收盘，恒生科技指数收涨2.53%，恒生指数收涨0.95%，迅策涨超42%，MINIMAX涨超13%，小鹏集团涨超13%。',
+        market: 'hk',
+      },
+    ],
+    [
+      'US pre-market index wrap with small-cap >5% mover in separate comma clause',
+      {
+        source: 'wallstreetcn',
+        title: '美股盘前，纳指期货涨0.4%，标普500指数涨0.2%，某小盘股涨超18%。',
+        market: 'us',
+      },
+    ],
+    [
+      'Translated Bloomberg podcast episode with trailing podcast marker',
+      {
+        source: 'bloomberg',
+        title: '奇怪的事情：图兹谈 20 年后的破坏工资（播客）',
+        market: 'us',
+      },
+    ],
   ];
 
   it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
@@ -1557,6 +1581,22 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
           source: 'wallstreetcn',
           title: '宁德时代：签订锂电设备采购合同，金额120亿元，预计对2027年经营业绩产生积极影响',
           market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'scmp',
+          title: '人工智能药物发现推动扩张报道，金斯瑞股价在香港飙升 13%',
+          market: 'hk',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '港股收盘，恒生指数大跌5.8%',
+          market: 'hk',
         },
         'corporate_catalyst',
       ],
