@@ -1570,3 +1570,114 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Index-Earnings Punditry, Retrospective Crypto Thefts, Editorial Move Commentary, and Orderly Chair Succession Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'TV pundit S&P earnings commentary naming mega-caps (Talkington)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Talkington 表示，英伟达、博通、微软和美光将实现标准普尔盈利“预期 16% 增长的一半”',
+        content: '原始标题: Nvidia, Broadcom, Microsoft and Micron Will Deliver “Half of the Expected 16% Growth” in S&P Earnings, Talkington Says',
+        market: 'us',
+        symbols: ['MSFT'],
+      },
+    ],
+    [
+      'Strategist AI capex vs S&P earnings rule-of-thumb commentary (Goldman)',
+      {
+        source: 'yahoo_finance_us',
+        title: '高盛表示，每“500 亿美元的人工智能资本支出”都会为标普盈利增加一个百分点。每次超大规模削减都会达到指数',
+        content: '原始标题: Every “$50 Billion of AI CapEx” Adds About a Point to S&P Earnings, Goldman Says. Each Hyperscaler Cut Hits Index',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Stale five-month-later follow-up on Coldcard BTC theft',
+      {
+        source: 'yahoo_finance_btc',
+        title: 'Coldcard 比特币盗窃案：5 个月后，被盗 8400 万美元的 BTC 中的 73% 仍完好无损',
+        content: '原始标题: Coldcard Bitcoin Theft: 73% of Stolen $84M in BTC Remains Untouched Five Months Later',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Editorial risk commentary referencing Nvidia 12% rally',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Nvidia 股价上涨 12% 暴露了挥之不去的风险',
+        content: "原始标题: Nvidia Stock's 12% Rally Exposes a Lingering Risk",
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Routine A-share board-chair retirement handover with elected successor',
+      {
+        source: 'wallstreetcn',
+        title: '光迅科技：董事长黄宣泽辞职，胡强高当选新任董事长',
+        content: '光迅科技公告，黄宣泽先生按有关干部管理规定，达到退出干部岗位的年龄，申请辞去公司董事、董事长等职务。公司选举胡强高先生为第八届董事会董事长。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    await pushVipBreakingNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine breaking crypto hacks, Goldman company earnings, >=5% catalyst moves, and abrupt CEO exits', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'coindesk',
+          title: 'Bybit 遭遇黑客攻击，价值 14 亿美元的以太坊被盗',
+          market: 'btc',
+          symbols: ['ETH'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Goldman Sachs reports Q4 earnings beat estimates on trading surge',
+          market: 'us',
+          symbols: ['GS'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '电力生产商Vistra美股盘前上涨5.5%，此前公司宣布与亚马逊支持的X-energy公司签署联合开发协议',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: '首席执行官本特森辞职后太阳国际股价暴跌',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
