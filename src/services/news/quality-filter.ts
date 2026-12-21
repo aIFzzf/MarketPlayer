@@ -217,6 +217,18 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
+// Editorial risk/analysis commentary framed around a past percentage move (not breaking price action)
+const EDITORIAL_MOVE_COMMENTARY_RE = /(?:股价|股票|股指|指数)?(?:上涨|下跌|飙升|暴跌|反弹|大涨|大跌)\s*(?:逾|超|近)?\s*\d+(?:\.\d+)?[%％]\s*(?:暴露了?|凸显了?|揭示了?|反映出?|说明了?).{0,16}(?:风险|隐患|问题|隐忧|担忧|脆弱)|\b(?:stocks?|shares?)(?:'s|s')?\s+\d+(?:\.\d+)?%\s+(?:rally|surge|jump|drop|fall|slump|slide)\s+(?:exposes?|reveals?|highlights?|shows?|signals?|raises?\s+(?:questions?|concerns?))\b/i;
+
+// Retrospective time-lagged follow-ups on historical hacks/thefts (not live breaking security shocks)
+const STALE_RETROSPECTIVE_HACK_RE = /\b(?:(?:two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:weeks?|months?|years?)\s+(?:later|after|ago)|remains?\s+(?:untouched|unmoved|dormant))\b|(?:(?:\d+|两|三|四|五|六|七|八|九|十)\s*个?(?:周|月|年)(?:后|之后|前)|仍(?:完好无损|未移动|处于休眠))/i;
+
+// Index-level aggregate earnings commentary from TV pundits or sell-side strategists
+const INDEX_EARNINGS_PUNDIT_RE = /\b(?:s&p(?:\s+500)?|nasdaq|dow|index|market)\s+earnings\b|标普(?:500)?(?:指数)?盈利|指数盈利|大盘盈利/i;
+
+// Orderly non-mega-cap board-chair handover announcing an immediate successor in the same notice
+const ORDERLY_CHAIR_SUCCESSION_RE = /(?:董事长|董事会主席)[^。；;\n]{0,20}(?:辞职|离职|卸任)[，,\s]*(?:选举|推选)?[^。；;\n]{0,20}(?:当选|接任|任)(?:新任)?(?:董事长|董事会主席)/g;
+
 const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
 
 function hasMajorPriceMove5Pct(text: string): boolean {
@@ -269,6 +281,10 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
   if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {
     return 'routine_market_wrap';
+  }
+
+  if (EDITORIAL_MOVE_COMMENTARY_RE.test(cleanedCombined)) {
+    return 'editorial_move_commentary';
   }
 
   return null;
@@ -345,7 +361,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     const isEtfFlow = /\b(?:etf|spot\s+etf)\b|现货\s*ETF/i.test(text)
       && (/\b(?:approves?|approved|rejects?|rejected|outflows?|inflows?)\b|获批|批准|净流出|净流入|流出|流入/i.test(text))
       && (dollarMillions >= 300 || /\b(?:approves?|approved|rejects?|rejected)\b|获批|批准/i.test(text));
-    const isMajorHack = /\b(?:hack(?:ed)?|exploit(?:ed)?|stolen|breach)\b|黑客|被盗|攻击/i.test(text) && dollarMillions >= 20;
+    const isMajorHack = /\b(?:hack(?:ed)?|exploit(?:ed)?|stolen|breach)\b|黑客|被盗|攻击/i.test(text)
+      && dollarMillions >= 20
+      && !STALE_RETROSPECTIVE_HACK_RE.test(text);
     const isSecCrypto = /\b(?:sec|cftc|doj)\b|监管|证监会/i.test(text) && /\b(?:approves?|rejects?|sues?|charges?|ruling|settlement|enforcement)\b|获批|起诉|裁决|和解|执法/i.test(text);
     const isBigMove = !/\b(?:family'?s?\s+(?:massive\s+)?crypto\s+portfolio|crypto\s+portfolio|personal\s+fortune|net\s+worth)\b|(?:家族|个人).{0,12}(?:加密货币)?投资组合|个人净资产|身家/i.test(text)
       && hasMajorPriceMove5Pct(text);
@@ -375,6 +393,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
   const isMegaCap = MEGA_CAP_RE.test(text);
   if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
+    && !INDEX_EARNINGS_PUNDIT_RE.test(text)
     && earningsSubject.test(corpEarningsText)
     && earningsEvidence.test(corpEarningsText)) {
     const hasGuidanceOrBigMove = /\bguidance\b|指引/i.test(corpEarningsText) || hasMajorPriceMove5Pct(text);
@@ -387,10 +406,13 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
-  const corpEventText = text.replace(
+  let corpEventText = text.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
+  if (!MEGA_CAP_RE.test(text) && !hasMajorPriceMove5Pct(text)) {
+    corpEventText = corpEventText.replace(ORDERLY_CHAIR_SUCCESSION_RE, '');
+  }
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
     return {
