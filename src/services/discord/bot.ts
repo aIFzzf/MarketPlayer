@@ -111,18 +111,24 @@ export async function startDiscordBot(): Promise<void> {
     handlersRegistered = true;
   }
 
-  const loginPromise = Promise.race([
-    new Promise<void>((resolve, reject) => {
-      discordClient.once('ready', () => {
-        logger.info(`Discord Bot online: ${discordClient.user?.tag}`);
-        resolve();
-      });
-      discordClient.login(config.DISCORD_BOT_TOKEN).catch(reject);
-    }),
-    new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('Discord login timeout after 20s')), 20000)
-    ),
-  ]).finally(() => {
+  let timer: NodeJS.Timeout | undefined;
+  let onReady: (() => void) | undefined;
+  const loginPromise = new Promise<void>((resolve, reject) => {
+    onReady = () => {
+      logger.info(`Discord Bot online: ${discordClient.user?.tag}`);
+      resolve();
+    };
+    discordClient.once('ready', onReady);
+    timer = setTimeout(() => reject(new Error(`Discord login timeout after ${LOGIN_TIMEOUT_MS / 1000}s`)), LOGIN_TIMEOUT_MS);
+    discordClient.login(config.DISCORD_BOT_TOKEN).catch(reject);
+  }).catch(async (error: unknown) => {
+    // 登录超时后 discord.js 仍会在后台重试网关握手，其超时会以 uncaughtException 冒出。
+    // 主动销毁连接，由 startDiscordBotInBackground 统一退避重连。
+    if (onReady) discordClient.off('ready', onReady);
+    try { await discordClient.destroy(); } catch { /* 已断开 */ }
+    throw error;
+  }).finally(() => {
+    if (timer) clearTimeout(timer);
     if (!discordClient.isReady()) {
       startPromise = null;
     }
@@ -130,6 +136,58 @@ export async function startDiscordBot(): Promise<void> {
 
   startPromise = loginPromise;
   return loginPromise;
+}
+
+const LOGIN_TIMEOUT_MS = 20000;
+const RETRY_BASE_MS = 60_000;
+const RETRY_MAX_MS = 15 * 60_000;
+let retryTimer: NodeJS.Timeout | null = null;
+let retryStopped = false;
+
+/** Token 无效或未配置时重试没有意义 */
+function isPermanentLoginError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'TokenInvalid' || code === 'TokenMissing' || code === 'DisallowedIntents';
+}
+
+export function discordRetryDelayMs(attempt: number): number {
+  return Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1));
+}
+
+/**
+ * 后台启动 Discord：首次失败后按 1–2–4–8–15 分钟退避重试，不阻塞启动，也不会因网络问题退出进程。
+ * 返回首次尝试的结果（true = 已上线）。
+ */
+export async function startDiscordBotInBackground(start: () => Promise<void> = startDiscordBot): Promise<boolean> {
+  retryStopped = false;
+  const attempt = async (n: number): Promise<boolean> => {
+    retryTimer = null;
+    if (retryStopped) return false;
+    try {
+      await start();
+      if (n > 1) logger.info(`Discord Bot reconnected after ${n} attempts`);
+      return true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (isPermanentLoginError(error)) {
+        logger.warn(`Discord Bot disabled (${message}); not retrying`);
+        return false;
+      }
+      if (retryStopped) return false;
+      const delay = discordRetryDelayMs(n);
+      logger.warn(`Discord Bot unavailable (${message}); retry #${n + 1} in ${Math.round(delay / 1000)}s`);
+      retryTimer = setTimeout(() => { void attempt(n + 1); }, delay);
+      retryTimer.unref?.();
+      return false;
+    }
+  };
+  return attempt(1);
+}
+
+export function stopDiscordBotRetry(): void {
+  retryStopped = true;
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = null;
 }
 
 function registerDiscordHandlers(): void {

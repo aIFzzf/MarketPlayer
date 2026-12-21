@@ -7,7 +7,10 @@ jest.mock('../src/config', () => ({ config: { NODE_ENV: 'test', PREFERRED_BROKER
 jest.mock('../src/db/postgres', () => ({ initPostgres: jest.fn(), closePostgres: jest.fn() }));
 jest.mock('../src/db/redis', () => ({ initRedis: jest.fn(), closeRedis: jest.fn() }));
 jest.mock('../src/db/migrations/runner', () => ({ runMigrations: jest.fn() }));
-jest.mock('../src/services/discord/bot', () => ({ startDiscordBot: jest.fn(), discordClient: { destroy: jest.fn() } }));
+jest.mock('../src/services/discord/bot', () => ({
+  startDiscordBotInBackground: jest.fn().mockResolvedValue(true), stopDiscordBotRetry: jest.fn(),
+  discordClient: { destroy: jest.fn() },
+}));
 jest.mock('../src/queues/news-queue', () => ({ newsWorker: { run: jest.fn().mockResolvedValue(undefined), isRunning: jest.fn(() => false), close: jest.fn() }, newsQueue: { close: jest.fn() } }));
 jest.mock('../src/queues/order-queue', () => ({ orderWorker: { run: jest.fn().mockResolvedValue(undefined), isRunning: jest.fn(() => false), close: jest.fn() }, orderQueue: { close: jest.fn() } }));
 jest.mock('../src/queues/remind-queue', () => ({ remindWorker: { run: jest.fn().mockResolvedValue(undefined), isRunning: jest.fn(() => false), close: jest.fn() }, remindQueue: { close: jest.fn() } }));

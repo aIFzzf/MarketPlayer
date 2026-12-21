@@ -6,7 +6,7 @@ import { initRedis, closeRedis } from './db/redis';
 import { runMigrations } from './db/migrations/runner';
 import { Server } from 'http';
 import { ScheduledTask } from 'node-cron';
-import { startDiscordBot, discordClient } from './services/discord/bot';
+import { startDiscordBotInBackground, stopDiscordBotRetry, discordClient } from './services/discord/bot';
 import { newsWorker, newsQueue } from './queues/news-queue';
 import { orderWorker, orderQueue } from './queues/order-queue';
 import { remindWorker, remindQueue } from './queues/remind-queue';
@@ -46,13 +46,10 @@ export async function bootstrap() {
     await runMigrations();
     await slTpEngine.start();
     
-    // 3. 启动 Discord Bot
+    // 3. 启动 Discord Bot（失败不阻塞启动，后台退避重连）
     logger.info('Starting Discord Bot...');
-    try {
-      await startDiscordBot();
-    } catch (error: any) {
-      logger.warn('Discord Bot failed to start, continuing without Discord...');
-      logger.warn(`Discord error: ${error.message}`);
+    if (!(await startDiscordBotInBackground())) {
+      logger.warn('Discord Bot not online yet, continuing; reconnecting in background');
     }
     
     // 4. 启动 BullMQ Workers（使用 autorun: false，确保在 Postgres/Redis/迁移就绪后再开始消费）
@@ -154,6 +151,7 @@ export function shutdown(): Promise<void> {
     await Promise.all([newsWorker, orderWorker, remindWorker, deliveryWorker]
       .map(worker => close('worker', () => worker.close())));
     await close('SL/TP engine', () => slTpEngine.stop());
+    stopDiscordBotRetry();
     await close('Discord client', () => discordClient.destroy());
     await Promise.all([newsQueue, orderQueue, remindQueue, deliveryQueue]
       .map(queue => close('queue', () => queue.close())));
