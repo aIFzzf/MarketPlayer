@@ -56,7 +56,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
+    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|,\s*(?:but|and)\s+here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|[，,]\s*(?:但|而)?|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
   ],
   [
     'retail_pundit_clickbait',
@@ -153,6 +153,20 @@ const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rum
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
+
+// Syndicated retail stock-picker / op-ed blogs that must never trigger push alerts
+const SYNDICATED_RETAIL_BLOG_PUSH_RE =
+  /\b(?:motley\s+fool|24\/?7\s*wall\s*st\.?|fool\.com|247wallst\.com)\b|(?:https?:\/\/)?(?:www\.)?(?:fool\.com|247wallst\.com)\//i;
+
+// Non-financial local administrative enforcement (e.g. postal/sanitation bureaus against unnamed entities)
+const FINANCIAL_OR_MARKET_REGULATOR_RE =
+  /\b(?:sec|fda|doj|ftc|cftc|finra)\b|证监会|证监局|上交所|深交所|北交所|港交所|交易所|金融监管|银保监|央行|人民银行|市场监管总局|反垄断|药监局|国家发改委|商务部|财政部|工信部|网信办/i;
+const NON_MARKET_ENFORCEMENT_AGENCY_RE =
+  /(?:邮政|文旅|卫健|城管|交警|消防|环保|水务|住建|教育|农业|林业|气象|地震|民政|体育|广电|新闻出版|版权|海事|边检)(?:管理(?:局|部门)|局|委|厅|部门)/;
+const UNNAMED_LOCAL_ENFORCEMENT_TARGET_RE =
+  /涉事.{0,8}(?:企业|公司|机构|人员|商家|网点|门店|快递|平台)/;
+const LISTED_INVESTIGATION_SUBJECT_RE =
+  /(?:\*?ST[^\s，。：:]{1,8}|上市公司|\b\d{6}\b|\d{4,5}\.HK|[A-Z]{2,5}\.(?:US|SH|SZ|HK))/;
 
 // ─── Source Authority Tiers ─────────────────────────────────────────────────────
 
@@ -282,7 +296,7 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
-function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
+function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEventMatch | null {
   const rawText = headlines.join(' | ');
   const text = headlines.map(stripHeadlineDecorations).join(' | ');
   const dollarMillions = parseDollarSizeMillions(text);
@@ -387,10 +401,20 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
-  const corpEventText = text.replace(
+  // Also strip non-financial local bureau investigations into unnamed entities (e.g. municipal postal probes).
+  const hasListedInvestigationTarget = Boolean(item?.symbols?.length)
+    || MEGA_CAP_RE.test(text)
+    || LISTED_INVESTIGATION_SUBJECT_RE.test(text);
+  const isNonMarketLocalInvestigation = !FINANCIAL_OR_MARKET_REGULATOR_RE.test(text)
+    && !hasListedInvestigationTarget
+    && (NON_MARKET_ENFORCEMENT_AGENCY_RE.test(text) || UNNAMED_LOCAL_ENFORCEMENT_TARGET_RE.test(text));
+  let corpEventText = text.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
+  if (isNonMarketLocalInvestigation) {
+    corpEventText = corpEventText.replace(/立案调查/g, '');
+  }
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
     return {
@@ -485,6 +509,18 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     };
   }
 
+  const pushOriginText = `${item.source || ''}\n${item.url || ''}\n${headlines.join('\n')}`;
+  if (SYNDICATED_RETAIL_BLOG_PUSH_RE.test(pushOriginText)) {
+    return {
+      score: 15,
+      tier: 'low',
+      pushEligible: false,
+      rejectReason: 'syndicated_retail_blog',
+      sourceTier,
+      authorityBonus,
+    };
+  }
+
   // Run baseline browser filter (with VIP bypass stripped so VIP must also pass noise checks)
   const nonVipProbe: Partial<NewsItem> = {
     ...item,
@@ -522,7 +558,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     };
   }
 
-  const coreMatch = matchCoreEvent(headlines);
+  const coreMatch = matchCoreEvent(headlines, item);
   if (!coreMatch) {
     const score = Math.min(60, 40 + authorityBonus);
     return {
