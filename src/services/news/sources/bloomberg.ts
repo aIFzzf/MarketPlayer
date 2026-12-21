@@ -2,7 +2,7 @@ import { proxyAwareFetch } from '../../../utils/http';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { logger } from '../../../utils/logger';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, normalizeRssComparableText, parseRSSItems, sanitizeRssContent } from '../utils/rss';
 
 const FEEDS = [
   { section: 'markets', query: 'markets OR stocks' },
@@ -30,33 +30,6 @@ export function resetBloombergFeedCache(): void {
 
 export function canonicalizeBloombergUrl(rawUrl: string): string {
   return canonicalizeNewsUrl(rawUrl);
-}
-
-function normalizeTitleKey(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/['"`“”‘’]/g, '')
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
-    .trim();
-}
-
-function sanitizeGoogleFallbackContent(description: string, headline: string): string | undefined {
-  if (!description.trim()) return undefined;
-  const plain = description
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!plain) return undefined;
-  const isGoogleStub = /https?:\/\/news\.google\.com\//i.test(description);
-  const plainWithoutPublisher = plain.replace(/\s*Bloomberg(?:\.com)?\s*$/i, '').trim();
-  if (
-    isGoogleStub &&
-    (!plainWithoutPublisher || normalizeTitleKey(plainWithoutPublisher) === normalizeTitleKey(headline))
-  ) {
-    return undefined;
-  }
-  return plain;
 }
 
 const SYMBOL_PATTERNS: [string, RegExp][] = [
@@ -109,7 +82,7 @@ export function extractBloombergSymbols(title: string, content = ''): string[] {
   return SYMBOL_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([symbol]) => symbol);
 }
 
-async function fetchFeed(url: string, section: string, isGoogleFallback: boolean): Promise<Partial<NewsItem>[]> {
+async function fetchFeed(url: string, section: string): Promise<Partial<NewsItem>[]> {
   const now = Date.now();
   const cached = feedCache.get(url);
   if (cached) {
@@ -142,9 +115,7 @@ async function fetchFeed(url: string, section: string, isGoogleFallback: boolean
       const parsed = parseRSSItems(await response.text()).map(({ title, link, description, publishedAt }) => {
         const headline = title.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '');
         const cleanUrl = canonicalizeBloombergUrl(link);
-        const content = isGoogleFallback
-          ? sanitizeGoogleFallbackContent(description, headline)
-          : (description || undefined);
+        const content = sanitizeRssContent(description, headline);
         const market = classifyBloombergMarket(headline, content ?? '', section);
         return {
           source: 'bloomberg',
@@ -201,14 +172,13 @@ async function fetchFeed(url: string, section: string, isGoogleFallback: boolean
  */
 export async function fetchBloombergNews(market?: Market): Promise<Partial<NewsItem>[]> {
   const batches = await Promise.all(FEEDS.map(async ({ section, query }) => {
-    const direct = await fetchFeed(`https://feeds.bloomberg.com/${section}/news.rss`, section, false);
+    const direct = await fetchFeed(`https://feeds.bloomberg.com/${section}/news.rss`, section);
     if (direct.length > 0) return direct.map(item => ({ item, isFallback: false }));
 
     const search = encodeURIComponent(`site:bloomberg.com (${query}) when:1d`);
     const fallback = await fetchFeed(
       `https://news.google.com/rss/search?q=${search}&hl=en-US&gl=US&ceid=US:en`,
       section,
-      true,
     );
     return fallback.map(item => ({ item, isFallback: true }));
   }));
@@ -226,7 +196,7 @@ export async function fetchBloombergNews(market?: Market): Promise<Partial<NewsI
   const deduped: Array<{ item: Partial<NewsItem>; isFallback: boolean }> = [];
   for (const entry of orderedForDedup) {
     const { item } = entry;
-    const titleKey = item.title ? normalizeTitleKey(item.title) : '';
+    const titleKey = item.title ? normalizeRssComparableText(item.title) : '';
     const keys = [
       item.url ? `url:${item.url}` : '',
       titleKey ? `title:${titleKey}` : '',
