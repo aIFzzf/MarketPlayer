@@ -1570,3 +1570,86 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Central-Bank Preview, Scenario Forecast, and Editorial Column Push Guard', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  const speculativeCentralBankItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Barron’s Fed rate-hike preview (CN + EN)',
+      {
+        source: 'google_news_macro',
+        title: "美联储准备 21 年来首次 1 月加息 - Barron's",
+        content: "原始标题: The Fed Is Poised for Its First January Rate Hike in 21 Years - Barron's",
+        market: 'macro',
+      },
+    ],
+    [
+      'FT Monetary Policy Radar editorial BoJ forecast',
+      {
+        source: 'ft',
+        title: '日本央行暂时维持季度加息',
+        content: 'Read the BoJ’s December forecast from the FT’s Monetary Policy Radar team\n\n原始标题: Bank of Japan to stick with quarterly rate rises for now',
+        market: 'macro',
+      },
+    ],
+    [
+      'Kitco conditional FOMC 2027 rate-hike speculation',
+      {
+        source: 'google_news_macro',
+        title: '随着情况的发展，联邦公开市场委员会 (FOMC) 的鸽派取代鹰派，美联储可能在 2027 年上半年加息 75 个基点或保持稳定 - Kitco',
+        content: '原始标题: Federal Reserve may hike 75 bps or hold steady in H1 2027 as conditions evolve while doves replace hawks on FOMC - Kitco',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT central-scenario BoE forecast',
+      {
+        source: 'ft',
+        title: '英格兰银行将于二月份加息，然后在中央情景下暂停',
+        content: '原始标题: Bank of England to raise rates in February and then pause in a central scenario',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(speculativeCentralBankItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows enacted G5 rate decisions and official hawkish policymaker remarks', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Fed raises interest rates by 25 bps to curb inflation',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '欧洲央行管委Simkus：不认为这是加息周期的终点。进一步紧缩的时机将取决于数据。',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

@@ -142,6 +142,11 @@ const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批)
 // Implied-path macro commentary or pundit-attributed columns that are not concrete policy actions
 const MACRO_COMMENTARY_SPECULATION_RE = /意味着.{0,24}(?:将|会)(?:逐步|继续|开始|放缓|暂停)?(?:加息|降息)|\bmeans\s+.{0,40}\bwill\s+(?:gradually\s+|continue\s+to\s+)?(?:hike|cut|raise|lower)\b|——\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s*$/u;
 
+// Central-bank rate-move previews, conditional "may hike/cut" speculation, and editorial scenario forecasts
+const CB_FORECAST_SPECULATION_RE = /\bmay\s+(?:hike|cut|raise|lower|hold\s+steady|keep\s+rates?|pause)\b|\b(?:is\s+)?poised\s+(?:for|to)\s+(?:its\s+|a\s+|an\s+)?(?:first|next|another|\d+|rate|hike|cut|raise|lower)\b|\bin\s+(?:a\s+)?(?:central|base|upside|downside)\s+scenario\b|\bto\s+(?:raise|cut|hike|lower)\s+rates?\s+in\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)\b|\bto\s+stick\s+with\s+quarterly\s+rate\s+(?:rises?|hikes?|cuts?)\s+for\s+now\b|(?:美联储|欧洲央行|欧央行|日本央行|日央行|英国央行|英央行|英格兰银行|中国央行|人民银行|央行).{0,24}(?:准备|酝酿|可能(?:在|于)[^，。]{0,20}|将在[一二三四五六七八九十\d]+月份?|将于[一二三四五六七八九十\d]+月份?).{0,20}(?:加息|降息|降准|保持稳定|按兵不动|暂停)|(?:在)?(?:中央|基准|乐观|悲观)情景下|暂时维持季度(?:加息|降息)/iu;
+
+const EDITORIAL_FORECAST_CONTENT_RE = /\b(?:monetary\s+policy\s+radar|read\s+the\s+[^.\n]{0,40}\bforecast\s+from)\b/i;
+
 // Generic long-horizon macro opinion / punditry without concrete data release or policy action
 const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4})|将无法在\s*\d{4}\s*年重回|或将持续至|但\s*\d{4}\s*年看起来(?:有所不同|不同)|\b(?:slump|slowdown|weakness)\s+(?:to|will)\s+(?:persist|last|continue)\s+(?:until|through)\b|\bwill\s+fail\s+to\s+reclaim\b|\b\d{4}\s+looks\s+(?:very\s+)?different\b/i;
 
@@ -509,8 +514,9 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     PUSH_SPECULATION_RE.test(h)
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
     || POLITICAL_CB_JAWBONING_RE.test(h)
+    || CB_FORECAST_SPECULATION_RE.test(h)
     || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),
-  );
+  ) || EDITORIAL_FORECAST_CONTENT_RE.test(item.content || '');
   if (hasSpeculation) {
     return {
       score: 30,
