@@ -1,4 +1,5 @@
 import { RssFeedCache } from '../utils/rss-feed-cache';
+import { resetGoogleNewsThrottleForTests } from '../utils/google-news-throttle';
 import { canonicalizeNewsUrl } from '../utils/rss';
 /**
  * 宏观经济数据源（新市场分类：'macro'）
@@ -17,6 +18,7 @@ const macroFeedCache = new RssFeedCache();
 
 export function resetMacroNewsCacheForTests(): void {
   macroFeedCache.clear();
+  resetGoogleNewsThrottleForTests();
 }
 
 async function fetchMacroRSS(
