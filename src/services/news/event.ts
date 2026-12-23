@@ -6,7 +6,7 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 
 const LEADING_DECORATION_RE = /^(?:(?:🔴|⚡|🚨|🔥|📢)\s*)+/u;
 const VIP_PREFIX_RE = /^\[VIP[·•・][^\]]{1,24}\]\s*/iu;
-const BREAKING_PREFIX_RE = /^(?:breaking|exclusive|alert|update\s*\d*|flash|快讯|突发|独家|更新)\s*[:：\-—–]\s*/iu;
+const BREAKING_PREFIX_RE = /^(?:breaking(?:\s+news)?|exclusive|alert|update\s*\d*|flash|快讯|突发|打破|独家|更新)\s*[:：\-—–|｜]\s*/iu;
 const BRACKET_TAG_RE = /^(?:【(?:快讯|突发|独家|重磅|财联社|华尔街见闻|金十)】\s*)+/u;
 
 // Trailing outlet/publisher suffixes common in Google News, Yahoo, and syndicated RSS feeds.
@@ -63,8 +63,8 @@ export function stripHeadlineDecorations(rawTitle: string): string {
 
 const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   // Leaders / Officials
-  ['trump', /\b(?:donald\s+)?trump\b|特朗普|川普/i],
-  ['xi', /\bxi(?:\s+jinping)?\b|习近平/i],
+  ['trump', /\b(?:donald\s+)?trump\b|特朗普|川普|特习/i],
+  ['xi', /\bxi(?:\s+jinping)?\b|习近平|特习/i],
   ['powell', /\b(?:jerome\s+)?powell\b|鲍威尔/i],
   ['warsh', /\b(?:kevin\s+)?warsh\b|沃什/i],
   ['musk', /\b(?:elon\s+)?musk\b|马斯克/i],
@@ -73,8 +73,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['ueda', /\bueda\b|植田和男/i],
 
   // Countries / Regions
-  ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概/i],
-  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美方|华盛顿|白宫/i],
+  ['china', /\b(?:china|chinese|beijing|prc|sino)\b|中国|北京(?!时间)|中方|中概|中美(?!洲|元)|美中(?!不足)/i],
+  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美方|华盛顿|白宫|中美(?!洲|元)|美中(?!不足)/i],
   ['eu', /\b(?:european\s+union|eurozone|eu\b)\b|欧盟|欧元区/i],
   ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
   ['iran', /\biran(?:ian)?\b|伊朗/i],
@@ -142,7 +142,9 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['inflow', /\binflows?\b|净流入|流入/i],
   ['hack', /\b(?:hack(?:ed|s)?|exploit(?:ed)?|stolen|breach)\b|黑客|被盗/i],
   ['output_cut', /\b(?:supply\s+cuts?|output\s+cuts?|production\s+cuts?)\b|减产/i],
-  ['war', /\b(?:air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|war\s+escalat)/i],
+  ['trade_truce', /\btrade\s+(?:truce|d[eé]tente|pause)\b|贸易休战|关税休战/i],
+  ['extend', /\bextend(?:s|ed|ing|sion)?\b|延长|延期|展期/i],
+  ['war', /\b(?:air\s*strikes?|missile\s+strikes?|invasion|ceasefire|(?<!trade\s+)truce|war\s+escalat)|空袭|导弹袭击|入侵|停火|战争升级/i],
 ];
 
 const STOP_WORDS = new Set([
@@ -162,6 +164,22 @@ export interface SemanticFingerprint {
   numericSignatures: string[];
   isPreview?: boolean;
   fingerprintKey: string | null;
+}
+
+const WORD_DURATION_NUMBERS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
+  seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5,
+  六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12,
+};
+
+function parseDurationNumber(raw: string): number | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (/^\d+$/.test(trimmed)) {
+    const n = Number(trimmed);
+    return n > 0 ? n : null;
+  }
+  return WORD_DURATION_NUMBERS[trimmed] ?? null;
 }
 
 export function extractNumericSignatures(text: string): string[] {
@@ -188,6 +206,21 @@ export function extractNumericSignatures(text: string): string[] {
     const num = Number(m[1]);
     if (num >= 10) sigs.add(`$${Number((num / 10).toFixed(2))}b`);
     else sigs.add(`$${Math.round(num * 100)}m`);
+  }
+  for (const m of normalized.matchAll(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\s*[- ]?months?\b/g)) {
+    const n = parseDurationNumber(m[1]);
+    if (n !== null) sigs.add(`${n}mo`);
+  }
+  for (const m of normalized.matchAll(/(十一|十二|一|二|两|三|四|五|六|七|八|九|十|\d+)\s*个月/g)) {
+    const n = parseDurationNumber(m[1]);
+    if (n !== null) sigs.add(`${n}mo`);
+  }
+  if (/(?<![上下])半年|\bhalf[- ]a[- ]year\b/.test(normalized)) {
+    sigs.add('6mo');
+  }
+  for (const m of normalized.matchAll(/(\d+)\s*天|\b(\d+)\s*[- ]?days?\b/g)) {
+    const n = Number(m[1] || m[2]);
+    if (n > 0) sigs.add(`${n}d`);
   }
   return [...sigs].sort();
 }
@@ -272,11 +305,13 @@ function overlapCoefficient(a: string[], b: string[]): number {
   return intersection / Math.min(setA.size, setB.size);
 }
 
-type FigureUnitFamily = '%' | 'bps' | '$';
+type FigureUnitFamily = '%' | 'bps' | '$' | 'mo' | 'd';
 
 function figureUnitFamily(sig: string): FigureUnitFamily {
   if (sig.endsWith('%')) return '%';
   if (sig.endsWith('bps')) return 'bps';
+  if (sig.endsWith('mo')) return 'mo';
+  if (sig.endsWith('d')) return 'd';
   return '$';
 }
 
@@ -294,7 +329,7 @@ function isSubset(smaller: Set<string>, larger: Set<string>): boolean {
  */
 export function areFigureSetsConflicting(sigsA: readonly string[], sigsB: readonly string[]): boolean {
   if (!sigsA.length || !sigsB.length) return false;
-  const families: FigureUnitFamily[] = ['%', 'bps', '$'];
+  const families: FigureUnitFamily[] = ['%', 'bps', '$', 'mo', 'd'];
   for (const family of families) {
     const setA = new Set(sigsA.filter(sig => figureUnitFamily(sig) === family));
     const setB = new Set(sigsB.filter(sig => figureUnitFamily(sig) === family));
