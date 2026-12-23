@@ -1570,3 +1570,100 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Explainer Tails, Retail Analyst Clickbait, and GDP-Share Commentary Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'MarketWatch chip-export bill warning with Here’s how explainer tail (CN/EN)',
+      {
+        source: 'marketwatch',
+        title: '特朗普警告称，一致通过的芯片出口法案可能会引发“大规模贸易战”。以下是他仍然可能破坏这一法案的方法。',
+        content: 'Trump warns a unanimous chip-export bill could spark a ‘large-scale trade war.’ Here’s how he could still derail it.',
+        market: 'macro',
+      },
+    ],
+    [
+      'MarketWatch chip-export bill warning with Here’s how explainer tail (EN only)',
+      {
+        source: 'marketwatch',
+        title: 'Trump warns a unanimous chip-export bill could spark a ‘large-scale trade war.’ Here’s how he could still derail it.',
+        market: 'macro',
+      },
+    ],
+    [
+      'Retail analyst clickbait with Can Plunge / 可能暴跌',
+      {
+        source: 'yahoo_finance_us',
+        title: '请注意以下内容：据精选华尔街分析师称，股市中最热门的两只人工智能应用股票在新的一年里可能暴跌 61%',
+        content: "原始标题: Look Out Below: 2 of the Stock Market's Hottest AI Application Stocks Can Plunge Up to 61% in the New Year, According to Select Wall Street Analysts",
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Translated-only Chinese analyst plunge clickbait without 原始标题',
+      {
+        source: 'yahoo_finance_us',
+        title: '股市中最热门的两只人工智能应用股票在新的一年里可能暴跌 61%',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'AI investment GDP-share analytical commentary (CN/EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '人工智能投资占美国 GDP 增长的“接近一个百分点”。放慢速度会损害英伟达和经济',
+        content: '原始标题: AI Investment Is Worth “Close to a Percentage Point” of US GDP Growth. Slowing It Hurts Nvidia and the Economy',
+        market: 'us',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'AI investment GDP-share analytical commentary (CN only)',
+      {
+        source: 'yahoo_finance_us',
+        title: '人工智能投资占美国 GDP 增长的“接近一个百分点”。放慢速度会损害英伟达和经济',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine official GDP data releases and enacted chip export controls', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: '美国三季度GDP同比增长2.8%，高于预期',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: '美国商务部宣布扩大对华AI芯片出口管制，立即生效',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
