@@ -1570,3 +1570,104 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Constituent Index Wraps, Bank Multi-Year Rate Forecasts, and Minor Economy CB Guard', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Wallstreetcn US preliminary index wrap with non-mega-cap constituent >=5% move',
+      {
+        source: 'wallstreetcn',
+        title: '标普500指数初步收涨0.77%，科技板块涨超1.3%，工业板块涨超1.2%，电信板块跌约0.1%。 纳斯达克100指数初步收涨1.2%，成分股中，CoreWeave初步收涨6.7%，英伟达涨4.5%，西部数据、希捷科技、SpaceX、AMD至少涨2.7%。',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Wallstreetcn intraday Nasdaq-100 constituent list with downstream mega-cap ticker <3%',
+      {
+        source: 'wallstreetcn',
+        title: '纳斯达克100指数涨幅扩大至1%。成分股CoreWeave涨7.6%，英伟达涨3.9%，SpaceX涨3.3%目前表现第三，西部数据、希捷科技、博通、奈飞、Nebius集团、Rocket Lab等至多涨2.7%紧随其后，新思科技跌超0.8%，Axon、Autodesk跌1.8%。',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Bloomberg MUFG 2027 US 2-year yield forecast on Fed rate cuts',
+      {
+        source: 'bloomberg',
+        title: '三菱日联金融集团预计，由于美联储降息，2027 年美国两年期国债收益率将为 3.75%',
+        content: 'Mitsubishi UFJ Financial Group Inc. predicts the two-year US Treasury yield will fall to 3.75% by the end of next year as the Federal Reserve is forced to cut interest rates.\n\n原始标题: MUFG Sees US Two-Year Yield at 3.75% in 2027 on Fed Rate Cuts',
+        market: 'macro',
+      },
+    ],
+    [
+      'Wall Street bank S&P / Fed rate forecast for next year',
+      {
+        source: 'reuters',
+        title: 'Goldman Sachs expects S&P 500 to reach 7,500 by the end of next year on Fed rate cuts',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor Latin American central bank rate hike (Uruguay)',
+      {
+        source: 'bloomberg',
+        title: '通胀率高于目标 乌拉圭将关键利率上调至 6.25%',
+        content: '原始标题: Uruguay Hikes Key Rate to 6.25% Amid Above-Target Inflation',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine split-comma >=5% mega-cap moves and G5 central-bank decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '英伟达股价大涨，涨幅超7.2%',
+          market: 'us',
+          symbols: ['NVDA.US'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'Nvidia shares jump, surging 6.5% after earnings beat',
+          market: 'us',
+          symbols: ['NVDA.US'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'ECB cuts deposit rate by 25 bps to 2.50%',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

@@ -129,10 +129,10 @@ const MINOR_REGIONAL_PERSONNEL_RE = /\b(?:ukraine|argentina|nigeria|egypt|kenya|
 const ROUTINE_BANK_SUPERVISION_RE = /\b(?:enforcement\s+actions?|cease\s+and\s+desist|consent\s+orders?|written\s+agreements?|prohibition\s+orders?|removal\s+and\s+prohibition|civil\s+money\s+penalt(?:y|ies))\b|执法行动|书面协议|禁止令/i;
 
 // Minor regional / small-economy central bank prefixes that must not match generic "央行" as a G5 central bank
-const MINOR_REGIONAL_CB_RE = /(?:台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)(?:联邦|储备|国家)?央行|\b(?:rbnz|rba|riksbank|norges\s+bank|danmarks\s+nationalbank|czech\s+national\s+bank|bank\s+of\s+(?:korea|canada|mexico|israel|thailand|poland|russia|taiwan)|central\s+bank\s+of\s+(?:the\s+republic\s+of\s+)?china\s*\(taiwan\)|bangko\s+sentral)\b/gi;
+const MINOR_REGIONAL_CB_RE = /(?:台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|乌拉圭|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)(?:联邦|储备|国家)?央行|\b(?:rbnz|rba|riksbank|norges\s+bank|danmarks\s+nationalbank|czech\s+national\s+bank|bank\s+of\s+(?:korea|canada|mexico|israel|thailand|poland|russia|taiwan)|central\s+bank\s+of\s+(?:the\s+republic\s+of\s+)?china\s*\(taiwan\)|bangko\s+sentral)\b/gi;
 
 // Regional economies / non-G5 central banks whose generic "央行/central bank" rate moves must not masquerade as G5 policy
-const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)|\b(?:taiwan|focus\s+taiwan|philippines?|bangko\s+sentral|thailand|indonesia|malaysia|vietnam|south\s+korea|singapore|new\s+zealand|australia|canada|switzerland|sweden|norway|denmark|iceland|poland|czech|hungary|romania|ukraine|russia|turkey|israel|south\s+africa|nigeria|kenya|egypt|brazil|mexico|chile|argentina|colombia|peru|pakistan|sri\s+lanka|rbnz|rba|riksbank|norges\s+bank|banxico|bok|boc|bsp|cbc)\b/i;
+const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|乌拉圭|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)|\b(?:taiwan|focus\s+taiwan|philippines?|bangko\s+sentral|thailand|indonesia|malaysia|vietnam|south\s+korea|singapore|new\s+zealand|australia|canada|switzerland|sweden|norway|denmark|iceland|poland|czech|hungary|romania|ukraine|russia|turkey|israel|south\s+africa|nigeria|kenya|egypt|brazil|mexico|chile|argentina|colombia|peru|uruguay|pakistan|sri\s+lanka|rbnz|rba|riksbank|norges\s+bank|banxico|bok|boc|bsp|cbc)\b/i;
 
 const EXPLICIT_G5_CB_RE = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|英国央行|英央行|鲍威尔|拉加德|植田和男/i;
 
@@ -153,6 +153,14 @@ const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rum
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
+
+// Sell-side banks / brokerages issuing multi-year yield, rate-path, or index forecasts (not central-bank officials)
+const SELL_SIDE_BANK_RE = /\b(?:mufg|mitsubishi\s+ufj|goldman(?:\s+sachs)?|jpmorgan|jp\s*morgan|morgan\s+stanley|bank\s+of\s+america|bofa|citigroup|citi|barclays|ubs|deutsche\s+bank|hsbc|nomura|wells\s+fargo|rbc|td\s+securities|bnp\s+paribas|socgen|societe\s+generale|ing|jefferies|evercore|piper\s+sandler|macquarie|standard\s+chartered|credit\s+agricole|scotiabank|rabobank|commerzbank)\b|三菱日联(?:金融集团)?|高盛|摩根大通|摩根士丹利|大摩|小摩|美银|美国银行|花旗|巴克莱|瑞银|德意志银行|德银|汇丰|野村|富国银行|法国巴黎银行|法巴|法兴/i;
+const BANK_MACRO_TARGET_RE = /\b(?:yields?|rates?|treasur(?:y|ies)|s&p|nasdaq|dow|inflation|gdp|cpi|pce|gold|oil|rate\s+cuts?|rate\s+hikes?)\b|收益率|利率|降息|加息|通胀|美债|国债|股指|标普|纳指|黄金|原油/i;
+const BANK_MACRO_FORECAST_RE = new RegExp(
+  `(?:${SELL_SIDE_BANK_RE.source}).{0,40}(?:\\b(?:sees?|predicts?|projects?|expects?|forecasts?)\\b|预计|预测|展望|预期).{0,60}(?:${BANK_MACRO_TARGET_RE.source})`,
+  'iu',
+);
 
 // ─── Source Authority Tiers ─────────────────────────────────────────────────────
 
@@ -226,6 +234,42 @@ function hasMajorPriceMove5Pct(text: string): boolean {
 
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
 
+const PRICE_MOVE_SUBJECT_RE = /(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i;
+const INDEX_SUBJECT_RE = /(?:指数|股指|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i;
+
+/**
+ * Check whether any sentence/comma clause contains a >=5% move attributed to an index, equity, or mega-cap.
+ * Splitting on non-numeric commas stops index session wraps (e.g. "Nasdaq 100 +1.2%, constituents: CoreWeave +6.7%, Broadcom +2.7%")
+ * from bleeding constituent moves onto the index or later mega-cap tickers.
+ */
+function hasClauseMajorPriceMove(text: string): boolean {
+  const sentences = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
+  for (const sentence of sentences) {
+    const clauses = sentence.split(/(?<![0-9])[，,]|[，,](?![0-9])/);
+    for (let i = 0; i < clauses.length; i += 1) {
+      const clause = clauses[i];
+      if (!hasMajorPriceMove5Pct(clause)) continue;
+
+      const isConstituentClause = /成分股|constituents?/i.test(clause);
+      const hasDirectSubject = MEGA_CAP_RE.test(clause)
+        || (isConstituentClause ? INDEX_SUBJECT_RE.test(clause) : PRICE_MOVE_SUBJECT_RE.test(clause));
+      if (hasDirectSubject) return true;
+
+      // Inherit the subject from the previous comma clause only when it introduced a bare action without its own % move.
+      const prev = i > 0 ? clauses[i - 1] : '';
+      if (
+        prev
+        && !/\d+(?:\.\d+)?\s*[%％]/.test(prev)
+        && !/成分股|constituents?/i.test(prev)
+        && (PRICE_MOVE_SUBJECT_RE.test(prev) || MEGA_CAP_RE.test(prev))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function matchHardNoise(item: Partial<NewsItem>): string | null {
   const headlines = extractHeadlines(item);
   if (!headlines.length) return 'missing_title';
@@ -296,6 +340,8 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     && /(?:维持在|守住|稳居|涨破|跌破|报于|\bholds?\s+(?:above|near|steady)\b|\btrades?\s+(?:above|near)\b)/i.test(cbText);
   const majorCB = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|央行|鲍威尔|拉加德|植田和男/i;
   const cbAction = /\b(?:cuts?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?|hikes?\s+(?:interest\s+)?rates?|holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged|rate\s+cut|rate\s+hike|rate\s+decision|emergency|quantitative\s+(?:tightening|easing)|\bqt\b|\bqe\b|signals?\s+(?:fed\s+)?rate|announces?\s+rate|basis\s+points?|\bbps\b)\b|加息|降息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|按兵不动|利率决议|紧急|缩表|扩表|量化宽松|量化紧缩|宣布|基点/i;
+  const isMinorRegionalCbDecision = isMinorRegionalCbOnly
+    && (cbAction.test(cbText) || /\b(?:key|policy|benchmark)\s+rate\b|关键利率|基准利率|政策利率/i.test(cbText));
   if (!isMinorRegionalCbOnly && !isCryptoPriceWrap && !ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && cbAction.test(cbText)) {
     const isDecision = /\b(?:cuts?|raises?|hikes?|holds?|keeps?|rate\s+decision|emergency|\d+\s*(?:bps|basis\s+points?))\b|宣布|降息|加息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|利率决议|基点/i.test(cbText);
     return {
@@ -312,11 +358,12 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const genericInflationMetric = /\binflation\b|通胀/i;
   const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
   const concreteDataPrint = /\b(?:beats?|misses?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
-  if ((concreteMacroMetric.test(text) && macroEvidence.test(text))
-    || (genericInflationMetric.test(text) && concreteDataPrint.test(text))) {
+  if (!isMinorRegionalCbDecision
+    && ((concreteMacroMetric.test(text) && macroEvidence.test(text))
+      || (genericInflationMetric.test(text) && concreteDataPrint.test(text)))) {
     const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(text);
     const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
-    const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(text);
+    const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand|uruguay)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国|乌拉圭/i.test(text);
     const baseScore = isMinorEconomy && !isMajorEconomy && !isTopTierData
       ? 58
       : isTopTierData ? 82 : 76;
@@ -426,15 +473,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     }
   }
 
-  // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
-  // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
-  const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
-  const hasClauseMajorMove = priceMoveClauses.some(clause =>
-    hasMajorPriceMove5Pct(clause)
-    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
-      || MEGA_CAP_RE.test(clause)),
-  );
-  if (hasClauseMajorMove) {
+  if (hasClauseMajorPriceMove(text)) {
     return {
       category: 'corporate_catalyst',
       baseScore: MEGA_CAP_RE.test(text) ? 80 : 76,
@@ -509,6 +548,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     PUSH_SPECULATION_RE.test(h)
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
     || POLITICAL_CB_JAWBONING_RE.test(h)
+    || BANK_MACRO_FORECAST_RE.test(h)
     || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),
   );
   if (hasSpeculation) {
