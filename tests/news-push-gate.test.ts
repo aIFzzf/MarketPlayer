@@ -1570,3 +1570,113 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Reuters SNAPSHOT Open Wraps, Regional Fed Inflation Expectations, and Minor-Economy GDP Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Reuters SNAPSHOT muted Wall St open wrap (CN + EN)',
+      {
+        source: 'reuters',
+        title: '快照 通胀数据公布后，华尔街开盘低迷；人工智能的担忧挥之不去',
+        content: 'SNAPSHOT Wall St opens subdued after inflation data; AI worries linger',
+        market: 'macro',
+      },
+    ],
+    [
+      'Reuters SNAPSHOT muted Wall St open wrap (EN only)',
+      {
+        source: 'reuters',
+        title: 'SNAPSHOT Wall St opens subdued after inflation data; AI worries linger',
+        market: 'macro',
+      },
+    ],
+    [
+      'Atlanta Fed regional business inflation expectations survey (CN)',
+      {
+        source: 'seekingalpha',
+        title: '亚特兰大联储称12月商业通胀预期稳定在2.5%',
+        content: 'December business inflation expectations hold steady at 2.5%, Atlanta Fed says',
+        market: 'macro',
+      },
+    ],
+    [
+      'Atlanta Fed regional business inflation expectations survey (EN)',
+      {
+        source: 'seekingalpha',
+        title: 'December business inflation expectations hold steady at 2.5%, Atlanta Fed says',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor-economy routine monthly GDP print (Canada YoY)',
+      {
+        source: 'wallstreetcn',
+        title: '加拿大10月GDP同比 1.9%，前值 1.3%。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor-economy routine monthly GDP print (Canada MoM)',
+      {
+        source: 'wallstreetcn',
+        title: '加拿大10月GDP环比 0.2%，前值 -0.3%。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor-economy GDP tracking commentary (WSJ Canada)',
+      {
+        source: 'wsj',
+        title: '加拿大 GDP 在 10 月份恢复增长后走弱',
+        content: '原始标题: Canada GDP Tracking Weaker After Return to Growth in October',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows major-economy GDP/PCE prints and >=5% SNAPSHOT crash flashes', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国三季度实际GDP年化季环比终值 4.3%，预期 4.3%，初值 4.3%。',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国11月核心PCE物价指数同比 3.41%，预期 3.3%，前值 3.3%。',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'SNAPSHOT S&P 500 plunges 6% after U.S. imposes emergency tariffs',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
