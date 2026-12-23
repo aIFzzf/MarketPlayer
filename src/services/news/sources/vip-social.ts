@@ -1,5 +1,13 @@
 import { proxyAwareFetch } from '../../../utils/http';
 import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { parseRetryAfterMs } from '../utils/rss-feed-cache';
+import {
+  getGoogleNewsBackoffUntil,
+  recordGoogleNewsRateLimit,
+  recordGoogleNewsSuccess,
+  resetGoogleNewsThrottleForTests,
+  runWithGoogleNewsThrottle,
+} from '../utils/google-news-throttle';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 
@@ -36,7 +44,6 @@ const VIP_FEED_CACHE_TTL_MS = 2 * 60 * 1000;
 const VIP_ERROR_BACKOFF_MS = 3 * 60 * 1000;
 const VIP_RATE_LIMIT_BASE_BACKOFF_MS = 5 * 60 * 1000;
 const VIP_RATE_LIMIT_MAX_BACKOFF_MS = 30 * 60 * 1000;
-const GOOGLE_NEWS_SHARED_BACKOFF_BASE_MS = 3 * 60 * 1000;
 const VIP_ACCOUNT_FETCH_CONCURRENCY = 2;
 
 export const DEFAULT_VIP_ACCOUNTS: VipAccount[] = [
@@ -450,35 +457,19 @@ class VipRateLimitError extends Error {
   }
 }
 
+class VipGoogleCooldownError extends Error {
+  constructor() {
+    super('Google News host cooling down');
+  }
+}
+
 const vipFeedCache = new Map<string, VipFeedCacheEntry>();
 const vipFeedInFlight = new Map<string, Promise<RawVipPost[]>>();
-let googleNewsSharedBackoffUntil = 0;
-let googleNewsConsecutiveRateLimits = 0;
 
 export function resetVipSocialCacheForTests(): void {
   vipFeedCache.clear();
   vipFeedInFlight.clear();
-  googleNewsSharedBackoffUntil = 0;
-  googleNewsConsecutiveRateLimits = 0;
-}
-
-function parseRetryAfterMs(headerValue: string | null | undefined): number | undefined {
-  if (!headerValue) return undefined;
-  const trimmed = headerValue.trim();
-  if (/^\d+$/.test(trimmed)) {
-    const seconds = Number(trimmed);
-    return Number.isFinite(seconds) && seconds > 0
-      ? Math.min(VIP_RATE_LIMIT_MAX_BACKOFF_MS, Math.max(10_000, seconds * 1000))
-      : undefined;
-  }
-  const targetMs = Date.parse(trimmed);
-  if (Number.isFinite(targetMs)) {
-    const delta = targetMs - Date.now();
-    if (delta > 0) {
-      return Math.min(VIP_RATE_LIMIT_MAX_BACKOFF_MS, Math.max(10_000, delta));
-    }
-  }
-  return undefined;
+  resetGoogleNewsThrottleForTests();
 }
 
 async function fetchCachedVipSource(
@@ -489,7 +480,7 @@ async function fetchCachedVipSource(
 ): Promise<RawVipPost[]> {
   const now = Date.now();
   const cached = vipFeedCache.get(cacheKey);
-  const sharedBackoffUntil = isGoogleNews ? googleNewsSharedBackoffUntil : 0;
+  const sharedBackoffUntil = isGoogleNews ? getGoogleNewsBackoffUntil(now) : 0;
   const effectiveBackoffUntil = Math.max(cached?.backoffUntil ?? 0, sharedBackoffUntil);
 
   if (effectiveBackoffUntil > now) {
@@ -513,12 +504,14 @@ async function fetchCachedVipSource(
         consecutiveRateLimits: 0,
       });
       if (isGoogleNews) {
-        googleNewsSharedBackoffUntil = 0;
-        googleNewsConsecutiveRateLimits = 0;
+        recordGoogleNewsSuccess();
       }
       return items;
     } catch (error: unknown) {
       const prev = vipFeedCache.get(cacheKey);
+      if (error instanceof VipGoogleCooldownError) {
+        return prev?.items ?? [];
+      }
       if (error instanceof VipRateLimitError) {
         const nextStreak = (prev?.consecutiveRateLimits ?? 0) + 1;
         const expBackoff = Math.min(
@@ -534,13 +527,11 @@ async function fetchCachedVipSource(
           consecutiveRateLimits: nextStreak,
         });
         if (isGoogleNews) {
-          googleNewsConsecutiveRateLimits += 1;
-          const sharedExpBackoff = Math.min(
-            VIP_RATE_LIMIT_MAX_BACKOFF_MS,
-            GOOGLE_NEWS_SHARED_BACKOFF_BASE_MS * Math.pow(2, googleNewsConsecutiveRateLimits - 1),
-          );
-          const sharedMs = Math.max(error.retryAfterMs ?? 0, sharedExpBackoff);
-          googleNewsSharedBackoffUntil = Math.max(googleNewsSharedBackoffUntil, completedAt + sharedMs);
+          recordGoogleNewsRateLimit({
+            retryAfterMs: error.retryAfterMs,
+            now: completedAt,
+            forceCooldown: true,
+          });
         }
         logger.warn(`${logPrefix}: ${error.message}, cooling down ${Math.round(backoffMs / 1000)}s`);
       } else {
@@ -576,7 +567,7 @@ async function fetchFromXApi(account: VipAccount, bearerToken: string): Promise<
     });
     if (!res.ok) {
       if (res.status === 429 || res.status === 403) {
-        throw new VipRateLimitError(res.status, parseRetryAfterMs(res.headers?.get?.('retry-after')));
+        throw new VipRateLimitError(res.status, parseRetryAfterMs(res.headers?.get?.('retry-after')) ?? undefined);
       }
       throw new Error(`HTTP ${res.status}`);
     }
@@ -623,16 +614,22 @@ function extractRssSourceMetadata(xml: string): Map<string, { publisherName?: st
 async function fetchRssFeed(url: string, label: string, limit = 10): Promise<RawVipPost[]> {
   const isGoogleNews = label.startsWith('google_news:');
   return fetchCachedVipSource(`rss:${label}:${url}`, `VIP RSS fetch failed (${label})`, isGoogleNews, async () => {
-    const res = await proxyAwareFetch(url, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'application/rss+xml, application/xml, text/xml, */*',
-      },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
+    const throttled = await runWithGoogleNewsThrottle(url, () =>
+      proxyAwareFetch(url, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          Accept: 'application/rss+xml, application/xml, text/xml, */*',
+        },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      }),
+    );
+    if (throttled.skipped) {
+      throw new VipGoogleCooldownError();
+    }
+    const res = throttled.value;
     if (!res.ok) {
       if (res.status === 429 || res.status === 403) {
-        throw new VipRateLimitError(res.status, parseRetryAfterMs(res.headers?.get?.('retry-after')));
+        throw new VipRateLimitError(res.status, parseRetryAfterMs(res.headers?.get?.('retry-after')) ?? undefined);
       }
       throw new Error(`HTTP ${res.status}`);
     }

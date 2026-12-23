@@ -1,4 +1,5 @@
 import { RssFeedCache } from '../utils/rss-feed-cache';
+import { resetGoogleNewsThrottleForTests } from '../utils/google-news-throttle';
 import { canonicalizeNewsUrl } from '../utils/rss';
 /**
  * Google News RSS 数据源
@@ -17,6 +18,7 @@ const googleNewsFeedCache = new RssFeedCache();
 
 export function resetGoogleNewsCacheForTests(): void {
   googleNewsFeedCache.clear();
+  resetGoogleNewsThrottleForTests();
 }
 
 async function fetchGoogleNewsRSS(
