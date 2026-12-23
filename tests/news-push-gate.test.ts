@@ -1570,3 +1570,114 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Treasury Yield Bps Ticks, Scheduled Reminders, Pre-Data Waiting, and Mixed-Session Wraps Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Treasury yield 1.1 bps tick mentioning Fed-preferred PCE pre-release (WallstreetCN)',
+      {
+        source: 'wallstreetcn',
+        title: '美国两年期国债收益率涨幅重新扩大至1.1个基点，逼近4.86%和北京时间20:30刷新的日高4.8609%，美联储青睐的PCE通胀数据发布前曾跌至4.8437%。 10年期美债收益率涨超1个基点，重返5.025%上方，也逼近20:17刷新的日高5.0317%。',
+        market: 'macro',
+      },
+    ],
+    [
+      'English Treasury yield bps tick ahead of Fed-preferred PCE gauge',
+      {
+        source: 'bloomberg',
+        title: '2-year Treasury yield rises 2 bps ahead of Fed’s preferred PCE inflation gauge',
+        market: 'macro',
+      },
+    ],
+    [
+      'Scheduled macro data calendar reminder (WallstreetCN 提醒)',
+      {
+        source: 'wallstreetcn',
+        title: '提醒：北京时间21:30，将公布美国三季度GDP终值，11月个人消费支出(PCE)、耐用品订单初值，加拿大10月GDP。',
+        market: 'macro',
+      },
+    ],
+    [
+      'English scheduled data release reminder',
+      {
+        source: 'reuters',
+        title: 'Reminder: US Q3 GDP and Nov PCE inflation data due at 8:30 AM ET',
+        market: 'macro',
+      },
+    ],
+    [
+      'Pre-data waiting Treasuries steady wrap (Bloomberg CN/EN)',
+      {
+        source: 'bloomberg',
+        title: '交易员等待 PCE 通胀数据公布，国债稳定',
+        content: '原始标题: Treasuries Steady as Traders Await Release of PCE Inflation Data',
+        market: 'macro',
+      },
+    ],
+    [
+      'VIP-prefixed pre-data bond yields little changed wrap',
+      {
+        source: 'vip_social',
+        title: '[VIP·美联储] PCE通胀数据公布前，国债收益率几乎没有变化',
+        content: '原始标题: [VIP·美联储] Treasury yields are little changed ahead of PCE inflation data',
+        market: 'macro',
+      },
+    ],
+    [
+      'Regional mixed-session wrap attributing Nikkei drop to BOJ rate hike signals (SeekingAlpha)',
+      {
+        source: 'seekingalpha',
+        title: '亚洲市场出现分歧：日经指数因日本央行加息信号而下跌；恒生指数因英特尔人工智能芯片消息而上涨',
+        content: '原始标题: Asia markets mixed: Nikkei drops on BOJ rate hike signals; Hang Seng up on Intel AI chip news',
+        market: 'hk',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    await pushVipBreakingNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine Fed-preferred PCE data prints and CB decisions paired with bond yield moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'google_news_macro',
+          title: '美联储青睐的通胀指标显示物价上个月上涨 3.8%，高于央行目标 - 美国新闻与世界报道',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国11月核心PCE物价指数同比 3.41%，预期 3.3%，前值 3.3%。',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '两年期德债收益率涨13个基点，欧洲央行行长拉加德主持任期内最后一场加息会议',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
