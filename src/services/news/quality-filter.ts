@@ -48,7 +48,7 @@ export function headlineKey(item: Partial<NewsItem>): string {
 const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   [
     'commentary_or_explainer',
-    /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:editorial|opinion|column|commentary|analysis|podcast|watch|video|transcript|q&a|why|how|what|here['’]?s\s+(?:why|what)|(?:take\s+)?a\s+look\s+at)\b/iu,
+    /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:editorial|opinion|column|commentary|analysis|podcast|watch|video|transcript|q&a|why|how|what|here['’]?s\s+(?:why|how|what)|(?:take\s+)?a\s+look\s+at)\b/iu,
   ],
   [
     'commentary_or_explainer',
@@ -56,11 +56,11 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
+    /(?:^|[.?!:;][”"'’）)]?\s+)(?:here['’]?s\s+(?:why|how|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；][”"'’）)]?\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的|以下是.{0,28}(?:原因|理由|方法|方式))|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
   ],
   [
     'retail_pundit_clickbait',
-    /\b(?:jim\s+cramer|one\s+(?:type\s+of\s+|chip\s+|tech\s+|ai\s+)?stock\b|retirees\s+love|won['’]?t\s+recommend)\b|吉姆[·•・]?克莱默|不会推荐|一种股票|一只.{0,6}股|退休人员喜爱/iu,
+    /\b(?:jim\s+cramer|one\s+(?:type\s+of\s+|chip\s+|tech\s+|ai\s+)?stock\b|retirees\s+love|won['’]?t\s+recommend|(?:select|top)\s+wall\s+street\s+analysts?|hottest\s+(?:ai|tech|chip|stock\s+market|[a-z]+\s+){0,3}stocks?)\b|^(?:watch\s+out|look\s+out(?:\s+below)?)\s*[:：]|^(?:请注意以下内容|小心|警惕)\s*[:：]|吉姆[·•・]?克莱默|不会推荐|一种股票|一只.{0,6}股|退休人员喜爱|据精选华尔街分析师称|最热门的.{0,6}只.{0,12}股票/iu,
   ],
   [
     'retail_stock_listicle',
@@ -149,7 +149,7 @@ const GENERIC_MACRO_OPINION_RE = /将持续到(?:总统选举|明年|年底|\d{4
 const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+selling|considers?\s+selling|weighs?\s+sale\s+of).{0,50}(?:资产支持债券|asset[- ]backed\s+(?:bonds?|securities|debt)|\babs\b|私募债|债券)/i;
 
 // Speculation, analyst target revisions, previews, jawboning, and trader positioning that must not trigger push alerts
-const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|expected\s+(?:interest\s+)?rate\s+(?:hike|cut)|policy\s+outlook|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|eyes\s+(?:\$?\d|an?\s+|up\s+to\b)|should\s+(?:cut|lower|raise|hike)\s+(?:interest\s+)?rates?|if\s+(?:the\s+)?fed|now\s+.{1,40}\bare\s+planning|flashing\s+(?:a\s+)?warning|if\s+there['’]?s\s+a\s+decline|is\s+set\s+to\s+report\s+earnings|ahead\s+of\s+earnings)\b|\bper\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b|\b(?:famed|famous|noted|veteran|prominent)\s+(?:short[- ]seller|strategist|commentator|pundit|economist|investor)\b|\b(?:short[- ]seller|strategist|commentator|pundit)\s+(?:says|warns)\b|\bgoing\s+to\s+be\s+(?:bad|good)\s+news\s+if\b|\b(?:sees?|predicts?|projects?|expects?|forecasts?)\s+(?:an?\s+)?\d+(?:\.\d+)?%\s+(?:upside|downside|gain|drop|fall|decline|rally|jump|surge|pullback|correction)\b|\b(?:hours|days)\s+before\s+earnings\b|\breports?\s+earnings\s+(?:today|tonight|after\s+the\s+bell|before\s+the\s+bell|after\s+hours)\b|\btraders?\s+(?:brace|prepare|bet|price\s+in)\s+for\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9'.&-]+\s+){0,4}(?:price\s+)?targets?\b|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|料将|可能还不够|可能不会|正计划|正在计划|发出警告信号|政策前景|(?:加息|降息)预期|(?:预计|料将|预计将|预计于).{0,16}(?:停止|暂停)(?:加息|降息|降准)|如果.{0,24}(?:下降|上升|放缓|恶化)|(?:著名|知名|资深)(?:卖空者|空头|策略师|经济学家|评论员)(?:表示|称|警告)|如果.{0,24}那?将(?:是|成为)(?:坏消息|好消息|利空|利好)|预计.{0,24}(?:将|会)?(?:上涨|下跌|涨幅|跌幅|飙升|暴跌|回调)\s*\d+(?:\.\d+)?[%％]|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|在财报(?:发布|公布)前|(?:将于|定于|拟于).{0,12}(?:盘后|盘前|今日|今晚|明晨|明日|本周).{0,10}(?:公布|发布)(?:财报|业绩)|(?:应|应该|应当)(?:下调|降低|上调|提高)(?:基准)?利率|应(?:降息|加息)|如果(?:美联储|央行|欧央行|日央行)|交易员(?:准备|押注|预期)(?:进一步)?(?:加息|降息)|(?:预计|预测|展望|预期).{0,10}到?\s*20(?:2[89]|3\d|4\d)\s*年|将.{1,20}(?:目标价?|评级)(?:下调|上调|削减|调降|调升)|(?:下调|上调|削减|调降|调升|维持|重申).{0,16}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/iu;
+const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|expected\s+(?:interest\s+)?rate\s+(?:hike|cut)|policy\s+outlook|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|eyes\s+(?:\$?\d|an?\s+|up\s+to\b)|should\s+(?:cut|lower|raise|hike)\s+(?:interest\s+)?rates?|if\s+(?:the\s+)?fed|now\s+.{1,40}\bare\s+planning|flashing\s+(?:a\s+)?warning|if\s+there['’]?s\s+a\s+decline|is\s+set\s+to\s+report\s+earnings|ahead\s+of\s+earnings)\b|\bcan\s+(?:plunge|crash|drop|fall|tumble|sink|surge|soar|jump|rally|skyrocket|double|triple)\b|\bper\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b|\b(?:famed|famous|noted|veteran|prominent)\s+(?:short[- ]seller|strategist|commentator|pundit|economist|investor)\b|\b(?:short[- ]seller|strategist|commentator|pundit)\s+(?:says|warns)\b|\bgoing\s+to\s+be\s+(?:bad|good)\s+news\s+if\b|\b(?:sees?|predicts?|projects?|expects?|forecasts?)\s+(?:an?\s+)?\d+(?:\.\d+)?%\s+(?:upside|downside|gain|drop|fall|decline|rally|jump|surge|pullback|correction)\b|\b(?:hours|days)\s+before\s+earnings\b|\breports?\s+earnings\s+(?:today|tonight|after\s+the\s+bell|before\s+the\s+bell|after\s+hours)\b|\btraders?\s+(?:brace|prepare|bet|price\s+in)\s+for\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9'.&-]+\s+){0,4}(?:price\s+)?targets?\b|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|料将|可能还不够|可能不会|可能会?(?:上涨|下跌|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|腰斩|回调|翻倍)|正计划|正在计划|发出警告信号|政策前景|(?:加息|降息)预期|(?:预计|料将|预计将|预计于).{0,16}(?:停止|暂停)(?:加息|降息|降准)|如果.{0,24}(?:下降|上升|放缓|恶化)|(?:著名|知名|资深)(?:卖空者|空头|策略师|经济学家|评论员)(?:表示|称|警告)|如果.{0,24}那?将(?:是|成为)(?:坏消息|好消息|利空|利好)|预计.{0,24}(?:将|会)?(?:上涨|下跌|涨幅|跌幅|飙升|暴跌|回调)\s*\d+(?:\.\d+)?[%％]|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|在财报(?:发布|公布)前|(?:将于|定于|拟于).{0,12}(?:盘后|盘前|今日|今晚|明晨|明日|本周).{0,10}(?:公布|发布)(?:财报|业绩)|(?:应|应该|应当)(?:下调|降低|上调|提高)(?:基准)?利率|应(?:降息|加息)|如果(?:美联储|央行|欧央行|日央行)|交易员(?:准备|押注|预期)(?:进一步)?(?:加息|降息)|(?:预计|预测|展望|预期).{0,10}到?\s*20(?:2[89]|3\d|4\d)\s*年|将.{1,20}(?:目标价?|评级)(?:下调|上调|削减|调降|调升)|(?:下调|上调|削减|调降|调升|维持|重申).{0,16}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/iu;
 
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
@@ -308,15 +308,21 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   // 2. Major Macro Data Releases / Surprises
   // Keep ASCII macro acronyms strictly word-bounded (\b...\b also matches CJK-adjacent tokens like 美国CPI同比)
   // so substrings such as "dropping" or "snapping" never match "PPI".
+  // Strip GDP-share / growth-contribution commentary ("worth close to a percentage point of US GDP growth")
+  // so analytical op-eds do not match as official GDP releases.
+  const macroDataText = text.replace(
+    /占.{0,18}(?:美国|中国|欧洲|欧元区|日本|全球)?\s*GDP\s*增长|\b(?:worth|accounts?\s+for|contributes?\s+to|share\s+of)\b.{0,32}\bof\b.{0,20}\bgdp\s+growth\b/gi,
+    ' ',
+  );
   const concreteMacroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction)\b|非农|失业率|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
   const genericInflationMetric = /\binflation\b|通胀/i;
   const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
   const concreteDataPrint = /\b(?:beats?|misses?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
-  if ((concreteMacroMetric.test(text) && macroEvidence.test(text))
-    || (genericInflationMetric.test(text) && concreteDataPrint.test(text))) {
-    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(text);
-    const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
-    const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(text);
+  if ((concreteMacroMetric.test(macroDataText) && macroEvidence.test(macroDataText))
+    || (genericInflationMetric.test(macroDataText) && concreteDataPrint.test(macroDataText))) {
+    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(macroDataText);
+    const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(macroDataText);
+    const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(macroDataText);
     const baseScore = isMinorEconomy && !isMajorEconomy && !isTopTierData
       ? 58
       : isTopTierData ? 82 : 76;
@@ -328,9 +334,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
+  const geoActionText = text.replace(/芯片出口法案|\bchip[- ]export\s+bill\b/gi, ' ');
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
-  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
+  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|(?:扩大|限制|禁止|批准|恢复|取消|暂停).{0,12}出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
+  if (geoSubject.test(text) && geoAction.test(geoActionText)) {
     const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
       category: 'geopolitics_trade',
