@@ -10,9 +10,9 @@ const BREAKING_PREFIX_RE = /^(?:breaking|exclusive|alert|update\s*\d*|flash|快�
 const BRACKET_TAG_RE = /^(?:【(?:快讯|突发|独家|重磅|财联社|华尔街见闻|金十)】\s*)+/u;
 
 // Trailing outlet/publisher suffixes common in Google News, Yahoo, and syndicated RSS feeds.
-const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo\s+finance|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|wral|fx\s*news\s*group|路透社?|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|密苏里州)\s*$/iu;
+const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo!?\s+finance(?:\s+(?:canada|uk|u\.?k\.?|australia|singapore|india|hk|hong\s+kong))?|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|wral|pbs(?:\s+news(?:\s*hour)?)?|us\s*news(?:\s*(?:&|and)\s*world\s*report)?|fxstreet|fx\s*news\s*group|路透社?|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|密苏里州|美国新闻与世界报道|雅虎财经|《?巴伦周刊》?)\s*$/iu;
 const PIPE_COMMENT_TAIL_RE = /\s*[|｜]\s*(?:通过\s+ANC\s*24\/7.*|links?\s+to\s+full\s+story.*|[^|｜]{2,60})$/iu;
-const GENERIC_PUBLISHER_DASH_RE = /\s+[-–—]\s+([A-Za-z0-9\u4e00-\u9fff.'&/ ]{2,42})$/u;
+const GENERIC_PUBLISHER_DASH_RE = /\s+[-–—]\s+([A-Za-z0-9\u4e00-\u9fff.'&!/ ]{2,42})$/u;
 const BY_AUTHOR_TAIL_RE = /\s+by\s+[A-Za-z0-9_.-]{2,32}\s*$/i;
 
 export function stripHeadlineDecorations(rawTitle: string): string {
@@ -122,8 +122,10 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
   ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged)\b|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
   ['rate', /\b(?:interest\s+rates?|rates?)\b|利率/i],
-  ['cpi', /\bcpi\b|消费者物价|通胀/i],
-  ['pce', /\bpce\b/i],
+  ['cpi', /\bcpi\b|消费者物价/i],
+  ['inflation', /\binflation(?:ary)?\b|通胀/i],
+  ['pce', /\bpce\b|(?:favored|preferred|favorite)\s+inflation\s+(?:measure|gauge)|(?:青睐|首选|偏爱)的?通胀指标/i],
+  ['cb_target', /\b(?:central\s+bank(?:'s)?|fed(?:'s)?|inflation)\s+target\b|(?:央行|美联储|通胀)目标/i],
   ['nfp', /\b(?:nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|nfp|jobs\s+report)\b|非农/i],
   ['gdp', /\bgdp\b|国内生产总值/i],
   ['pmi', /\bpmi\b|采购经理/i],
