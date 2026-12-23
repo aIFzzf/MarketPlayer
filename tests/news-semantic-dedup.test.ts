@@ -134,4 +134,48 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates bilingual syndicated Fed PCE inflation releases and strips regional publisher tails', async () => {
+    const pbs = {
+      source: 'google_news_macro',
+      title: "Fed's favored inflation measure shows prices climbed 3.8% last month, above the central bank's target - PBS",
+    };
+    const wral = {
+      source: 'google_news_macro',
+      title: '美联储青睐的通胀指标显示上个月物价上涨 3.8%，高于央行目标 - WRAL',
+    };
+    const usNewsZh = {
+      source: 'google_news_macro',
+      title: '美联储青睐的通胀指标显示物价上个月上涨 3.8%，高于央行目标 - 美国新闻与世界报道',
+    };
+    const yahooCanada = {
+      source: 'google_news_macro',
+      title: "Fed's favored inflation measure shows prices climbed 3.8% last month, above central bank's target - Yahoo! Finance Canada",
+    };
+    const revisedPrint = {
+      source: 'google_news_macro',
+      title: "Fed's favored inflation measure shows prices climbed 3.4% last month, above the central bank's target - PBS",
+    };
+
+    const pbsFp = buildSemanticFingerprint(pbs);
+    const wralFp = buildSemanticFingerprint(wral);
+    const yahooCanadaFp = buildSemanticFingerprint(yahooCanada);
+
+    expect(pbsFp.canonicalTokens).toEqual(expect.arrayContaining(['cb_target', 'fed', 'inflation', 'pce']));
+    expect(wralFp.canonicalTokens).toEqual(pbsFp.canonicalTokens);
+    expect(yahooCanadaFp.normalizedTitle).not.toContain('canada');
+    expect(yahooCanadaFp.canonicalTokens).toEqual(pbsFp.canonicalTokens);
+
+    expect(areSemanticallyDuplicate(pbs, wral)).toBe(true);
+    expect(areSemanticallyDuplicate(pbs, usNewsZh)).toBe(true);
+    expect(areSemanticallyDuplicate(pbs, yahooCanada)).toBe(true);
+    expect(areSemanticallyDuplicate(pbs, revisedPrint)).toBe(false);
+
+    expect(await claimSemanticEvent('push:pce', pbs)).toBe(true);
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:pce', wral)).toBe(false);
+    expect(await claimSemanticEvent('push:pce', usNewsZh)).toBe(false);
+    expect(await claimSemanticEvent('push:pce', yahooCanada)).toBe(false);
+    expect(await claimSemanticEvent('push:pce', revisedPrint)).toBe(true);
+  });
 });

@@ -1569,4 +1569,40 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
       expect(scored.score).toBeGreaterThanOrEqual(75);
     }
   });
+
+  it('collapses bilingual Fed PCE inflation releases across PBS, WRAL, US News CN, and Yahoo! Finance Canada into 1 push without Canada downgrade', async () => {
+    const yahooCanada = {
+      source: 'google_news_macro',
+      title: "Fed's favored inflation measure shows prices climbed 3.8% last month, above central bank's target - Yahoo! Finance Canada",
+      market: 'macro' as const,
+    };
+    const scoredYahooCanada = scoreNewsImportance(yahooCanada);
+    expect(scoredYahooCanada.pushEligible).toBe(true);
+    expect(scoredYahooCanada.coreEventCategory).toBe('macro_data');
+    expect(scoredYahooCanada.score).toBe(80);
+
+    const variants = [
+      yahooCanada,
+      {
+        source: 'google_news_macro',
+        title: "Fed's favored inflation measure shows prices climbed 3.8% last month, above the central bank's target - PBS",
+        market: 'macro' as const,
+      },
+      {
+        source: 'google_news_macro',
+        title: '美联储青睐的通胀指标显示上个月物价上涨 3.8%，高于央行目标 - WRAL',
+        market: 'macro' as const,
+      },
+      {
+        source: 'google_news_macro',
+        title: '美联储青睐的通胀指标显示物价上个月上涨 3.8%，高于央行目标 - 美国新闻与世界报道',
+        market: 'macro' as const,
+      },
+    ];
+
+    for (const [idx, variant] of variants.entries()) {
+      await pushRawNewsToSubscribers(makeNews({ id: `pce-${idx}`, ...variant }));
+    }
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
 });
