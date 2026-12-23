@@ -134,4 +134,64 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates bilingual US-China trade truce extensions across FT, VIP social, and Yahoo while preserving different durations', async () => {
+    const ft = {
+      source: 'ft',
+      title: '中美同意将贸易休战期延长六个月',
+    };
+    const vipBasic = {
+      source: 'vip_social',
+      title: '[VIP·美国财长] 美国和中国同意将贸易休战期延长六个月',
+    };
+    const vipBreakingPipe = {
+      source: 'vip_social',
+      title: '[VIP·美国财长] 打破|特习会后几天，中美将釜山贸易休战期延长六个月',
+    };
+    const yahooBessent = {
+      source: 'yahoo_finance_us',
+      title: '美国财政部表示，中美同意将贸易休战再延长 6 个月。贝森特 说',
+    };
+    const englishEquivalent = {
+      source: 'reuters',
+      title: 'Breaking News | US and China agree to extend trade truce for six months',
+    };
+    const differentDuration = {
+      source: 'reuters',
+      title: 'US and China agree to extend trade truce by 3 months',
+    };
+
+    const ftFp = buildSemanticFingerprint(ft);
+    expect(ftFp.canonicalTokens).toEqual(['china', 'extend', 'trade_truce', 'us']);
+    expect(ftFp.numericSignatures).toEqual(['6mo']);
+
+    const vipPipeFp = buildSemanticFingerprint(vipBreakingPipe);
+    expect(vipPipeFp.normalizedTitle).toBe('特习会后几天,中美将釜山贸易休战期延长六个月');
+    expect(vipPipeFp.canonicalTokens).toEqual(expect.arrayContaining(['china', 'extend', 'trade_truce', 'trump', 'us', 'xi']));
+    expect(vipPipeFp.numericSignatures).toEqual(['6mo']);
+
+    const enFp = buildSemanticFingerprint(englishEquivalent);
+    expect(enFp.normalizedTitle).toBe('us and china agree to extend trade truce for six months');
+    expect(enFp.canonicalTokens).toEqual(ftFp.canonicalTokens);
+    expect(enFp.numericSignatures).toEqual(['6mo']);
+
+    // Guard against false country matches on Central America ("中美洲").
+    expect(buildSemanticFingerprint({ title: '中美洲多国通胀放缓' }).canonicalTokens).not.toContain('china');
+    expect(buildSemanticFingerprint({ title: '中美洲多国通胀放缓' }).canonicalTokens).not.toContain('us');
+
+    for (const variant of [vipBasic, vipBreakingPipe, yahooBessent, englishEquivalent]) {
+      expect(areSemanticallyDuplicate(ft, variant)).toBe(true);
+    }
+    expect(areSemanticallyDuplicate(ft, differentDuration)).toBe(false);
+
+    expect(await claimSemanticEvent('push:truce', ft)).toBe(true);
+    for (const variant of [vipBasic, vipBreakingPipe, yahooBessent]) {
+      expect(await claimSemanticEvent('push:truce', variant)).toBe(false);
+    }
+    expect(await claimSemanticEvent('push:truce', differentDuration)).toBe(true);
+
+    // Cross-restart Redis check for identical canonical event vs bilingual variant.
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:truce', englishEquivalent)).toBe(false);
+  });
 });
