@@ -1570,3 +1570,103 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Stock Comparison Editorials, Rate-Hike Odds, and Premarket Inflation Wraps Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Amazon vs Walmart margin/valuation comparison editorial (Chinese + English)',
+      {
+        source: 'yahoo_finance_us',
+        title: '亚马逊与沃尔玛假日利润率：亚马逊在估值和电子商务增长方面领先',
+        content: '原始标题: Amazon vs. Walmart Holiday Margins: Amazon Leads in Valuation & E-Commerce Growth',
+        url: 'https://finance.yahoo.com/markets/stocks/articles/amazon-vs-walmart-holiday-margins-133915496.html',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Fed hike odds movement headline from SeekingAlpha',
+      {
+        source: 'seekingalpha',
+        title: '通胀数据公布后，一月份美联储加息的可能性小幅上升',
+        content: '原始标题: January Fed hike odds inch up after hot inflation data',
+        url: 'https://seekingalpha.com/news/4686172-january-fed-hike-odds-inch-up-after-hot-inflation-data',
+        market: 'macro',
+      },
+    ],
+    [
+      'Trader bets on future rate hikes (升息) from Wallstreetcn',
+      {
+        source: 'wallstreetcn',
+        title: '交易员押注美联储明年初再升息两次，此前美国核心PCE通胀率升至三年高位',
+        market: 'macro',
+      },
+    ],
+    [
+      'Premarket ETF and stock futures wrap mentioning inflation data release',
+      {
+        source: 'yahoo_finance_us',
+        title: '由于新的通胀数据发布，周三盘前交易基金和股票期货走高',
+        content: '原始标题: Exchange-Traded Funds, Equity Futures Higher Wednesday Premarket As Fresh Inflation Data Releases',
+        url: 'https://finance.yahoo.com/markets/stocks/articles/exchange-traded-funds-equity-futures-140653432.html',
+        market: 'us',
+        symbols: ['QQQ'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows concrete inflation prints, genuine earnings, and actual G5 rate moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国11月核心PCE物价指数同比 3.41%，预期 3.3%，前值 3.3%。',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'google_news_macro',
+          title: '美联储青睐的通胀指标显示物价上个月上涨 3.8%，高于央行目标 - 美国新闻与世界报道',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '亚马逊第四季度营收增长 14% 超预期，净利润达 180 亿美元',
+          market: 'us',
+          symbols: ['AMZN'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '美联储宣布加息 25 个基点',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
