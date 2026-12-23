@@ -1570,3 +1570,168 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Upcoming Data Teasers, Single-Builder Sales, Altcoin Clause Attribution, and Weekly Recaps Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Chinese "what’s moving markets" digest with upcoming PCE data',
+      {
+        source: 'yahoo_finance_btc',
+        title: '特朗普关于芯片出口管制； PCE 数据即将公布——市场的动向',
+        content: '原始标题: Trump on chip-export controls; PCE data ahead - what’s moving markets',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Chinese "——市场的动向" wrap even without English original headline',
+      {
+        source: 'yahoo_finance_btc',
+        title: '特朗普关于芯片出口管制； PCE 数据即将公布——市场的动向',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Pre-data investor waiting wrap with Treasury yield mention (CN + EN)',
+      {
+        source: 'cnbc',
+        title: '投资者期待关键通胀指标，10年期国债收益率仍保持在5%以上',
+        content: '10-year yield remains above 5% as investors look ahead to a key inflation gauge',
+        market: 'macro',
+      },
+    ],
+    [
+      'Pre-data stock futures steady wrap (WSJ)',
+      {
+        source: 'wsj',
+        title: '在美国通胀数据公布之前，股票期货基本稳定',
+        content: '原始标题: Stock Futures Largely Steady Ahead of U.S. Inflation Data',
+        market: 'macro',
+      },
+    ],
+    [
+      'Single-homebuilder KB Home revenue drop misread as macro home sales',
+      {
+        source: 'wsj',
+        title: '随着房地产市场恶化，KB 房屋销售下降',
+        content: 'The homebuilder’s revenue fell 9% to $1.54 billion in the fourth quarter.\n\n原始标题: KB Home Sales Fall as Housing Market Worsens',
+        market: 'macro',
+      },
+    ],
+    [
+      'Altcoin (Zcash) 25% surge paired with Bitcoin edging higher',
+      {
+        source: 'theblock',
+        title: 'Anthropic 发布后量子研究报告后，Zcash 飙升 25%，比特币小幅走高',
+        content: '原始标题: Zcash surges 25%, bitcoin edges higher after Anthropic publishes post-quantum research notes',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Altcoin (Zcash) 17% rally in same sentence as Anthropic mention',
+      {
+        source: 'yahoo_finance_btc',
+        title: 'Anthropic 称赞其加密设计后，Zcash 价格上涨 17%',
+        content: '原始标题: Zcash Price Rallies 17% After Anthropic Praises Its Cryptographic Design',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'One-week trailing surge ("一周飙升") + sell-side 2027 auto profit forecast',
+      {
+        source: 'yahoo_finance_us',
+        title: '高盛预计 2027 年全球汽车利润将增长 20%，Rivian 一周飙升 16%',
+        content: '原始标题: Rivian Soars 16% in a Week as Goldman Sachs Sees Global Auto Profits Up 20% in 2027',
+        market: 'us',
+        symbols: ['TSLA'],
+      },
+    ],
+    [
+      'Unnamed crypto stock 30% clickbait headline',
+      {
+        source: 'yahoo_finance_btc',
+        title: '比特币销售计划出台后，加密货币股价飙升 30%',
+        content: '原始标题: Crypto stock surges 30% after Bitcoin sale plan',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Pending export-control bill editorial spin ("待签署")',
+      {
+        source: 'eastmoney',
+        title: '美国芯片出口管制相关法案待签署 国产自主可控中长期逻辑强化',
+        market: 'a',
+        symbols: ['301421', '002338'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    await pushVipBreakingNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine macro prints, BTC >=5% surges, signed export controls, and mega-cap >=5% moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: '美国11月核心PCE物价指数同比上涨2.8%，高于市场预期',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '美国11月成屋销售环比增长3.1%，高于预期',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '比特币站上4.9万美元关口，24小时涨超10%。',
+          market: 'btc',
+          symbols: ['BTC'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国总统特朗普签署人工智能芯片出口管制法案',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '英伟达股价暴跌6.2%，受出口限制冲击',
+          market: 'us',
+          symbols: ['NVDA.US'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
