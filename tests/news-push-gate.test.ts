@@ -1570,3 +1570,108 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Post-Release NY-Close Commodity, FX, and Real-Yield Wraps Guard', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Wallstreetcn NY-close spot gold/silver wrap mentioning US PCE release timestamp',
+      {
+        source: 'wallstreetcn',
+        title: '周三（12月23日）纽约尾盘，现货黄金涨涨0.72%，报2625.58美元/盎司，全天呈现出W形反转行情，北京时间21:30发布美国PCE通胀指标时微幅上扬至2608.55美元，随后走低、23:18刷新日低至3568.30美元，之后持续走高。 现货白银涨1.27%，报42.062',
+        market: 'macro',
+      },
+    ],
+    [
+      'Wallstreetcn NY-close ICE/Bloomberg Dollar Index wrap after US PCE release',
+      {
+        source: 'wallstreetcn',
+        title: '周三（12月23日）纽约尾盘，ICE美元指数涨0.24%，报106.362点，日内交投区间为106.098-106.115点，美国PCE通胀指标发布后继续上涨。 彭博美元指数涨0.09%，报1267.52点，日内交投区间为1265.95-1269.98点。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Wallstreetcn US 2-year real yield wrap after PCE inflation indicator release',
+      {
+        source: 'wallstreetcn',
+        title: '美国两年期实际收益率在PCE通胀指标发布后一度涨向2.89%',
+        content: '周三（12月23日）纽约尾盘，美国10年期国债收益率涨1.21个基点，报5.0277%。',
+        market: 'macro',
+      },
+    ],
+    [
+      'English NY-trading gold wrap following US PCE inflation release',
+      {
+        source: 'reuters',
+        title: 'Spot gold rises 0.72% in NY late trading following US PCE inflation release',
+        market: 'macro',
+      },
+    ],
+    [
+      'English 2-year real yield wrap after PCE inflation data',
+      {
+        source: 'bloomberg',
+        title: 'US 2-year real yield climbs toward 2.89% after US PCE inflation data',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine US PCE/CPI data prints and >=5% moves after data releases', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国11月核心PCE物价指数同比 3.41%，预期 3.3%，前值 3.3%。',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国11月个人消费支出(PCE)环比 0.4%，预期 0.3%，前值 0.3%。',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'After US CPI unexpectedly beats estimates at 3.8%, traders price out rate cuts',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'Nvidia shares surge 6.5% after US PCE inflation release',
+          market: 'us',
+          symbols: ['NVDA.US'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
