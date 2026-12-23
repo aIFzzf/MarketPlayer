@@ -119,8 +119,11 @@
     }
 
     const text = headline + '\n' + content;
+    // Retail stock-picker sources (247wallst, fool, zacks, etc.) must have a material catalyst in the headline itself,
+    // never rescued by an incidental keyword (e.g. "merger" or "Fed") buried in article commentary.
+    const catalystText = retailSource.test(source) ? headline : text;
     for (const [category, pattern] of catalysts) {
-      if (pattern.test(text)) return { pass: true, category };
+      if (pattern.test(catalystText)) return { pass: true, category };
     }
     if (partnership.test(headline) && dealSize.test(text)) return { pass: true, category: 'catalyst' };
     if (retailSource.test(source)) return { pass: false, reason: 'retail_opinion_source', category: 'commentary' };

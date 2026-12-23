@@ -1570,3 +1570,103 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Investor-Letter Syndications, Valuation Punditry, and Trailing Multi-Week Move Guards', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  const noisyItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      '24/7 Wall St trailing monthly move quote article mentioning merger in body',
+      {
+        source: 'yahoo_finance_us',
+        title: '埃隆·马斯克 (Elon Musk) 表示，“特斯拉从每年 0 辆汽车增至 200 万辆汽车”。 TSLA 一个月内上涨 12%，但今年仍下跌 14%',
+        content: 'Tesla shares have rallied hard since merger talks with SpaceX collapsed, yet the stock still trails where the year began.\n\n原始标题: ‘Tesla Went From Zero to 2M Cars/Year,’ Says Elon Musk. TSLA Has Jumped 12% in a Month but Is Still Down 14% This Year',
+        url: 'https://247wallst.com/investing/2026/12/23/tesla-went-from-zero-to-2m-cars-year-says-elon-musk-tsla-has-jumped-12-in-a-month-but-is-still-down-14-this-year/',
+        market: 'us',
+        symbols: ['TSLA'],
+      },
+    ],
+    [
+      '24/7 Wall St trailing monthly move quote article (English)',
+      {
+        source: 'yahoo_finance_us',
+        title: '‘Tesla Went From Zero to 2M Cars/Year,’ Says Elon Musk. TSLA Has Jumped 12% in a Month but Is Still Down 14% This Year',
+        content: 'Tesla shares have rallied hard since merger talks with SpaceX collapsed.',
+        url: 'https://247wallst.com/investing/2026/12/23/tesla-went-from-zero-to-2m-cars-year/',
+        market: 'us',
+        symbols: ['TSLA'],
+      },
+    ],
+    [
+      'Quarterly fund investor-letter syndication with qualitative growth headline (CN + EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'NVIDIA 公司 (NVDA) 预计随着人工智能支出的持续，收入增长将保持强劲',
+        content: 'Sustainable Growth Advisers (SGA), an investment management company, released its third-quarter 2026 investor letter for its “U.S. Large Cap Growth Strategy”.\n\n原始标题: NVIDIA Corporation (NVDA) Expects Revenue Growth to Remain Strong as AI Spending Continues',
+        url: 'https://finance.yahoo.com/technology/ai/articles/nvidia-corporation-nvda-expects-revenue-174021245.html',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Qualitative growth commentary headline even without investor letter body',
+      {
+        source: 'yahoo_finance_us',
+        title: 'NVIDIA Corporation (NVDA) Expects Revenue Growth to Remain Strong as AI Spending Continues',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Valuation punditry after retrospective slump (CN + EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'X Energy (XE) 股价暴跌 66% 后看起来仍然昂贵',
+        content: '原始标题: X Energy (XE) Stock Still Looks Expensive After Its 66% Slump',
+        url: 'https://finance.yahoo.com/markets/stocks/articles/x-energy-xe-stock-still-060934692.html',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(noisyItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine single-session moves with prior multi-day context and numeric guidance', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: 'Anthropic涨幅扩大至7%，此前两天累跌11%。',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple expects Q2 revenue of $95 billion, topping estimates',
+          market: 'us',
+          symbols: ['AAPL'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
