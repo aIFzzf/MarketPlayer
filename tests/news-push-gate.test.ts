@@ -1570,3 +1570,137 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Rolling Quota Window & Critical/Standard Isolation', () => {
+  it('uses rolling 1h/24h windows across UTC midnight without resetting early or locking all day', async () => {
+    const baseMs = Date.parse('2026-12-23T23:30:00.000Z');
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => baseMs);
+
+    try {
+      // Push 3 standard alerts at 23:30Z
+      const hour1Standards = [
+        makeNews({ source: 'google_news', title: 'Apple shares jump 6% after product demand surge', market: 'us', symbols: ['AAPL.US'] }),
+        makeNews({ source: 'google_news', title: 'FDA approves new treatment for cancer therapy', market: 'us', symbols: ['PFE.US'] }),
+        makeNews({ source: 'google_news', title: 'Company files for bankruptcy after debt default', market: 'us', symbols: ['XYZ.US'] }),
+      ];
+      for (const item of hour1Standards) {
+        await pushRawNewsToSubscribers(item);
+      }
+      expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(3);
+
+      // Crossing UTC midnight (31m later at 00:01Z) must NOT reset the rolling 1h bucket
+      nowSpy.mockImplementation(() => baseMs + 31 * 60 * 1000);
+      await pushRawNewsToSubscribers(makeNews({
+        source: 'google_news',
+        title: 'GameStop 申请发行 6 亿股新股',
+        market: 'us',
+        symbols: ['GME.US'],
+      }));
+      expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(3);
+
+      // Once 61m have elapsed (00:31Z), the 1h rolling window frees standard slots again
+      nowSpy.mockImplementation(() => baseMs + 61 * 60 * 1000);
+      await pushRawNewsToSubscribers(makeNews({
+        source: 'google_news',
+        title: 'Tesla announces $5 billion share buyback',
+        market: 'us',
+        symbols: ['TSLA.US'],
+      }));
+      expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(4);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('prevents critical bursts from starving remaining standard 24h slots and expires old 24h events cleanly', async () => {
+    const baseMs = Date.parse('2026-12-23T01:00:00.000Z');
+    let nowMs = baseMs;
+    const nowSpy = jest.spyOn(Date, 'now').mockImplementation(() => nowMs);
+
+    try {
+      // Simulate 8 critical + 6 standard pushes = 14 total across earlier hours
+      const seededEvents = [
+        ...Array.from({ length: 8 }, (_, idx) => ({ ts: baseMs + idx * 60 * 60 * 1000, critical: true })),
+        ...Array.from({ length: 6 }, (_, idx) => ({ ts: baseMs + idx * 60 * 60 * 1000, critical: false })),
+      ];
+      redisStore.set(`news:push:rate:events:${testUser.id}`, JSON.stringify(seededEvents));
+
+      // Move to 12:00Z (11h later): total 24h = 14, so a 9th critical item is capped at totalDayLimit=14,
+      // but standard alerts still have 6 remaining slots (6/12 used) and 0 in the last hour.
+      nowMs = Date.parse('2026-12-23T12:00:00.000Z');
+
+      await pushRawNewsToSubscribers(makeNews({
+        source: 'reuters',
+        title: 'FOMC cuts interest rates by 50 bps in emergency decision',
+        market: 'macro',
+      }));
+      expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(0);
+
+      await pushRawNewsToSubscribers(makeNews({
+        source: 'google_news',
+        title: 'Apple shares jump 6% after product demand surge',
+        market: 'us',
+        symbols: ['AAPL.US'],
+      }));
+      expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+
+      // Move 24h+1m past the earliest seeded critical push -> rolling 24h total drops below 14, critical resumes
+      nowMs = baseMs + 24 * 60 * 60 * 1000 + 60 * 1000;
+      await pushRawNewsToSubscribers(makeNews({
+        source: 'bloomberg',
+        title: 'OPEC+ announces 2 million barrel oil output cut',
+        market: 'macro',
+      }));
+      expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('serializes concurrent quota writes per user and falls back cleanly when Redis fails', async () => {
+    await Promise.all([
+      pushRawNewsToSubscribers(makeNews({
+        source: 'google_news',
+        title: 'Apple shares jump 6% after product demand surge',
+        market: 'us',
+        symbols: ['AAPL.US'],
+      })),
+      pushRawNewsToSubscribers(makeNews({
+        source: 'google_news',
+        title: 'FDA approves new treatment for cancer therapy',
+        market: 'us',
+        symbols: ['PFE.US'],
+      })),
+      pushRawNewsToSubscribers(makeNews({
+        source: 'google_news',
+        title: 'Company files for bankruptcy after debt default',
+        market: 'us',
+        symbols: ['XYZ.US'],
+      })),
+    ]);
+
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(3);
+    const stored = JSON.parse(redisStore.get(`news:push:rate:events:${testUser.id}`) || '[]');
+    expect(stored).toHaveLength(3);
+
+    // Next standard push in the same hour is blocked by Redis-backed rolling window
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'google_news',
+      title: 'GameStop 申请发行 6 亿股新股',
+      market: 'us',
+      symbols: ['GME.US'],
+    }));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(3);
+
+    // Redis outage falls back to in-memory sliding window without crashing
+    jest.mocked(redisClient.get).mockRejectedValue(new Error('Redis down'));
+    jest.mocked(redisClient.setEx).mockRejectedValue(new Error('Redis down'));
+
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'reuters',
+      title: 'FOMC cuts interest rates by 50 bps in emergency decision',
+      market: 'macro',
+    }));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(4);
+  });
+});
