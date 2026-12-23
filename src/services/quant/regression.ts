@@ -99,6 +99,80 @@ export function syntheticCandlesticks(symbol: string, count = 520): Candlestick[
       low: Math.min(open, close) * 0.988, close, volume: 100000 + index * 17 };
   });
 }
+const YAHOO_CHART_HOSTS = ['query1.finance.yahoo.com', 'query2.finance.yahoo.com'] as const;
+const YAHOO_BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+interface YahooChartPayload {
+  chart?: {
+    error?: unknown;
+    result?: Array<{
+      meta?: Record<string, unknown>;
+      timestamp?: number[];
+      indicators?: { quote?: Array<Record<string, Array<number | null>>> };
+    }>;
+  };
+}
+
+function toYahooHistorySymbol(symbol: string, market: ChartMarket): string {
+  if (market === 'us') return symbol.replace(/\.US$/, '').replace(/\./g, '-');
+  if (market === 'hk') return `${symbol.slice(0, -3).padStart(4, '0')}.HK`;
+  if (market === 'a') return symbol.replace(/\.SH$/, '.SS');
+  return symbol;
+}
+
+function isFinitePositive(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+function parseYahooChartBars(payload: YahooChartPayload): Candlestick[] {
+  if (payload.chart?.error) throw new Error('Historical quotes unavailable');
+  const chart = payload.chart?.result?.[0];
+  const values = chart?.indicators?.quote?.[0];
+  if (!Array.isArray(chart?.timestamp) || !values) throw new Error('Malformed historical quotes');
+
+  const latestTimestamp = chart.timestamp.reduce<number>(
+    (max, ts) => (typeof ts === 'number' && Number.isFinite(ts) && ts > max ? ts : max),
+    0,
+  );
+  const meta = chart.meta ?? {};
+  const metaPrice = isFinitePositive(meta.regularMarketPrice) ? meta.regularMarketPrice : undefined;
+  const metaTime = typeof meta.regularMarketTime === 'number' && Number.isFinite(meta.regularMarketTime)
+    ? meta.regularMarketTime
+    : undefined;
+  const metaVolume = typeof meta.regularMarketVolume === 'number'
+    && Number.isFinite(meta.regularMarketVolume)
+    && meta.regularMarketVolume >= 0
+    ? meta.regularMarketVolume
+    : undefined;
+
+  const bars = new Map<number, Candlestick>();
+  chart.timestamp.forEach((timestamp, index) => {
+    const open = values.open?.[index];
+    const rawHigh = values.high?.[index];
+    const rawLow = values.low?.[index];
+    const rawClose = values.close?.[index];
+    let high = rawHigh;
+    let low = rawLow;
+    let close = rawClose;
+
+    if (close == null && timestamp === latestTimestamp
+      && isFinitePositive(open) && isFinitePositive(rawHigh) && isFinitePositive(rawLow)
+      && metaPrice !== undefined && metaTime !== undefined
+      && metaTime >= timestamp - 60 && metaTime <= timestamp + 86400) {
+      close = metaPrice;
+      high = Math.max(rawHigh, metaPrice);
+      low = Math.min(rawLow, metaPrice);
+    }
+
+    const volume = values.volume?.[index] ?? (rawClose == null && timestamp === latestTimestamp ? metaVolume : undefined) ?? 0;
+    const parsed = candleSchema.safeParse({ timestamp, open, high, low, close, volume });
+    // Missing/suspended sessions are not prices; duplicate sessions keep the latest revision.
+    if (parsed.success) bars.set(timestamp, parsed.data);
+  });
+  return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
 /** Public history only, independent of app configuration, Redis and broker SDKs. */
 export async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
   if (process.env.NODE_ENV !== 'test') {
@@ -109,26 +183,33 @@ export async function fetchPublicHistory(symbol: string, market: ChartMarket): P
       // Fall through to native fetch fallback below.
     }
   }
-  const yahooSymbol = market === 'us' ? symbol.replace(/\.US$/, '').replace(/\./g, '-')
-    : market === 'hk' ? `${symbol.slice(0, -3).padStart(4, '0')}.HK`
-    : market === 'a' ? symbol.replace(/\.SH$/, '.SS') : symbol;
-  const response = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=2y`, {
-    signal: AbortSignal.timeout(8000), headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MarketPlayer/1.0)' },
-  });
-  if (!response.ok) throw new Error('Historical quotes unavailable');
-  const payload = await response.json() as { chart?: { error?: unknown; result?: Array<{
-    timestamp?: number[]; indicators?: { quote?: Array<Record<string, Array<number | null>>> } } > } };
-  if (payload.chart?.error) throw new Error('Historical quotes unavailable');
-  const chart = payload.chart?.result?.[0], values = chart?.indicators?.quote?.[0];
-  if (!Array.isArray(chart?.timestamp) || !values) throw new Error('Malformed historical quotes');
-  const bars = new Map<number, Candlestick>();
-  chart.timestamp.forEach((timestamp, index) => {
-    const parsed = candleSchema.safeParse({ timestamp, open: values.open?.[index], high: values.high?.[index],
-      low: values.low?.[index], close: values.close?.[index], volume: values.volume?.[index] ?? 0 });
-    // Missing/suspended sessions are not prices; duplicate sessions keep the latest revision.
-    if (parsed.success) bars.set(timestamp, parsed.data);
-  });
-  return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
+  const yahooSymbol = toYahooHistorySymbol(symbol, market);
+  let lastError: unknown;
+  for (const host of YAHOO_CHART_HOSTS) {
+    try {
+      const response = await fetch(
+        `https://${host}/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=1d&range=2y`,
+        {
+          signal: AbortSignal.timeout(8000),
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': YAHOO_BROWSER_USER_AGENT,
+          },
+        },
+      );
+      if (!response.ok) {
+        lastError = new Error(`Historical quotes unavailable (HTTP ${response.status})`);
+        continue;
+      }
+      const payload = await response.json() as YahooChartPayload;
+      const bars = parseYahooChartBars(payload);
+      if (bars.length >= 2) return bars;
+      lastError = new Error('Insufficient historical quotes');
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Historical quotes unavailable');
 }
 
 function average(values: number[]): number { return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0; }
