@@ -1570,3 +1570,87 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Hourly Wraps, Valuation Punditry, YTD Moves, and Personal Finance Explainers Guard', () => {
+  const leaks: Array<[string, Partial<NewsItem>]> = [
+    [
+      'WallstreetCN routine hourly A-share market wrap (整点回顾)',
+      {
+        source: 'wallstreetcn',
+        title: '整点回顾：市场早间横盘震荡，三大指数小幅调整，光刻机、光刻胶概念涨幅扩大，彤程新材等多股涨停，量子科技概念回升，雄帝科技盘中涨超10%，个股跌多涨少，沪深京三市超3900股飘绿，开盘一个半小时成交6505亿，较上日此时缩量超900亿。',
+        market: 'a',
+      },
+    ],
+    [
+      'Valuation punditry referencing past 66% slump (X Energy)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'X Energy (XE) 股价暴跌 66% 后看起来仍然昂贵',
+        content: '原始标题: X Energy (XE) Stock Still Looks Expensive After Its 66% Slump',
+        market: 'us',
+        symbols: ['XE'],
+      },
+    ],
+    [
+      'Valuation punditry referencing fair value after 78% run (MP Materials)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'MP Materials (MP) 股价上涨 78%，看起来高于公允价值',
+        content: '原始标题: MP Materials (MP) Stock Looks Above Fair Value Following Its 78% Run',
+        market: 'us',
+        symbols: ['MP'],
+      },
+    ],
+    [
+      'YTD stock performance recap paired with CEO message (Nvidia)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Nvidia 首席执行官黄仁勋 (Jensen Huang) 发出严峻的年终讯息，股价年初至今下跌 24%',
+        content: '原始标题: Nvidia CEO Jensen Huang Sends Stark Year-End Message as Stock Sinks 24% YTD',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'This-year crypto stock recap & comparison clickbait (Coinbase)',
+      {
+        source: 'yahoo_finance_btc',
+        title: 'Coinbase 今年下跌 58%，它甚至不是最糟糕的加密股票',
+        content: "原始标题: Coinbase is down 58% this year and it's not even the worst crypto stock",
+        market: 'btc',
+        symbols: ['COIN'],
+      },
+    ],
+    [
+      'Personal finance explainer referencing past Fed rate hike',
+      {
+        source: 'google_news_macro',
+        title: '美联储12月9日加息改变你的支付和赚钱方式 - qz.com',
+        content: "原始标题: The Fed's Dec. 9 rate hike changes what you pay and earn on money - qz.com",
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(leaks)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine intraday drops even when secondary YTD context is present', () => {
+    const item: Partial<NewsItem> = {
+      source: 'yahoo_finance_us',
+      title: 'Intel Slides 6% as Congress Sends Sweeping China Chip Curbs to Trump, Cooling a Rally That Has Lifted the Stock 54% This Year',
+      market: 'us',
+      symbols: ['INTC'],
+    };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+  });
+});
