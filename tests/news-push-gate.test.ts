@@ -1570,3 +1570,115 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('NMPA Chemical API Approvals, Central Bank Scenario Forecasts, and Rate-Hike Signal Wraps Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Routine domestic NMPA chemical API approval notice (兄弟科技)',
+      {
+        source: 'wallstreetcn',
+        title: '兄弟科技：全资子公司江西兄弟医药有限公司收到国家药监局核准签发的《化学原料药上市申请批准通知书》，甲磺酸沙非胺原料药获批注册，用于帕金森病治疗。',
+        market: 'a',
+      },
+    ],
+    [
+      'FT central-scenario BoE rate forecast',
+      {
+        source: 'ft',
+        title: '英格兰银行将于二月份加息，然后在中央情景下暂停',
+        content: 'Read the BoE’s December forecast from the FT’s Monetary Policy Radar team\n\n原始标题: Bank of England to raise rates in February and then pause in a central scenario',
+        market: 'macro',
+      },
+    ],
+    [
+      'Kitco conditional FOMC rate path forecast',
+      {
+        source: 'google_news_macro',
+        title: '随着情况的发展，联邦公开市场委员会 (FOMC) 的鸽派取代鹰派，美联储可能在 2027 年上半年加息 75 个基点或保持稳定 - Kitco',
+        market: 'macro',
+      },
+    ],
+    [
+      'Seeking Alpha regional market diverge wrap citing BOJ rate-hike signals',
+      {
+        source: 'seekingalpha',
+        title: '亚洲市场出现分歧：日经指数因日本央行加息信号而下跌；恒生指数因英特尔人工智能芯片消息而上涨',
+        content: 'Asia markets diverge: Nikkei falls on BOJ rate-hike signals; Hang Seng jumps on Intel AI chip news',
+        market: 'hk',
+      },
+    ],
+    [
+      'Seeking Alpha gold wrap citing Fed rate-hike bets',
+      {
+        source: 'seekingalpha',
+        title: '油价上涨强化美联储加息押注，金价跌破 3,600 美元',
+        content: 'Gold slips below $3,600 as rising oil prices reinforce Fed rate hike bets',
+        market: 'macro',
+      },
+    ],
+    [
+      'Small share-cancellation notice citing post-cancellation total share capital (天孚通信)',
+      {
+        source: 'eastmoney',
+        title: '天孚通信：完成回购股份注销119.5万股 总股本减少至10.9亿股',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine BOJ minutes, clinical trial approvals, G5 rate decisions, and >=100M-share buybacks', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'google_news_macro',
+          title: '日本央行会议纪要：委员们同意央行应继续加息 - FXStreet',
+          content: '原始标题: BoJ Minutes: Members agree central bank should keep raising interest rates - FXStreet',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'ft',
+          title: '英国央行宣布加息25个基点',
+          content: '原始标题: Bank of England raises interest rates by 25 bps',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'eastmoney',
+          title: '贝达药业：BPI-572270胶囊联合用药临床试验申请获批准',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'eastmoney',
+          title: '某龙头企业宣布回购2亿股股份用于注销',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
