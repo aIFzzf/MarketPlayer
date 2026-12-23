@@ -1569,4 +1569,56 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
       expect(scored.score).toBeGreaterThanOrEqual(75);
     }
   });
+
+  it('skips synthetic paper-bt and test_user subscribers during news broadcasts', async () => {
+    const syntheticBacktestUser: User = {
+      ...testUser,
+      id: 'user-paper-bt-1',
+      discordUserId: 'paper-bt-weekly-momentum-reserve',
+      notificationChannels: ['discord'],
+    };
+    const syntheticTestUser: User = {
+      ...testUser,
+      id: 'user-test-1',
+      discordUserId: 'test_user_123',
+      notificationChannels: ['discord'],
+    };
+    jest.mocked(getAllUsers).mockResolvedValue([
+      syntheticBacktestUser,
+      syntheticTestUser,
+      testUser,
+    ]);
+
+    await pushRawNewsToSubscribers(makeNews({
+      source: 'reuters',
+      title: 'Fed cuts interest rates by 25 bps',
+      market: 'macro',
+    }));
+
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+    expect(notificationRegistry.dispatch).toHaveBeenCalledWith(
+      testUser,
+      expect.any(Object),
+      expect.any(Object),
+    );
+    const hourBucket = new Date().toISOString().slice(0, 13);
+    expect(redisStore.has(`news:push:rate:1h:${testUser.id}:${hourBucket}`)).toBe(true);
+    expect(redisStore.has(`news:push:rate:1h:${syntheticBacktestUser.id}:${hourBucket}`)).toBe(false);
+    expect(redisStore.has(`news:push:rate:1h:${syntheticTestUser.id}:${hourBucket}`)).toBe(false);
+
+    jest.mocked(notificationRegistry.dispatch).mockClear();
+
+    await pushVipBreakingNewsToSubscribers(makeNews({
+      source: 'vip_social',
+      title: 'Powell announces emergency 50 bps rate cut',
+      market: 'macro',
+    }));
+
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+    expect(notificationRegistry.dispatch).toHaveBeenCalledWith(
+      testUser,
+      expect.any(Object),
+      expect.any(Object),
+    );
+  });
 });
