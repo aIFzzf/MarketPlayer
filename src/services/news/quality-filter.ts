@@ -119,8 +119,8 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
 // Syndicated PR-wire datelines and paid market-research SEO report promos (even when republished by Yahoo Finance)
 const MARKET_RESEARCH_PR_RE = /\b(?:global\s+(?:market|strategic\s+business|industry)\s+report(?:\s+\d{4}(?:[-–]\d{4})?)?|market\s+(?:size|forecast|share)\s+report)\b|全球(?:战略业务|市场|行业)报告|\b(?:researchandmarkets(?:\.com)?|marketsandmarkets|grandviewresearch|mordorintelligence|technavio|reportlinker)\b|\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
 
-// Routine daily price recaps without concrete major catalyst (>=5% move, earnings, rate decision, etc.)
-const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌/i;
+// Routine daily price recaps and NY/London/Asia session-close FX/metal/yield wraps without concrete major catalyst (>=5% move, earnings, rate decision, etc.)
+const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌|(?:纽约|伦敦|欧市|亚太)尾盘[^。]{0,40}(?:现货黄金|现货白银|美元指数|彭博美元指数|离岸人民币|国债收益率|实际收益率|美债收益率)/i;
 
 // Minor regional central bank / non-market-moving personnel news
 const MINOR_REGIONAL_PERSONNEL_RE = /\b(?:ukraine|argentina|nigeria|egypt|kenya|peru|chile|colombia|romania|hungary|poland|czech|iceland|pakistan|sri\s+lanka|zambia|ghana)\b.{0,80}\b(?:central\s+bank\s+(?:chief|governor|head|official)|acting\s+central\s+bank|replace\s+(?:likely\s+next\s+)?acting)\b/i;
@@ -306,17 +306,33 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 2. Major Macro Data Releases / Surprises
+  // Strip temporal macro-release reference clauses (e.g., "北京时间21:30发布美国PCE通胀指标时...",
+  // "在PCE通胀指标发布后...", "after US PCE inflation release") so routine FX/gold/yield market
+  // wraps reacting to a release do not masquerade as macro data prints.
   // Keep ASCII macro acronyms strictly word-bounded (\b...\b also matches CJK-adjacent tokens like 美国CPI同比)
   // so substrings such as "dropping" or "snapping" never match "PPI".
+  const macroText = text
+    .replace(
+      /(?:在|自)?(?:北京时间\s*\d{1,2}[:：]\d{2}\s*)?(?:公布|发布)(?:(?:美联储|欧央行|日央行|央行)(?:最)?(?:青睐|首选|偏爱|关注)的\s*)?(?:美国|中国|欧元区|欧洲|英国|日本)?(?:核心)?(?:\b(?:cpi|pce|ppi|gdp|pmi|nfp|nonfarm\s+payrolls?|payrolls?)\b|非农|失业率|零售销售|通胀)(?:(?:通胀|物价|消费支出)?(?:指数|数据|指标|报告))?(?:时|之?后|以后)/gi,
+      ' ',
+    )
+    .replace(
+      /(?:在|自)?(?:(?:美联储|欧央行|日央行|央行)(?:最)?(?:青睐|首选|偏爱|关注)的\s*)?(?:美国|中国|欧元区|欧洲|英国|日本)?(?:核心)?(?:\b(?:cpi|pce|ppi|gdp|pmi|nfp|nonfarm\s+payrolls?|payrolls?)\b|非农|失业率|零售销售|通胀)(?:(?:通胀|物价|消费支出)?(?:指数|数据|指标|报告))?(?:即将)?(?:公布|发布|出炉|揭晓)(?:之?[前后]|时|之后|以后)/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:ahead\s+of|before|prior\s+to|after|following|upon|since)\s+(?:the\s+)?(?:release\s+of\s+)?(?:(?:u\.?s\.?\s+|us\s+)?|(?:(?:the\s+)?(?:fed|ecb|boj|central\s+bank)(?:'s|’s|-)?\s+(?:preferred|favorite|favored)\s+))?(?:core\s+)?(?:cpi|pce|ppi|gdp|pmi|nfp|nonfarm\s+payrolls?|payrolls?|inflation)\b(?:\s+(?:inflation\s+)?(?:data|report|gauge|measure|metric|release|print))*\b(?!\s+(?:beats?|misses?|rises?|rose|falls?|fell|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|unexpectedly|surprises?|at\s+\d))/gi,
+      ' ',
+    );
   const concreteMacroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction)\b|非农|失业率|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
   const genericInflationMetric = /\binflation\b|通胀/i;
   const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
   const concreteDataPrint = /\b(?:beats?|misses?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
-  if ((concreteMacroMetric.test(text) && macroEvidence.test(text))
-    || (genericInflationMetric.test(text) && concreteDataPrint.test(text))) {
-    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(text);
-    const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
-    const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(text);
+  if ((concreteMacroMetric.test(macroText) && macroEvidence.test(macroText))
+    || (genericInflationMetric.test(macroText) && concreteDataPrint.test(macroText))) {
+    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(macroText);
+    const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(macroText);
+    const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(macroText);
     const baseScore = isMinorEconomy && !isMajorEconomy && !isTopTierData
       ? 58
       : isTopTierData ? 82 : 76;
