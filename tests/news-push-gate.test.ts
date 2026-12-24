@@ -1570,3 +1570,84 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Contractual Damages (违约金), Editorial Impressions, and Forward Growth Commentary Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Employment contract liquidated damages ("违约金") misclassified as debt default',
+      {
+        source: 'reuters',
+        title: '西班牙最高法院命令桑坦德银行向 Orcel 支付 4400 万美元违约金',
+        content: "Spain's top court orders Santander to pay Orcel $44 million for breaching contract",
+        market: 'us',
+      },
+    ],
+    [
+      'Editorial AI model impression commentary with subordinate slowing-revenue-growth clause',
+      {
+        source: 'google_news',
+        title: '尽管人工智能的采用、收入增长放缓，但新的人择模型给华尔街留下了深刻的印象 - CNBC',
+        content: '原始标题: New Anthropic models impress Wall Street even as AI adoption, revenue growth slows - CNBC',
+        market: 'us',
+      },
+    ],
+    [
+      'Forward revenue-growth commentary in Chinese without English original header',
+      {
+        source: 'yahoo_finance_us',
+        title: 'NVIDIA 公司 (NVDA) 预计随着人工智能支出的持续，收入增长将保持强劲',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Forward revenue-growth commentary with English original header',
+      {
+        source: 'yahoo_finance_us',
+        title: 'NVIDIA 公司 (NVDA) 预计随着人工智能支出的持续，收入增长将保持强劲',
+        content: '原始标题: NVIDIA Corporation (NVDA) Expects Revenue Growth to Remain Strong as AI Spending Continues',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine debt defaults and concrete mega-cap earnings results', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '某房企未能按期兑付境外美元债本息，构成实质性违约',
+          market: 'hk',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wsj',
+          title: '美光收入增长飙升，回购授权增加 360 亿美元',
+          content: '原始标题: Micron Revenue Growth Soars, Buyback Authorization Boosted by $36 Billion',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
