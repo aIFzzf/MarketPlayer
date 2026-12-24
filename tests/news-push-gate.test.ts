@@ -1570,3 +1570,96 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Non-Corporate Acquire Idioms and Pundit Trade-War Commentary Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'FT political/cultural feature containing idiomatic "acquire" (CN + EN original title)',
+      {
+        source: 'ft',
+        title: '民主党获得了“耶稣讲的秘方”',
+        content: 'Party’s popularity with Christians comes after decades of ceding the faith’s voters to Republicans\n\n原始标题: Democrats acquire the ‘Jesus-speak secret sauce’',
+        market: 'macro',
+      },
+    ],
+    [
+      'English idiomatic acquire headline on Tier-1 wire',
+      {
+        source: 'reuters',
+        title: 'Investors acquire a taste for classic luxury collectibles',
+        market: 'macro',
+      },
+    ],
+    [
+      'Economist Steve Hanke hypothetical trade-war commentary over chip export bill (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '“习近平掌握所有牌”：史蒂夫·汉克表示特朗普知道美国“会在芯片出口法案上输掉与中国的贸易战”',
+        content: 'Economist Steve Hanke said President Donald Trump‘s fear that signing the chip export bill would set off a large-scale trade war shows that Chinese President Xi',
+        market: 'us',
+      },
+    ],
+    [
+      'Economist Steve Hanke hypothetical trade-war commentary over chip export bill (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '"Xi Holds All The Cards": Economist Steve Hanke Says Trump Knows US Would Lose A Trade War Over Chip Export Bill',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine corporate acquisitions and official export-policy actions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Adobe to acquire Figma for $20 billion',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'Sony acquires minority stake in Bandai Namco',
+          market: 'macro',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'US imposes new export controls on advanced AI chips to China',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'vip_social',
+          title: '[VIP·特朗普] 中国习近平称唐纳德·特朗普告诉他美国可以向中国出口更多计算芯片 - WETM',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
