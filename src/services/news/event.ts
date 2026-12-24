@@ -76,6 +76,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概/i],
   ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美方|华盛顿|白宫/i],
   ['eu', /\b(?:european\s+union|eurozone|eu\b)\b|欧盟|欧元区/i],
+  ['netherlands', /\b(?:netherlands|dutch|amsterdam)\b|荷兰/i],
   ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
   ['iran', /\biran(?:ian)?\b|伊朗/i],
   ['israel', /\bisrael(?:i)?\b|以色列/i],
@@ -117,7 +118,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['export', /\bexport(?:s|ed|ing)?\b|出口/i],
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
-  ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制/i],
+  ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制|叫停|勒令停止|停止.{0,8}销售/i],
+  ['court', /\b(?:court|judge|ruling|ordered)\b|法院|裁定|勒令/i],
   ['rate_cut', /\b(?:rate\s+cuts?|cuts?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|slashes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|lowers?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|降息|下调(?:[\u4e00-\u9fff]{0,4})?利率|将利率下调/i],
   ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
   ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged)\b|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
@@ -133,7 +135,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['guidance', /\b(?:guidance|outlook)\b|指引/i],
   ['beat', /\b(?:beats?|tops?|surpasses?|exceeds?)\b|超预期|超出预期/i],
   ['miss', /\b(?:miss(?:es)?|falls?\s+short)\b|不及预期|低于预期/i],
-  ['merger', /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?)\b|收购|并购|合并/i],
+  ['merger', /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?)\b|收购|并购|合并|(?:发行股份|支付现金)?购买.{0,24}股权/i],
   ['buyback', /\b(?:buybacks?|share\s+repurchases?)\b|回购/i],
   ['dividend', /\bdividends?\b|分红|派息/i],
   ['antitrust', /\b(?:antitrust|doj|ftc)\b|反垄断|立案调查/i],
@@ -157,11 +159,21 @@ const PREVIEW_OR_REMINDER_RE =
 
 export interface SemanticFingerprint {
   normalizedTitle: string;
+  leadSubject?: string | null;
   canonicalTokens: string[];
   lexicalTokens: string[];
   numericSignatures: string[];
   isPreview?: boolean;
   fingerprintKey: string | null;
+}
+
+const LEAD_SUBJECT_RE = /^(?:\d+天\d+板\s*)?(\*?ST[\u4e00-\u9fffA-Za-z0-9]{1,10}|[\u4e00-\u9fffA-Za-z0-9·•]{2,14})\s*[：:]/u;
+
+function extractLeadSubject(cleanedTitle: string): string | null {
+  const match = cleanedTitle.match(LEAD_SUBJECT_RE);
+  if (!match) return null;
+  const subject = match[1].trim().toLowerCase();
+  return subject.length >= 2 ? subject : null;
 }
 
 export function extractNumericSignatures(text: string): string[] {
@@ -189,12 +201,21 @@ export function extractNumericSignatures(text: string): string[] {
     if (num >= 10) sigs.add(`$${Number((num / 10).toFixed(2))}b`);
     else sigs.add(`$${Math.round(num * 100)}m`);
   }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿元/g)) {
+    const millions = Number(m[1]) * 100;
+    sigs.add(`¥${Number(millions.toFixed(4))}m`);
+  }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万元/g)) {
+    const millions = Number(m[1]) / 100;
+    sigs.add(`¥${Number(millions.toFixed(4))}m`);
+  }
   return [...sigs].sort();
 }
 
 export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFingerprint {
   const cleaned = stripHeadlineDecorations(item.title || '');
   const normalizedTitle = cleaned.toLowerCase();
+  const leadSubject = extractLeadSubject(cleaned);
   const canonicalSet = new Set<string>();
   const isPreview = PREVIEW_OR_REMINDER_RE.test(cleaned);
 
@@ -237,6 +258,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
 
   return {
     normalizedTitle,
+    leadSubject,
     canonicalTokens,
     lexicalTokens,
     numericSignatures,
@@ -272,11 +294,22 @@ function overlapCoefficient(a: string[], b: string[]): number {
   return intersection / Math.min(setA.size, setB.size);
 }
 
-type FigureUnitFamily = '%' | 'bps' | '$';
+function countSharedTokens(a: string[], b: string[]): number {
+  if (!a.length || !b.length) return 0;
+  const setB = new Set(b);
+  let shared = 0;
+  for (const v of new Set(a)) {
+    if (setB.has(v)) shared++;
+  }
+  return shared;
+}
+
+type FigureUnitFamily = '%' | 'bps' | '$' | '¥';
 
 function figureUnitFamily(sig: string): FigureUnitFamily {
   if (sig.endsWith('%')) return '%';
   if (sig.endsWith('bps')) return 'bps';
+  if (sig.startsWith('¥')) return '¥';
   return '$';
 }
 
@@ -294,7 +327,7 @@ function isSubset(smaller: Set<string>, larger: Set<string>): boolean {
  */
 export function areFigureSetsConflicting(sigsA: readonly string[], sigsB: readonly string[]): boolean {
   if (!sigsA.length || !sigsB.length) return false;
-  const families: FigureUnitFamily[] = ['%', 'bps', '$'];
+  const families: FigureUnitFamily[] = ['%', 'bps', '$', '¥'];
   for (const family of families) {
     const setA = new Set(sigsA.filter(sig => figureUnitFamily(sig) === family));
     const setB = new Set(sigsB.filter(sig => figureUnitFamily(sig) === family));
@@ -340,6 +373,22 @@ export function areSemanticallyDuplicate(
 
   if (a.lexicalTokens.length >= 4 && b.lexicalTokens.length >= 4) {
     if (jaccardSimilarity(a.lexicalTokens, b.lexicalTokens) >= 0.72) return true;
+
+    const minLexLen = Math.min(a.lexicalTokens.length, b.lexicalTokens.length);
+    const lexOverlap = overlapCoefficient(a.lexicalTokens, b.lexicalTokens);
+    const sharedLexCount = countSharedTokens(a.lexicalTokens, b.lexicalTokens);
+
+    // Concise wire headline vs verbose multi-clause flash (e.g. Eastmoney vs Wallstreetcn)
+    if (minLexLen >= 10 && sharedLexCount >= 8 && lexOverlap >= 0.8) {
+      return true;
+    }
+
+    // Same corporate announcement subject backed by strong lexical or shared-figure overlap
+    if (a.leadSubject && b.leadSubject && a.leadSubject === b.leadSubject) {
+      if (sharedLexCount >= 6 && lexOverlap >= 0.55) return true;
+      const sharesSpecificFigure = a.numericSignatures.some(sig => b.numericSignatures.includes(sig));
+      if (sharesSpecificFigure && sharedLexCount >= 5 && lexOverlap >= 0.3) return true;
+    }
   }
 
   return false;

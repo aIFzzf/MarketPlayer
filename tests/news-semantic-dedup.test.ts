@@ -134,4 +134,95 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates concise corporate headlines against verbose wire flashes while keeping distinct corporate events separate', async () => {
+    const wscnKelun = {
+      source: 'wallstreetcn',
+      title: '科伦药业：控股子公司四川科伦博泰生物医药股份有限公司的富马酸仑博替尼胶囊（宁泰莱，A400/EP0031）新药上市申请获中国国家药品监督管理局批准，用于治疗RET融合阳性局部晚期或转移性非小细胞肺癌（NSCLC）成人患者。仑博替尼是首款获批上市的国产高选择性RET抑制剂。',
+    };
+    const emKelun = {
+      source: 'eastmoney',
+      title: '科伦药业：子公司RET抑制剂仑博替尼获批上市',
+    };
+    expect(areSemanticallyDuplicate(wscnKelun, emKelun)).toBe(true);
+
+    const wscnLanfan = {
+      source: 'wallstreetcn',
+      title: '蓝帆医疗：控股股东股权转让协议签署，实控人拟变更为王国梁，股票12月25日复牌',
+    };
+    const emLanfan = {
+      source: 'eastmoney',
+      title: '蓝帆医疗：公司实控人拟变更为王国梁 股票25日复牌',
+    };
+    expect(areSemanticallyDuplicate(wscnLanfan, emLanfan)).toBe(true);
+
+    const emKema = {
+      source: 'eastmoney',
+      title: '珂玛科技：拟收购半导体设备石英零部件制造商沈阳晶润66.69%股权 股票明起复牌',
+    };
+    const wscnKema = {
+      source: 'wallstreetcn',
+      title: '珂玛科技：拟发行股份、可转债及支付现金购买沈阳晶润66.69%股权',
+    };
+    expect(areSemanticallyDuplicate(emKema, wscnKema)).toBe(true);
+
+    const wscnLeibo = {
+      source: 'wallstreetcn',
+      title: '雷柏科技：拟以集中竞价方式回购股份，资金总额不低于1800万元且不超过2600万元，价格不超过25.00元/股，用于股权激励或员工持股计划。',
+    };
+    const emLeibo = {
+      source: 'eastmoney',
+      title: '雷柏科技：拟1800万元—2600万元回购公司股份',
+    };
+    expect(areSemanticallyDuplicate(wscnLeibo, emLeibo)).toBe(true);
+
+    const emHengbao = {
+      source: 'eastmoney',
+      title: '4天3板恒宝股份：围绕“抗量子密码”领域进行了相关布局 截至目前尚无相关业务收入',
+    };
+    const wscnHengbao = {
+      source: 'wallstreetcn',
+      title: '恒宝股份：连续2个交易日收盘价格涨幅偏离值累计超过20%。截至2026年第三季度末，数字人民币业务收入占当期营业收入比例不足5%，尚未形成业务规模；抗量子密码领域开展技术与产品预研，截至目前尚无相关业务收入。',
+    };
+    expect(areSemanticallyDuplicate(emHengbao, wscnHengbao)).toBe(true);
+
+    const wscnMeta = {
+      source: 'wallstreetcn',
+      title: '荷兰法院下令叫停Meta智能眼镜在荷兰的销售，荷兰法院责令Meta确保其智能眼镜不会使用荷兰数据训练AI，Meta不得处理Meta眼镜在荷兰境内的录制内容。（路透）',
+    };
+    const yahooMeta = {
+      source: 'yahoo_finance_us',
+      title: '出于隐私担忧，Meta 被勒令停止在荷兰销售智能眼镜',
+    };
+    expect(areSemanticallyDuplicate(wscnMeta, yahooMeta)).toBe(true);
+
+    // Negative controls: distinct company events, different RMB amounts, and distinct partners must remain separate.
+    const kelunBuyback = {
+      source: 'eastmoney',
+      title: '科伦药业：拟以2亿元回购公司股份用于员工持股计划',
+    };
+    const kelunBuybackUpdated = {
+      source: 'eastmoney',
+      title: '科伦药业：拟以5亿元回购公司股份用于员工持股计划',
+    };
+    expect(areSemanticallyDuplicate(emKelun, kelunBuyback)).toBe(false);
+    expect(areSemanticallyDuplicate(kelunBuyback, kelunBuybackUpdated)).toBe(false);
+
+    const nissanToyota = {
+      source: 'nikkei',
+      title: '因与丰田进行发动机合作谈判的报道，日产股价上涨 14%',
+    };
+    const nissanHonda = {
+      source: 'wallstreetcn',
+      title: '日产汽车股价上涨14%，受有关重启与本田合并谈判的报道提振。',
+    };
+    expect(areSemanticallyDuplicate(nissanToyota, nissanHonda)).toBe(false);
+
+    // End-to-end claimSemanticEvent check within push scope.
+    expect(await claimSemanticEvent('push:u3', wscnKelun)).toBe(true);
+    expect(await claimSemanticEvent('push:u3', emKelun)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', wscnLanfan)).toBe(true);
+    expect(await claimSemanticEvent('push:u3', emLanfan)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', kelunBuyback)).toBe(true);
+  });
 });
