@@ -106,6 +106,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['asml', /\basml\b|阿斯麦/i],
   ['tencent', /\btencent\b|腾讯/i],
   ['baba', /\b(?:alibaba|baba)\b|阿里巴巴|阿里/i],
+  ['sk_hynix', /\bsk\s*hynix\b|sk\s*海力士/i],
   ['btc', /\b(?:bitcoin|btc)\b|比特币/i],
   ['eth', /\b(?:ethereum|eth)\b|以太坊/i],
   ['gold', /\b(?:gold|bullion|xau(?:usd)?)\b|黄金/i],
@@ -113,7 +114,11 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['sp500', /\b(?:s&p\s*500|sp500|spy)\b|标普\s*500|标准普尔\s*500/i],
 
   // Core Catalysts / Actions
+  ['ai', /\bartificial\s+intelligence\b|\bai\b|人工智能/i],
   ['chip', /\b(?:computing\s+chips?|ai\s+chips?|semiconductors?|chips?|gpus?)\b|计算芯片|芯片|半导体|算力/i],
+  ['invest', /\binvest(?:s|ed|ing|ment)?\b|投资/i],
+  ['fund', /\bfunds?\b|基金/i],
+  ['jawboning', /\b(?:truth\s*social|ridiculous|absurd|biggest\s+problem|slams?|blasts?)\b|发帖|荒谬|最大的问题|抨击|炮轰/i],
   ['export', /\bexport(?:s|ed|ing)?\b|出口/i],
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
@@ -334,8 +339,15 @@ export function areSemanticallyDuplicate(
     const jaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
     if (jaccard >= 0.65) return true;
     const overlap = overlapCoefficient(a.canonicalTokens, b.canonicalTokens);
-    const sharedCount = a.canonicalTokens.filter(t => b.canonicalTokens.includes(t)).length;
-    if (sharedCount >= 3 && overlap >= 0.75) return true;
+    const shared = a.canonicalTokens.filter(t => b.canonicalTokens.includes(t));
+    // 'rate' is automatically implied by rate_hike/rate_cut/rate_hold; do not double-count it
+    // as an independent shared token when evaluating subset/overlap matches.
+    const hasSpecificRateAction = shared.some(t => t === 'rate_hike' || t === 'rate_cut' || t === 'rate_hold');
+    const effectiveSharedCount = hasSpecificRateAction && shared.includes('rate')
+      ? shared.length - 1
+      : shared.length;
+    if (effectiveSharedCount >= 3 && overlap >= 0.75) return true;
+    if (overlap === 1 && shared.length >= 3 && jaccard >= 0.5) return true;
   }
 
   if (a.lexicalTokens.length >= 4 && b.lexicalTokens.length >= 4) {

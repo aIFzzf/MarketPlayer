@@ -134,4 +134,36 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates SK Hynix $10B AI/chip fund investment across Bloomberg, WallstreetCN, and English variants', () => {
+    const bbg = {
+      source: 'bloomberg',
+      title: 'SK 海力士将向人工智能、半导体基金投资 100 亿美元',
+    };
+    const wscn = {
+      source: 'wallstreetcn',
+      title: 'SK海力士将于2027年向人工智能及芯片基金投资100亿美元。 投资将以现金方式进行。',
+    };
+    const en = {
+      source: 'reuters',
+      title: 'SK Hynix to invest $10 billion in AI and semiconductor fund',
+    };
+
+    expect(areSemanticallyDuplicate(bbg, wscn)).toBe(true);
+    expect(areSemanticallyDuplicate(bbg, en)).toBe(true);
+    expect(areSemanticallyDuplicate(wscn, en)).toBe(true);
+  });
+
+  it('does not let political Fed jawboning collide with real Fed inflation/rate news', () => {
+    const jawboning = {
+      source: 'wallstreetcn',
+      title: '美国总统特朗普在社交平台Truth Social上发帖称：美联储才是我们最大的问题。 美联储加息很“荒谬”。',
+    };
+    const pceInflation = {
+      source: 'google_news_macro',
+      title: '雅虎财经：美联储通胀指标升至三年高位，加息可能性加大',
+    };
+
+    expect(areSemanticallyDuplicate(jawboning, pceInflation)).toBe(false);
+  });
 });

@@ -104,7 +104,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'pundit_commentary',
-    /(?:著名卖空者|知名空头|市场评论员).{0,12}(?:表示|称|警告|认为)|\b(?:famous|noted|prominent)\s+short[- ]seller\b|“先行指标中的先行指标”|\bleading\s+indicator\s+of\s+leading\s+indicators\b|(?:迈克·桑托利|Mike\s+Santoli|Jim\s+Cramer|吉姆·克拉默|Paul\s+Meeks|保罗·米克斯|Ed\s+Yardeni|Yardeni)\s*(?:\([^)]*\)\s*)?(?:[:：]|表示|说|称|认为|警告)/iu,
+    /(?:著名卖空者|知名空头|市场评论员).{0,12}(?:表示|称|警告|认为)|\b(?:famous|noted|prominent)\s+short[- ]seller\b|“先行指标中的先行指标”|\bleading\s+indicator\s+of\s+leading\s+indicators\b|(?:迈克·桑托利|Mike\s+Santoli|Jim\s+Cramer|吉姆·克拉默|Paul\s+Meeks|保罗·米克斯|Ed\s+Yardeni|Yardeni)\s*(?:\([^)]*\)\s*)?(?:[:：]|表示|说|称|认为|警告)|[:：]\s*[“"']?(?:太便宜了[，,]?\s*不容忽视|too\s+cheap\s+to\s+(?:ignore|pass\s+up))[”"']?\s*$/iu,
   ],
   [
     'market_pundit_warning',
@@ -137,7 +137,7 @@ const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利�
 const EXPLICIT_G5_CB_RE = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|英国央行|英央行|鲍威尔|拉加德|植田和男/i;
 
 // Political jawboning / criticism of central bank chairs over interest rates (commentary, not policy decision)
-const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b/iu;
+const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|(?:在社交平台|Truth\s*Social|X上|推特上)[^。\n]{0,30}发帖(?:称)?[:：]?[^。\n]{0,40}(?:美联储|央行|鲍威尔|沃什)|(?:美联储|央行|鲍威尔|沃什)(?:才是|就是)(?:我们|美国)?最大的(?:问题|障碍|麻烦)|(?:美联储|央行)(?:的)?(?:加息|降息|利率政策)很?[“"']?(?:荒谬|愚蠢|可笑|错误)|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b|\b(?:truth\s*social|social\s+media|posts?\s+on\s+(?:truth\s*social|x|twitter))\b.{0,80}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,60}\b(?:problem|ridiculous|absurd|foolish|wrong|mistake|rates?|hikes?|cuts?)\b|\b(?:fed|federal\s+reserve|powell|warsh)\b.{0,24}\bis\s+(?:our|the|america's)\s+biggest\s+problem\b|\b(?:fed|federal\s+reserve)\s+rate\s+(?:hikes?|cuts?)\s+(?:are|is)\s+(?:ridiculous|absurd|foolish|a\s+mistake)\b/iu;
 
 // Implied-path macro commentary or pundit-attributed columns that are not concrete policy actions
 const MACRO_COMMENTARY_SPECULATION_RE = /意味着.{0,24}(?:将|会)(?:逐步|继续|开始|放缓|暂停)?(?:加息|降息)|\bmeans\s+.{0,40}\bwill\s+(?:gradually\s+|continue\s+to\s+)?(?:hike|cut|raise|lower)\b|——\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s*$/u;
@@ -414,10 +414,19 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
+  // Exclude tentative procurement plans (e.g. "披露计划向英伟达下达4亿美元设备订单") and sub-$1B customer orders
+  // where a mega-cap only appears as the hardware/service supplier.
+  const dealEvidenceText = text.replace(
+    /(?:披露)?计划\s*(?:向[^，。]{1,30})?(?:下达|采购|订购|购买|签署)|\b(?:discloses?|announces?)\s+plans?\s+to\s+(?:place|order|buy|purchase|sign)\b/gi,
+    ' ',
+  );
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
-  if (dealSubject.test(text) && dealEvidence.test(text)) {
-    if (hasBigSize || MEGA_CAP_RE.test(text)) {
+  if (dealSubject.test(text) && dealEvidence.test(dealEvidenceText)) {
+    const isOrderOrContractOnly = /\b(?:contract|deal|order)\b|订单|合同|签约|中标/i.test(text)
+      && !/\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|上市|裁员|召回/i.test(text);
+    const isSubBillionExplicit = dollarMillions > 0 && dollarMillions < 1000;
+    if (hasBigSize || (MEGA_CAP_RE.test(text) && !(isOrderOrContractOnly && isSubBillionExplicit))) {
       return {
         category: 'corporate_catalyst',
         baseScore: hasBigSize ? 82 : 77,
