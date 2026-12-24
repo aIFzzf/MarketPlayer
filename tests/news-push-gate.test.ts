@@ -1570,3 +1570,84 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Bank Strategist Rate Speculation and Barchart Syndicated Clickbait Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'CNBC bank strategist Fed rate-hike speculation (Chinese)',
+      {
+        source: 'cnbc',
+        title: '摩根大通 (J.P. Morgan) 的克里蒂·古普塔 (Kriti Gupta) 表示，美联储可能会在一月甚至三月加息',
+        content: "Fed likely hikes in January and maybe March, says J.P. Morgan's Kriti Gupta   CNBC",
+        market: 'macro',
+      },
+    ],
+    [
+      'CNBC bank strategist Fed rate-hike speculation (English only)',
+      {
+        source: 'cnbc',
+        title: "Fed likely hikes in January and maybe March, says J.P. Morgan's Kriti Gupta",
+        market: 'macro',
+      },
+    ],
+    [
+      'Barchart syndicated clickbait commentary via Yahoo Finance RSS',
+      {
+        source: 'yahoo_finance_us',
+        title: '亚马逊刚刚签署了为期 20 年的核电协议。它对12个迷你反应堆的赌注更有趣。',
+        content:
+          "Amazon's 20-year nuclear power deal addresses near-term electricity needs.\n\n原始标题: Amazon Just Signed a 20-Year Nuclear Power Deal. Its Bet on 12 Mini Reactors Is Even More Interesting.",
+        url: 'https://www.barchart.com/story/news/9417417/amazon-just-signed-a-20-year-nuclear-power-deal-its-bet-on-12-mini-reactors-is-even-more-interesting',
+        market: 'us',
+      },
+    ],
+    [
+      'Clickbait follow-up commentary without Barchart URL',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Amazon Just Signed a 20-Year Nuclear Power Deal. Its Bet on 12 Mini Reactors Is Even More Interesting.',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine central-bank official remarks and tier-1 corporate deals', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'bloomberg',
+          title: '西姆库斯表示，欧洲央行可能不得不进一步加息',
+          url: 'https://www.bloomberg.com/news/articles/2026-12-23/ecb-will-probably-have-to-raise-rates-further-simkus-says',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Amazon signs $10 billion nuclear power supply deal for AWS data centers',
+          url: 'https://www.reuters.com/business/energy/amazon-signs-nuclear-deal-2026-12-24/',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
