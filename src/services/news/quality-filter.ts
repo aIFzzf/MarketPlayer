@@ -154,6 +154,9 @@ const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rum
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
 
+// Undecided / non-committal policy or bill-signing headlines (no concrete action taken yet)
+const UNDECIDED_POLICY_RE = /\b(?:leaves?\s+open\s+whether|we['’]?ll\s+see|unclear\s+whether|undecided\s+(?:on\s+)?whether)\b|是否(?:会)?(?:签署|批准|实施|出台|通过|加征).{0,24}(?:尚未确定|尚未决定|仍未确定|未定|悬而未决)|(?:表示|称)[“"']?(?:我们)?拭目以待[”"']?/iu;
+
 // ─── Source Authority Tiers ─────────────────────────────────────────────────────
 
 const TIER1_SOURCES_RE = /\b(?:reuters|bloomberg|wsj|wall\s+street\s+journal|ft|financial\s+times|cnbc|marketwatch|nikkei|fed_official|ecb_official|boj_official|pboc_official|wallstreetcn|cls|scmp|sec_edgar|dow_jones|barrons|jin10|caixin|yicai|ap_news)\b|路透|彭博|华尔街日报|金融时报|华尔街见闻|财联社|日经|南华早报|金十|财新|第一财经/i;
@@ -310,8 +313,15 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   // so substrings such as "dropping" or "snapping" never match "PPI".
   const concreteMacroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction)\b|非农|失业率|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
   const genericInflationMetric = /\binflation\b|通胀/i;
-  const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
-  const concreteDataPrint = /\b(?:beats?|misses?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
+  const multiYearExtreme = /\b(?:multi|\d+|two|three|four|five|six|seven|eight|nine|ten)[- ]year\s+(?:high|low)\b|(?:创|升至|跌至|达|触及)[一两二三四五六七八九十百千多\d]+个?(?:月|年)(?:来|的)?(?:最高|最低|新高|新低|高位|低位)/i;
+  const macroEvidence = new RegExp(
+    `\\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\\s+in|higher\\s+than|lower\\s+than|above\\s+estimates?|below\\s+estimates?|unexpectedly|surprises?|record\\s+(?:low|high))\\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\\d+(?:\\.\\d+)?\\s*(?:%|％|万|bps)|${multiYearExtreme.source}`,
+    'i',
+  );
+  const concreteDataPrint = new RegExp(
+    `\\b(?:beats?|misses?|comes?\\s+in|higher\\s+than|lower\\s+than|above\\s+estimates?|below\\s+estimates?|unexpectedly|surprises?|record\\s+(?:low|high))\\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\\d+(?:\\.\\d+)?\\s*(?:%|％|万|bps)|${multiYearExtreme.source}`,
+    'i',
+  );
   if ((concreteMacroMetric.test(text) && macroEvidence.test(text))
     || (genericInflationMetric.test(text) && concreteDataPrint.test(text))) {
     const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(text);
@@ -509,6 +519,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     PUSH_SPECULATION_RE.test(h)
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
     || POLITICAL_CB_JAWBONING_RE.test(h)
+    || UNDECIDED_POLICY_RE.test(h)
     || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),
   );
   if (hasSpeculation) {
