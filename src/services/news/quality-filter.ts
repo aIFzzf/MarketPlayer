@@ -56,7 +56,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
+    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|[:：]\s*(?:why|how)\s+(?:the\s+|to\s+|[a-z]+\s+(?:changed|moved|became|works?|happened|did|can|could|will|is|are|was|were))\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*(?:[“"'](?:如何|为什么|为何)|[^。！？\n]{0,24}(?:如何在\s*20\d{2}\s*年|是如何|为什么会))|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
   ],
   [
     'retail_pundit_clickbait',
@@ -137,7 +137,17 @@ const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利�
 const EXPLICIT_G5_CB_RE = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|英国央行|英央行|鲍威尔|拉加德|植田和男/i;
 
 // Political jawboning / criticism of central bank chairs over interest rates (commentary, not policy decision)
-const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b/iu;
+const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|(?:特朗普|拜登|白宫|总统).{0,20}(?:美联储|央行|鲍威尔|沃什).{0,16}(?:加息|降息|利率).{0,20}(?:是.{0,16}(?:问题|错误|灾难|麻烦)|拖累|伤害)|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b|\b(?:trump|biden|white\s+house)\b.{0,30}\b(?:fed(?:'s|s)?|federal\s+reserve|powell|warsh)\b.{0,25}\b(?:rate\s+hikes?|rate\s+cuts?|rates?)\b.{0,25}\b(?:(?:is|are)\s+(?:a\s+)?(?:bigger\s+|huge\s+|major\s+)?problem|mistake|wrong|hurting)\b/iu;
+
+// Syndicated retail stock-picker / social blogs that must never trigger push alerts
+const SYNDICATED_RETAIL_BLOG_PUSH_RE =
+  /\b(?:motley\s+fool|24\/?7\s*wall\s*st\.?|fool\.com|247wallst\.com|stocktwits(?:\.com)?)\b|(?:https?:\/\/)?(?:www\.)?(?:fool\.com|247wallst\.com|stocktwits\.com)\//i;
+
+// Routine stock-move wraps pairing share movement with a qualitative profit/revenue aside (no concrete figures or >=5% move)
+const ROUTINE_EARNINGS_MOVE_WRAP_RE =
+  /\bshares?\s+(?:rose|rise|fell|fall|gained|gain|slipped|slip|jumped|jump|dropped|drop|climbed|climb|edged)\b.{0,40}\b(?:even\s+as|despite|amid|while|as)\b.{0,30}\b(?:profits?|earnings|revenues?|sales)\b|(?:尽管|虽然).{0,20}(?:利润|净利|营收|业绩|盈利)(?:下降|下滑|承压|增长|上涨).{0,30}(?:股价|股票)(?:仍)?(?:上涨|下跌|走高|走低|收涨|收跌)/i;
+const CONCRETE_EARNINGS_MARKER_RE =
+  /\b(?:reports?|reported|beats?|miss(?:es)?|guidance|outlook|q[1-4]|fy\d{2,4}|\beps\b|y\/y|yoy|q\/q)\b|财报|业绩预告|业绩快报|指引|同比|环比|超预期|超出预期|不及预期|低于预期|\d+(?:\.\d+)?\s*(?:%|％|亿|million|billion|bn|mn)|\$\d/i;
 
 // Implied-path macro commentary or pundit-attributed columns that are not concrete policy actions
 const MACRO_COMMENTARY_SPECULATION_RE = /意味着.{0,24}(?:将|会)(?:逐步|继续|开始|放缓|暂停)?(?:加息|降息)|\bmeans\s+.{0,40}\bwill\s+(?:gradually\s+|continue\s+to\s+)?(?:hike|cut|raise|lower)\b|——\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s*$/u;
@@ -373,8 +383,12 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
+  const isRoutineEarningsMoveWrap = ROUTINE_EARNINGS_MOVE_WRAP_RE.test(text)
+    && !CONCRETE_EARNINGS_MARKER_RE.test(text)
+    && !hasMajorPriceMove5Pct(text);
   const isMegaCap = MEGA_CAP_RE.test(text);
   if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
+    && !isRoutineEarningsMoveWrap
     && earningsSubject.test(corpEarningsText)
     && earningsEvidence.test(corpEarningsText)) {
     const hasGuidanceOrBigMove = /\bguidance\b|指引/i.test(corpEarningsText) || hasMajorPriceMove5Pct(text);
@@ -480,6 +494,17 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
       tier: 'low',
       pushEligible: false,
       rejectReason: noiseReason,
+      sourceTier,
+      authorityBonus,
+    };
+  }
+
+  if (SYNDICATED_RETAIL_BLOG_PUSH_RE.test(`${item.source || ''}\n${item.url || ''}\n${headlines.join('\n')}`)) {
+    return {
+      score: 15,
+      tier: 'low',
+      pushEligible: false,
+      rejectReason: 'retail_opinion_source',
       sourceTier,
       authorityBonus,
     };
