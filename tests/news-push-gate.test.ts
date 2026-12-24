@@ -1570,3 +1570,88 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Rate-Hike Bets and Pre-Open Equity Market Wrap Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Reuters regional pre-open equity wrap blaming Fed rate-hike bets (CN + EN)',
+      {
+        source: 'reuters',
+        title: '由于美国通胀数据强化美联储加息押注，印度股市可能低开',
+        content: 'Indian shares may open lower as US inflation data reinforces Fed rate hike bets   Reuters',
+        market: 'macro',
+      },
+    ],
+    [
+      'Reuters English-only pre-open equity wrap with Fed rate-hike bets',
+      {
+        source: 'reuters',
+        title: 'Indian shares may open lower as US inflation data reinforces Fed rate hike bets',
+        market: 'macro',
+      },
+    ],
+    [
+      'SeekingAlpha gold price wrap citing Fed rate-hike bets (CN + EN)',
+      {
+        source: 'seekingalpha',
+        title: '油价上涨强化美联储加息押注，金价跌破 3,600 美元',
+        content: 'Gold dips below $3,600 as rising oil prices reinforce Fed rate hike bets',
+        market: 'macro',
+      },
+    ],
+    [
+      'Pre-open European/US equity market wrap referencing central bank',
+      {
+        source: 'bloomberg',
+        title: 'European stocks set to open higher after ECB holds rates',
+        market: 'macro',
+      },
+    ],
+    [
+      'Chinese pre-open futures/equity wrap',
+      {
+        source: 'wallstreetcn',
+        title: '欧股料将高开，美股期指盘前低开',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine G5 rate decisions and PCE/CPI inflation prints', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'FOMC raises interest rates by 25 bps to curb inflation',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国11月核心PCE物价指数同比 3.41%，预期 3.3%，前值 3.3%。',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
