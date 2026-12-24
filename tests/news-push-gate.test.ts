@@ -1570,3 +1570,73 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Trailing Multi-Month Moves, Consensus Bank-Spread Rate Forecasts, and Minor-Economy Rate Hikes', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Trailing 3-month used-vehicle price move with speculative "可能会"',
+      {
+        source: 'yahoo_finance_us',
+        title: '埃隆·马斯克(Elon Musk)可能会停止特斯拉的Cybertruck，但二手车型的价格在三个月内飙升21%至97,000美元以上',
+        market: 'us',
+        symbols: ['TSLA'],
+      },
+    ],
+    [
+      'Passive Fed hike consensus and big-bank 2027 rate divergence',
+      {
+        source: 'google_news_macro',
+        title: '美联储预计 1 月份加息，但大型银行在 2027 年利率结束时相差 125 个基点 - Forex Factory',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor-economy (Uruguay) rate hike citing above-target inflation',
+      {
+        source: 'bloomberg',
+        title: '通胀率高于目标 乌拉圭将关键利率上调至 6.25%',
+        content: '原始标题: Uruguay Hikes Key Rate to 6.25% Amid Above-Target Inflation',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues allowing genuine G5 governor remarks and intraday >=5% mega-cap stock moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '日本央行行长植田和男：人工智能是决定加息时机和步伐的关键因素',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '特斯拉股价大涨 8.5%，因交付量超预期',
+          market: 'us',
+          symbols: ['TSLA'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

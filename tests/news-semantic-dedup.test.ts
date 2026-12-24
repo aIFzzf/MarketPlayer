@@ -134,4 +134,26 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates cross-source BoJ Ueda AI remarks across short surname (上田) and full name (植田和男) in Redis', async () => {
+    const wscn = {
+      source: 'wallstreetcn',
+      title: '日本央行行长植田和男：人工智能是决定加息时机和步伐的关键因素',
+    };
+    const bloomberg = {
+      source: 'bloomberg',
+      title: '日本央行上田将人工智能视为加息时机和步伐的关键因素',
+      content: '原始标题: BOJ’s Ueda Sees AI as Key Factor for Timing, Pace of Rate Hikes',
+    };
+
+    const fpWscn = buildSemanticFingerprint(wscn);
+    const fpBbg = buildSemanticFingerprint(bloomberg);
+    expect(fpWscn.canonicalTokens).toEqual(['ai', 'boj', 'japan', 'rate', 'rate_hike', 'ueda']);
+    expect(fpBbg.canonicalTokens).toEqual(['ai', 'boj', 'japan', 'rate', 'rate_hike', 'ueda']);
+    expect(fpWscn.fingerprintKey).toBe(fpBbg.fingerprintKey);
+
+    expect(await claimSemanticEvent('push:u3', wscn)).toBe(true);
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:u3', bloomberg)).toBe(false);
+  });
 });
