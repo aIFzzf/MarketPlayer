@@ -80,7 +80,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing|kept\s+(?:[a-z]+\s+){0,3}investors?\s+(?:glued|hooked|busy|watching)|in\s+(?:christmas|thanksgiving|holiday)\s+week)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|让.{0,12}投资者在.{0,16}期间保持关注/i,
   ],
   [
     'newsletter_or_digest',
@@ -217,7 +217,7 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|今年迄今|年内迄今|今年(?:已|累计|共)?(?:上涨|下跌|大涨|大跌|飙升|暴跌|涨幅|跌幅)|年内(?:已|累计|共)?(?:上涨|下跌|大涨|大跌|涨|跌)|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|so\s+far\s+this\s+year|(?:is|are|was|were)\s+(?:up|down)\s+\d+(?:\.\d+)?%\s+this\s+year|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
 
 function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
@@ -290,7 +290,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
   const cbText = text
     .replace(MINOR_REGIONAL_CB_RE, ' ')
-    .replace(/(?:加息|降息)预期|停止加息|\bexpected\s+(?:interest\s+)?rate\s+(?:hike|cut)\b/gi, ' ');
+    .replace(/(?:加息|降息)(?:预期|忧虑|担忧|顾虑|恐慌|阴影)|停止加息|\b(?:expected\s+(?:interest\s+)?rate\s+(?:hike|cut)|(?:interest\s+)?rate\s+(?:hike|cut)\s+(?:concerns?|worries|fears?|jitters))\b/gi, ' ');
   const isMinorRegionalCbOnly = MINOR_REGION_CB_CONTEXT_RE.test(rawText) && !EXPLICIT_G5_CB_RE.test(rawText);
   const isCryptoPriceWrap = (/\b(?:bitcoin|btc|ethereum|eth|crypto)\b|比特币|以太坊/i.test(cbText))
     && /(?:维持在|守住|稳居|涨破|跌破|报于|\bholds?\s+(?:above|near|steady)\b|\btrades?\s+(?:above|near)\b)/i.test(cbText);

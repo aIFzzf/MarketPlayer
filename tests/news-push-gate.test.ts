@@ -1570,3 +1570,109 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('YTD Stock Recaps, Holiday Multi-Topic Roundups, and Background Rate-Hike Jitters Wraps', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'YTD stock performance recap with future tariff commentary (CN + EN, Stocktwits/Yahoo)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Target 股价今年上涨 64% — 商店改造取得成效，但 2027 年 1.3B 美元的关税暴利阴云密布',
+        content: 'Target’s sales rebound, but tariff refunds and rising costs loom.\n\n原始标题: Target Stock Is Up 64% This Year — Store Makeover Pays Off, But $1.3B Tariff Windfall Clouds 2027',
+        url: 'https://stocktwits.com/news-articles/markets/equity/target-stock-is-up-64-percent-this-year-store-makeover-tariff-windfall-clouds-2027/cNdk8x2RaJT',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Multi-topic holiday roundup digest (CN + EN, Stocktwits/Yahoo)',
+      {
+        source: 'yahoo_finance_us',
+        title: '美国芯片出口限制、Anthropic 纳入纳斯达克 100 指数以及 OpenAI 代理商的不合时宜，让科技投资者在圣诞节期间保持关注',
+        content: 'Congress passed the Export Controls Modernization Act this week.\n\n原始标题: US Chip Export Curbs, Anthropic’s Nasdaq-100 Inclusion And OpenAI Agents Going Off-Script Kept Tech Investors Glued In Christmas Week',
+        url: 'https://stocktwits.com/news-articles/markets/equity/us-chip-export-curbs-anthropic-s-nasdaq-100-and-open-ai-agents-going-off-script/cNdk8k0Ra7U',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'FX/gold market wrap mentioning lingering Fed rate-hike concerns (CN + EN, Reuters)',
+      {
+        source: 'reuters',
+        title: '美元贬值，金价上涨；美联储加息忧虑挥之不去',
+        content: 'Gold rises as dollar eases; Fed rate hike concerns linger   Reuters',
+        market: 'macro',
+      },
+    ],
+    [
+      'FX/gold market wrap mentioning lingering Fed rate-hike concerns (EN only, Reuters)',
+      {
+        source: 'reuters',
+        title: 'Gold rises as dollar eases; Fed rate hike concerns linger',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine single-session >=5% moves, index inclusions, and G5 decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Target 股价今日暴涨 12%，上调全年盈利指引',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Anthropic 获纳入纳斯达克 100 指数，将于下周一盘前生效',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Fed holds rates steady as rate hike concerns linger',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '欧洲央行管委兼希腊央行行长Stournaras：欧洲央行可能在下次会议上暂停加息。',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '坚决反对！中国贸促会回应美国国会审议通过《2026年出口管制现代化法案》',
+          market: 'a',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
