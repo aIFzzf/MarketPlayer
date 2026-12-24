@@ -1570,3 +1570,107 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Social-media CB jawboning, sub-$1B supplier orders, and fund-manager clickbait guard', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetNewsPushGateStateForTests();
+  });
+
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Political Truth Social jawboning attacking Fed rate hikes (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '美国总统特朗普在社交平台Truth Social上发帖称：美联储才是我们最大的问题。 美联储加息很“荒谬”。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political Truth Social jawboning attacking Fed rate hikes (EN)',
+      {
+        source: 'reuters',
+        title: 'Trump posts on Truth Social that the Fed is our biggest problem and rate hikes are ridiculous',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-mega-cap $400M planned Nvidia GPU order (CN)',
+      {
+        source: 'wallstreetcn',
+        title: 'Freedom Holding Corp.披露计划向英伟达下达4亿美元设备订单，并在哈萨克斯坦建设人工智能（AI）基础设施。 计划部署432台英伟达B300服务器，并于2027年推出GPU云服务。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-mega-cap $400M planned Nvidia GPU order (EN)',
+      {
+        source: 'bloomberg',
+        title: 'Freedom Holding Corp. discloses plans to place $400 million equipment order with Nvidia for AI infrastructure',
+        market: 'us',
+      },
+    ],
+    [
+      'Fund-manager CoreWeave/Applied Digital quote clickbait (CN buyback mistranslation)',
+      {
+        source: 'yahoo_finance_us',
+        title: '格斯特纳回购 CoreWeave，Applied Digital 股价飙升 8%：“太便宜了，不容忽视”',
+        market: 'us',
+      },
+    ],
+    [
+      'Fund-manager CoreWeave quote clickbait (EN/CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Altimeter 的 Brad Gerstner 重新买入 CoreWeave 股价飙升 7%：“太便宜了，不容忽视”',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine Fed inflation remarks and >=$1B mega-cap orders or investments', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: '美联储主席鲍威尔：通胀仍是最大的问题，美联储维持利率不变并评估后续路径',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'SK 海力士将向人工智能、半导体基金投资 100 亿美元',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'Nvidia wins $2.5 billion AI chip supply contract from sovereign cloud consortium',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
