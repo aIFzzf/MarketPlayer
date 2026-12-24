@@ -10,7 +10,7 @@ const BREAKING_PREFIX_RE = /^(?:breaking|exclusive|alert|update\s*\d*|flash|快�
 const BRACKET_TAG_RE = /^(?:【(?:快讯|突发|独家|重磅|财联社|华尔街见闻|金十)】\s*)+/u;
 
 // Trailing outlet/publisher suffixes common in Google News, Yahoo, and syndicated RSS feeds.
-const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo\s+finance|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|wral|fx\s*news\s*group|路透社?|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|密苏里州)\s*$/iu;
+const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo\s+finance|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|miami\s+herald|wral|fx\s*news\s*group|路透社?|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|迈阿密先驱报|密苏里州)\s*$/iu;
 const PIPE_COMMENT_TAIL_RE = /\s*[|｜]\s*(?:通过\s+ANC\s*24\/7.*|links?\s+to\s+full\s+story.*|[^|｜]{2,60})$/iu;
 const GENERIC_PUBLISHER_DASH_RE = /\s+[-–—]\s+([A-Za-z0-9\u4e00-\u9fff.'&/ ]{2,42})$/u;
 const BY_AUTHOR_TAIL_RE = /\s+by\s+[A-Za-z0-9_.-]{2,32}\s*$/i;
@@ -71,6 +71,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['bessent', /\b(?:scott\s+)?bessent\b|贝森特/i],
   ['lagarde', /\blagarde\b|拉加德/i],
   ['ueda', /\bueda\b|植田和男/i],
+  ['stournaras', /\bstournaras\b|斯托纳拉斯/i],
 
   // Countries / Regions
   ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概/i],
@@ -119,8 +120,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['sanction', /\bsanctions?\b|制裁/i],
   ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制/i],
   ['rate_cut', /\b(?:rate\s+cuts?|cuts?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|slashes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|lowers?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|降息|下调(?:[\u4e00-\u9fff]{0,4})?利率|将利率下调/i],
-  ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
-  ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged)\b|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
+  ['rate_hike', /\b(?:(?<!pause\s)(?<!pauses\s)(?<!pausing\s)rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|(?<!暂停)(?<!停止)加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
+  ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged|paus(?:e|es|ing)\s+(?:(?:interest\s+)?rate\s+)?hikes?)\b|(?:暂停|停止)(?:加息|降息|利率)|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
   ['rate', /\b(?:interest\s+rates?|rates?)\b|利率/i],
   ['cpi', /\bcpi\b|消费者物价|通胀/i],
   ['pce', /\bpce\b/i],
@@ -153,7 +154,7 @@ const STOP_WORDS = new Set([
 ]);
 
 const PREVIEW_OR_REMINDER_RE =
-  /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
+  /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder|likely\s+to\s+(?:pause|hold|keep|cut|lower|raise|hike))\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)|可能在.{0,16}(?:下次会议|下月|本月|今年|明年|近期|未来|进一步)?(?:暂停|停止|维持|降息|加息|降准|按兵不动)/i;
 
 export interface SemanticFingerprint {
   normalizedTitle: string;

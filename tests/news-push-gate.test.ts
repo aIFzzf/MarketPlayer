@@ -1570,3 +1570,108 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Forward Revenue Expectations, CB Likely-Pause Previews, and Clickbait Jab Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Private company forward annual revenue expectation (DAZN CN + EN, WSJ)',
+      {
+        source: 'wsj',
+        title: '体育流媒体 DAZN 预计 2026 年收入为 63 亿美元',
+        content: 'The Sports media company said it expects to deliver revenue of $6.3 billion for 2026 and to be profitable on its preferred earnings metric.\n\n原始标题: Sports Streamer DAZN Expects $6.3 Billion in 2026 Revenue',
+        url: 'https://www.wsj.com/business/earnings/sports-streamer-dazn-expects-6-3-billion-in-2026-revenue-b1ffc59e',
+        market: 'us',
+      },
+    ],
+    [
+      'English forward annual revenue expectation without guidance revision',
+      {
+        source: 'wsj',
+        title: 'Sports Streamer DAZN Expects 2026 Revenue of $6.3 Billion',
+        market: 'us',
+      },
+    ],
+    [
+      'ECB official likely-pause preview (CN + EN, Google News / Miami Herald)',
+      {
+        source: 'google_news_macro',
+        title: '斯托纳拉斯称欧洲央行可能在下次会议上暂停加息 - 迈阿密先驱报',
+        content: 'ECB likely to pause rate hikes at next meeting, Stournaras says - Miami Herald\n\n原始标题: ECB likely to pause rate hikes at next meeting, Stournaras says - Miami Herald',
+        market: 'macro',
+      },
+    ],
+    [
+      'ECB official likely-pause flash (wallstreetcn)',
+      {
+        source: 'wallstreetcn',
+        title: '欧洲央行管委兼希腊央行行长Stournaras：欧洲央行可能在下次会议上暂停加息。 欧洲央行无需对持续上升的通胀采取更强有力的应对措施。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Clickbait 7-word jab headline (VIP social)',
+      {
+        source: 'vip_social',
+        title: '[VIP·特朗普] 美联储主席凯文·沃什刚刚就利率问题对唐纳德·特朗普总统进行了七个字的猛烈抨击，华尔街应该明智地关注',
+        content: '原始标题: [VIP·特朗普] Fed Chair Kevin Warsh Just Took a 7-Word Jab at President Donald Trump Over Interest Rates, and Wall Street Would Be Wise to Pay Attention',
+        market: 'macro',
+      },
+    ],
+    [
+      'Clickbait 7-word jab headline (Google News)',
+      {
+        source: 'google_news_macro',
+        title: '美联储主席凯文·沃什刚刚就利率问题对唐纳德·特朗普总统进行了七个字的猛烈抨击，华尔街应该明智地关注 - 96配资',
+        content: '原始标题: Fed Chair Kevin Warsh Just Took a 7-Word Jab at President Donald Trump Over Interest Rates, and Wall Street Would Be Wise to Pay Attention - The Motley Fool',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine EPS/guidance raises and actual CB rate decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Cintas 目标 2027 财年收入为 $12.24B-$12.30B，将调整后每股收益展望上调至 $5.55-$5.61',
+          content: 'Cintas targets $12.24B-$12.30B fiscal 2027 revenue as it raises adjusted EPS outlook to $5.55-$5.61',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Target reports $28.4 billion quarterly revenue beat and raises profit outlook',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '欧洲央行宣布暂停加息，维持存款便利利率在2.75%不变',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
