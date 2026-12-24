@@ -239,6 +239,145 @@ describe('Yahoo chart adapter', () => {
     expect(await publicFallback.quote('AAPL', 'us')).toBeNull();
     expect(await publicFallback.candlesticks('AAPL', 'us', '1d')).toEqual([]);
   });
+
+  it('rotates from query1 to query2 with browser User-Agent when query1 returns HTTP 403 or 502', async () => {
+    jest.mocked(axios.get).mockImplementation(async url => {
+      if (String(url).startsWith('https://query1.finance.yahoo.com/')) {
+        throw Object.assign(new Error('Request failed with status code 502'), { response: { status: 502 } });
+      }
+      return { data: chartResponse() };
+    });
+
+    const bars = await publicFallback.candlesticks('AAPL', 'us', '1d');
+    expect(bars).toEqual(expectedBars);
+    expect(axios.get).toHaveBeenCalledTimes(2);
+    expect(String(jest.mocked(axios.get).mock.calls[0][0])).toContain('https://query1.finance.yahoo.com/v8/finance/chart/AAPL');
+    expect(String(jest.mocked(axios.get).mock.calls[1][0])).toContain('https://query2.finance.yahoo.com/v8/finance/chart/AAPL');
+    expect(jest.mocked(axios.get).mock.calls[0][1]?.headers).toMatchObject({
+      'User-Agent': expect.stringContaining('Chrome/'),
+    });
+  });
+
+  it('falls back to Eastmoney K-line API for candlesticks, 5m bars, and quotes when all Yahoo hosts fail', async () => {
+    jest.mocked(axios.get).mockImplementation(async (url, cfg) => {
+      const target = String(url);
+      if (target.includes('finance.yahoo.com')) {
+        throw Object.assign(new Error('Request failed with status code 403'), { response: { status: 403 } });
+      }
+      if (target.includes('push2his.eastmoney.com')) {
+        const secid = (cfg?.params as { secid?: string; klt?: number } | undefined)?.secid;
+        const klt = (cfg?.params as { klt?: number } | undefined)?.klt;
+        if (secid === '105.AAPL') return { data: { rc: 102, data: null } };
+        if (secid === '106.AAPL') {
+          if (klt === 5) {
+            return {
+              data: {
+                rc: 0,
+                data: {
+                  klines: [
+                    '2026-12-24 23:00,343.5,343.9,344.0,343.3,199959,0,0',
+                    '2026-12-24 23:05,343.9,344.6,344.8,343.9,386865,0,0',
+                  ],
+                },
+              },
+            };
+          }
+          return {
+            data: {
+              rc: 0,
+              data: {
+                preKPrice: 340.0,
+                klines: [
+                  'bad-row',
+                  '2026-12-23,342.0,342.4,343.1,340.4,24437843,0,0',
+                  '2026-12-24,343.6,344.4,344.8,342.6,2366463,0,0',
+                  '2026-12-25,100.0,105.0,99.0,101.0,1000,0,0', // invalid high < close, ignored
+                ],
+              },
+            },
+          };
+        }
+        if (secid === '101.GC00Y') {
+          return {
+            data: {
+              rc: 0,
+              data: {
+                preKPrice: 3610,
+                klines: ['2026-12-24,3641.6,3654.4,3677.6,3621.4,47952,0,0'],
+              },
+            },
+          };
+        }
+      }
+      throw new Error(`Unexpected URL: ${target}`);
+    });
+
+    const daily = await publicFallback.candlesticks('AAPL', 'us', '1d');
+    expect(daily).toEqual([
+      {
+        timestamp: Math.floor(Date.parse('2026-12-23T00:00:00Z') / 1000),
+        open: 342.0,
+        high: 343.1,
+        low: 340.4,
+        close: 342.4,
+        volume: 24437843,
+      },
+      {
+        timestamp: Math.floor(Date.parse('2026-12-24T00:00:00Z') / 1000),
+        open: 343.6,
+        high: 344.8,
+        low: 342.6,
+        close: 344.4,
+        volume: 2366463,
+      },
+    ]);
+
+    // Subsequent call reuses cached 106.AAPL secid instead of re-probing 105.AAPL first.
+    const aaplQuote = await publicFallback.quote('AAPL', 'us');
+    expect(aaplQuote).toEqual({
+      symbol: 'AAPL.US',
+      market: 'us',
+      price: 344.4,
+      timestamp: Math.floor(Date.parse('2026-12-24T00:00:00Z') / 1000),
+      prevClose: 342.4,
+      open: 343.6,
+      high: 344.8,
+      low: 342.6,
+      volume: 2366463,
+    });
+    const eastmoneySecidsForQuote = jest.mocked(axios.get).mock.calls
+      .slice(-1)
+      .map(([, cfg]) => (cfg?.params as { secid?: string } | undefined)?.secid);
+    expect(eastmoneySecidsForQuote).toEqual(['106.AAPL']);
+
+    const intraday = await publicFallback.fiveMinuteBars('AAPL', 'us');
+    expect(intraday).toEqual([
+      {
+        timestamp: Math.floor(Date.parse('2026-12-24T23:00:00+08:00') / 1000),
+        open: 343.5,
+        high: 344.0,
+        low: 343.3,
+        close: 343.9,
+        volume: 199959,
+      },
+      {
+        timestamp: Math.floor(Date.parse('2026-12-24T23:05:00+08:00') / 1000),
+        open: 343.9,
+        high: 344.8,
+        low: 343.9,
+        close: 344.6,
+        volume: 386865,
+      },
+    ]);
+
+    const goldQuote = await publicFallback.quote('GC=F', 'commodity');
+    expect(goldQuote).toMatchObject({
+      symbol: 'GC=F',
+      market: 'commodity',
+      price: 3654.4,
+      prevClose: 3610,
+    });
+  });
 });
 
 describe('provider routing and Redis caching', () => {
