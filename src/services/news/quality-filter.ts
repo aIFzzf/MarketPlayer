@@ -119,8 +119,8 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
 // Syndicated PR-wire datelines and paid market-research SEO report promos (even when republished by Yahoo Finance)
 const MARKET_RESEARCH_PR_RE = /\b(?:global\s+(?:market|strategic\s+business|industry)\s+report(?:\s+\d{4}(?:[-–]\d{4})?)?|market\s+(?:size|forecast|share)\s+report)\b|全球(?:战略业务|市场|行业)报告|\b(?:researchandmarkets(?:\.com)?|marketsandmarkets|grandviewresearch|mordorintelligence|technavio|reportlinker)\b|\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
 
-// Routine daily price recaps without concrete major catalyst (>=5% move, earnings, rate decision, etc.)
-const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌/i;
+// Routine daily/weekly price recaps without concrete major single-session catalyst (>=5% move, earnings, rate decision, etc.)
+const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌|初步收涨|初步收跌|提前收盘|(?:本周|上周|本月)[，,]?\s*(?:标普|道指|纳指|纳斯达克|美股|三大股指|欧股|港股|恒指|沪指|A股).{0,40}(?:累涨|累跌|累计(?:上涨|下跌|涨|跌))/i;
 
 // Minor regional central bank / non-market-moving personnel news
 const MINOR_REGIONAL_PERSONNEL_RE = /\b(?:ukraine|argentina|nigeria|egypt|kenya|peru|chile|colombia|romania|hungary|poland|czech|iceland|pakistan|sri\s+lanka|zambia|ghana)\b.{0,80}\b(?:central\s+bank\s+(?:chief|governor|head|official)|acting\s+central\s+bank|replace\s+(?:likely\s+next\s+)?acting)\b/i;
@@ -217,7 +217,7 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|累涨|累跌|累计(?:上涨|下跌|涨幅|跌幅|涨|跌)|本周(?:已|共|累|累计)|上周(?:已|共|累|累计)|本月(?:已|共|累|累计)|本周[，,].{0,80}(?:累涨|累跌|累计)|一周内|单周|周内|过去一周|最近一周|过去\s*[2-9]\s*(?:天|日|个交易日)|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|week[- ]to[- ]date|\bwtd\b|month[- ]to[- ]date|\bmtd\b|quarter[- ]to[- ]date|\bqtd\b|for\s+the\s+week|on\s+the\s+week|in\s+a\s+(?:week|month)|this\s+week(?:'s|’s)?\s+(?:gain|loss|drop|decline|rally|advance|slide)|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year|\d+\s+(?:days?|sessions?|weeks?|months?)))\b/i;
 
 function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;

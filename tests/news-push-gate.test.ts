@@ -1570,3 +1570,64 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Weekly Cumulative Index Recaps and Holiday Early-Close Wraps Push Guard', () => {
+  const weeklyWrapFalsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Wallstreetcn weekly index recap with 5%+ sub-index cumulative drop and holiday early close',
+      {
+        source: 'wallstreetcn',
+        title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%，存储芯片指数跌5.2%，光通信网络指数跌5.7%，半导体设备指数跌1.8%，科技股七巨头指数涨2.3%、超大市值科技股指数涨1.2%。 周四当天，美国股市提前收盘，标普500指数',
+        url: 'https://wallstreetcn.com/livenews/3220539',
+        market: 'us',
+      },
+    ],
+    [
+      'Chinese cumulative weekly sector index gain >= 5%',
+      {
+        source: 'wallstreetcn',
+        title: '彭博电动汽车指数本周累计上涨5.8%，单周表现创两个月最佳',
+        market: 'us',
+      },
+    ],
+    [
+      'English for-the-week sector index move >= 5%',
+      {
+        source: 'reuters',
+        title: 'Philadelphia Semiconductor Index drops 5.4% for the week as stocks end mixed',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(weeklyWrapFalsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine single-session >=5% mega-cap or index moves even with weekday prefix', () => {
+    const genuineItems: Partial<NewsItem>[] = [
+      {
+        source: 'wallstreetcn',
+        title: '本周四，英伟达股价暴跌12%，受业绩指引不及预期拖累',
+        market: 'us',
+      },
+      {
+        source: 'reuters',
+        title: 'Nasdaq plunges 5.4% on surprise tariff escalation',
+        market: 'us',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
