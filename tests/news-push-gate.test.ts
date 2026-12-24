@@ -1570,3 +1570,118 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('RSS Original Headline Speculation Fallback & Former-Official Rate Speculation Guard', () => {
+  const blockedSpeculationCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Former CEA chair Fed hike speculation with RSS content without 原始标题 prefix',
+      {
+        source: 'cnbc',
+        title: 'CEA前主席贾森·弗曼：美联储一月份加息可能就是他们需要做的',
+        content: 'Former CEA chair Jason Furman: A Fed hike in January might be all they need to do &nbsp;&nbsp; CNBC',
+        market: 'macro',
+      },
+    ],
+    [
+      'Former CEA chair Fed hike speculation (title-only Chinese)',
+      {
+        source: 'cnbc',
+        title: 'CEA前主席贾森·弗曼：美联储一月份加息可能就是他们需要做的',
+        market: 'macro',
+      },
+    ],
+    [
+      'Bank strategist Fed hike speculation (可能会 / maybe) without 原始标题 prefix',
+      {
+        source: 'cnbc',
+        title: '摩根大通 (J.P. Morgan) 的克里蒂·古普塔 (Kriti Gupta) 表示，美联储可能会在一月甚至三月加息',
+        content: 'Fed likely hikes in January and maybe March, says J.P. Morgan\'s Kriti Gupta &nbsp;&nbsp; CNBC',
+        market: 'macro',
+      },
+    ],
+    [
+      'Bank strategist Fed hike speculation (title-only Chinese 可能会)',
+      {
+        source: 'cnbc',
+        title: '摩根大通 (J.P. Morgan) 的克里蒂·古普塔 (Kriti Gupta) 表示，美联储可能会在一月甚至三月加息',
+        market: 'macro',
+      },
+    ],
+    [
+      'Pre-open market move citing Fed rate hike bets without 原始标题 prefix',
+      {
+        source: 'reuters',
+        title: '由于美国通胀数据强化美联储加息押注，印度股市可能低开',
+        content: 'Indian shares may open lower as US inflation data reinforces Fed rate hike bets &nbsp;&nbsp; Reuters',
+        market: 'macro',
+      },
+    ],
+    [
+      'Pre-open market move citing Fed rate hike bets (title-only Chinese)',
+      {
+        source: 'reuters',
+        title: '由于美国通胀数据强化美联储加息押注，印度股市可能低开',
+        market: 'macro',
+      },
+    ],
+    [
+      'Google News anchor RSS original containing might without 原始标题 prefix',
+      {
+        source: 'google_news_macro',
+        title: '分析师称美联储一月加息并非板上钉钉',
+        content: '<a href="https://news.google.com/rss/articles/test" target="_blank">Fed might hold rates steady in January, strategist says</a>&nbsp;&nbsp;<font color="#6f6f6f">CNBC</font>',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(blockedSpeculationCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('ignores HTML article bodies in RSS fallback and preserves genuine catalysts', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'cointelegraph',
+          title: '比特币现货ETF单日净流出7.8亿美元',
+          content: '<p style="float:right;"><img src="https://example.com/btc.jpg" /></p><p>Bitcoin spot ETF sees $780 million outflow as traders wonder what might happen next.</p>',
+          market: 'btc',
+          symbols: ['BTC'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'seekingalpha',
+          title: '俄罗斯禁令生效后，美国计划向欧洲出售 450 亿美元液化天然气 - FT',
+          content: 'U.S. plans $45B in LNG sales to Europe after Russian ban kicks in - FT',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '美联储宣布降息25个基点',
+          content: 'FOMC cuts interest rates by 25 bps &nbsp;&nbsp; Reuters',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
