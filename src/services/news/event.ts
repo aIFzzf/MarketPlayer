@@ -94,6 +94,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['fda', /\bfda\b/i],
 
   // Mega-cap / Key Assets
+  ['ai', /\b(?:ai|artificial\s+intelligence)\b|人工智能/i],
   ['nvda', /\b(?:nvidia|nvda)\b|英伟达|辉达/i],
   ['aapl', /\b(?:apple|aapl)\b|苹果/i],
   ['tsla', /\b(?:tesla|tsla|robotaxi)\b|特斯拉/i],
@@ -328,6 +329,12 @@ export function areSemanticallyDuplicate(
 
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
   if (hasConflictingFigures(a, b)) return false;
+  const rateActions = ['rate_hike', 'rate_cut', 'rate_hold'] as const;
+  const aRateActions = rateActions.filter(t => a.canonicalTokens.includes(t));
+  const bRateActions = rateActions.filter(t => b.canonicalTokens.includes(t));
+  if (aRateActions.length > 0 && bRateActions.length > 0 && !aRateActions.some(t => bRateActions.includes(t))) {
+    return false;
+  }
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
   if (a.canonicalTokens.length >= 3 && b.canonicalTokens.length >= 3) {
@@ -355,6 +362,21 @@ interface SemanticRecord {
 
 const semanticWindowByScope = new Map<string, SemanticRecord[]>();
 const MAX_RECORDS_PER_SCOPE = 500;
+const MAX_REDIS_WINDOW_RECORDS = 120;
+
+function isValidSemanticRecord(entry: unknown, now: number): entry is SemanticRecord {
+  if (!entry || typeof entry !== 'object') return false;
+  const candidate = entry as Partial<SemanticRecord>;
+  if (typeof candidate.expiresAt !== 'number' || candidate.expiresAt <= now) return false;
+  const fp = candidate.fingerprint as Partial<SemanticFingerprint> | undefined;
+  return Boolean(
+    fp
+    && typeof fp.normalizedTitle === 'string'
+    && Array.isArray(fp.canonicalTokens)
+    && Array.isArray(fp.lexicalTokens)
+    && Array.isArray(fp.numericSignatures),
+  );
+}
 
 function pruneScope(scope: string, now: number): SemanticRecord[] {
   const existing = semanticWindowByScope.get(scope);
@@ -430,6 +452,30 @@ export async function claimSemanticEvent(
         }
       }
 
+      // Check fuzzy semantic similarity against persisted Redis window so cross-source
+      // variants (e.g. omitted official surname across wires) still deduplicate across restarts.
+      const windowRedisKey = `news:sem:${scope}:window`;
+      let redisWindow: SemanticRecord[] = [];
+      const rawWindow = await redisClient.get(windowRedisKey);
+      if (rawWindow) {
+        try {
+          const parsed = JSON.parse(rawWindow) as unknown;
+          if (Array.isArray(parsed)) {
+            redisWindow = parsed.filter((entry): entry is SemanticRecord => isValidSemanticRecord(entry, now));
+            for (const record of redisWindow) {
+              if (eventKey && record.eventKey && record.eventKey === eventKey) {
+                return false;
+              }
+              if (areSemanticallyDuplicate(fp, record.fingerprint)) {
+                return false;
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed Redis window and overwrite cleanly below.
+        }
+      }
+
       for (const key of redisKeys) {
         await redisClient.setEx(key, ttlSeconds, '1');
       }
@@ -437,6 +483,11 @@ export async function claimSemanticEvent(
         const nextCanonFigures = [...seenCanonFigures, fp.numericSignatures].slice(-10);
         await redisClient.setEx(canonRedisKey, ttlSeconds, JSON.stringify(nextCanonFigures));
       }
+      const nextRedisWindow = [
+        ...redisWindow,
+        { fingerprint: fp, eventKey, expiresAt: now + ttlSeconds * 1000 },
+      ].slice(-MAX_REDIS_WINDOW_RECORDS);
+      await redisClient.setEx(windowRedisKey, ttlSeconds, JSON.stringify(nextRedisWindow));
     } catch {
       // Fall back to in-memory window when Redis is unavailable
     }

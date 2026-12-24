@@ -134,4 +134,29 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates cross-source BoJ AI rate-hike variants via Redis window even when one wire omits Ueda', async () => {
+    const wscn = {
+      source: 'wallstreetcn',
+      title: '日本央行行长植田和男：人工智能是决定加息时机和步伐的关键因素',
+    };
+    const reuters = {
+      source: 'reuters',
+      title: '日本央行强调人工智能是影响加息时间表的关键因素',
+      content: 'Bank of Japan highlights AI as key factor affecting rate-hike schedule   Reuters',
+    };
+    const distinctBojHold = {
+      source: 'reuters',
+      title: '日本央行维持利率不变',
+    };
+
+    expect(await claimSemanticEvent('push:u-boj', wscn)).toBe(true);
+
+    // Simulate worker restart / separate process sharing only Redis.
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:u-boj', reuters)).toBe(false);
+
+    // An unrelated BoJ rate-hold story must not be suppressed.
+    expect(await claimSemanticEvent('push:u-boj', distinctBojHold)).toBe(true);
+  });
 });
