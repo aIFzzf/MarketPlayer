@@ -1570,3 +1570,93 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Multi-Year Inflation Extremes and Undecided Policy Bill Guard', () => {
+  it('promotes VIP and tier1 multi-year inflation high headlines as macro_data', async () => {
+    const vipInflationHigh: Partial<NewsItem> = {
+      source: 'vip_social',
+      title: '[VIP·美联储] 主要通胀指标创三年新高',
+      content: 'Key Inflation Measure Hits Three-Year High   WSJ\n\n原始标题: [VIP·美联储] Key Inflation Measure Hits Three-Year High',
+      market: 'macro',
+      symbols: ['SPY.US', 'GC=F'],
+    };
+    const vipOnlyZh: Partial<NewsItem> = {
+      source: 'vip_social',
+      title: '[VIP·美联储] 主要通胀指标创三年新高',
+      market: 'macro',
+    };
+    const reutersInflationHigh: Partial<NewsItem> = {
+      source: 'reuters',
+      title: 'US inflation gauge rises to three-year high',
+      market: 'macro',
+    };
+
+    for (const item of [vipInflationHigh, vipOnlyZh, reutersInflationHigh]) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('macro_data');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(isHighSignalNews(item).pass).toBe(true);
+      expect(priorityNews(item).pass).toBe(true);
+    }
+
+    await pushVipBreakingNewsToSubscribers(makeNews(vipInflationHigh));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('still blocks minor-economy multi-year inflation highs without top-tier macro code', () => {
+    const minorInflation: Partial<NewsItem> = {
+      source: 'reuters',
+      title: '墨西哥通胀升至两年来最高水平',
+      content: 'Mexico inflation rises to two-year high',
+      market: 'macro',
+    };
+    const scored = scoreNewsImportance(minorInflation);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+  });
+
+  const undecidedPolicyItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'CNBC undecided AI chip export bill headline (ZH + EN)',
+      {
+        source: 'cnbc',
+        title: '特朗普是否签署人工智能芯片出口管制法案尚未确定',
+        content: 'Trump leaves open whether he’ll sign AI chip export control bill   CNBC',
+        market: 'us',
+      },
+    ],
+    [
+      'Reuters non-committal "we\'ll see" AI chip export bill headline (ZH + EN)',
+      {
+        source: 'reuters',
+        title: '当被问及是否会签署人工智能芯片出口管制法案时，特朗普表示“我们拭目以待”',
+        content: "Trump says 'we'll see' when asked whether he'll sign AI chip export bill",
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(undecidedPolicyItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.rejectReason).toBe('speculation');
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows enacted export-control bill signings', () => {
+    const enacted: Partial<NewsItem> = {
+      source: 'reuters',
+      title: 'Trump signs AI chip export control bill into law',
+      market: 'us',
+    };
+    const scored = scoreNewsImportance(enacted);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+  });
+});
