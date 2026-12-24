@@ -20,6 +20,7 @@ import { startPreMarketSchedulers, drainPreMarketSchedulers } from './services/s
 import { startWeeklyEventsScheduler, drainWeeklyEventsScheduler } from './services/scheduler/weekly-events';
 import { startQuantTrainerScheduler, drainQuantTrainerScheduler } from './services/scheduler/quant-trainer-scheduler';
 import { drainLoopJobs } from './services/quant/loop-job-manager';
+import { resumeDualSleeveAutoPaper, stopDualSleeveAutoTimers } from './services/quant/dual-sleeve-paper';
 import { logger } from './utils/logger';
 import { config } from './config';
 import { slTpEngine } from './services/sl-tp/engine';
@@ -82,6 +83,13 @@ export async function bootstrap() {
     if (equityTask) scheduledTasks.push(equityTask);
     const quantTrainerTask = startQuantTrainerScheduler();
     if (quantTrainerTask) scheduledTasks.push(quantTrainerTask);
+    const resumedDualSleeveUsers = await resumeDualSleeveAutoPaper().catch((error: unknown) => {
+      logger.warn('Failed to resume dual-sleeve auto paper sessions:', error);
+      return [];
+    });
+    if (resumedDualSleeveUsers.length > 0) {
+      logger.info(`Resumed dual-sleeve auto paper trading for ${resumedDualSleeveUsers.length} user(s)`);
+    }
 
     // 6. 启动富途连接
     if (config.PREFERRED_BROKER === 'futu' && !config.COLD_START_MODE) {
@@ -146,6 +154,7 @@ export function shutdown(): Promise<void> {
     await close('weekly events scheduler', () => drainWeeklyEventsScheduler());
     await close('quant trainer scheduler', () => drainQuantTrainerScheduler());
     await close('quant background loop jobs', () => drainLoopJobs());
+    await close('dual-sleeve auto paper timers', () => stopDualSleeveAutoTimers());
     const closingHttp = close('HTTP server', () => closeServer(apiServer.httpServer));
     const closingMcp = close('MCP server', () => closeServer(mcpServer));
     await close('WebSocket hub', () => apiServer.webSocketHub.shutdown());

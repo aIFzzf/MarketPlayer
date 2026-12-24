@@ -16,7 +16,13 @@ jest.mock('../src/services/futu/connection', () => ({ initAllFutuConnections: je
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ startAllFetchers: jest.fn() }));
 jest.mock('../src/services/scheduler/expiry-checker', () => ({ startExpiryChecker: jest.fn() }));
 jest.mock('../src/services/scheduler/daily-review-scheduler', () => ({ startDailyReviewScheduler: jest.fn(), drainDailyReviewScheduler: jest.fn() }));
+jest.mock('../src/services/scheduler/pre-market-scheduler', () => ({ startPreMarketSchedulers: jest.fn(() => []), drainPreMarketSchedulers: jest.fn() }));
+jest.mock('../src/services/scheduler/weekly-events', () => ({ startWeeklyEventsScheduler: jest.fn(() => ({ stop: jest.fn() })), drainWeeklyEventsScheduler: jest.fn() }));
 jest.mock('../src/services/scheduler/quant-trainer-scheduler', () => ({ startQuantTrainerScheduler: jest.fn(), drainQuantTrainerScheduler: jest.fn() }));
+jest.mock('../src/services/quant/dual-sleeve-paper', () => ({
+  resumeDualSleeveAutoPaper: jest.fn().mockResolvedValue([]),
+  stopDualSleeveAutoTimers: jest.fn(),
+}));
 jest.mock('../src/services/sl-tp/engine', () => ({ slTpEngine: { start: jest.fn(), stop: jest.fn() } }));
 jest.mock('../src/services/notification/events', () => ({ closeTradingEventBus: jest.fn() }));
 jest.mock('../src/api/server', () => {
@@ -35,6 +41,7 @@ let engine: typeof import('../src/services/sl-tp/engine');
 let events: typeof import('../src/services/notification/events');
 let discord: typeof import('../src/services/discord/bot');
 let futu: typeof import('../src/services/futu/connection');
+let dualSleeve: typeof import('../src/services/quant/dual-sleeve-paper');
 let cfg: typeof import('../src/config');
 let mcp: typeof import('../src/mcp/server');
 let workers: { run: jest.Mock; isRunning: jest.Mock; close: jest.Mock }[];
@@ -57,6 +64,7 @@ beforeEach(async () => {
   events = await import('../src/services/notification/events');
   discord = await import('../src/services/discord/bot');
   futu = await import('../src/services/futu/connection');
+  dualSleeve = await import('../src/services/quant/dual-sleeve-paper');
   cfg = await import('../src/config');
   mcp = await import('../src/mcp/server');
   const { newsWorker, newsQueue } = await import('../src/queues/news-queue');
@@ -98,7 +106,9 @@ it.each([
   for (const worker of workers) expect(worker.run).toHaveBeenCalledTimes(1);
   expect(api.startAPIServer).toHaveBeenCalledTimes(1);
   expect(mcp.startMCPServer).toHaveBeenCalledWith(3001);
+  expect(dualSleeve.resumeDualSleeveAutoPaper).toHaveBeenCalledTimes(1);
   await runtime.shutdown();
+  expect(dualSleeve.stopDualSleeveAutoTimers).toHaveBeenCalledTimes(1);
 });
 
 it('closes every tracked resource, drains workers before dependencies and is idempotent', async () => {
