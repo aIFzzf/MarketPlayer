@@ -70,7 +70,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['musk', /\b(?:elon\s+)?musk\b|马斯克/i],
   ['bessent', /\b(?:scott\s+)?bessent\b|贝森特/i],
   ['lagarde', /\blagarde\b|拉加德/i],
-  ['ueda', /\bueda\b|植田和男/i],
+  ['ueda', /\bueda\b|植田(?:和男)?|(?:日本央行|日央行|央行行长|行长)(?:的)?上田|上田(?:行长|表示|称|指出|认为|警告|强调|将)/i],
 
   // Countries / Regions
   ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概/i],
@@ -94,6 +94,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['fda', /\bfda\b/i],
 
   // Mega-cap / Key Assets
+  ['ai', /\b(?:ai|artificial\s+intelligence)\b|人工智能/i],
   ['nvda', /\b(?:nvidia|nvda)\b|英伟达|辉达/i],
   ['aapl', /\b(?:apple|aapl)\b|苹果/i],
   ['tsla', /\b(?:tesla|tsla|robotaxi)\b|特斯拉/i],
