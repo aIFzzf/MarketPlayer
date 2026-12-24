@@ -42,7 +42,7 @@
   // summaries alone never qualify a story for external delivery.
   const priorityRules = [
     ['earnings', /(?:营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量|收入目标|earnings|revenue|guidance|sales|\beps\b|deliveries)/i,
-      /增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|公布|发布|\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|rises?|falls?|drops?|warns?)\b|\d[\d,.]*\s*(?:%|亿|million|billion)/i],
+      /同比|环比|上调(?:业绩|营收|盈利)?指引|下调(?:业绩|营收|盈利)?指引|扭亏|亏损|超预期|超出预期|不及预期|低于预期|财报|业绩预告|业绩快报|\b(?:beats?|miss(?:es)?|tops?|surpasses?|guidance|q[1-4]|fy\d{2,4}|quarterly|y\/y|yoy)\b|\b(?:raises?|cuts?|lowers?|warns?\s+on)\s+(?:[a-z0-9'.&-]+\s+){0,3}(?:guidance|outlook|earnings|revenue|profit|sales|eps|deliveries)\b|\d[\d,.]*\s*(?:%|亿|万|million|billion|\bbn\b|\bmn\b)|[$€£¥]\s*\d/i],
     ['macro', /美联储|央行|非农|通胀|失业率|利率决议|关税|制裁|\b(?:fed|fomc|ecb|pboc|boj|payrolls?|inflation|unemployment|gdp|cpi|ppi|tariffs?|sanctions?)\b/i,
       /加息|降息|降准|维持|宣布|公布|上调|下调|加征|生效|实施|取消|同比|环比|\d[\d,.]*\s*(?:%|基点|万|bps|basis points)|\b(?:raises?|cuts?|hikes?|holds?|keeps?|announces?|imposes?|lifts?|rises?|falls?|beats?|misses?)\b/i],
     ['catalyst', /(?:收购|并购|合并|回购|分红|派息|增发|发行|融资|筹集|贷款(?!人)|中标|签约|订单|合同|上市|裁员|召回|acquisition|merger|buyout|buyback|dividend|contract|deal|layoffs?|recall|\bipo\b)/i,
@@ -69,6 +69,9 @@
     const headlines = [item.title, original].filter(Boolean);
     if (headlines.some(title => speculation.test(title))) return { pass: false, reason: 'speculation' };
     for (const [category, subject, evidence] of priorityRules) {
+      if (category === 'market' && headlines.some(title => /\b(?:crypto(?:-|\s+)(?:stocks?|equities|miners?|shares)|(?:bitcoin|btc|eth)\s+(?:miners?|stocks?|shares))\b|加密(?:货币)?(?:股票|概念股|矿企)|该策略(?:飙升|大涨|上涨)/i.test(title))) {
+        continue;
+      }
       if (headlines.some(title => subject.test(title) && (!evidence || evidence.test(title)))) return { pass: true, category };
     }
     return { pass: false, reason: 'no_material_event' };

@@ -87,6 +87,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     /\/(?:newsletters?|magazine)\//i,
   ],
   [
+    'syndicated_tikr_blog',
+    /\btikr\.com\/blog\//i,
+  ],
+  [
     'editorial_bluster',
     /\bcredit\s+.{1,40}\s+for\s+defying\b|\binterest[- ]rate\s+bluster\b|\bscranton\s+times[- ]tribune\b/i,
   ],
@@ -224,6 +228,21 @@ function hasMajorPriceMove5Pct(text: string): boolean {
   return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
 }
 
+const CRYPTO_MOVE_CLAUSE_SPLIT_RE = /[，,。；;!\n|]|(?<=[^0-9])\.(?=\s|$)|\b(?:as|while|after|amid)\b|随着/i;
+const CRYPTO_SPOT_ASSET_RE = /\b(?:bitcoin|btc|ethereum|eth|crypto(?:\s+market)?)\b|比特币|以太坊|加密货币/i;
+const CRYPTO_PROXY_EQUITY_RE = /\b(?:crypto(?:-|\s+)(?:stocks?|equities|miners?|shares)|(?:bitcoin|btc|eth)\s+(?:miners?|stocks?|shares)|the\s+stock|shares?|stocks?|strategy)\b|加密(?:货币)?(?:股票|概念股|矿企)|该策略|该股|股价|股票/i;
+
+function hasCryptoSpotMajorMove5Pct(text: string): boolean {
+  if (/\b(?:family'?s?\s+(?:massive\s+)?crypto\s+portfolio|crypto\s+portfolio|personal\s+fortune|net\s+worth)\b|(?:家族|个人).{0,12}(?:加密货币)?投资组合|个人净资产|身家/i.test(text)) {
+    return false;
+  }
+  return text.split(CRYPTO_MOVE_CLAUSE_SPLIT_RE).some(clause =>
+    hasMajorPriceMove5Pct(clause)
+    && CRYPTO_SPOT_ASSET_RE.test(clause)
+    && !CRYPTO_PROXY_EQUITY_RE.test(clause),
+  );
+}
+
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
 
 function matchHardNoise(item: Partial<NewsItem>): string | null {
@@ -242,7 +261,7 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
     if (headlines.some(h => pattern.test(h)) || cleanedHeadlines.some(h => pattern.test(h))) {
       return reason;
     }
-    if ((reason === 'retail_tutorial_or_idea' || reason === 'social_spam_link' || reason === 'newsletter_or_digest') && pattern.test(rawCombined)) {
+    if ((reason === 'retail_tutorial_or_idea' || reason === 'social_spam_link' || reason === 'newsletter_or_digest' || reason === 'syndicated_tikr_blog') && pattern.test(rawCombined)) {
       return reason;
     }
   }
@@ -347,8 +366,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
       && (dollarMillions >= 300 || /\b(?:approves?|approved|rejects?|rejected)\b|获批|批准/i.test(text));
     const isMajorHack = /\b(?:hack(?:ed)?|exploit(?:ed)?|stolen|breach)\b|黑客|被盗|攻击/i.test(text) && dollarMillions >= 20;
     const isSecCrypto = /\b(?:sec|cftc|doj)\b|监管|证监会/i.test(text) && /\b(?:approves?|rejects?|sues?|charges?|ruling|settlement|enforcement)\b|获批|起诉|裁决|和解|执法/i.test(text);
-    const isBigMove = !/\b(?:family'?s?\s+(?:massive\s+)?crypto\s+portfolio|crypto\s+portfolio|personal\s+fortune|net\s+worth)\b|(?:家族|个人).{0,12}(?:加密货币)?投资组合|个人净资产|身家/i.test(text)
-      && hasMajorPriceMove5Pct(text);
+    const isBigMove = hasCryptoSpotMajorMove5Pct(text);
     if (isEtfFlow || isMajorHack || isSecCrypto || isBigMove) {
       return {
         category: 'crypto_shock',
@@ -373,12 +391,18 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
+  const concreteEarningsEvidence = /\b(?:beats?|miss(?:es)?|tops?|surpasses?|guidance|q[1-4]|fy\d{2,4}|quarterly|full[- ]year|y\/y|yoy|q\/q|qoq|profit\s+warning)\b|\b(?:raises?|cuts?|lowers?|warns?\s+on)\s+(?:[a-z0-9'.&-]+\s+){0,3}(?:guidance|outlook|earnings|revenue|profit|sales|eps|deliveries)\b|\d[\d,.]*\s*(?:%|％|bps|亿|万|million|billion|trillion|美元|港元|元|\bbn\b|\bmn\b)|[$€£¥]\s*\d/i.test(corpEarningsText)
+    || /同比|环比|超预期|超出预期|不及预期|低于预期|上调(?:业绩|营收|盈利)?指引|下调(?:业绩|营收|盈利)?指引|财报|业绩预告|业绩快报|扭亏|首亏|预亏|预增|盈警|盈喜|第[一二三四]季度|一季报|中报|三季报|年报/i.test(corpEarningsText);
   const isMegaCap = MEGA_CAP_RE.test(text);
   if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
     && earningsSubject.test(corpEarningsText)
     && earningsEvidence.test(corpEarningsText)) {
     const hasGuidanceOrBigMove = /\bguidance\b|指引/i.test(corpEarningsText) || hasMajorPriceMove5Pct(text);
-    const baseScore = isMegaCap ? 82 : (hasGuidanceOrBigMove || dollarMillions >= 1000) ? 76 : 58;
+    const baseScore = (isMegaCap && concreteEarningsEvidence)
+      ? 82
+      : ((hasGuidanceOrBigMove || dollarMillions >= 1000) && concreteEarningsEvidence)
+        ? 76
+        : 58;
     return {
       category: 'corporate_catalyst',
       baseScore,
@@ -428,10 +452,11 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
   // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
-  const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
+  const priceMoveClauses = text.split(/[，。；;!\n|]|(?<!\d),(?!\d)|(?<=[^0-9])\.(?=\s|$)|\b(?:as|while)\b|随着/i);
   const hasClauseMajorMove = priceMoveClauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
-    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+    && ((/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+      && !/\b(?:crypto(?:-|\s+)(?:stocks?|equities|miners?|shares)|(?:bitcoin|btc|eth)\s+(?:miners?|stocks?|shares))\b|加密(?:货币)?(?:股票|概念股|矿企)/i.test(clause))
       || MEGA_CAP_RE.test(clause)),
   );
   if (hasClauseMajorMove) {
