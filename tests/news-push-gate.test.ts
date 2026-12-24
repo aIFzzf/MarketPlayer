@@ -1570,3 +1570,82 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Phase I Clinical Trials, Sovereign Bond Issuance Rumors, and Qualitative Revenue Commentary Guard', () => {
+  const falsePositiveItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Unconfirmed sovereign JGB retail sales rumor (Bloomberg "Said to" / "据称")',
+      {
+        source: 'bloomberg',
+        title: '据称日本 JGB 零售额将增加一倍以上，达到 958 亿美元',
+        content: 'Japan is said to more than double its issuance of government bonds that can be purchased by retail investors next fiscal year.\n\n原始标题: Japan Said to More Than Double Retail JGB Sales to $95.8 billion',
+        market: 'macro',
+      },
+    ],
+    [
+      'Routine Phase I clinical trial / ethics approval (Eastmoney)',
+      {
+        source: 'eastmoney',
+        title: '步长制药：控股子公司BC923注射液获批正式开展I期临床研究',
+        content: '【步长制药：控股子公司BC923注射液获批正式开展I期临床研究】近日获得伦理审查意见，正式开展I期临床研究。',
+        market: 'a',
+        symbols: ['603858'],
+      },
+    ],
+    [
+      'Routine Phase II clinical trial initiation (EN)',
+      {
+        source: 'reuters',
+        title: 'Biotech firm receives approval for Phase II clinical trial in oncology',
+        market: 'us',
+      },
+    ],
+    [
+      'Qualitative AI product impression headline mentioning revenue growth slowdown (CNBC)',
+      {
+        source: 'google_news',
+        title: '尽管人工智能的采用、收入增长放缓，但新的人择模型给华尔街留下了深刻的印象 - CNBC',
+        content: '原始标题: New Anthropic models impress Wall Street even as AI adoption, revenue growth slows - CNBC',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass NDA drug marketing approvals and Phase III trial readouts', () => {
+    const genuineItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'eastmoney',
+        title: '科伦药业：子公司RET抑制剂仑博替尼获批上市',
+        market: 'a',
+        symbols: ['002422'],
+      },
+      {
+        source: 'reuters',
+        title: 'Eli Lilly posts positive Phase III obesity drug trial results',
+        market: 'us',
+      },
+      {
+        source: 'eastmoney',
+        title: '某创新药企：核心肿瘤新药获批开展III期临床试验',
+        market: 'a',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
