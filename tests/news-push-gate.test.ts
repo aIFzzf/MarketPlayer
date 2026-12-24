@@ -1570,3 +1570,88 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Active Market-Consensus Rate Forecasts, Trader Rate-Hike Bets, and Fed Biggest-Problem Jawboning', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Market-consensus Fed hike forecast (CN + EN, Forbes)',
+      {
+        source: 'google_news_macro',
+        title: '市场预计美联储将于 1 月 28 日再次加息 - 福布斯',
+        content: '原始标题: Markets Expect Fed To Hike Again On Jan 28 - Forbes',
+        market: 'macro',
+      },
+    ],
+    [
+      'Market-consensus Fed hike forecast (EN only)',
+      {
+        source: 'google_news_macro',
+        title: 'Markets Expect Fed To Hike Again On Jan 28 - Forbes',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political Fed jawboning with trader January rate-hike bet (CN + EN, Yahoo Finance)',
+      {
+        source: 'google_news_macro',
+        title: '特朗普称美联储是美国“最大的问题”，交易员押注一月加息 - 雅虎财经',
+        content: '原始标题: Trump Says Fed Is America’s ‘Biggest Problem’ As Traders Bet On A January Rate Hike - Yahoo Finance',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political Fed jawboning with trader January rate-hike bet (EN only)',
+      {
+        source: 'google_news_macro',
+        title: 'Trump Says Fed Is America’s ‘Biggest Problem’ As Traders Bet On A January Rate Hike - Yahoo Finance',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine central-bank policy decisions and governor AI/inflation remarks', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: '美联储主席鲍威尔：通胀仍是最大的问题，美联储维持利率不变并评估后续路径',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '日本央行强调人工智能是影响加息时间表的关键因素',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'FOMC raises interest rates by 25 bps to curb inflation',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
