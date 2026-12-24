@@ -134,4 +134,38 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates bilingual Stournaras ECB likely-pause previews as rate_hold without suppressing actual decisions', async () => {
+    const wscn = {
+      source: 'wallstreetcn',
+      title: '欧洲央行管委兼希腊央行行长Stournaras：欧洲央行可能在下次会议上暂停加息。 欧洲央行无需对持续上升的通胀采取更强有力的应对措施。',
+    };
+    const miamiHeraldCn = {
+      source: 'google_news_macro',
+      title: '斯托纳拉斯称欧洲央行可能在下次会议上暂停加息 - 迈阿密先驱报',
+    };
+    const miamiHeraldEn = {
+      source: 'google_news_macro',
+      title: 'ECB likely to pause rate hikes at next meeting, Stournaras says - Miami Herald',
+    };
+    const actualPause = {
+      source: 'reuters',
+      title: '欧洲央行宣布暂停加息，维持利率不变',
+    };
+
+    for (const preview of [wscn, miamiHeraldCn, miamiHeraldEn]) {
+      const fp = buildSemanticFingerprint(preview);
+      expect(fp.isPreview).toBe(true);
+      expect(fp.canonicalTokens).toEqual(expect.arrayContaining(['ecb', 'rate', 'rate_hold', 'stournaras']));
+      expect(fp.canonicalTokens).not.toContain('rate_hike');
+    }
+
+    expect(areSemanticallyDuplicate(wscn, miamiHeraldCn)).toBe(true);
+    expect(areSemanticallyDuplicate(wscn, miamiHeraldEn)).toBe(true);
+    expect(areSemanticallyDuplicate(miamiHeraldCn, actualPause)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u3', wscn)).toBe(true);
+    expect(await claimSemanticEvent('push:u3', miamiHeraldCn)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', actualPause)).toBe(true);
+  });
 });
