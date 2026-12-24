@@ -1570,3 +1570,121 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Crypto-Proxy Equity Moves, Syndicated TIKR Blogs, and Qualitative Growth Commentary Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Crypto-proxy equity 8% surge citing Bitcoin rebound (without blog URL)',
+      {
+        source: 'yahoo_finance_btc',
+        title: '随着比特币反弹提振加密股票，该策略飙升 8%',
+        content: '原始标题: Strategy Soars 8% as Bitcoin Rebound Lifts Crypto Stocks',
+        market: 'btc',
+      },
+    ],
+    [
+      'Crypto-proxy equity 7% stock move citing Bitcoin buying',
+      {
+        source: 'yahoo_finance_btc',
+        title: '迈克尔塞勒的策略本周继续购买比特币。今天该股上涨 7%，一周内上涨 23%',
+        content: '原始标题: Michael Saylor’s Strategy Kept Buying Bitcoin This Week. Today the Stock Is Rising 7% and Is Up 23% in a Week',
+        market: 'btc',
+      },
+    ],
+    [
+      'Generic crypto stocks rally as Bitcoin climbs',
+      {
+        source: 'yahoo_finance_btc',
+        title: 'Crypto stocks jump 8% as Bitcoin climbs',
+        market: 'btc',
+      },
+    ],
+    [
+      'Syndicated TIKR blog pundit recap',
+      {
+        source: 'yahoo_finance_us',
+        title: 'CoreWeave Soars 7% as Altimeter’s Brad Gerstner Buys Back In: “Too Cheap to Ignore”',
+        url: 'https://www.tikr.com/blog/coreweave-soars-7-as-altimeters-brad-gerstner-buys-back-in-too-cheap-to-ignore?ref=yahoofinance',
+        market: 'us',
+      },
+    ],
+    [
+      'Mega-cap qualitative outperformance / revenue growth commentary (MSFT)',
+      {
+        source: 'yahoo_finance_us',
+        title: '微软公司 (MSFT) 表现优于大盘，人工智能投资转化为加速收入增长',
+        content: '原始标题: Microsoft Corp. (MSFT) Outperforms as AI Investments Translate into Accelerating Revenue Growth',
+        url: 'https://finance.yahoo.com/technology/ai/articles/microsoft-corp-msft-outperforms-ai-160810385.html',
+        market: 'us',
+        symbols: ['MSFT'],
+      },
+    ],
+    [
+      'Tier-1 qualitative revenue growth slows wrap without numbers (Anthropic / CNBC)',
+      {
+        source: 'cnbc',
+        title: '尽管人工智能的采用、收入增长放缓，但新的人择模型给华尔街留下了深刻的印象',
+        content: '原始标题: New Anthropic models impress Wall Street even as AI adoption, revenue growth slows - CNBC',
+        market: 'us',
+      },
+    ],
+    [
+      'Qualitative expects revenue growth to remain strong commentary (NVDA)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'NVIDIA Corporation (NVDA) Expects Revenue Growth to Remain Strong as AI Spending Continues',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine BTC/ETH >=5% spot moves and concrete mega-cap earnings growth releases', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'coindesk',
+          title: 'Bitcoin plunges 8% as spot ETF outflows accelerate',
+          market: 'btc',
+          symbols: ['BTC-USD'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '以太坊大涨 7.5%，突破 3500 美元',
+          market: 'btc',
+          symbols: ['ETH-USD'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple reports Q1 revenue growth of 11% YoY',
+          market: 'us',
+          symbols: ['AAPL.US'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
