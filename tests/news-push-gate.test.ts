@@ -1570,3 +1570,109 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Market Rate-Odds Speculation & Retail Watchlist Listicle Push Gate', () => {
+  const leakedCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Market-implied Fed rate hike odds headline with English original',
+      {
+        source: 'google_news_macro',
+        title: '由于通胀和消费者信心减弱，市场加大了美联储再次加息的可能性 - 国际商业时报',
+        content:
+          '<a href="https://news.google.com/rss/articles/test" target="_blank">Markets raise odds of another Fed rate hike as inflation and consumer confidence weaken</a>&nbsp;&nbsp;<font color="#6f6f6f">International Business Times</font>\n\n原始标题: Markets raise odds of another Fed rate hike as inflation and consumer confidence weaken - International Business Times',
+        market: 'macro',
+      },
+    ],
+    [
+      'Market-implied Fed rate hike odds headline (Chinese title-only)',
+      {
+        source: 'google_news_macro',
+        title: '由于通胀和消费者信心减弱，市场加大了美联储再次加息的可能性 - 国际商业时报',
+        market: 'macro',
+      },
+    ],
+    [
+      'Market-implied Fed rate hike odds headline (English title-only)',
+      {
+        source: 'google_news_macro',
+        title: 'Markets raise odds of another Fed rate hike as inflation and consumer confidence weaken',
+        market: 'macro',
+      },
+    ],
+    [
+      'Retail watchlist stock listicle piggybacking on AI chip export controls (with English original)',
+      {
+        source: 'yahoo_finance_us',
+        title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股',
+        content:
+          'Washington is about to redraw the lines of global tech trade...\n\n原始标题: 3 Defense Stocks Retail Investors Are Watching After New AI Chip Export Controls',
+        market: 'us',
+        url: 'https://finance.yahoo.com/markets/stocks/articles/3-defense-stocks-retail-investors-221126055.html',
+      },
+    ],
+    [
+      'Retail watchlist stock listicle (Chinese title-only)',
+      {
+        source: 'yahoo_finance_us',
+        title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股',
+        market: 'us',
+      },
+    ],
+    [
+      'Retail watchlist stock listicle (English title-only)',
+      {
+        source: 'yahoo_finance_us',
+        title: '3 Defense Stocks Retail Investors Are Watching After New AI Chip Export Controls',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(leakedCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine policy export-control and central-bank decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'ft',
+          title: '唐纳德·特朗普将对中国人工智能芯片实施出口管制',
+          content: '原始标题: Donald Trump set to impose export controls on AI chips to China',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国总统特朗普：将签署出口管制法案，但部分细节取决于我。',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '美联储宣布加息25个基点',
+          content: '原始标题: Fed raises interest rates by 25 bps',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
