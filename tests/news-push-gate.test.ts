@@ -1570,3 +1570,99 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Retail Blogs, Political Fed Jawboning, Colon Explainers, and Profit-Aside Stock Wraps Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      '24/7 Wall St. syndicated political Fed jawboning leak',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普称美联储加息是比中国更大的问题',
+        content: 'Trump just extended a trade truce with Beijing and named a different adversary, the central bank.\n\n原始标题: Trump Says the Fed’s Rate Hikes Are a Bigger Problem Than China',
+        url: 'https://247wallst.com/investing/2026/12/24/trump-says-the-feds-rate-hikes-are-a-bigger-problem-than-china/',
+        market: 'us',
+        symbols: ['SPY'],
+      },
+    ],
+    [
+      'Tier-1 political Fed jawboning without explicit verb ("bigger problem")',
+      {
+        source: 'reuters',
+        title: '特朗普称美联储加息是比中国更大的问题',
+        content: '原始标题: Trump Says the Fed’s Rate Hikes Are a Bigger Problem Than China',
+        market: 'macro',
+      },
+    ],
+    [
+      'Stocktwits colon-introduced Fed retrospective explainer',
+      {
+        source: 'google_news_macro',
+        title: '两次加息、新任美联储主席和通胀冲击：美联储如何在 2026 年改变路线 - Stocktwits',
+        content: '原始标题: Two Rate Hikes, A New Fed Chair And An Inflation Shock: How The Fed Changed Course In 2026 - Stocktwits',
+        market: 'macro',
+      },
+    ],
+    [
+      'Reuters colon-introduced retrospective explainer without quotes',
+      {
+        source: 'reuters',
+        title: '两次加息与通胀冲击：美联储如何在 2026 年改变路线',
+        content: '原始标题: Two Rate Hikes And An Inflation Shock: How The Fed Changed Course In 2026',
+        market: 'macro',
+      },
+    ],
+    [
+      'Routine mega-cap stock-move wrap with qualitative profit aside',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管利润下降，亚马逊 (AMZN) 股价仍上涨',
+        content: 'If you only glanced at the headlines this year, Amazon.com’s story looked messy.\n\n原始标题: Amazon.com (AMZN) Shares Rose Even As Profit Fell',
+        url: 'https://finance.yahoo.com/markets/stocks/articles/amazon-com-amzn-shares-rose-130816359.html',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine mega-cap earnings releases and M&A catalysts', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'bloomberg',
+          title: 'Ares 基金将以 10 亿美元收购绿色能源投资者 XPLR',
+          content: 'Affiliates of an Ares Infrastructure Equity fund agreed to buy XPLR Infrastructure LP, an owner of renewable energy assets across the US, for about $1 billion.\n\n原始标题: Ares Fund to Acquire Green Energy Investor XPLR for $1 Billion',
+          url: 'https://www.bloomberg.com/news/articles/2026-12-24/ares-fund-to-acquire-green-energy-investor-xplr-for-1-billion',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '尽管营收放缓，亚马逊第四季度利润同比增长 14% 超预期',
+          content: '原始标题: Amazon Q4 profit beats estimates, up 14% YoY',
+          market: 'us',
+          symbols: ['AMZN'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
