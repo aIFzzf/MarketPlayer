@@ -261,6 +261,12 @@ export interface DualSleeveOrderResult {
   status: DualSleeveStatus;
 }
 
+export interface PersistedAutoRunState {
+  running: boolean;
+  shortTermIntervalSeconds: number;
+  longTermIntervalSeconds: number;
+}
+
 export interface PersistedDualSleeveState {
   holdings: {
     long_term: InternalPositionMeta[];
@@ -277,12 +283,38 @@ export interface PersistedDualSleeveState {
   macroRegime: MacroRegimeSnapshot | null;
   lastDiscovered: DiscoveredCandidate[];
   recentActions: DualSleeveAction[];
+  autoRun?: PersistedAutoRunState;
 }
 
 export interface DualSleeveStateStore {
   load(userId: string): Promise<PersistedDualSleeveState | null>;
   save(userId: string, state: PersistedDualSleeveState): Promise<void>;
   delete?(userId: string): Promise<void>;
+  listAutoRunningUsers?(): Promise<Array<{ userId: string } & PersistedAutoRunState>>;
+}
+
+function normalizePersistedAutoRun(raw: unknown): PersistedAutoRunState | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Record<string, unknown>;
+  const parsed = dualSleeveAutoStartSchema.safeParse({
+    ...(candidate.shortTermIntervalSeconds !== undefined
+      ? { shortTermIntervalSeconds: candidate.shortTermIntervalSeconds }
+      : {}),
+    ...(candidate.longTermIntervalSeconds !== undefined
+      ? { longTermIntervalSeconds: candidate.longTermIntervalSeconds }
+      : {}),
+  });
+  const shortTermIntervalSeconds = parsed.success
+    ? (parsed.data.shortTermIntervalSeconds ?? DEFAULT_SHORT_TERM_INTERVAL_SECONDS)
+    : DEFAULT_SHORT_TERM_INTERVAL_SECONDS;
+  const longTermIntervalSeconds = parsed.success
+    ? (parsed.data.longTermIntervalSeconds ?? Math.max(shortTermIntervalSeconds, DEFAULT_LONG_TERM_INTERVAL_SECONDS))
+    : Math.max(shortTermIntervalSeconds, DEFAULT_LONG_TERM_INTERVAL_SECONDS);
+  return {
+    running: candidate.running === true,
+    shortTermIntervalSeconds,
+    longTermIntervalSeconds,
+  };
 }
 
 export class InMemoryDualSleeveStateStore implements DualSleeveStateStore {
@@ -300,6 +332,17 @@ export class InMemoryDualSleeveStateStore implements DualSleeveStateStore {
   async delete(userId: string): Promise<void> {
     this.store.delete(userId);
   }
+
+  async listAutoRunningUsers(): Promise<Array<{ userId: string } & PersistedAutoRunState>> {
+    const sessions: Array<{ userId: string } & PersistedAutoRunState> = [];
+    for (const [userId, state] of this.store.entries()) {
+      const autoRun = normalizePersistedAutoRun(state.autoRun);
+      if (autoRun?.running) {
+        sessions.push({ userId, ...autoRun });
+      }
+    }
+    return sessions;
+  }
 }
 
 export class PostgresDualSleeveStateStore implements DualSleeveStateStore {
@@ -310,6 +353,7 @@ export class PostgresDualSleeveStateStore implements DualSleeveStateStore {
     if (this.tableReady) return true;
     try {
       const { query } = await import('../../db/postgres');
+      if (typeof query !== 'function') return false;
       await query(`
         CREATE TABLE IF NOT EXISTS paper_dual_sleeve_state (
           user_id TEXT PRIMARY KEY,
@@ -371,6 +415,30 @@ export class PostgresDualSleeveStateStore implements DualSleeveStateStore {
       await query('DELETE FROM paper_dual_sleeve_state WHERE user_id = $1', [userId]);
     } catch {
       // Ignore fallback cleanup error
+    }
+  }
+
+  async listAutoRunningUsers(): Promise<Array<{ userId: string } & PersistedAutoRunState>> {
+    const ready = await this.ensureTable();
+    if (!ready) return this.fallback.listAutoRunningUsers();
+    try {
+      const { query } = await import('../../db/postgres');
+      const rows = await query<{ user_id: string; auto_run: unknown }>(
+        `SELECT user_id, state->'autoRun' AS auto_run
+         FROM paper_dual_sleeve_state
+         WHERE COALESCE((state->'autoRun'->>'running')::boolean, false) = true`,
+      );
+      const sessions: Array<{ userId: string } & PersistedAutoRunState> = [];
+      for (const row of rows) {
+        const autoRun = normalizePersistedAutoRun(row.auto_run);
+        if (autoRun?.running && row.user_id) {
+          sessions.push({ userId: row.user_id, ...autoRun });
+        }
+      }
+      return sessions;
+    } catch (error) {
+      logger.debug(`Dual-sleeve auto-run list fell back to memory: ${error instanceof Error ? error.message : 'unavailable'}`);
+      return this.fallback.listAutoRunningUsers();
     }
   }
 }
@@ -1090,6 +1158,11 @@ export class DualSleevePaperEngine {
       macroRegime: state.macroRegime ? structuredClone(state.macroRegime) : null,
       lastDiscovered: structuredClone(state.lastDiscovered),
       recentActions: structuredClone(state.recentActions),
+      autoRun: {
+        running: state.running,
+        shortTermIntervalSeconds: state.shortTermIntervalSeconds,
+        longTermIntervalSeconds: state.longTermIntervalSeconds,
+      },
     };
   }
 
@@ -1175,6 +1248,12 @@ export class DualSleevePaperEngine {
         state.macroRegime = persisted.macroRegime ?? null;
         state.lastDiscovered = Array.isArray(persisted.lastDiscovered) ? persisted.lastDiscovered : [];
         state.recentActions = Array.isArray(persisted.recentActions) ? persisted.recentActions : [];
+        const persistedAuto = normalizePersistedAutoRun(persisted.autoRun);
+        if (persistedAuto) {
+          state.intervalSeconds = persistedAuto.shortTermIntervalSeconds;
+          state.shortTermIntervalSeconds = persistedAuto.shortTermIntervalSeconds;
+          state.longTermIntervalSeconds = persistedAuto.longTermIntervalSeconds;
+        }
       }
       state.hydrated = true;
     }
@@ -2438,18 +2517,12 @@ export class DualSleevePaperEngine {
     state.nextLongTermRunAt = null;
   }
 
-  async startAuto(
+  private configureAutoTimers(
     userId: string,
-    intervalOrOptions: number | DualSleeveAutoStartInput = DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
-  ): Promise<DualSleeveStatus> {
-    const raw = typeof intervalOrOptions === 'number'
-      ? { intervalSeconds: intervalOrOptions }
-      : intervalOrOptions;
-    const parsed = dualSleeveAutoStartSchema.parse(raw);
-    const shortTermSeconds = parsed.shortTermIntervalSeconds ?? parsed.intervalSeconds ?? DEFAULT_SHORT_TERM_INTERVAL_SECONDS;
-    const longTermSeconds = parsed.longTermIntervalSeconds ?? Math.max(shortTermSeconds, DEFAULT_LONG_TERM_INTERVAL_SECONDS);
-
-    const { state } = await this.hydrateUserState(userId);
+    state: UserSleeveState,
+    shortTermSeconds: number,
+    longTermSeconds: number,
+  ): void {
     this.clearAutoTimers(state);
     const nowMs = this.deps.now().getTime();
     state.running = true;
@@ -2474,14 +2547,62 @@ export class DualSleevePaperEngine {
       });
     }, longTermSeconds * 1000);
     state.longTermTimer.unref?.();
+  }
+
+  async startAuto(
+    userId: string,
+    intervalOrOptions: number | DualSleeveAutoStartInput = DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
+  ): Promise<DualSleeveStatus> {
+    const raw = typeof intervalOrOptions === 'number'
+      ? { intervalSeconds: intervalOrOptions }
+      : intervalOrOptions;
+    const parsed = dualSleeveAutoStartSchema.parse(raw);
+    const shortTermSeconds = parsed.shortTermIntervalSeconds ?? parsed.intervalSeconds ?? DEFAULT_SHORT_TERM_INTERVAL_SECONDS;
+    const longTermSeconds = parsed.longTermIntervalSeconds ?? Math.max(shortTermSeconds, DEFAULT_LONG_TERM_INTERVAL_SECONDS);
+
+    const { state } = await this.hydrateUserState(userId);
+    await this.withLock(state, 'accountLock', async () => {
+      this.configureAutoTimers(userId, state, shortTermSeconds, longTermSeconds);
+      await this.persistUserState(userId, state);
+    });
 
     return this.getStatus(userId);
   }
 
   async stopAuto(userId: string): Promise<DualSleeveStatus> {
     const { state } = await this.hydrateUserState(userId);
-    this.clearAutoTimers(state);
+    await this.withLock(state, 'accountLock', async () => {
+      this.clearAutoTimers(state);
+      await this.persistUserState(userId, state);
+    });
     return this.getStatus(userId);
+  }
+
+  async resumeAutoSessions(): Promise<string[]> {
+    if (typeof this.deps.stateStore.listAutoRunningUsers !== 'function') {
+      return [];
+    }
+    const sessions = await this.deps.stateStore.listAutoRunningUsers().catch(() => []);
+    const resumed: string[] = [];
+    for (const session of sessions) {
+      const existing = this.states.get(session.userId);
+      if (existing?.running) {
+        resumed.push(session.userId);
+        continue;
+      }
+      try {
+        await this.startAuto(session.userId, {
+          shortTermIntervalSeconds: session.shortTermIntervalSeconds,
+          longTermIntervalSeconds: session.longTermIntervalSeconds,
+        });
+        resumed.push(session.userId);
+      } catch (error) {
+        logger.warn(
+          `Failed to resume dual-sleeve auto paper session for ${session.userId}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
+    }
+    return resumed;
   }
 
   stopAll(): void {
@@ -2533,4 +2654,12 @@ export function startDualSleeveAutoPaper(
 
 export function stopDualSleeveAutoPaper(userId: string): Promise<DualSleeveStatus> {
   return dualSleevePaperEngine.stopAuto(userId);
+}
+
+export function resumeDualSleeveAutoPaper(): Promise<string[]> {
+  return dualSleevePaperEngine.resumeAutoSessions();
+}
+
+export function stopDualSleeveAutoTimers(): void {
+  dualSleevePaperEngine.stopAll();
 }

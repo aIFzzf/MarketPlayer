@@ -15,6 +15,7 @@ import {
   evaluateShortTermSwing,
   InMemoryDualSleeveStateStore,
   LONG_TERM_RISK_BANDS,
+  PostgresDualSleeveStateStore,
   SHORT_TERM_RISK_BANDS,
 } from '../src/services/quant/dual-sleeve-paper';
 import {
@@ -1474,5 +1475,114 @@ describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () =>
     expect(sellRes.status.recentActions[0].realizedPnlPct).toBeCloseTo(15, 2);
 
     engine.stopAll();
+  });
+
+  it('persists auto-run config and resumes active dual-sleeve sessions across server restarts while honoring manual stop', async () => {
+    const sharedTrader = new PaperTrader(new InMemoryPaperAccountStore());
+    await sharedTrader.reset('resume-user', { initialCapital: 100000, commissionBps: 0, slippageBps: 0 });
+    await sharedTrader.reset('stopped-user', { initialCapital: 100000, commissionBps: 0, slippageBps: 0 });
+    const sharedStore = new InMemoryDualSleeveStateStore();
+
+    const makeEngine = () =>
+      new DualSleevePaperEngine({
+        trader: sharedTrader,
+        stateStore: sharedStore,
+        fetchMacroOverview: async () => makeMacroOverview(65, 'pos', '宏观扩张'),
+        fetchCandlesticks: async () => uptrendBars(100),
+        fetchQuote: async (symbol, market) => ({
+          symbol, market, price: 100, timestamp: 1700000000, open: 100, high: 100, low: 100, volume: 1000,
+        }),
+      });
+
+    const engineBeforeRestart = makeEngine();
+    const started = await engineBeforeRestart.startAuto('resume-user', {
+      shortTermIntervalSeconds: 180,
+      longTermIntervalSeconds: 1800,
+    });
+    expect(started.running).toBe(true);
+    expect(started.shortTermIntervalSeconds).toBe(180);
+    expect(started.longTermIntervalSeconds).toBe(1800);
+
+    // Start then explicitly stop a second user before restart
+    await engineBeforeRestart.startAuto('stopped-user', { shortTermIntervalSeconds: 120, longTermIntervalSeconds: 600 });
+    await engineBeforeRestart.stopAuto('stopped-user');
+
+    // Simulate graceful shutdown: clears in-memory timers without overwriting persisted autoRun.running=true
+    engineBeforeRestart.stopAll();
+
+    const engineAfterRestart = makeEngine();
+    const resumedUsers = await engineAfterRestart.resumeAutoSessions();
+    expect(resumedUsers).toEqual(['resume-user']);
+
+    const resumedStatus = await engineAfterRestart.getStatus('resume-user');
+    expect(resumedStatus.running).toBe(true);
+    expect(resumedStatus.shortTermIntervalSeconds).toBe(180);
+    expect(resumedStatus.longTermIntervalSeconds).toBe(1800);
+    expect(resumedStatus.nextShortTermRunAt).not.toBeNull();
+    expect(resumedStatus.nextLongTermRunAt).not.toBeNull();
+
+    // Repeated resume call is idempotent
+    expect(await engineAfterRestart.resumeAutoSessions()).toEqual(['resume-user']);
+
+    const stoppedStatus = await engineAfterRestart.getStatus('stopped-user');
+    expect(stoppedStatus.running).toBe(false);
+    expect(stoppedStatus.shortTermIntervalSeconds).toBe(120);
+    expect(stoppedStatus.longTermIntervalSeconds).toBe(600);
+    expect(stoppedStatus.nextShortTermRunAt).toBeNull();
+
+    // Stopping after restart persists autoRun.running=false so subsequent restarts stay stopped
+    await engineAfterRestart.stopAuto('resume-user');
+    engineAfterRestart.stopAll();
+    const engineAfterStopRestart = makeEngine();
+    expect(await engineAfterStopRestart.resumeAutoSessions()).toEqual([]);
+    expect((await engineAfterStopRestart.getStatus('resume-user')).running).toBe(false);
+
+    engineAfterStopRestart.stopAll();
+  });
+
+  it('lists auto-running users from InMemory and PostgresDualSleeveStateStore fallback cleanly', async () => {
+    const pgStore = new PostgresDualSleeveStateStore();
+    await pgStore.save('pg-fallback-on', {
+      holdings: { long_term: [], short_term: [] },
+      trades: { long_term: [], short_term: [] },
+      cooldownUntil: {},
+      lastExitBarTimestamp: {},
+      runCount: 1,
+      lastRunAt: null,
+      macroRegime: null,
+      lastDiscovered: [],
+      recentActions: [],
+      autoRun: {
+        running: true,
+        shortTermIntervalSeconds: 240,
+        longTermIntervalSeconds: 1200,
+      },
+    });
+    await pgStore.save('pg-fallback-off', {
+      holdings: { long_term: [], short_term: [] },
+      trades: { long_term: [], short_term: [] },
+      cooldownUntil: {},
+      lastExitBarTimestamp: {},
+      runCount: 1,
+      lastRunAt: null,
+      macroRegime: null,
+      lastDiscovered: [],
+      recentActions: [],
+      autoRun: {
+        running: false,
+        shortTermIntervalSeconds: 120,
+        longTermIntervalSeconds: 600,
+      },
+    });
+
+    const active = await pgStore.listAutoRunningUsers();
+    expect(active).toEqual([
+      {
+        userId: 'pg-fallback-on',
+        running: true,
+        shortTermIntervalSeconds: 240,
+        longTermIntervalSeconds: 1200,
+      },
+    ]);
   });
 });
