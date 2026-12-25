@@ -1570,3 +1570,51 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Comma-grouped CJK Dollar Threshold Parsing in Push Gate', () => {
+  it('promotes major crypto hacks and >=$1B corporate deals formatted with comma-grouped 万美元/亿美元', () => {
+    const coinbaseHack = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '加密货币交易所Coinbase因存款处理漏洞被盗逾8,000万美元。（CoinDesk）',
+      market: 'btc',
+    });
+    expect(coinbaseHack.pushEligible).toBe(true);
+    expect(coinbaseHack.coreEventCategory).toBe('crypto_shock');
+    expect(coinbaseHack.tier).toBe('critical');
+    expect(coinbaseHack.score).toBeGreaterThanOrEqual(90);
+
+    const commaBillionContract = scoreNewsImportance({
+      source: 'reuters',
+      title: '某半导体制造商签署价值1,250万美元的补充协议与价值1,500亿美元的晶圆采购合同',
+      market: 'us',
+    });
+    expect(commaBillionContract.pushEligible).toBe(true);
+    expect(commaBillionContract.coreEventCategory).toBe('corporate_catalyst');
+    expect(commaBillionContract.score).toBeGreaterThanOrEqual(75);
+
+    const commaWanBillionContract = scoreNewsImportance({
+      source: 'reuters',
+      title: '某云厂商宣布签署100,000万美元长期算力采购合同',
+      market: 'us',
+    });
+    expect(commaWanBillionContract.pushEligible).toBe(true);
+    expect(commaWanBillionContract.coreEventCategory).toBe('corporate_catalyst');
+  });
+
+  it('keeps sub-threshold comma-grouped crypto thefts and corporate deals below push gate', () => {
+    const minorHack = scoreNewsImportance({
+      source: 'coindesk',
+      title: '某小型DeFi协议因漏洞被盗1,500万美元',
+      market: 'btc',
+    });
+    expect(minorHack.pushEligible).toBe(false);
+    expect(minorHack.rejectReason).toBe('no_core_catalyst');
+
+    const minorPrivateDeal = scoreNewsImportance({
+      source: 'yahoo_finance_us',
+      title: '某生物科技公司完成2,500万美元私募融资并签署合作协议',
+      market: 'us',
+    });
+    expect(minorPrivateDeal.pushEligible).toBe(false);
+  });
+});

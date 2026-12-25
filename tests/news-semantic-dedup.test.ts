@@ -15,6 +15,8 @@ import {
   areSemanticallyDuplicate,
   buildSemanticFingerprint,
   claimSemanticEvent,
+  extractNumericSignatures,
+  newsIdentity,
   resetSemanticDedupCacheForTests,
 } from '../src/services/news/event';
 
@@ -133,5 +135,30 @@ describe('Semantic event deduplication and figure conflict detection', () => {
       title: '通用磨坊在持续扭亏为盈期间销售额下降',
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
+  });
+
+  it('extracts matching numeric signatures and identities for comma-grouped CJK and USD figures', () => {
+    expect(extractNumericSignatures('加密货币交易所Coinbase因存款处理漏洞被盗逾8,000万美元')).toEqual(['$80m']);
+    expect(extractNumericSignatures('Coinbase hit by $80 million hack')).toEqual(['$80m']);
+    expect(extractNumericSignatures('Lumentum 价值 1,150 亿美元的 Marvell 交易')).toEqual(['$115b']);
+    expect(extractNumericSignatures('Lumentum $115 billion Marvell deal')).toEqual(['$115b']);
+    expect(extractNumericSignatures('Company raises $1,200 million in debt')).toEqual(['$1200m']);
+
+    const publishedAt = new Date('2026-12-25T15:14:10.000Z');
+    const withComma = newsIdentity({
+      market: 'btc',
+      symbols: ['COIN'],
+      publishedAt,
+      title: '加密货币交易所Coinbase因存款处理漏洞被盗逾8,000万美元',
+    });
+    const withoutComma = newsIdentity({
+      market: 'btc',
+      symbols: ['COIN'],
+      publishedAt,
+      title: '加密货币交易所Coinbase因存款处理漏洞被盗逾8000万美元',
+    });
+    expect(withComma).not.toBeNull();
+    expect(withoutComma).not.toBeNull();
+    expect(withComma?.key).toBe(withoutComma?.key);
   });
 });
