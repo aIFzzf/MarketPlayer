@@ -134,4 +134,67 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates CSRC case-filing phrasings for the same issuer while preserving distinct issuers', async () => {
+    const em = {
+      source: 'eastmoney',
+      title: '丰原药业：公司及控股股东遭证监会立案调查',
+    };
+    const wscnShort = {
+      source: 'wallstreetcn',
+      title: '丰原药业：公司及控股股东因涉嫌信息披露违法违规被中国证监会立案',
+    };
+    const wscnNotice = {
+      source: 'wallstreetcn',
+      title: '丰原药业：公司及控股股东安徽丰原集团有限公司于2026年12月25日收到中国证监会《立案告知书》，因涉嫌信息披露违法违规，中国证监会决定对公司及安徽丰原集团有限公司立案。',
+    };
+    const otherIssuer = {
+      source: 'eastmoney',
+      title: '海天瑞声：公司及控股股东被中国证监会立案',
+    };
+
+    const emFp = buildSemanticFingerprint(em);
+    const shortFp = buildSemanticFingerprint(wscnShort);
+    const noticeFp = buildSemanticFingerprint(wscnNotice);
+    const otherFp = buildSemanticFingerprint(otherIssuer);
+
+    expect(emFp.canonicalTokens).toEqual(['antitrust', 'issuer:丰原药业', 'sec']);
+    expect(shortFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:丰原药业', 'sec']);
+    expect(noticeFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:丰原药业', 'sec']);
+    expect(otherFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:海天瑞声', 'sec']);
+
+    expect(areSemanticallyDuplicate(em, wscnShort)).toBe(true);
+    expect(areSemanticallyDuplicate(em, wscnNotice)).toBe(true);
+    expect(areSemanticallyDuplicate(em, otherIssuer)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u3', em)).toBe(true);
+    expect(await claimSemanticEvent('push:u3', wscnShort)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', wscnNotice)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', otherIssuer)).toBe(true);
+  });
+
+  it('deduplicates delisting acceptance phrasings per issuer without merging distinct issuers', async () => {
+    const first = {
+      source: 'wallstreetcn',
+      title: '镇洋发展：上交所受理公司股票主动终止上市申请。',
+    };
+    const second = {
+      source: 'eastmoney',
+      title: '镇洋发展：公司股票主动终止上市申请获上交所受理',
+    };
+    const other = {
+      source: 'wallstreetcn',
+      title: '中航产融：上交所受理公司股票主动终止上市申请。',
+    };
+
+    expect(buildSemanticFingerprint(first).canonicalTokens).toEqual(
+      expect.arrayContaining(['delisting', 'issuer:镇洋发展']),
+    );
+    expect(areSemanticallyDuplicate(first, second)).toBe(true);
+    expect(areSemanticallyDuplicate(first, other)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u4', first)).toBe(true);
+    expect(await claimSemanticEvent('push:u4', second)).toBe(false);
+    expect(await claimSemanticEvent('push:u4', other)).toBe(true);
+  });
 });
