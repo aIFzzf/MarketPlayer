@@ -1570,3 +1570,86 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Valuation-to-Revenue Comparison Clickbait Guard', () => {
+  const valuationNoiseCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Cross-company valuation vs revenue share comparison (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Anthropic Is Now Worth More Than Meta With 15% of Its Revenue',
+        content: 'Anthropic has passed Meta in market value, yet one number says the two companies are nowhere near equals.',
+        url: 'https://247wallst.com/investing/2026/12/25/anthropic-is-now-worth-more-than-meta-with-15-of-its-revenue/',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Cross-company valuation vs revenue share comparison from non-blog wire (EN)',
+      {
+        source: 'cnbc',
+        title: 'OpenAI Is Worth More Than Intel With 20% of Its Revenue',
+        market: 'us',
+        symbols: ['INTC'],
+      },
+    ],
+    [
+      'Cross-company valuation vs revenue share comparison (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Anthropic 如今估值超过 Meta，但营收仅为后者的 15%',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Valuation multiple off-high pitch (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Lam Research Is 59% Off Its High at 15 Times Forward Earnings',
+        market: 'us',
+        symbols: ['LRCX'],
+      },
+    ],
+    [
+      'Valuation multiple record-high pitch (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Shopify 股价较历史新高低 74 美分，市盈率 109 倍',
+        market: 'us',
+      },
+    ],
+    [
+      'Standalone revenue-share ratio mentioning mega-cap without worth-more prefix',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Anthropic Surpasses Meta Valuation With Only 15% of Its Revenue',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+  ];
+
+  it.each(valuationNoiseCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine mega-cap earnings releases that mention valuation multiples', () => {
+    const earningsRelease: Partial<NewsItem> = {
+      source: 'reuters',
+      title: 'Nvidia Q4 revenue surges 78% to $39B while trading at 35 times forward earnings',
+      market: 'us',
+      symbols: ['NVDA'],
+    };
+    const scored = scoreNewsImportance(earningsRelease);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+  });
+});
