@@ -6,9 +6,9 @@
 })(typeof globalThis === 'object' ? globalThis : this, function () {
   'use strict';
 
-  const explainer = /^(why|how|what|here['’]?s why|here['’]?s what|opinion|commentary|analysis|editorial|podcast|video|watch|column|transcript|q&a)\b/i;
-  const chineseExplainer = /^(为什么|为何|如何|深度|评论|观点|专栏|解读|科普|盘点|视频|直播)[:：]?/;
-  const opinion = /\b(analysts? say|could be good news|might be good|should you buy|stocks? to watch|best stocks|top \d+ stocks|is it time to buy)\b|分析师表示|可能是好事|值得买吗|怎么看|这几只股票|十大/i;
+  const explainer = /^(why|how|what|here['’]?s why|here['’]?s what|opinion|commentary|analysis|editorial|podcast|video|watch|column|transcript|q&a)\b|(?:[|｜]\s*(?:opinion|editorial|commentary|op-ed|column|analysis)\s*$)|(?:[—–-]\s*(?:opinion|editorial|commentary|op-ed|column)\s*$)|[:：]\s*(?:why|how)\s+(?:the\s+(?:fed|ecb|boj|pboc|markets?|economy)\s+(?:changed|shifted|pivoted|evolved|works?)|to\s+(?:invest|trade|play|profit|prepare|protect|position))\b/i;
+  const chineseExplainer = /^(为什么|为何|如何|深度|评论|观点|专栏|解读|科普|盘点|视频|直播)[:：]?|(?:[|｜—–-]\s*|【|\[)(?:人民锐评|新华时评|新华网评|央视[快热]评|人民日报(?:评论|钟声)|环球时报社评|经济日报评论|光明日报评论|澎湃社论|证券时报评论|求是网评|玉渊谭天|仲音|钧声|望海楼|钟声|锐评|时评|社评|社论|网评|评论|观点|专栏)(?:\s*[】\]]|\s*$)|[:：]\s*[^\n:：]{0,20}(?:如何|为何|为什么)(?:在\s*\d{4}\s*年|改变路线|改变策略|改变方向|应对|重塑|布局)/;
+  const opinion = /\b(analysts? say|could be good news|might be good|should you buy|stocks? to watch|best stocks|top \d+ stocks|is it time to buy|sonders\s+says|liz\s+ann\s+sonders)\b|分析师表示|可能是好事|值得买吗|怎么看|这几只股票|十大|(?:利兹[·•・]?安[·•・]?)?桑德斯(?:表示|称|说).{0,50}(?:盈利增长|标准普尔|标普|指数基金|两只股票)/i;
   const fluff = /\b(commits? to|committed to|wins? awards?|named to|honored)\b|致力于|荣膺|荣获/i;
   const socialFluff = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
   const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;

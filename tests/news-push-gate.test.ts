@@ -1570,3 +1570,92 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Editorial Bylines, Unquoted Colon Explainers, and Strategist Punditry Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'State-media editorial column suffix (People Daily Ruiping on US export controls)',
+      {
+        source: 'eastmoney',
+        title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+        content: '【美国的出口管制，中国的突破阶梯 | 人民锐评】在任何困难和打压面前，腿肚子不会抖，腰杆子不会弯。',
+        url: 'https://finance.eastmoney.com/a/202612253964150063.html',
+        market: 'a',
+      },
+    ],
+    [
+      'Trailing English editorial column tag (| Opinion / - Editorial)',
+      {
+        source: 'ft',
+        title: 'US chip export curbs risk splitting global supply chains | Opinion',
+        content: '原始标题: US chip export curbs risk splitting global supply chains | Opinion',
+        market: 'macro',
+      },
+    ],
+    [
+      'Unquoted colon-led Fed retrospective explainer (How The Fed Changed Course)',
+      {
+        source: 'google_news_macro',
+        title: '两次加息、新任美联储主席和通胀冲击：美联储如何在 2026 年改变路线',
+        content: '原始标题: Two Rate Hikes, A New Fed Chair And An Inflation Shock: How The Fed Changed Course In 2026',
+        market: 'macro',
+      },
+    ],
+    [
+      'Strategist index-earnings commentary citing mega-caps (Liz Ann Sonders)',
+      {
+        source: 'yahoo_finance_us',
+        title: '桑德斯表示，“仅仅两只股票”，美光科技和英伟达就推动了标准普尔预期盈利增长的一半左右。指数基金乘势而上',
+        content: '原始标题: “Just Two Stocks,” Micron and Nvidia, Drive About Half of Expected S&P Earnings Growth, Sonders Says. Index Funds Ride Them',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine official tariff actions, export control policy, and Fed rate decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国总统特朗普：刚刚签署文件，对无烟煤进口征收100%关税，这将使我们的煤矿蓬勃发展。',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'ft',
+          title: '唐纳德·特朗普将对中国人工智能芯片实施出口管制',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '美联储加息25个基点并维持缩表节奏，官方对关税影响发表评论',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
