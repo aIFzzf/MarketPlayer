@@ -114,6 +114,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     'speech_outlook_wrap',
     /\b(?:policy\s+outlook|discusses?\s+(?:policy\s+)?outlook)\b|(?:讨论|探讨|评估).{0,20}(?:政策前景|前景)/i,
   ],
+  [
+    'holiday_human_interest',
+    /(?:仍|依然|继续)?庆祝(?:圣诞节?|感恩节|复活节)|(?:圣诞节?|感恩节|复活节)由工匠|由工匠.{0,12}塑造|\bcelebrat(?:e[sd]?|ing)\s+(?:the\s+)?(?:christmas|thanksgiving|easter|hanukkah)\b|\b(?:christmas|thanksgiving|easter)\s+(?:celebrations?|traditions?|movies?|shopping|meals?|hours)\b|\bshaped\s+by\s+artisans\b|\bopen\s+on\s+(?:christmas|thanksgiving)\b/iu,
+  ],
 ];
 
 // Syndicated PR-wire datelines and paid market-research SEO report promos (even when republished by Yahoo Finance)
@@ -328,10 +332,15 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
+  // Strip concessive background clauses ("尽管...", "Despite ...") so human-interest or unrelated
+  // headlines referencing pre-existing conflicts/tariffs only as contrast do not fire critical geo alerts.
+  const geoText = text
+    .replace(/(?:^|\|\s*)(?:尽管|虽然|纵然|哪怕)[^，,;；|]*(?:[，,;；]|(?=\|)|$)|\b(?:despite|in\s+spite\s+of)\s+[^,;|]*(?:,|;|\||$)/gi, ' ')
+    .trim();
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
   const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
-    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
+  if (geoSubject.test(geoText) && geoAction.test(geoText)) {
+    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(geoText);
     return {
       category: 'geopolitics_trade',
       baseScore: isCriticalGeo ? 84 : 78,
