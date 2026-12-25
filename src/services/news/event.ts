@@ -180,14 +180,19 @@ export function extractNumericSignatures(text: string): string[] {
   if (/(?:\bhalf[- ]?(?:a\s+)?(?:percentage[- ]?)?point\b|半个百分点)/i.test(normalized)) {
     sigs.add('50bps');
   }
-  for (const m of normalized.matchAll(/(?:\$|usd\s*)(\d+(?:\.\d+)?)\s*(billion|bn|b|million|mn|m|trillion|tn|t)\b/g)) {
+  for (const m of normalized.matchAll(/(?:\$|usd\s*)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(billion|bn|b|million|mn|m|trillion|tn|t)\b/g)) {
     const unit = m[2].startsWith('t') ? 't' : m[2].startsWith('b') ? 'b' : 'm';
-    sigs.add(`$${Number(m[1])}${unit}`);
+    sigs.add(`$${Number(m[1].replace(/,/g, ''))}${unit}`);
   }
-  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿美元/g)) {
-    const num = Number(m[1]);
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*亿美元/g)) {
+    const num = Number(m[1].replace(/,/g, ''));
     if (num >= 10) sigs.add(`$${Number((num / 10).toFixed(2))}b`);
     else sigs.add(`$${Math.round(num * 100)}m`);
+  }
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*万美元/g)) {
+    const num = Number(m[1].replace(/,/g, ''));
+    if (num >= 10000) sigs.add(`$${Number((num / 10000).toFixed(2))}b`);
+    else sigs.add(`$${Number((num / 100).toFixed(2))}m`);
   }
   return [...sigs].sort();
 }
@@ -459,7 +464,7 @@ export function newsIdentity(item: Partial<NewsItem>) {
   const symbols = [...new Set((item.symbols ?? []).map(s => s.trim().toUpperCase()).filter(Boolean))].sort();
   const title = stripHeadlineDecorations(item.title).toLowerCase();
   if (title.length < 8) return null;
-  const topic = title.replace(/\d+(?:\.\d+)?(?=\s*(?:%|亿元|亿美元|万美元|million\b|billion\b|bps\b))/gu, '#');
+  const topic = title.replace(/\d+(?:,\d{3})*(?:\.\d+)?(?=\s*(?:%|亿元|亿美元|万美元|million\b|billion\b|bps\b))/gu, '#');
   const key = digest([item.market, symbols, time.toISOString().slice(0, 10), topic]);
   return { key, revision: digest([key, title]) };
 }

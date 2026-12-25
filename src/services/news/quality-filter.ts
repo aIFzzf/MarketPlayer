@@ -206,12 +206,16 @@ function parseDollarSizeMillions(text: string): number {
     const millions = scaleMillions(Number(m[1].replace(/,/g, '')), m[2]);
     if (millions > maxMillions) maxMillions = millions;
   }
-  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿美元/g)) {
-    const millions = Number(m[1]) * 100;
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*万\s*亿美元/g)) {
+    const millions = Number(m[1].replace(/,/g, '')) * 1_000_000;
     if (millions > maxMillions) maxMillions = millions;
   }
-  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万美元/g)) {
-    const millions = Number(m[1]) / 100;
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*亿美元/g)) {
+    const millions = Number(m[1].replace(/,/g, '')) * 100;
+    if (millions > maxMillions) maxMillions = millions;
+  }
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*万美元/g)) {
+    const millions = Number(m[1].replace(/,/g, '')) / 100;
     if (millions > maxMillions) maxMillions = millions;
   }
   return maxMillions;
@@ -539,7 +543,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   let score = coreMatch.baseScore + authorityBonus;
   // Extra clarity bonus for concrete numeric figures (%, bps, $B)
   const combinedClean = cleanedHeadlines.join(' ');
-  if (/\d+(?:\.\d+)?\s*(?:%|％|bps|basis\s+points?|个?基点|billion|亿美元)|\$\d+(?:\.\d+)?\s*(?:b|bn|t|tn)\b/i.test(combinedClean)) {
+  if (/\d+(?:,\d{3})*(?:\.\d+)?\s*(?:%|％|bps|basis\s+points?|个?基点|billion|亿美元)|\$\d+(?:,\d{3})*(?:\.\d+)?\s*(?:b|bn|t|tn)\b/i.test(combinedClean)) {
     score += 4;
   }
   score = Math.max(0, Math.min(100, score));
