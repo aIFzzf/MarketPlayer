@@ -1570,3 +1570,110 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('AI-Chip Restriction Bills, Bans, and Trade Truce Extensions Push Gate', () => {
+  const genuineGeoCatalysts: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Reuters CN bill restricting China access to AI chips with retaliation threat',
+      {
+        source: 'reuters',
+        title: '特朗普将签署限制中国获取人工智能芯片的法案；北京威胁进行报复',
+        market: 'us',
+      },
+    ],
+    [
+      'Reuters EN bill restricting China access to AI chips with retaliation threat',
+      {
+        source: 'reuters',
+        title: "Trump to sign bill restricting China's access to AI chips; Beijing threatens retaliation",
+        market: 'us',
+      },
+    ],
+    [
+      'VIP Trump approval of action targeting China access to advanced AI chips',
+      {
+        source: 'vip_social',
+        title: '[VIP·特朗普] 特朗普表示他将批准打击中国获取先进人工智能芯片',
+        market: 'macro',
+      },
+    ],
+    [
+      'WSJ chip export bill signing',
+      {
+        source: 'wsj',
+        title: '特朗普将不情愿地签署芯片出口法案',
+        content: '原始标题: Trump to Reluctantly Sign Chip Export Bill',
+        market: 'us',
+      },
+    ],
+    [
+      'Reuters US-China trade truce extension agreement',
+      {
+        source: 'reuters',
+        title: '尽管芯片紧张，中美同意将贸易休战期延长六个月',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(genuineGeoCatalysts)('promotes %s as pushEligible geopolitics_trade', (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  const nonPolicyNoise: Array<[string, Partial<NewsItem>]> = [
+    [
+      'CNBC China stocks worst week wrap on chip curbs',
+      {
+        source: 'cnbc',
+        title: '美国芯片限制收紧打击市场情绪，中国股市将迎来两个月来最糟糕的一周',
+        market: 'us',
+      },
+    ],
+    [
+      'Bloomberg reaction commentary on US chip curbs',
+      {
+        source: 'bloomberg',
+        title: '中国称美国芯片限制将适得其反，刺激突破',
+        market: 'macro',
+      },
+    ],
+    [
+      'CNBC Fast Money traders react to trade truce extension',
+      {
+        source: 'cnbc',
+        title: '“快钱”交易员对延长中美贸易休战做出反应',
+        market: 'us',
+      },
+    ],
+    [
+      'Bloomberg soybean price wrap on trade truce extension',
+      {
+        source: 'bloomberg',
+        title: '市场考虑延长中美贸易休战，大豆价格稳定',
+        market: 'macro',
+      },
+    ],
+    [
+      'Yahoo speculative question on chip export bill',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普表示他将签署芯片出口法案。这会揭示更多 Nvidia 芯片吗？',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(nonPolicyNoise)('keeps %s blocked from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
