@@ -1570,3 +1570,97 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Routine Share Placement Approvals and Short-Term Technical Trading Halts Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Regional bank private placement approval with passive mega-cap subscriber (Guizhou Bank / Moutai)',
+      {
+        source: 'wallstreetcn',
+        title: '贵州银行29.12亿股定增方案获批，茅台集团拟认购不超过6.19亿股',
+        content: '国家金融监督管理总局贵州监管局12月24日披露批复，同意贵州银行定向增发内资股不超过24.73亿股、非公开发行H股不超过4.39亿股，募集资金净额将全部用于补充核心一级资本。',
+        market: 'a',
+      },
+    ],
+    [
+      'Small-cap directional share placement approved with billion-share phrasing',
+      {
+        source: 'eastmoney',
+        title: '某区域银行15亿股定向增发获批，某大型机构拟认购',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine 1-day technical trading halt without material catalyst (*ST XiLv)',
+      {
+        source: 'eastmoney',
+        title: '*ST西旅：12月25日起停牌一个交易日',
+        content: '为实施资本公积金转增股本事项，公司股票将于2026年12月25日停牌一个交易日，并于2026年12月28日开市起复牌。',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine continuation of short-term trading halt without material catalyst (Jiahe Foods)',
+      {
+        source: 'eastmoney',
+        title: '佳禾食品：12月25日开市起继续停牌 预计不超过3个交易日',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow material drug approvals, control-change halts, and mega-cap equity offerings', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '科伦药业：子公司RET抑制剂仑博替尼获批上市',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '君亭酒店：控股股东筹划控制权变更，股票自12月21日起停牌不超过2个交易日',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'google_news',
+          title: 'GameStop 申请发行 6 亿股新股',
+          market: 'us',
+          symbols: ['GME.US'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '某公司宣布 15 亿美元定增方案获批用于收购海外资产',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

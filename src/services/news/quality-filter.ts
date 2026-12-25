@@ -225,6 +225,11 @@ function hasMajorPriceMove5Pct(text: string): boolean {
 }
 
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
+// Strip passive subscriber clauses (e.g., "茅台集团拟认购...") before checking whether a mega-cap is the primary subject.
+const PASSIVE_SUBSCRIBER_CLAUSE_RE = /[，,；;]\s*[^，,；;]{0,24}(?:拟认购|参与认购|认购不超过)[^，,；;]*/gi;
+const ROUTINE_PLACEMENT_APPROVAL_RE = /(?:定增|定向增发|非公开发行|配股)(?:方案|预案|申请|事项)?获批(?:准)?/gi;
+const MATERIAL_HALT_CATALYST_RE = /控制权|实控人|重组|并购|收购|退市|立案|调查|核查|异常波动|股价异动|破产|重整|分拆|要约|回购|重大资产|\b(?:merger|acquisition|takeover|buyout|delist|investigation|restructuring|bankruptcy|control\s+change)\b/i;
+const ROUTINE_SHORT_HALT_RE = /(?:继续停牌(?:\s*预计不超过\s*\d+\s*个交易日)?|(?:今日|明起|明日|自?\d{1,2}月\d{1,2}日(?:开市)?起)?停牌\s*(?:一|1|两|2|三|3)\s*个交易日)/gi;
 
 function matchHardNoise(item: Partial<NewsItem>): string | null {
   const headlines = extractHeadlines(item);
@@ -386,21 +391,32 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
+  const primaryIssuerText = text.replace(PASSIVE_SUBSCRIBER_CLAUSE_RE, '');
+  const isPrimaryMegaCap = MEGA_CAP_RE.test(primaryIssuerText);
+
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
-  const corpEventText = text.replace(
+  let corpEventText = text.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
+  if (dollarMillions < 1000 && !isPrimaryMegaCap) {
+    // Routine non-mega-cap private placements and 1-3 day technical halts without a material catalyst
+    // must not be promoted as critical/high corporate alerts.
+    corpEventText = corpEventText.replace(ROUTINE_PLACEMENT_APPROVAL_RE, '');
+    if (!MATERIAL_HALT_CATALYST_RE.test(corpEventText)) {
+      corpEventText = corpEventText.replace(ROUTINE_SHORT_HALT_RE, '');
+    }
+  }
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
     return {
       category: 'corporate_catalyst',
-      baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
+      baseScore: isPrimaryMegaCap ? 84 : 78,
       legacyCategory: 'catalyst',
     };
   }
 
-  const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
+  const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*billion\b(?!\s*shares?\b)/i.test(text);
   const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge
@@ -417,7 +433,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
   if (dealSubject.test(text) && dealEvidence.test(text)) {
-    if (hasBigSize || MEGA_CAP_RE.test(text)) {
+    if (hasBigSize || isPrimaryMegaCap) {
       return {
         category: 'corporate_catalyst',
         baseScore: hasBigSize ? 82 : 77,
