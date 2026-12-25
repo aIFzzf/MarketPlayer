@@ -155,13 +155,158 @@ const STOP_WORDS = new Set([
 const PREVIEW_OR_REMINDER_RE =
   /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
 
+export interface MacroReleaseSignature {
+  /** Economy + optional sub-scope + indicator family (e.g. "japan:tokyo|cpi", "uk|gdp") */
+  releaseKey: string;
+  /** Reference month/quarter when present (e.g. "m12", "q3"), or null when omitted in prose follow-ups */
+  period: string | null;
+  /** Sub-series qualifier combining scope and frequency (e.g. "supercore:yoy", "core:yoy", "headline:qoq") */
+  subseries: string;
+}
+
 export interface SemanticFingerprint {
   normalizedTitle: string;
   canonicalTokens: string[];
   lexicalTokens: string[];
   numericSignatures: string[];
+  macroRelease?: MacroReleaseSignature | null;
   isPreview?: boolean;
   fingerprintKey: string | null;
+}
+
+const MACRO_ECONOMY_RULES: Array<[string, RegExp]> = [
+  ['us', /\b(?:united\s+states|america(?:n)?|us)\b|\bu\.s\.a?(?=\s|$|[,.;:!?'"’”)])|美国/i],
+  ['china', /\b(?:china|chinese|prc)\b|中国/i],
+  ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
+  ['uk', /\b(?:united\s+kingdom|britain|british|uk)\b|\bu\.k\.(?=\s|$|[,.;:!?'"’”)])|英国/i],
+  ['eu', /\b(?:eurozone|euro\s+area|eu|european\s+union)\b|欧元区|欧盟/i],
+  ['germany', /\b(?:germany|german)\b|德国/i],
+  ['france', /\b(?:france|french)\b|法国/i],
+  ['canada', /\b(?:canada|canadian)\b|加拿大/i],
+  ['australia', /\b(?:australia|australian)\b|澳大利亚|澳洲/i],
+  ['south_korea', /\b(?:south\s+korea|korean?)\b|韩国/i],
+  ['india', /\b(?:india|indian)\b|印度/i],
+];
+
+const TOKYO_SCOPE_RE = /\btokyo\b|东京|日本首都|japan'?s\s+capital/i;
+
+const MACRO_INDICATOR_RULES: Array<[string, RegExp]> = [
+  ['pce', /\bpce\b|(?:favored|preferred|favorite)\s+inflation\s+(?:measure|gauge)|(?:青睐|首选|偏爱)的?通胀指标/i],
+  ['ppi', /\bppi\b|生产者物价|工业品出厂价格/i],
+  ['cpi', /\bcpi\b|消费者物价/i],
+  ['gdp', /\bgdp\b|国内生产总值/i],
+  ['nfp', /\b(?:nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b)\b|非农/i],
+  ['unemployment', /\b(?:unemployment\s+rate?|jobless\s+claims|initial\s+claims)\b|失业率|初请失业金|首次申请失业救济/i],
+  ['pmi', /\bpmi\b|采购经理/i],
+  ['retail_sales', /\bretail\s+sales\b|零售销售|社会消费品零售/i],
+];
+
+const GENERIC_INFLATION_RE = /\binflation\b|(?:核心)?通胀(?!预期)/i;
+const MACRO_CB_DECISION_GUARD_RE =
+  /(?:\bbps\b|basis\s+points?|个?基点|\brate\s+decision\b|利率决议|按兵不动|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|宣布(?:加息|降息|降准)|(?:cuts?|raises?|hikes?|lowers?|slashes?|holds?|keeps?|leaves?)\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|将利率(?:上调|下调)|(?:上调|下调)(?:[\u4e00-\u9fff]{0,4})?利率|(?:美联储|欧洲央行|欧央行|日本央行|日央行|英国央行|英央行|中国央行|央行)\s*(?:第[一二三四五六七八九十\d]+次)?(?:加息|降息|降准))/i;
+const MACRO_MARKET_WRAP_GUARD_RE =
+  /现货黄金|现货白银|美元指数|美债收益率|国债收益率|\b(?:treasury\s+yields?|bond\s+yields?|spot\s+gold|dollar\s+index)\b/i;
+const MACRO_FORECAST_GUARD_RE =
+  /(?:预计|预测|展望|基准情形).{0,20}(?:明年|今年|20\d{2}\s*年)|\b(?:forecast|projects?|outlook)\b.{0,20}\b20\d{2}\b/i;
+const MACRO_RELEASE_EVIDENCE_RE =
+  /\d+(?:\.\d+)?\s*(?:%|％|bps|万)|同比|环比|季环比|初值|终值|修正值|预期|前值|加速|放缓|走弱|下滑|增长|上升|下降|下调|上调|反弹|回落|创.{0,6}新[高低]|\b(?:yoy|mom|qoq|beats?|misses?|accelerates?|cools?|slows?|rises?|rose|falls?|fell|drops?|dropped|revised|grew|contracts?|unchanged|climbed|jumps?|surges?|exceeds?|above|below)\b/i;
+
+const EN_MONTH_MAP: Record<string, string> = {
+  jan: 'm01', january: 'm01',
+  feb: 'm02', february: 'm02',
+  mar: 'm03', march: 'm03',
+  apr: 'm04', april: 'm04',
+  may: 'm05',
+  jun: 'm06', june: 'm06',
+  jul: 'm07', july: 'm07',
+  aug: 'm08', august: 'm08',
+  sep: 'm09', sept: 'm09', september: 'm09',
+  oct: 'm10', october: 'm10',
+  nov: 'm11', november: 'm11',
+  dec: 'm12', december: 'm12',
+};
+
+const ZH_QUARTER_MAP: Record<string, string> = {
+  '1': 'q1', '一': 'q1',
+  '2': 'q2', '二': 'q2',
+  '3': 'q3', '三': 'q3',
+  '4': 'q4', '四': 'q4',
+};
+
+const EN_ORDINAL_QUARTER_MAP: Record<string, string> = {
+  first: 'q1', second: 'q2', third: 'q3', fourth: 'q4',
+};
+
+function extractMacroPeriod(cleaned: string): string | null {
+  // Strip trailing "since <month>" comparisons so they don't shadow the release's reference month.
+  const withoutSince = cleaned.replace(/(?:创\s*)?(?:\d{1,2}\s*月(?:份)?|[A-Za-z]+)\s*(?:以来|since)\b/gi, ' ');
+  const zhQuarter = withoutSince.match(/(?:第\s*)?([1-4一二三四])\s*季度/u);
+  if (zhQuarter) return ZH_QUARTER_MAP[zhQuarter[1]] ?? null;
+  const enQuarter = withoutSince.match(/\b(?:q([1-4])|(first|second|third|fourth)[-\s]+quarter)\b/i);
+  if (enQuarter) {
+    if (enQuarter[1]) return `q${enQuarter[1]}`;
+    if (enQuarter[2]) return EN_ORDINAL_QUARTER_MAP[enQuarter[2].toLowerCase()] ?? null;
+  }
+  const zhMonth = withoutSince.match(/(?<!\d)(1[0-2]|[1-9])\s*月(?:份)?/u);
+  if (zhMonth) return `m${zhMonth[1].padStart(2, '0')}`;
+  const enMonth = withoutSince.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i);
+  if (enMonth) return EN_MONTH_MAP[enMonth[1].toLowerCase()] ?? null;
+  return null;
+}
+
+export function extractMacroReleaseSignature(cleaned: string): MacroReleaseSignature | null {
+  if (!cleaned) return null;
+  if (MACRO_CB_DECISION_GUARD_RE.test(cleaned) || MACRO_MARKET_WRAP_GUARD_RE.test(cleaned) || MACRO_FORECAST_GUARD_RE.test(cleaned)) {
+    return null;
+  }
+  if (!MACRO_RELEASE_EVIDENCE_RE.test(cleaned)) {
+    return null;
+  }
+
+  const economies = MACRO_ECONOMY_RULES
+    .filter(([, pattern]) => pattern.test(cleaned))
+    .map(([economy]) => economy);
+  if (economies.length !== 1) return null;
+  let economy = economies[0];
+  if (economy === 'japan' && TOKYO_SCOPE_RE.test(cleaned)) {
+    economy = 'japan:tokyo';
+  }
+
+  const indicators = MACRO_INDICATOR_RULES
+    .filter(([, pattern]) => pattern.test(cleaned))
+    .map(([indicator]) => indicator);
+  if (indicators.length === 0 && GENERIC_INFLATION_RE.test(cleaned)) {
+    indicators.push('cpi');
+  }
+  if (indicators.length !== 1) return null;
+  let indicator = indicators[0];
+  if (indicator === 'pmi') {
+    if (/制造业|\bmanufacturing\b/i.test(cleaned)) indicator = 'pmi:mfg';
+    else if (/服务业|\bservices?\b/i.test(cleaned)) indicator = 'pmi:svc';
+    else if (/综合|\bcomposite\b/i.test(cleaned)) indicator = 'pmi:comp';
+  } else if (indicator === 'ppi' && /服务业|\bservices?\b/i.test(cleaned)) {
+    indicator = 'ppi:svc';
+  }
+
+  const period = extractMacroPeriod(cleaned);
+  const scope = /除生鲜食品及能源|除食品及能源|除食品和能源|\bex(?:cluding)?[-\s]+food[-\s]+and[-\s]+energy\b|\bsupercore\b/i.test(cleaned)
+    ? 'supercore'
+    : /除生鲜食品|除能源|除食品|\bcore\b|\bex(?:cluding)?[-\s]+(?:fresh[-\s]+)?food\b|\bex(?:cluding)?[-\s]+energy\b|核心/i.test(cleaned)
+      ? 'core'
+      : 'headline';
+  const freq = /季环比|\bqoq\b|\bquarter-over-quarter\b|\bquarter-on-quarter\b|\bquarterly\b/i.test(cleaned)
+    ? 'qoq'
+    : /环比|\bmom\b|\bmonth-over-month\b|\bmonth-on-month\b|\bmonthly\b/i.test(cleaned)
+      ? 'mom'
+      : /同比|\byoy\b|\byear-over-year\b|\byear-on-year\b|\bannual\b/i.test(cleaned)
+        ? 'yoy'
+        : 'base';
+
+  return {
+    releaseKey: `${economy}|${indicator}`,
+    period,
+    subseries: `${scope}:${freq}`,
+  };
 }
 
 export function extractNumericSignatures(text: string): string[] {
@@ -223,6 +368,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
   const canonicalTokens = [...canonicalSet].sort();
   const lexicalTokens = [...lexicalSet].sort();
   const numericSignatures = extractNumericSignatures(cleaned);
+  const macroRelease = extractMacroReleaseSignature(cleaned);
 
   let fingerprintKey: string | null = null;
   if (canonicalTokens.length >= 3) {
@@ -240,6 +386,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
     canonicalTokens,
     lexicalTokens,
     numericSignatures,
+    macroRelease,
     isPreview,
     fingerprintKey,
   };
@@ -310,8 +457,23 @@ function hasConflictingFigures(a: SemanticFingerprint, b: SemanticFingerprint): 
   return areFigureSetsConflicting(a.numericSignatures, b.numericSignatures);
 }
 
+function areMacroPeriodsCompatible(aPeriod: string | null, bPeriod: string | null): boolean {
+  return !aPeriod || !bPeriod || aPeriod === bPeriod;
+}
+
+function areMacroReleasesDuplicate(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const ma = a.macroRelease;
+  const mb = b.macroRelease;
+  if (!ma || !mb) return false;
+  if (ma.releaseKey !== mb.releaseKey) return false;
+  if (!areMacroPeriodsCompatible(ma.period, mb.period)) return false;
+  if (ma.subseries !== mb.subseries) return true;
+  return !hasConflictingFigures(a, b);
+}
+
 export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFingerprint): number {
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return 0;
+  if (areMacroReleasesDuplicate(a, b)) return 1;
   if (hasConflictingFigures(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
   const canonicalJaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
@@ -327,6 +489,7 @@ export function areSemanticallyDuplicate(
   const b = 'canonicalTokens' in bInput ? bInput : buildSemanticFingerprint(bInput);
 
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
+  if (areMacroReleasesDuplicate(a, b)) return true;
   if (hasConflictingFigures(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
@@ -430,12 +593,53 @@ export async function claimSemanticEvent(
         }
       }
 
+      let macroRedisKey: string | null = null;
+      let seenMacroEntries: Array<{ period: string | null; subseries: string; figures: string[] }> = [];
+      if (fp.macroRelease) {
+        const macroHash = digest(['sem-macro:v1', fp.macroRelease.releaseKey, Boolean(fp.isPreview)]);
+        macroRedisKey = `news:sem:${scope}:m:${macroHash}`;
+        const rawMacro = await redisClient.get(macroRedisKey);
+        if (rawMacro) {
+          try {
+            const parsed = JSON.parse(rawMacro) as unknown;
+            if (Array.isArray(parsed)) {
+              seenMacroEntries = parsed.filter((entry): entry is { period: string | null; subseries: string; figures: string[] } =>
+                !!entry
+                && typeof entry === 'object'
+                && (typeof (entry as { period?: unknown }).period === 'string' || (entry as { period?: unknown }).period === null)
+                && typeof (entry as { subseries?: unknown }).subseries === 'string'
+                && Array.isArray((entry as { figures?: unknown }).figures)
+                && (entry as { figures: unknown[] }).figures.every(f => typeof f === 'string'));
+              if (seenMacroEntries.some(entry =>
+                areMacroPeriodsCompatible(fp.macroRelease!.period, entry.period)
+                && (entry.subseries !== fp.macroRelease!.subseries
+                  || !areFigureSetsConflicting(fp.numericSignatures, entry.figures)))) {
+                return false;
+              }
+            }
+          } catch {
+            // Ignore malformed Redis entry and overwrite cleanly below.
+          }
+        }
+      }
+
       for (const key of redisKeys) {
         await redisClient.setEx(key, ttlSeconds, '1');
       }
       if (canonRedisKey) {
         const nextCanonFigures = [...seenCanonFigures, fp.numericSignatures].slice(-10);
         await redisClient.setEx(canonRedisKey, ttlSeconds, JSON.stringify(nextCanonFigures));
+      }
+      if (macroRedisKey && fp.macroRelease) {
+        const nextMacroEntries = [
+          ...seenMacroEntries,
+          {
+            period: fp.macroRelease.period,
+            subseries: fp.macroRelease.subseries,
+            figures: fp.numericSignatures,
+          },
+        ].slice(-10);
+        await redisClient.setEx(macroRedisKey, ttlSeconds, JSON.stringify(nextMacroEntries));
       }
     } catch {
       // Fall back to in-memory window when Redis is unavailable
