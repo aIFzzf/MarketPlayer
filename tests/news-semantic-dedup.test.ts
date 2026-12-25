@@ -134,4 +134,85 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('collapses multi-series macro release flashes and follow-up recaps while preserving distinct indicators, periods, and conflicting revisions', async () => {
+    const tokyoCoreCore = {
+      source: 'wallstreetcn',
+      title: '日本12月东京CPI(除生鲜食品及能源)同比 2.6%，预期 2.7%，前值 2.5%。',
+    };
+    const tokyoHeadline = {
+      source: 'wallstreetcn',
+      title: '日本12月东京CPI同比 3.1%，预期 3.1%，前值 2.8%。',
+    };
+    const tokyoCore = {
+      source: 'wallstreetcn',
+      title: '日本12月东京CPI(除生鲜食品)同比 3.1%，预期 3.2%，前值 2.9%。',
+    };
+    const reutersFollowup = {
+      source: 'reuters',
+      title: '日本首都核心通胀加速，为日本央行进一步加息奠定了基础',
+    };
+    const japanUnemployment = {
+      source: 'wallstreetcn',
+      title: '日本11月失业率 2.5%，预期 2.4%，前值 2.4%。',
+    };
+    const tokyoNovCpi = {
+      source: 'wallstreetcn',
+      title: '日本11月东京CPI同比 2.8%，预期 2.8%，前值 2.6%。',
+    };
+    const japanNationalCpi = {
+      source: 'wallstreetcn',
+      title: '日本12月全国CPI同比 3.0%，预期 3.0%，前值 2.9%。',
+    };
+
+    expect(areSemanticallyDuplicate(tokyoCoreCore, tokyoHeadline)).toBe(true);
+    expect(areSemanticallyDuplicate(tokyoCoreCore, tokyoCore)).toBe(true);
+    expect(areSemanticallyDuplicate(tokyoCoreCore, reutersFollowup)).toBe(true);
+    expect(areSemanticallyDuplicate(tokyoCoreCore, japanUnemployment)).toBe(false);
+    expect(areSemanticallyDuplicate(tokyoCoreCore, tokyoNovCpi)).toBe(false);
+    expect(areSemanticallyDuplicate(tokyoHeadline, japanNationalCpi)).toBe(false);
+
+    expect(await claimSemanticEvent('push:macro', tokyoCoreCore)).toBe(true);
+    expect(await claimSemanticEvent('push:macro', tokyoHeadline)).toBe(false);
+    expect(await claimSemanticEvent('push:macro', tokyoCore)).toBe(false);
+
+    // Simulate worker restart sharing only Redis; Reuters recap must still be deduplicated,
+    // while Japan unemployment from the same batch must still pass.
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:macro', reutersFollowup)).toBe(false);
+    expect(await claimSemanticEvent('push:macro', japanUnemployment)).toBe(true);
+    expect(await claimSemanticEvent('push:macro', japanNationalCpi)).toBe(true);
+
+    // UK Q3 GDP QoQ vs YoY flashes + SeekingAlpha prose follow-up
+    const ukGdpQoq = {
+      source: 'wallstreetcn',
+      title: '英国三季度GDP季环比终值 0.6%，初值 0.7%。',
+    };
+    const ukGdpYoy = {
+      source: 'wallstreetcn',
+      title: '英国三季度GDP同比终值 1.8%，初值 1.9%。',
+    };
+    const ukGdpFollowup = {
+      source: 'seekingalpha',
+      title: '英国第三季度 GDP 增长下调至 0.6%',
+    };
+    expect(areSemanticallyDuplicate(ukGdpQoq, ukGdpYoy)).toBe(true);
+    expect(areSemanticallyDuplicate(ukGdpYoy, ukGdpFollowup)).toBe(true);
+
+    // Same sub-series conflicting figures and preview vs actual must never collapse
+    const usCpiV1 = {
+      source: 'reuters',
+      title: 'U.S. November CPI rises 3.1% YoY',
+    };
+    const usCpiV2 = {
+      source: 'reuters',
+      title: 'U.S. November CPI rises 3.5% YoY',
+    };
+    const usCpiPreview = {
+      source: 'reuters',
+      title: 'Preview: U.S. November CPI rises 3.1% YoY',
+    };
+    expect(areSemanticallyDuplicate(usCpiV1, usCpiV2)).toBe(false);
+    expect(areSemanticallyDuplicate(usCpiPreview, usCpiV1)).toBe(false);
+  });
 });
