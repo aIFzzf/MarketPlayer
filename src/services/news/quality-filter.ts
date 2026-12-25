@@ -114,6 +114,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     'speech_outlook_wrap',
     /\b(?:policy\s+outlook|discusses?\s+(?:policy\s+)?outlook)\b|(?:讨论|探讨|评估).{0,20}(?:政策前景|前景)/i,
   ],
+  [
+    'historical_anecdote_or_column',
+    /\b(?:warren\s+buffett|charlie\s+munger|benjamin\s+graham|peter\s+lynch|ray\s+dalio)\b.{0,48}\b(?:compared\s+.{1,40}\s+to|likened\s+.{1,40}\s+to|once\s+said|famously\s+said|investment\s+(?:lesson|wisdom|philosophy))\b|(?:(?:沃伦[·•・]?)?巴菲特|(?:查理[·•・]?)?芒格|彼得[·•・]?林奇|本杰明[·•・]?格雷厄姆|瑞[·•・]?达利欧).{0,32}(?:将.{1,20}(?:比作|与.{1,20}进行比较)|曾说|名言|投资智慧|投资启示)|\b(?:still\s+(?:rose|gained|climbed|rallied|outperformed|beat)|rose|gained|fell|dropped|surged|outperformed)\s+in\s+20(?:1\d|2[0-4])\b|\b20(?:1\d|2[0-4])\s*年(?:仍|依然|依旧|全年)?(?:上涨|大涨|下跌|大跌|走高|走低|跑赢)/iu,
+  ],
 ];
 
 // Syndicated PR-wire datelines and paid market-research SEO report promos (even when republished by Yahoo Finance)
@@ -282,6 +286,9 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
+// Historical multi-hike/cut cycle recaps ("Fed Hiked 7 Times", "美联储加息 7 次") are summaries, not single rate decisions
+const HISTORICAL_CB_CYCLE_RE = /\b(?:fed|fomc|ecb|boj|pboc|boe|central\s+bank)\s+(?:has\s+)?(?:hiked|raised|cut|lowered)\s+(?:interest\s+)?(?:rates?\s+)?(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+times\b|(?:美联储|欧洲央行|欧央行|日本央行|日央行|英国央行|英央行|中国央行|人民银行|央行)(?:已|累计|连续)?(?:加息|降息)\s*(?:\d+|[两二三四五六七八九十]+)\s*次/gi;
+
 function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const rawText = headlines.join(' | ');
   const text = headlines.map(stripHeadlineDecorations).join(' | ');
@@ -290,6 +297,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
   const cbText = text
     .replace(MINOR_REGIONAL_CB_RE, ' ')
+    .replace(HISTORICAL_CB_CYCLE_RE, ' ')
     .replace(/(?:加息|降息)预期|停止加息|\bexpected\s+(?:interest\s+)?rate\s+(?:hike|cut)\b/gi, ' ');
   const isMinorRegionalCbOnly = MINOR_REGION_CB_CONTEXT_RE.test(rawText) && !EXPLICIT_G5_CB_RE.test(rawText);
   const isCryptoPriceWrap = (/\b(?:bitcoin|btc|ethereum|eth|crypto)\b|比特币|以太坊/i.test(cbText))

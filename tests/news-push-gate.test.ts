@@ -1522,6 +1522,34 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
         market: 'a',
       },
     ],
+    [
+      'Historical Buffett interest-rate anecdote with 2022 Fed hike recap (Yahoo Finance US)',
+      {
+        source: 'yahoo_finance_us',
+        title: '沃伦·巴菲特将利率与重力进行比较。美联储加息 7 次，伯克希尔哈撒韦股票 2022 年仍上涨。',
+        content: 'Rising interest rates typically spell trouble for stocks, but Berkshire’s business model may be immune to this dynamic.\n\n原始标题: Warren Buffett Compared Interest Rates to Gravity. Berkshire Hathaway Stock Still Rose in 2022 as the Fed Hiked 7 Times.',
+        market: 'us',
+        symbols: ['BRK-B'],
+      },
+    ],
+    [
+      'Historical Buffett interest-rate anecdote with 2022 Fed hike recap (Google News Macro)',
+      {
+        source: 'google_news_macro',
+        title: '沃伦·巴菲特将利率与重力进行比较。美联储加息 7 次，伯克希尔哈撒韦股票 2022 年仍上涨。 - 环球邮报',
+        content: '原始标题: Warren Buffett Compared Interest Rates to Gravity. Berkshire Hathaway Stock Still Rose in 2022 as the Fed Hiked 7 Times. - The Globe and Mail',
+        market: 'macro',
+      },
+    ],
+    [
+      'Standalone multi-hike historical cycle summary without a live rate decision',
+      {
+        source: 'cnbc',
+        title: '回顾美联储加息 7 次的周期经验，价值股如何应对高利率环境',
+        content: '原始标题: Lessons from when the Fed hiked 7 times during the tightening cycle',
+        market: 'macro',
+      },
+    ],
   ];
 
   it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
@@ -1557,6 +1585,22 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
           source: 'wallstreetcn',
           title: '宁德时代：签订锂电设备采购合同，金额120亿元，预计对2027年经营业绩产生积极影响',
           market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '美联储今日宣布加息25个基点，为本轮累计加息3次后的最新政策决定',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'Berkshire Hathaway announces $5B acquisition of industrial supplier',
+          market: 'us',
         },
         'corporate_catalyst',
       ],
