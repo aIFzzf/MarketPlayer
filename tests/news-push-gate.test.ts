@@ -1570,3 +1570,108 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Push Gate — Consumer Price Drops, Small Licensing Contracts, and Sovereign Investment Plans', () => {
+  const leaks: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Non-financial consumer lab-grown diamond price plunge',
+      {
+        source: 'wallstreetcn',
+        title: '报告：培育钻石价格暴跌30%，准新娘们盯上5000美元以内的五克拉钻戒',
+        market: 'macro',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'Meta small annual media licensing contract leak (1亿元 RMB)',
+      {
+        source: 'wallstreetcn',
+        title: 'Meta新闻授权合同曝光，仅一家媒体的年费就超1亿元',
+        market: 'macro',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Mega-cap explicit sub-$1B commercial licensing deal',
+      {
+        source: 'reuters',
+        title: 'Meta signs $15 million annual news licensing contract with publisher',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Sovereign government shipbuilding investment plan (Chinese)',
+      {
+        source: 'nikkei',
+        title: '日本计划投资 37 亿美元重振液化天然气运输船建造',
+        content: 'Japan eyes $3.7bn in investment to revive LNG carrier construction',
+        market: 'macro',
+      },
+    ],
+    [
+      'Sovereign government investment plan (English)',
+      {
+        source: 'nikkei',
+        title: 'Japan plans to invest $3.7 billion to revive LNG carrier construction',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(leaks)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('preserves genuine equity >=5% moves, board buyback authorizations, and corporate >=$1B capex', () => {
+    const valid: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美股半导体指数暴跌6.2%，费城半导体指数创年内最大单日跌幅',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '苹果宣布向美国投资5000亿美元扩建本土供应链与研发设施',
+          market: 'us',
+          symbols: ['AAPL'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '日本软银计划投资400亿美元扩大AI数据中心算力布局',
+          market: 'macro',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple board authorizes $100 billion share buyback program',
+          market: 'us',
+          symbols: ['AAPL'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of valid) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

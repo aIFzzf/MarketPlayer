@@ -401,7 +401,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
-  const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
+  const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国)(?:政府|当局|官方)?(?:已|正|将)?\s*(?:计划|拟|考虑|准备).{0,16}投资|\b(?:japan|china|u\.?s\.?|united\s+states|india|canada|saudi\s+arabia|uae|qatar|south\s+korea|uk|britain|eu|european\s+union)\s+(?:eyes|plans?\s+to\s+invest|pledges?\s+to\s+invest|commits?\s+to\s+invest)\b/i.test(text);
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge
     && (/\binvest(?:s|ed|ing|ment)?\b|投资|建厂/i.test(text))
@@ -414,10 +414,23 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
+  // Strip licensing-compound nouns ("新闻授权合同") so IP/media licensing is not misread as board authorization,
+  // and require material size (>= $1B / >= 70亿元) for routine mega-cap commercial contracts/orders.
+  const dealEvidenceText = text.replace(
+    /(?:新闻|内容|版权|专利|IP|数据|品牌|商标)?授权(?:合同|协议|费|年费|许可)|(?:新闻|内容|版权|专利|IP|数据|品牌|商标)授权/gi,
+    ' ',
+  );
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
-  if (dealSubject.test(text) && dealEvidence.test(text)) {
-    if (hasBigSize || MEGA_CAP_RE.test(text)) {
+  if (dealSubject.test(text) && dealEvidence.test(dealEvidenceText)) {
+    const isOrderOrContractOnly = /\b(?:contract|deal|order)\b|订单|合同|签约|中标/i.test(text)
+      && !/\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|上市|裁员|召回/i.test(text);
+    const rmbYiMatches = [...text.normalize('NFKC').matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*亿元(?!美元)/g)]
+      .map(m => Number(m[1].replace(/,/g, '')));
+    const maxRmbYi = rmbYiMatches.length ? Math.max(...rmbYiMatches) : 0;
+    const isSubBillionExplicit = (dollarMillions > 0 && dollarMillions < 1000)
+      || (dollarMillions === 0 && maxRmbYi > 0 && maxRmbYi < 70);
+    if (hasBigSize || (MEGA_CAP_RE.test(text) && !(isOrderOrContractOnly && isSubBillionExplicit))) {
       return {
         category: 'corporate_catalyst',
         baseScore: hasBigSize ? 82 : 77,
@@ -426,12 +439,12 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     }
   }
 
-  // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
-  // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
+  // Require the >=5% move and an explicit equity/index/mega-cap subject in the same clause so
+  // non-financial price drops (e.g. "培育钻石价格暴跌30%") never self-match on "暴跌/暴涨".
   const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
   const hasClauseMajorMove = priceMoveClauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
-    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+    && (/(?:股价|股票|指数|股指|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
       || MEGA_CAP_RE.test(clause)),
   );
   if (hasClauseMajorMove) {
