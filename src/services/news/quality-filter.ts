@@ -114,6 +114,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     'speech_outlook_wrap',
     /\b(?:policy\s+outlook|discusses?\s+(?:policy\s+)?outlook)\b|(?:讨论|探讨|评估).{0,20}(?:政策前景|前景)/i,
   ],
+  [
+    'valuation_comparison_commentary',
+    /\b(?:is\s+now\s+)?worth\s+(?:more|less)\s+than\b.{0,80}\b(?:with|at|on|despite)\s+(?:just\s+|only\s+)?\d+(?:\.\d+)?%\s+of\s+(?:its\s+|their\s+)?(?:revenues?|sales|earnings|profits?|market\s+cap)\b|\b(?:off\s+(?:its\s+)?high|from\s+a\s+record)\b.{0,30}\bat\s+\d+(?:\.\d+)?\s*(?:x|times)\s+(?:forward\s+|trailing\s+)?(?:\d{4}\s+)?(?:earnings|revenues?|sales|ebitda)\b|(?:市值|估值)(?:已|如今)?(?:超过|超越|高于|贵于).{0,30}(?:但|却|而)?(?:营收|收入|利润|净利润)(?:仅|只有|不足|占|仅为后者的).{0,16}\d+(?:\.\d+)?[%％]|(?:较历史新[高低]|较高位|逢低买入).{0,40}(?:市盈率|市销率)\s*\d+(?:\.\d+)?\s*倍/iu,
+  ],
 ];
 
 // Syndicated PR-wire datelines and paid market-research SEO report promos (even when republished by Yahoo Finance)
@@ -369,6 +373,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     )
     .replace(
       /(?:预计|预期|有望)(?:将)?对.{0,24}(?:公司)?(?:未来|后续|\d{4}年(?:度)?)?(?:经营)?业绩产生.{0,12}影响|\bexpected\s+to\s+(?:positively\s+)?impact\s+(?:future\s+)?(?:earnings|results|revenue)\b/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:with|on)\s+(?:just\s+|only\s+)?\d+(?:\.\d+)?\s*%\s+of\s+(?:its\s+|their\s+)?(?:revenues?|sales|earnings|profits?)\b|\bat\s+\d+(?:\.\d+)?\s*(?:x|times)\s+(?:forward\s+|trailing\s+)?(?:\d{4}\s+)?(?:earnings|revenues?|sales|ebitda)\b|(?:营收|收入|利润|净利润)(?:仅|只有|不足|占|仅为后者的).{0,12}\d+(?:\.\d+)?\s*[%％]|(?:市盈率|市销率)\s*\d+(?:\.\d+)?\s*倍/gi,
       ' ',
     );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
