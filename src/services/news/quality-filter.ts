@@ -388,10 +388,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
   const corpEventText = text.replace(
-    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
+    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案告知书|立案调查|证监会立案|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)?|(?:不会|免于|避免|无需|不至于|暂不|拟不|撤回|取消).{0,16}(?:退市|终止上市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|withdraws?\s+delisting|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
-  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
+  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|(?:被|遭)(?:中国)?证监会立案|(?:中国)?证监会决定对.{0,24}立案|收到(?:中国)?证监会.{0,16}《?立案告知书》?|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|终止上市(?!辅导)|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
     return {
       category: 'corporate_catalyst',

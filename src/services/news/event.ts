@@ -136,7 +136,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['merger', /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?)\b|收购|并购|合并/i],
   ['buyback', /\b(?:buybacks?|share\s+repurchases?)\b|回购/i],
   ['dividend', /\bdividends?\b|分红|派息/i],
-  ['antitrust', /\b(?:antitrust|doj|ftc)\b|反垄断|立案调查/i],
+  ['antitrust', /\b(?:antitrust|doj|ftc)\b|反垄断|立案调查|(?:被|遭)(?:中国)?证监会立案|(?:中国)?证监会决定对.{0,24}立案|收到(?:中国)?证监会.{0,16}《?立案告知书》?/i],
+  ['delisting', /\bdelist(?:ed|ing)?\b|退市|终止上市(?!辅导)/i],
   ['etf', /\b(?:spot\s+)?etf\b|现货\s*etf/i],
   ['outflow', /\boutflows?\b|净流出|流出/i],
   ['inflow', /\binflows?\b|净流入|流入/i],
@@ -154,6 +155,22 @@ const STOP_WORDS = new Set([
 
 const PREVIEW_OR_REMINDER_RE =
   /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
+
+const CORPORATE_ENTITY_TOKENS = new Set([
+  'nvda', 'aapl', 'tsla', 'msft', 'googl', 'meta', 'amzn', 'tsmc', 'amd',
+  'intel', 'asml', 'tencent', 'baba', 'bytedance', 'samsung', 'sk_hynix',
+]);
+
+const NON_ISSUER_PREFIX_RE = /^(?:提醒|预告|快讯|突发|独家|更新|整点回顾|点评|分析|观点|解读|观察|报道|市场|今天|今日|最新|重磅|消息|通知|研究显示|数据|机构|媒体|外媒|专家|业内|分析师|商务部|证监会|央行|美联储|欧洲央行|日本央行|中国央行|英国央行|国务院|发改委|财政部|工信部|两部门|美国参议院|参议院|众议院)$/;
+
+function extractCorporateIssuerPrefix(cleaned: string): string | null {
+  const m = cleaned.match(/^([*＊]?(?:ST)?[\u4e00-\u9fff]{2,8})\s*[:：]/u);
+  if (!m) return null;
+  const candidate = m[1].trim();
+  if (NON_ISSUER_PREFIX_RE.test(candidate)) return null;
+  if (/(?:社|报|台|网|局|委|部|院|所|厅|署|会|行)$/.test(candidate)) return null;
+  return candidate.toLowerCase();
+}
 
 export interface SemanticFingerprint {
   normalizedTitle: string;
@@ -205,6 +222,10 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
         canonicalSet.add('rate');
       }
     }
+  }
+  const issuerPrefix = extractCorporateIssuerPrefix(cleaned);
+  if (issuerPrefix) {
+    canonicalSet.add(`issuer:${issuerPrefix}`);
   }
 
   // Extract lexical tokens (English words >= 3 chars + CJK 2-grams) for fallback similarity
@@ -310,9 +331,30 @@ function hasConflictingFigures(a: SemanticFingerprint, b: SemanticFingerprint): 
   return areFigureSetsConflicting(a.numericSignatures, b.numericSignatures);
 }
 
+function extractCorporateEntities(fp: SemanticFingerprint): Set<string> {
+  const entities = new Set<string>();
+  for (const token of fp.canonicalTokens) {
+    if (CORPORATE_ENTITY_TOKENS.has(token) || token.startsWith('issuer:')) {
+      entities.add(token);
+    }
+  }
+  return entities;
+}
+
+function hasDisjointCorporateEntities(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const entitiesA = extractCorporateEntities(a);
+  const entitiesB = extractCorporateEntities(b);
+  if (!entitiesA.size || !entitiesB.size) return false;
+  for (const entity of entitiesA) {
+    if (entitiesB.has(entity)) return false;
+  }
+  return true;
+}
+
 export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFingerprint): number {
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return 0;
   if (hasConflictingFigures(a, b)) return 0;
+  if (hasDisjointCorporateEntities(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
   const canonicalJaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
   const lexicalJaccard = jaccardSimilarity(a.lexicalTokens, b.lexicalTokens);
@@ -328,6 +370,7 @@ export function areSemanticallyDuplicate(
 
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
   if (hasConflictingFigures(a, b)) return false;
+  if (hasDisjointCorporateEntities(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
   if (a.canonicalTokens.length >= 3 && b.canonicalTokens.length >= 3) {

@@ -1570,3 +1570,83 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('CSRC Case-Filing & Delisting Acceptance Push Gate', () => {
+  beforeEach(() => {
+    resetNewsPushGateStateForTests();
+    jest.clearAllMocks();
+    (getAllUsers as jest.Mock).mockResolvedValue([testUser]);
+  });
+
+  const genuineRegulatoryCatalysts: Array<[string, Partial<NewsItem>]> = [
+    [
+      'CSRC formal case filing (被中国证监会立案)',
+      {
+        source: 'wallstreetcn',
+        title: '丰原药业：公司及控股股东因涉嫌信息披露违法违规被中国证监会立案',
+        market: 'macro',
+      },
+    ],
+    [
+      'CSRC case notice receipt (收到中国证监会《立案告知书》)',
+      {
+        source: 'wallstreetcn',
+        title: '丰原药业：公司及控股股东安徽丰原集团有限公司于2026年12月25日收到中国证监会《立案告知书》，因涉嫌信息披露违法违规，中国证监会决定对公司及安徽丰原集团有限公司立案。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Exchange acceptance of voluntary delisting (主动终止上市)',
+      {
+        source: 'wallstreetcn',
+        title: '镇洋发展：上交所受理公司股票主动终止上市申请。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(genuineRegulatoryCatalysts)('promotes %s to push alerts', (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  const negatedOrNonDelistingItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Pending/unreceived CSRC investigation notice',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：尚未收到证监会《立案告知书》及最终调查结论',
+        market: 'a',
+      },
+    ],
+    [
+      'Withdrawn voluntary delisting application',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：决定撤回公司股票主动终止上市申请',
+        market: 'a',
+      },
+    ],
+    [
+      'Pre-IPO tutoring termination (终止上市辅导)',
+      {
+        source: 'wallstreetcn',
+        title: '某科技公司：公司与券商协商一致终止上市辅导',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(negatedOrNonDelistingItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
