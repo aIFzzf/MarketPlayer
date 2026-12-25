@@ -328,10 +328,26 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
+  const geoText = text
+    // Strip retrospective tariff/sanction/export-control impact clauses so company-adaptation stories
+    // (e.g. "Swiss Army knife regears for mushrooms and 3D printing after Trump tariff hit") do not trigger alerts.
+    .replace(
+      /(?:在|继|随着|受)?[^\s|｜，。；,:：]{0,20}(?:关税|制裁|出口管制|贸易战)(?:的)?(?:打击|冲击|重压|风暴)(?:[后下中]|(?=[，,]))/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:after|following|amid|from|with|despite)\s+(?:[a-z0-9%.'’-]+\s+){0,5}tariff\s+(?:hit|blow|shock|fallout|headwinds?|burden|squeeze)\b/gi,
+      ' ',
+    );
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
-  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
-    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
+  // Prevent compound noun "出口管制" from self-matching bare "出口"/"管制",
+  // and exclude economic/tariff "打击" (e.g. "关税打击") from military-strike matching.
+  const geoActionText = geoText
+    .replace(/出口管制/g, ' ')
+    .replace(/(?:关税|制裁|贸易战|经济|市场|行业|企业|消费|利润|需求|盈利|业绩|收入)(?:的)?打击/g, ' ');
+  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|passes?|passed|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|(?:军事|空袭|导弹|武力|精准|跨境|报复性)?打击(?![后下])|袭击|达成|签署|破裂|(?:审议)?通过|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
+  if (geoSubject.test(geoText) && geoAction.test(geoActionText)) {
+    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(geoText);
     return {
       category: 'geopolitics_trade',
       baseScore: isCriticalGeo ? 84 : 78,

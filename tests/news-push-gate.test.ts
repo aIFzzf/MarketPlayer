@@ -1570,3 +1570,107 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Retrospective Tariff-Hit Adaptation & Export-Control Self-Match Guard', () => {
+  const falsePositiveItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'FT Swiss Army knife tariff-hit adaptation feature (CN + EN original)',
+      {
+        source: 'ft',
+        title: '特朗普关税打击后瑞士军刀瞄准蘑菇和3D打印',
+        content:
+          'Manufacturer Victorinox is struggling with US import tariffs of almost 30% on its Swiss-made knives\n\n原始标题: Swiss Army knife regears for mushrooms and 3D printing after Trump tariff hit',
+        url: 'https://www.ft.com/content/28b534e2-cd13-4618-a6a2-113a9ec8f872',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT Swiss Army knife tariff-hit adaptation feature (CN title-only)',
+      {
+        source: 'ft',
+        title: '特朗普关税打击后瑞士军刀瞄准蘑菇和3D打印',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT Swiss Army knife tariff-hit adaptation feature (EN title-only)',
+      {
+        source: 'ft',
+        title: 'Swiss Army knife regears for mushrooms and 3D printing after Trump tariff hit',
+        market: 'macro',
+      },
+    ],
+    [
+      'Company restructuring announcement citing 30% tariff hit (CN + EN)',
+      {
+        source: 'reuters',
+        title: '受30%特朗普关税打击，某瑞士制造商宣布调整产能',
+        content: '原始标题: Swiss manufacturer announces production shift after 30% Trump tariff hit',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-policy commentary mentioning export controls without sovereign action verb',
+      {
+        source: 'eastmoney',
+        title: '美方出口管制背景下国产替代加速',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine tariff announcements, retaliations, and export-control legislation', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国总统特朗普：刚刚签署文件，对无烟煤进口征收100%关税，这将使我们的煤矿蓬勃发展。',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'ft',
+          title: '唐纳德·特朗普将对中国人工智能芯片实施出口管制',
+          content: '原始标题: Donald Trump set to impose export controls on AI chips to China',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '坚决反对！中国贸促会回应美国国会审议通过《2026年出口管制现代化法案》',
+          market: 'a',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'China retaliates after US imposes 25% tariffs on industrial imports',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
