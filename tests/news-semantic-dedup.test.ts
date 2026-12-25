@@ -134,4 +134,56 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates court restructuring approvals and CSRC penalty notices per issuer without merging distinct issuers', async () => {
+    const emRestructure = {
+      source: 'eastmoney',
+      title: '*ST华幸：重整计划获法院裁定批准',
+    };
+    const wscnRestructure = {
+      source: 'wallstreetcn',
+      title: '*ST华幸：公司及六家子公司重整计划获法院裁定批准',
+    };
+    const otherRestructure = {
+      source: 'eastmoney',
+      title: '*ST金科：重整计划获法院裁定批准',
+    };
+
+    expect(buildSemanticFingerprint(emRestructure).canonicalTokens).toEqual([
+      'court_approval',
+      'issuer:*st华幸',
+      'restructuring',
+    ]);
+    expect(areSemanticallyDuplicate(emRestructure, wscnRestructure)).toBe(true);
+    expect(areSemanticallyDuplicate(emRestructure, otherRestructure)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u3', emRestructure)).toBe(true);
+    expect(await claimSemanticEvent('push:u3', wscnRestructure)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', otherRestructure)).toBe(true);
+
+    const smPenalty = {
+      source: 'eastmoney',
+      title: '神马股份：收到证监会行政处罚事先告知书',
+    };
+    const smPenaltyVariant = {
+      source: 'wallstreetcn',
+      title: '神马股份：收到证监会《行政处罚事先告知书》',
+    };
+    const otherPenalty = {
+      source: 'eastmoney',
+      title: '海越股份：收到证监会行政处罚事先告知书',
+    };
+
+    expect(buildSemanticFingerprint(smPenalty).canonicalTokens).toEqual([
+      'issuer:神马股份',
+      'penalty',
+      'sec',
+    ]);
+    expect(areSemanticallyDuplicate(smPenalty, smPenaltyVariant)).toBe(true);
+    expect(areSemanticallyDuplicate(smPenalty, otherPenalty)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u4', smPenalty)).toBe(true);
+    expect(await claimSemanticEvent('push:u4', smPenaltyVariant)).toBe(false);
+    expect(await claimSemanticEvent('push:u4', otherPenalty)).toBe(true);
+  });
 });

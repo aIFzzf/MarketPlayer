@@ -1570,3 +1570,107 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('CSRC Administrative Penalty & Court Restructuring Push Gate', () => {
+  beforeEach(() => {
+    resetNewsPushGateStateForTests();
+    jest.clearAllMocks();
+    (getAllUsers as jest.Mock).mockResolvedValue([testUser]);
+  });
+
+  const genuineRegulatoryAndRestructuringItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'CSRC prior administrative penalty notice (行政处罚事先告知书)',
+      {
+        source: 'eastmoney',
+        title: '神马股份：收到证监会行政处罚事先告知书',
+        market: 'a',
+      },
+    ],
+    [
+      'CSRC formal administrative penalty decision (行政处罚决定书)',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：收到证监会《行政处罚决定书》及市场禁入决定书',
+        market: 'a',
+      },
+    ],
+    [
+      'Court approval of restructuring plan (Eastmoney concise)',
+      {
+        source: 'eastmoney',
+        title: '*ST华幸：重整计划获法院裁定批准',
+        market: 'a',
+      },
+    ],
+    [
+      'Court approval of restructuring plan (Wallstreetcn detailed)',
+      {
+        source: 'wallstreetcn',
+        title: '*ST华幸：公司及六家子公司重整计划获法院裁定批准',
+        market: 'macro',
+      },
+    ],
+    [
+      'Court acceptance of bankruptcy restructuring application',
+      {
+        source: 'eastmoney',
+        title: '*ST东易：法院裁定受理公司重整申请',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(genuineRegulatoryAndRestructuringItems)('promotes %s to push alerts', (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  const negatedOrRejectedItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Unreceived CSRC administrative penalty notice',
+      {
+        source: 'eastmoney',
+        title: '某公司：尚未收到证监会行政处罚事先告知书',
+        market: 'a',
+      },
+    ],
+    [
+      'No administrative penalty imposed',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：公司未受到证监会行政处罚',
+        market: 'a',
+      },
+    ],
+    [
+      'Rejected restructuring application',
+      {
+        source: 'eastmoney',
+        title: '某公司：法院裁定不予受理重整申请',
+        market: 'a',
+      },
+    ],
+    [
+      'Unapproved restructuring plan',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：重整计划未获法院裁定批准',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(negatedOrRejectedItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
