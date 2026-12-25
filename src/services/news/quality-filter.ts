@@ -80,7 +80,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\bkept\s+(?:[a-z]+\s+){0,3}investors?\s+(?:glued|hooked|busy|guessing|watching|on\s+edge)\b|\bin\s+(?:christmas|thanksgiving|holiday)\s+week\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|让.{0,12}投资者(?:在.{0,16}期间)?保持关注|(?:圣诞节|感恩节|假期)(?:期间|这一周).{0,12}(?:保持关注|热点盘点|一周回顾)/i,
   ],
   [
     'newsletter_or_digest',
@@ -121,6 +121,15 @@ const MARKET_RESEARCH_PR_RE = /\b(?:global\s+(?:market|strategic\s+business|indu
 
 // Routine daily price recaps without concrete major catalyst (>=5% move, earnings, rate decision, etc.)
 const ROUTINE_RECAP_RE = /\b(?:leads?\s+wall\s+street\s+higher|leads?\s+stocks?\s+(?:higher|lower)|slips?\s+on\s+data|edges?\s+(?:up|down|higher|lower)|ticks?\s+(?:up|down|higher|lower)|drifts?\s+(?:up|down|higher|lower)|nudges?\s+(?:up|down)|closes?\s+(?:slightly\s+)?(?:higher|lower|mixed)|ends?\s+(?:slightly\s+)?(?:higher|lower|mixed)|stocks?\s+mixed)\b|引领华尔街走高|美国股市大部分下跌|小幅收涨|小幅收跌|震荡收涨|震荡收跌|微涨|微跌/i;
+
+// Retrospective "Shares Rose Even As Profit Fell" commentary without concrete quarterly release or >=5% move
+const RETROSPECTIVE_SHARE_MOVE_RE = /(?:尽管|虽然).{0,24}(?:利润|净利|营收|收入|盈利)(?:下降|下滑|下跌|减少|增长|上升).{0,24}(?:股价|股票)(?:仍|依然|还是)?(?:上涨|下跌|走高|走低|收涨|收跌)|\b(?:shares?|stocks?)\s+(?:rose|fell|climbed|dropped|slipped|gained|slid|rallied|sank)\s+(?:even\s+as|despite|while)\s+(?:profits?|earnings|revenues?|sales|net\s+income|margins?)\s+(?:fell|dropped|slipped|declined|rose|grew|shrank)\b/iu;
+const CONCRETE_EARNINGS_PERIOD_RE = /\b(?:q[1-4]|fy\s*\d{2,4}|first[- ]quarter|second[- ]quarter|third[- ]quarter|fourth[- ]quarter)\b|[一二三四]季度|Q[1-4]|财报|同比/i;
+
+// Routine 1-day operational equity-record-date / capital-reserve share conversion halts without material catalysts
+const CONVERSION_OR_RECORD_DATE_CONTEXT_RE = /资本公积(?:金)?转增股本|权益分派|分红派息|股权登记日/i;
+const MATERIAL_HALT_REASON_RE = /控制权|实控人|重组|并购|收购|退市|立案|调查|核查|异常波动|股价异动|要约/i;
+const ROUTINE_ONE_DAY_OPERATIONAL_HALT_RE = /停牌\s*(?:一|1)\s*个?交易日/gi;
 
 // Minor regional central bank / non-market-moving personnel news
 const MINOR_REGIONAL_PERSONNEL_RE = /\b(?:ukraine|argentina|nigeria|egypt|kenya|peru|chile|colombia|romania|hungary|poland|czech|iceland|pakistan|sri\s+lanka|zambia|ghana)\b.{0,80}\b(?:central\s+bank\s+(?:chief|governor|head|official)|acting\s+central\s+bank|replace\s+(?:likely\s+next\s+)?acting)\b/i;
@@ -271,6 +280,12 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
     return 'routine_market_wrap';
   }
 
+  if (RETROSPECTIVE_SHARE_MOVE_RE.test(cleanedCombined)
+    && !hasMajorPriceMove5Pct(cleanedCombined)
+    && !CONCRETE_EARNINGS_PERIOD_RE.test(cleanedCombined)) {
+    return 'routine_market_wrap';
+  }
+
   return null;
 }
 
@@ -387,10 +402,18 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
-  const corpEventText = text.replace(
+  let corpEventText = text.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
+  if (
+    dollarMillions < 1000
+    && !MEGA_CAP_RE.test(text)
+    && CONVERSION_OR_RECORD_DATE_CONTEXT_RE.test(corpEventText)
+    && !MATERIAL_HALT_REASON_RE.test(corpEventText)
+  ) {
+    corpEventText = corpEventText.replace(ROUTINE_ONE_DAY_OPERATIONAL_HALT_RE, '');
+  }
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
     return {

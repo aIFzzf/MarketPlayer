@@ -1522,6 +1522,45 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
         market: 'a',
       },
     ],
+    [
+      'Retrospective mega-cap share-move commentary despite falling profit',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管利润下降，亚马逊 (AMZN) 股价仍上涨',
+        content: 'If you only glanced at the headlines this year, Amazon.com’s story looked messy.\n\n原始标题: Amazon.com (AMZN) Shares Rose Even As Profit Fell',
+        url: 'https://finance.yahoo.com/markets/stocks/articles/amazon-com-amzn-shares-rose-130816359.html',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Holiday week-in-review multi-topic Stocktwits roundup',
+      {
+        source: 'yahoo_finance_us',
+        title: '美国芯片出口限制、Anthropic 纳入纳斯达克 100 指数以及 OpenAI 代理商的不合时宜，让科技投资者在圣诞节期间保持关注',
+        content: 'Congress passed the Export Controls Modernization Act this week.\n\n原始标题: US Chip Export Curbs, Anthropic’s Nasdaq-100 Inclusion And OpenAI Agents Going Off-Script Kept Tech Investors Glued In Christmas Week',
+        url: 'https://stocktwits.com/news-articles/markets/equity/us-chip-export-curbs-anthropic-s-nasdaq-100-and-open-ai-agents-going-off-script/cNdk8k0Ra7U',
+        market: 'us',
+      },
+    ],
+    [
+      'Routine 1-day operational capital-reserve conversion halt (*ST香雪)',
+      {
+        source: 'wallstreetcn',
+        title: '*ST香雪：因实施资本公积转增股本，股票12月28日停牌一个交易日',
+        content: '*ST香雪公告，根据广州中院裁定批准的重整计划，本次转增股本股权登记日为12月28日，公司股票将于12月29日开市起复牌。',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine 1-day operational capital-reserve conversion halt (*ST英飞)',
+      {
+        source: 'eastmoney',
+        title: '*ST英飞：实施资本公积转增股本 12月28日停牌一个交易日',
+        content: '经向深交所申请，公司股票12月28日停牌一个交易日。',
+        market: 'a',
+      },
+    ],
   ];
 
   it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
@@ -1534,13 +1573,22 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
   });
 
-  it('still allows genuine trading halts, G5 decisions, and >=$1B contracts', () => {
+  it('still allows genuine trading halts, concrete quarterly earnings reactions, G5 decisions, and >=$1B contracts', () => {
     const genuineItems: Array<[Partial<NewsItem>, string]> = [
       [
         {
           source: 'wallstreetcn',
           title: '君亭酒店：控股股东吴启元正在筹划公司控制权变更相关事宜，可能导致公司控股股东及实际控制人发生变更。公司股票自2026年12月21日开市起停牌，预计停牌时间不超过2个交易日。',
           market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '尽管Q3利润同比下滑12%，亚马逊股价仍大涨8%',
+          content: '原始标题: Amazon shares surge 8% despite Q3 profit drop',
+          market: 'us',
         },
         'corporate_catalyst',
       ],
