@@ -36,6 +36,7 @@ const HARD_PREFILTER_REJECT_REASONS = new Set([
   'retail_tutorial_or_idea',
   'social_spam_link',
   'routine_market_wrap',
+  'year_in_review_roundup',
   'editorial_bluster',
   'minor_regional_news',
   'generic_macro_opinion',

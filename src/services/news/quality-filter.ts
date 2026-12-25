@@ -99,6 +99,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     /\b\d+\s+(?:[a-z]+\s+){0,3}(?:stocks?|giants?|companies|etfs?|picks?|names?|losers?|winners?)\b.{0,50}\b(?:1|one)\s+(?:of\s+them\s+)?(?:just\s+)?(?:jumped|surged|soared|plunged|dropped|fell|rose)\b|\d+\s*个[^，。]{1,20}(?:巨头|股票|公司|标的).{0,24}(?:其中\s*1\s*个|有\s*1\s*只)/i,
   ],
   [
+    'year_in_review_roundup',
+    /\b(?:(?:top|biggest|largest|best|worst|most[- ]read)\s+\d+\s+|\d+\s+(?:biggest|top|largest|best|worst|major|key|notable|most[- ]read)\s+|(?:biggest|top|most[- ]read)\s+)(?:[a-z0-9-]+\s+){0,2}(?:stories|moments|headlines|themes|trends|lessons|takeaways|surprises|events|developments)\s+(?:of|from|in)\s+20\d{2}\b|\b(?:20\d{2}\s+)?year[- ]in[- ]review\b|\b20\d{2}\s+in\s+review\b|\byear[- ]end\s+(?:review|roundup|recap)\b|20\d{2}\s*年.{0,24}(?:(?:\d+|十)\s*(?:个|大|条|件)\s*(?:最大|最重要|最热门|最受关注|最值得关注|最佳|最差)?\s*(?:财经|金融|科技|加密|市场)?\s*(?:故事|新闻|看点|时刻)|(?:最大|最重要|最热门|最受关注|最值得关注|最佳|最差).{0,12}(?:\d+|十)\s*(?:个|大|条|件).{0,10}(?:故事|新闻|事件|时刻|看点)|十大.{0,10}(?:故事|新闻|事件|时刻|看点))|(?:年终|年度)\s*(?:盘点|回顾|总结|精选|十大)/i,
+  ],
+  [
     'market_research_pr',
     /\b(?:global\s+market\s+report|global\s+strategic\s+business\s+report|market\s+research\s+report|industry\s+report)\b.{0,80}\b(?:20\d{2}(?:\s*[-–]\s*20\d{2})?|\bcagr\b|revenue)|\bcapitalize\s+on\b.{0,40}\bcagr\b|\bcagr\b.{0,40}\brevenue\s+by\s+20\d{2}\b|\bshare\s+in\s+(?:a|an)\s+.{0,30}\brevenue\s+surge\s+by\s+20\d{2}\b|全球战略业务报告|全球市场报告|市场研究报告|行业研究报告|到\s*20\d{2}\s*年.{0,40}分享.{0,24}(?:收入|营收|市场)|\b(?:research\s*and\s*markets|markets\s*and\s*markets|mordor\s+intelligence|grand\s+view\s+research|fortune\s+business\s+insights|technavio|precedence\s+research)\b/i,
   ],

@@ -1570,3 +1570,84 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Year-in-Review and Retrospective Listicle Push Guard', () => {
+  const retrospectiveItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'The Block 2026 biggest crypto stories listicle mentioning $6.3B Binance hack (CN + EN original)',
+      {
+        source: 'theblock',
+        title: '2026 年加密货币的 12 个最大故事：从比特币熊市到 Strategy 的 BTC 销售、代币化股票和价值 63 亿美元的币安黑客事件',
+        content: '原始标题: Crypto’s 12 biggest stories of 2026: From bitcoin’s bear market to Strategy’s BTC sales, tokenized stocks and the $6.3 billion Binance hack',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Top 10 market stories of 2026 mentioning Fed rate cuts and tariffs',
+      {
+        source: 'reuters',
+        title: 'Top 10 market stories of 2026: Fed rate cuts, 60% tariffs and Nvidia’s rally',
+        market: 'macro',
+      },
+    ],
+    [
+      'Year-end roundup summarizing 2026 central bank moves',
+      {
+        source: 'wallstreetcn',
+        title: '年终盘点：2026年美联储降息与美股暴跌时刻回顾',
+        market: 'macro',
+      },
+    ],
+    [
+      '2026 in review retrospective mentioning $500M ETF outflows',
+      {
+        source: 'coindesk',
+        title: '2026 in review: How $500 million spot Bitcoin ETF outflows reshaped crypto',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+  ];
+
+  it.each(retrospectiveItems)('blocks %s from push alerts and high-signal filter', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.rejectReason).toBe('year_in_review_roundup');
+    expect(scored.score).toBeLessThan(75);
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass live breaking crypto hacks, ETF shocks, and 2026 macro prints', () => {
+    const liveItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'theblock',
+          title: 'Binance hit by $150 million exploit as hackers drain hot wallets',
+          market: 'btc',
+          symbols: ['BTC'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '2026年12月中国CPI同比上涨2.1%，高于预期',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of liveItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
