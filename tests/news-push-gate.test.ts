@@ -1570,3 +1570,96 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Non-Equity Price Drop, Sovereign Investment Plan, and Licensing Contract Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Consumer commodity price drop containing 暴跌30% without equity/index subject',
+      {
+        source: 'wallstreetcn',
+        title: '报告：培育钻石价格暴跌30%，准新娘们盯上5000美元以内的五克拉钻戒',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-equity agricultural price surge containing 暴涨25%',
+      {
+        source: 'wallstreetcn',
+        title: '机构：受寒潮影响，部分蔬菜批发价格暴涨25%',
+        market: 'macro',
+      },
+    ],
+    [
+      'Sovereign government industrial investment plan (日本计划投资 37 亿美元)',
+      {
+        source: 'nikkei',
+        title: '日本计划投资 37 亿美元重振液化天然气运输船建造',
+        market: 'macro',
+      },
+    ],
+    [
+      'Mega-cap licensing contract leak matching 授权合同 noun compound',
+      {
+        source: 'wallstreetcn',
+        title: 'Meta新闻授权合同曝光，仅一家媒体的年费就超1亿元',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine equity >=5% plunges, corporate CapEx in major economies, and buyback authorizations', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '英伟达股价暴跌 8%，因季度收入指引不及预期',
+          market: 'us',
+          symbols: ['NVDA.US'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '恒生科技指数暴涨5.4%',
+          market: 'hk',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wsj',
+          title: '苹果宣布向美国投资1000亿美元扩建本土供应链',
+          market: 'us',
+          symbols: ['AAPL.US'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'seekingalpha',
+          title: 'Allstate 董事会授权 5B 美元回购股票',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

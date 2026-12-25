@@ -401,7 +401,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
-  const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
+  const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国)(?:政府)?(?:已|正|将)?\s*(?:承诺|宣布|计划|考虑|拟).{0,16}投资/i.test(text);
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge
     && (/\binvest(?:s|ed|ing|ment)?\b|投资|建厂/i.test(text))
@@ -415,8 +415,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
+  // Ignore noun-modifier uses such as "授权合同" (licensing contract) when matching authorization verbs.
+  const dealActionText = text.replace(/授权(?=合同|协议|费|许可)/g, '');
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
-  if (dealSubject.test(text) && dealEvidence.test(text)) {
+  if (dealSubject.test(text) && dealEvidence.test(dealActionText)) {
     if (hasBigSize || MEGA_CAP_RE.test(text)) {
       return {
         category: 'corporate_catalyst',
@@ -427,11 +429,11 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
-  // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
+  // routine <1% index open flashes or non-equity price drops (e.g. consumer goods) aren't promoted.
   const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
   const hasClauseMajorMove = priceMoveClauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
-    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+    && (/(?:股价|股票|股市|指数|股指|个股|shares?|stocks?|equities|index|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指|沪指|深成指|创业板指)/i.test(clause)
       || MEGA_CAP_RE.test(clause)),
   );
   if (hasClauseMajorMove) {
