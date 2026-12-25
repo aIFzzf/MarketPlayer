@@ -117,7 +117,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['export', /\bexport(?:s|ed|ing)?\b|出口/i],
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
-  ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制/i],
+  ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?|curb(?:s|ed|ing)?|limit(?:s|ed|ing)?)\b|禁令|管制|限制|遏制/i],
   ['rate_cut', /\b(?:rate\s+cuts?|cuts?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|slashes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|lowers?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|降息|下调(?:[\u4e00-\u9fff]{0,4})?利率|将利率下调/i],
   ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
   ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged)\b|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
@@ -133,10 +133,17 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['guidance', /\b(?:guidance|outlook)\b|指引/i],
   ['beat', /\b(?:beats?|tops?|surpasses?|exceeds?)\b|超预期|超出预期/i],
   ['miss', /\b(?:miss(?:es)?|falls?\s+short)\b|不及预期|低于预期/i],
-  ['merger', /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?)\b|收购|并购|合并/i],
+  ['merger', /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?|tender\s+offers?)\b|(?:merger|acquisition|buyout)\s+deal\b|收购|并购|合并|(?:发出|收到)?(?:部分)?要约(?!.*承诺)|\d+(?:\.\d+)?\s*(?:亿|万亿|billion|million)[^，。,.]{0,24}交易/i],
   ['buyback', /\b(?:buybacks?|share\s+repurchases?)\b|回购/i],
   ['dividend', /\bdividends?\b|分红|派息/i],
-  ['antitrust', /\b(?:antitrust|doj|ftc)\b|反垄断|立案调查/i],
+  ['antitrust', /\b(?:antitrust|doj|ftc)\b|反垄断|立案调查|(?:被|遭)(?:中国)?证监会立案|(?:中国)?证监会决定对.{0,24}立案|收到(?:中国)?证监会.{0,16}《?立案告知书》?/i],
+  ['delisting', /\bdelist(?:ed|ing)?\b|退市|终止上市(?!辅导)/i],
+  ['control_change', /控制权变更|实际控制人(?:发生|拟)?变更|\bchange\s+of\s+control\b/i],
+  ['trading_halt', /停牌(?!提示)|暂停交易|\btrading\s+halt(?:ed)?\b|\bhalted\s+trading\b/i],
+  ['trading_resume', /复牌|\bresumes?\s+trading\b/i],
+  ['detention', /留置|监视居住|\bdetained\b/i],
+  ['major_shareholder', /第一大股东|控股股东|实控人|实际控制人|\bcontrolling\s+shareholder\b/i],
+  ['capital_conversion', /转增股本/i],
   ['etf', /\b(?:spot\s+)?etf\b|现货\s*etf/i],
   ['outflow', /\boutflows?\b|净流出|流出/i],
   ['inflow', /\binflows?\b|净流入|流入/i],
@@ -154,6 +161,27 @@ const STOP_WORDS = new Set([
 
 const PREVIEW_OR_REMINDER_RE =
   /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
+
+const CORPORATE_ENTITY_TOKENS = new Set([
+  'nvda', 'aapl', 'tsla', 'msft', 'googl', 'meta', 'amzn', 'tsmc', 'amd',
+  'intel', 'asml', 'tencent', 'baba', 'bytedance', 'samsung', 'sk_hynix',
+]);
+
+const NON_ISSUER_PREFIX_RE = /^(?:提醒|预告|快讯|突发|独家|更新|整点回顾|点评|分析|观点|解读|观察|报道|市场|今天|今日|最新|重磅|消息|通知|研究显示|数据|机构|媒体|外媒|专家|业内|分析师|商务部|证监会|央行|美联储|欧洲央行|日本央行|中国央行|英国央行|国务院|发改委|财政部|工信部|两部门|美国参议院|参议院|众议院)$/;
+
+/**
+ * Extracts a normalized Chinese/A-share issuer prefix (e.g. `大连友谊`, `st龙元`, `*st英飞`)
+ * while stripping optional limit-up streak prefixes like `3天2板` / `4连板`.
+ */
+function extractCorporateIssuerPrefix(cleaned: string): string | null {
+  const withoutStreak = cleaned.replace(/^(?:\d+天\d+板|\d+连板)\s*/u, '');
+  const m = withoutStreak.match(/^([*＊]?(?:ST)?[\u4e00-\u9fff]{2,8})\s*[:：]/u);
+  if (!m) return null;
+  const candidate = m[1].trim();
+  if (NON_ISSUER_PREFIX_RE.test(candidate)) return null;
+  if (/(?:社|报|台|网|局|委|部|院|所|厅|署|会|行)$/.test(candidate)) return null;
+  return candidate.toLowerCase();
+}
 
 export interface SemanticFingerprint {
   normalizedTitle: string;
@@ -205,6 +233,10 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
         canonicalSet.add('rate');
       }
     }
+  }
+  const issuerPrefix = extractCorporateIssuerPrefix(cleaned);
+  if (issuerPrefix) {
+    canonicalSet.add(`issuer:${issuerPrefix}`);
   }
 
   // Extract lexical tokens (English words >= 3 chars + CJK 2-grams) for fallback similarity
@@ -310,9 +342,44 @@ function hasConflictingFigures(a: SemanticFingerprint, b: SemanticFingerprint): 
   return areFigureSetsConflicting(a.numericSignatures, b.numericSignatures);
 }
 
+function extractCorporateEntities(fp: SemanticFingerprint): Set<string> {
+  const entities = new Set<string>();
+  for (const token of fp.canonicalTokens) {
+    if (CORPORATE_ENTITY_TOKENS.has(token) || token.startsWith('issuer:')) {
+      entities.add(token);
+    }
+  }
+  return entities;
+}
+
+function hasDisjointCorporateEntities(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const entitiesA = extractCorporateEntities(a);
+  const entitiesB = extractCorporateEntities(b);
+  if (!entitiesA.size || !entitiesB.size) return false;
+  for (const entity of entitiesA) {
+    if (entitiesB.has(entity)) return false;
+  }
+  return true;
+}
+
+const POLICY_ONLY_TOKENS = new Set(['restriction', 'export', 'tariff', 'sanction']);
+
+/** Prevents corporate M&A deal headlines with policy background from colliding with pure policy flashes. */
+function hasConflictingEventFraming(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const aSet = new Set(a.canonicalTokens);
+  const bSet = new Set(b.canonicalTokens);
+  const aHasMerger = aSet.has('merger');
+  const bHasMerger = bSet.has('merger');
+  if (aHasMerger === bHasMerger) return false;
+  const nonMergerSet = aHasMerger ? bSet : aSet;
+  return [...POLICY_ONLY_TOKENS].some(token => nonMergerSet.has(token));
+}
+
 export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFingerprint): number {
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return 0;
   if (hasConflictingFigures(a, b)) return 0;
+  if (hasDisjointCorporateEntities(a, b)) return 0;
+  if (hasConflictingEventFraming(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
   const canonicalJaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
   const lexicalJaccard = jaccardSimilarity(a.lexicalTokens, b.lexicalTokens);
@@ -328,6 +395,8 @@ export function areSemanticallyDuplicate(
 
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
   if (hasConflictingFigures(a, b)) return false;
+  if (hasDisjointCorporateEntities(a, b)) return false;
+  if (hasConflictingEventFraming(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
   if (a.canonicalTokens.length >= 3 && b.canonicalTokens.length >= 3) {
