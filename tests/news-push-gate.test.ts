@@ -1570,3 +1570,101 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Financial Cyber Breach, Airspace Intercept, and Concessive Profit Recap Guard', () => {
+  const promotedCatalysts: Array<[string, Partial<NewsItem>, 'corporate_catalyst' | 'geopolitics_trade']> = [
+    [
+      'Major payment processor cyberattack and bank-card data breach (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '意大利支付巨头Nexi遭黑客入侵：银行卡详情等交易数据外泄，事态已获控制',
+        market: 'macro',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Major payment/banking ransomware data breach (EN)',
+      {
+        source: 'reuters',
+        title: 'European payments giant hit by ransomware cyberattack, customer card details leaked',
+        market: 'macro',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'NATO airspace violation missile intercept (CN)',
+      {
+        source: 'wsj',
+        title: '芬兰称其击落了侵犯北约领空的俄罗斯导弹',
+        market: 'macro',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'NATO airspace violation missile intercept (EN)',
+      {
+        source: 'wsj',
+        title: 'Finland says it shot down Russian missile violating NATO airspace',
+        market: 'macro',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'Genuine quantified earnings despite macro headwind',
+      {
+        source: 'reuters',
+        title: '尽管面临关税阻力，英伟达Q3营收同比暴增94%超预期',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+      'corporate_catalyst',
+    ],
+  ];
+
+  it.each(promotedCatalysts)('promotes %s through push gate', (_label, item, expectedCategory) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe(expectedCategory);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  const blockedNoise: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Concessive unquantified profit-decline stock recap (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管利润下降，亚马逊 (AMZN) 股价仍上涨',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Concessive unquantified profit-decline stock recap (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Amazon.com (AMZN) Shares Rose Despite Profit Decline',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Minor non-financial local cyber incident',
+      {
+        source: 'reuters',
+        title: 'Municipal library system recovers from local ransomware outage',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(blockedNoise)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
