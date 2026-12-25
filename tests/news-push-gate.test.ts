@@ -1570,3 +1570,128 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Spokesperson Q&A, Routine Indication Approvals, and Pundit Trailing/Upside Wraps Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'MOFCOM spokesperson Q&A on proposed US export-control bill (答记者问)',
+      {
+        source: 'wallstreetcn',
+        title: '商务部新闻发言人就美拟签署《2026年出口管制现代化法案》答记者问',
+        market: 'macro',
+      },
+    ],
+    [
+      'Foreign ministry routine press conference Q&A',
+      {
+        source: 'wallstreetcn',
+        title: '外交部发言人就美方拟出台新限制措施答记者问',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-mega-cap drug supplemental indication approval in China (新适应症在华获批)',
+      {
+        source: 'wallstreetcn',
+        title: '罗氏制药：佳罗华原发性膜性肾病新适应症在华获批',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-mega-cap generic drug / consistency approval (仿制药获批)',
+      {
+        source: 'eastmoney',
+        title: '华海药业：子公司厄贝沙坦片仿制药注册获批',
+        market: 'a',
+      },
+    ],
+    [
+      'Pundit valuation wrap with YTD comparison (比 2026 年初减少了 60%)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Nvidia 股价下跌 25%，收入几乎翻倍：Shay Boloor 表示，投资者为每美元收入支付的费用比 2026 年初“减少了 60%”',
+        market: 'us',
+      },
+    ],
+    [
+      'Pundit merger speculation + weekly trailing move (一周上涨 9%)',
+      {
+        source: 'yahoo_finance_us',
+        title: '“我们可能会看到交易谈判在新年后恢复，”未来基金的加里·布莱克 (Gary Black) 在谈到 SpaceX 的合并时说道。特斯拉一周上涨 9%',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst upside forecast in Chinese (Dan Ives 认为...上涨 38%)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Dan Ives 认为 AI 芯片增长将令 Alphabet 股票上涨 38%',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst upside forecast in English (believes shares will rise 38%)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Dan Ives believes Alphabet shares will rise 38% on AI chip growth',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows enacted ministry countermeasures, $10B+ chip deals, FDA mega-cap approvals, and real >=5% moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '商务部新闻发言人就反制措施答记者问：自即日起对原产于美国的部分进口商品加征25%关税',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'yahoo_finance_us',
+          title: '特朗普将签署芯片法案。 Lumentum 价值 1,150 亿美元的 Marvell 交易仍需北京方面的批准',
+          content: '原始标题: Trump Will Sign the Chip Bill. Lumentum’s $115 Billion Marvell Deal Still Needs Beijing’s Approval',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Nvidia shares plunge 8% after export controls take effect',
+          market: 'us',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'FDA approves Eli Lilly obesity pill after Phase III trial results',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(priorityNews(item).pass).toBe(true);
+    }
+  });
+});
