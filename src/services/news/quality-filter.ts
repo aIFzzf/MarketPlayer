@@ -327,11 +327,14 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
+  // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts / Airspace Intercepts
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
   const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
-    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
+  const isAirspaceIntercept = /\b(?:missiles?|drones?|fighter\s+jets?|aircraft|nato\s+airspace)\b|导弹|无人机|战机|领空/i.test(text)
+    && /\b(?:shot\s+down|shoots?\s+down|intercept(?:s|ed|ing)?|violat(?:es?|ed|ing).{0,20}airspace)\b|击落|拦截|侵犯.{0,12}领空/i.test(text);
+  if ((geoSubject.test(text) && geoAction.test(text)) || isAirspaceIntercept) {
+    const isCriticalGeo = isAirspaceIntercept
+      || /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
       category: 'geopolitics_trade',
       baseScore: isCriticalGeo ? 84 : 78,
@@ -364,6 +367,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const isIndustryAggregateShipments = /(?:全球|中国|国内|欧洲|北美|亚太|全行业|行业)\s*(?:[a-z0-9\u4e00-\u9fff-]{1,20})?(?:出货量|销量|销售额|装机量)\s*(?:同比|环比|增长|下滑|下降)|\bglobal\s+(?:[a-z0-9-]+\s+){1,4}(?:shipments?|deliveries|sales)\b/i.test(text);
   const corpEarningsText = text
     .replace(
+      /(?:^|\|\s*|[，,;；]\s*)(?:尽管|虽然|纵然|哪怕)[^，,;；|]*(?:[，,;；]|(?=\|)|$)|\b(?:despite|in\s+spite\s+of)\s+[^,;|]*(?:,|;|\||$)/gi,
+      ' ',
+    )
+    .replace(
       /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售|\brevenue\s+targets?\b|收入目标/gi,
       ' ',
     )
@@ -393,6 +400,17 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   );
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
+    return {
+      category: 'corporate_catalyst',
+      baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
+      legacyCategory: 'catalyst',
+    };
+  }
+
+  // Promote major financial/payment/mega-cap cyberattacks and customer data breaches (without promoting unrelated local incidents).
+  const cyberBreachAction = /\b(?:cyber[- ]?attack|ransomware|data\s+breach|hack(?:ed|ers?)?)\b|黑客入侵|遭黑客|网络攻击|勒索软件|数据外泄|数据泄露/i;
+  const cyberBreachTarget = /\b(?:payment|payments?\s+giant|bank(?:ing)?|card\s+details|transaction\s+data|customer\s+data|clearinghouse|exchange|broker(?:age)?)\b|支付巨头|银行卡|交易数据|客户数据|金融机构|清算|交易所|券商/i;
+  if (cyberBreachAction.test(text) && (cyberBreachTarget.test(text) || MEGA_CAP_RE.test(text))) {
     return {
       category: 'corporate_catalyst',
       baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
