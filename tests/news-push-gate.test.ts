@@ -1570,3 +1570,105 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Holiday Human-Interest Features and Concessive Geo Clause Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'WSJ holiday human-interest feature citing blackouts and missiles in concessive clause (CN + EN original)',
+      {
+        source: 'wsj',
+        title: '尽管停电和导弹袭击，乌克兰人仍庆祝圣诞节',
+        content: 'Kyivites are determined to celebrate the holiday even as the volume of incoming Russian fire has been greater than ever.\n\n原始标题: Ukrainians Celebrate Christmas Despite Blackouts and Missiles',
+        url: 'https://www.wsj.com/world/europe/ukrainians-celebrate-christmas-despite-blackouts-and-missiles-368aff51',
+        market: 'macro',
+      },
+    ],
+    [
+      'English holiday celebration headline with trailing despite missile-strikes clause',
+      {
+        source: 'reuters',
+        title: 'Ukrainians Celebrate Christmas Despite Blackouts and Missiles',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-holiday civic headline referencing missile strikes only inside a concessive despite clause',
+      {
+        source: 'reuters',
+        title: 'Despite missile strikes, Kyiv schools reopen for winter term',
+        market: 'macro',
+      },
+    ],
+    [
+      'Chinese concessive clause referencing missile strikes while main clause is non-market civic activity',
+      {
+        source: 'wallstreetcn',
+        title: '尽管存在导弹袭击风险，当地机场仍维持节假日正常航班运行',
+        market: 'macro',
+      },
+    ],
+    [
+      'Holiday cultural shopping feature (Nikkei)',
+      {
+        source: 'nikkei',
+        title: '印度的圣诞节由工匠、跨宗教购物者和中国商品塑造',
+        content: "India's Christmas shaped by artisans, interfaith shoppers and Chinese goods",
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine holiday-dated ceasefire and post-concessive tariff/truce actions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国总统特朗普：俄罗斯和乌克兰之间的圣诞节停火生效。 停火将持续到12月26日。',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Despite US warnings, China imposes 25% retaliatory tariffs on imports',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Despite chip tensions, US and China agree to extend trade truce for 6 months',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '沙特领导的联军拦截胡塞武装导弹，该组织声称袭击了该国',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
