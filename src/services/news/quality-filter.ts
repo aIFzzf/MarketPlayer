@@ -34,6 +34,7 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   priorityNews(item: Partial<NewsItem>): NewsQualityResult;
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
   isRoutineDividendNotice(headlines: string[]): boolean;
+  classifyNonFinancialNoise(item: Partial<NewsItem>): string | null;
 };
 
 export const { isDemoNews } = qualityFilter;
@@ -267,6 +268,11 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
     return 'routine_dividend_notice';
   }
 
+  const nonFinancialNoise = qualityFilter.classifyNonFinancialNoise(item);
+  if (nonFinancialNoise) {
+    return nonFinancialNoise;
+  }
+
   if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {
     return 'routine_market_wrap';
   }
@@ -391,16 +397,20 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
-  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
-  if (corpHardEvent.test(corpEventText)) {
+  const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
+  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
+  const nonCorporateAcquire = /\b(?:democrats|republicans|voters|politicians?|museum|secret\s+sauce|habit|reputation|taste|skill|knowledge|language|accent)\b/i;
+  const corporateAcquireContext = /\b(?:stake|shares?|stock|equity|assets?|unit|division|business|subsidiary|operations?|rival|competitor|maker|developer|startup|company|firm|bank|insurer|lender|exchange|reit|brand|chain|portfolio|spectrum|license|corp\.?|inc\.?|ltd\.?|plc|llc|lp|group|holdings?|fund|capital|partners|technologies|pharma|therapeutics|biosciences|semiconductor|energy|mining)\b/i;
+  const isCorporateAcquire = /\b(?:acquires?|to\s+acquire)\b/i.test(corpEventText)
+    && !nonCorporateAcquire.test(corpEventText)
+    && (hasBigSize || dollarMillions >= 10 || MEGA_CAP_RE.test(text) || corporateAcquireContext.test(corpEventText));
+  if (corpHardEvent.test(corpEventText) || isCorporateAcquire) {
     return {
       category: 'corporate_catalyst',
       baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
       legacyCategory: 'catalyst',
     };
   }
-
-  const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
   const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge

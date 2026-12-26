@@ -1570,3 +1570,77 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Non-Corporate Acquire Verb and Non-Financial Incident Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Political/cultural metaphorical acquire headline (FT)',
+      {
+        source: 'ft',
+        title: '民主党获得了“耶稣讲的秘方”',
+        content: '原始标题: Democrats acquire the ‘Jesus-speak secret sauce’',
+        market: 'macro',
+      },
+    ],
+    [
+      'Stock analysis SEO stub with earnings/dividend keywords (Reuters)',
+      {
+        source: 'reuters',
+        title: '0RCU.L 股票分析：预测、收益、股息',
+        content: '0RCU.L Stock Analysis: Prediction, Earnings, Dividend   Reuters',
+        market: 'us',
+      },
+    ],
+    [
+      'Local coal mine explosion without market/supply context (Reuters)',
+      {
+        source: 'reuters',
+        title: '据当地媒体报道，印度梅加拉亚邦煤矿爆炸造成至少五名工人死亡',
+        content: "At least five workers killed in coal mine explosion in India's Meghalaya, local media reported   Reuters",
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine corporate acquisitions and market-moving supply incidents', () => {
+    const genuineItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'bloomberg',
+        title: 'Ares Fund to Acquire Green Energy Investor XPLR for $1 Billion',
+        market: 'us',
+      },
+      {
+        source: 'reuters',
+        title: 'Nvidia acquires AI software startup',
+        market: 'us',
+      },
+      {
+        source: 'wsj',
+        title: 'Acme Corp. acquires controlling stake in Beta Holdings',
+        market: 'us',
+      },
+      {
+        source: 'reuters',
+        title: 'Coal mine explosion halts supply, coal stocks surge 6%',
+        market: 'us',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

@@ -83,6 +83,14 @@ describe('news filtering', () => {
     entries.set(`ai:daily:calls:${new Date().toISOString().split('T')[0]}`, '10');
     expect((await preFilter(item)).reason).toBe('daily_call_limit_reached');
   });
+
+  it.each([
+    ['stock_analysis_stub', { title: 'MTB_pl Stock Analysis: Prediction, Earnings, Dividend', source: 'reuters' }],
+    ['non_financial_incident', { title: 'Three children, one adult killed in Florida mass stabbing', source: 'reuters' }],
+    ['profile_or_show', { title: 'The Job Interview TV Show: Watch Full Episodes and Latest Clips', source: 'cnbc' }],
+  ])('rejects %s in preFilter before AI enqueue', async (expectedReason, extra) => {
+    expect(await preFilter({ ...item, ...extra })).toEqual({ pass: false, reason: expectedReason });
+  });
 });
 
 describe('news fetcher', () => {

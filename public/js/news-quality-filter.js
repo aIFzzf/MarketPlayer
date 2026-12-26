@@ -33,6 +33,21 @@
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
   const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
   const directory = /\bprofile and biography\b|简介和传记|个人简历|^Bloomberg (?:Talks|TV|Radio|Podcasts?)\b/i;
+  const stockAnalysisStub = /(?:^[A-Za-z0-9._^-]{1,16}\s+(?:stock\s+analysis\s*:|股票分析[:：])|\bstock\s+analysis\s*:\s*prediction,\s*earnings,\s*dividend\b|股票分析[:：]\s*预测[、,，]\s*收益[、,，]\s*股息)/iu;
+  const tvPromoOrTrivia = /\b(?:tv\s+show\s*:\s*watch\s+full\s+episodes|watch\s+full\s+episodes\s+and\s+(?:latest\s+)?clips|secret\s+life\s+of\b.{0,40}\bspy|evolution\s+of\s+music\s+mogul|biological\s+(?:father|mother)\s+ran\b|\d+\s+things\s+you\s+didn['’]?t\s+know\s+about\b)\b|^Vaporized:\s*America'?s\s+E-Cigarette\b|^Marijuana\s+Country'?s\s+Profits$|电视节目[:：]\s*观看整集|观看整集和最新剪辑|顶级女间谍的秘密生活|音乐大亨.{0,20}的演变|亲生(?:父亲|母亲).{0,24}(?:经营|不知)|你可能不知道的\s*\d+\s*件事/iu;
+  const nonFinancialIncident = /\b(?:mass\s+stabbing|mass\s+shooting|crowd\s+crush|stampede|coal\s+mine\s+explosion|ebola\s+death\s+toll)\b|大规模刺伤事件|大规模枪击|人群拥挤造成.{0,12}死亡|踩踏事件造成.{0,12}死亡|煤矿爆炸造成.{0,12}死亡|埃博拉疫情死亡人数/iu;
+  const incidentFinancialContext = /\b(?:stocks?|shares?|listed|company|corp\.?|inc\.?|ltd\.?|plc|supply|prices?|futures?|exports?|imports?|sanctions?|tariffs?|missiles?|airstrikes?|drones?|billion|million|insurance|revenues?|earnings|output|halted|shutdown)\b|股市|股价|公司|集团|期货|价格|供应|出口|进口|制裁|关税|导弹|空袭|无人机|亿美元|亿元|停产|停工/i;
+  const classifyNonFinancialNoise = (item, headlinesOverride) => {
+    if (!item) return null;
+    const headlines = Array.isArray(headlinesOverride) ? headlinesOverride : getHeadlines(item);
+    if (!headlines.length) return null;
+    if (headlines.some(h => stockAnalysisStub.test(h))) return 'stock_analysis_stub';
+    if (headlines.some(h => tvPromoOrTrivia.test(h))) return 'profile_or_show';
+    if (headlines.some(h => nonFinancialIncident.test(h)) && !headlines.some(h => incidentFinancialContext.test(h))) {
+      return 'non_financial_incident';
+    }
+    return null;
+  };
   const routineDividendMaterial = /\b(?:special|extraordinary|supplemental|raises?|raised|raising|boosts?|boosted|hikes?|hiked|increases?|increased|cuts?|cut|cutting|slashes?|slashed|reduces?|reduced|suspends?|suspended|omits?|omitted|eliminates?|eliminated|initiates?|initiated|resumes?|resumed|reinstates?|reinstated|billion|million)\b|\d+(?:\.\d+)?\s*%|特别|额外|上调|提高|增派|增加|下调|削减|减少|暂停|中止|取消|首次|恢复|亿元|亿美元|万美元/i;
   const routineDividend = /\b(?:declares?|announces?)\s+(?:(?:a|an|its)\s+)?(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?\s+(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:dividends?|distributions?)|(?:dividends?|distributions?)\s+(?:of\s+)?(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?)|宣布(?:派发|发放)?(?:季度|月度|年度|半年度|中期|常规|现金)?(?:股息|派息|分红|分配)(?:为)?\s*(?:每股)?\s*\d+(?:\.\d+)?\s*(?:美元|港元|港币|元|欧元|英镑|加元)/iu;
   const isRoutineDividendNotice = headlines =>
@@ -62,6 +77,10 @@
     if (socialFluff.test(combinedHeadlines + '\n' + (item.url || ''))) {
       return { pass: false, reason: 'social_fluff', category: 'commentary' };
     }
+    const noiseReason = classifyNonFinancialNoise(item);
+    if (noiseReason) {
+      return { pass: false, reason: noiseReason, category: 'commentary' };
+    }
     if (isVipNews(item)) return { pass: true, category: 'vip' };
     const base = isHighSignalNews(item);
     if (!base.pass) return base;
@@ -89,6 +108,10 @@
     const content = item.content || '';
     if (socialFluff.test(headlines.join('\n') + '\n' + (item.url || ''))) {
       return { pass: false, reason: 'social_fluff', category: 'commentary' };
+    }
+    const noiseReason = classifyNonFinancialNoise(item, headlines);
+    if (noiseReason) {
+      return { pass: false, reason: noiseReason, category: 'commentary' };
     }
     if (isVipNews(item)) return { pass: true, category: 'vip' };
     if (headlines.some(title => directory.test(title)) || /\/news\/(?:videos|podcasts)\//i.test(item.url || '')) {
@@ -131,5 +154,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, classifyNonFinancialNoise };
 });

@@ -241,4 +241,107 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    [
+      'stock_analysis_stub',
+      { title: 'MTB_pl Stock Analysis: Prediction, Earnings, Dividend', source: 'reuters' },
+    ],
+    [
+      'stock_analysis_stub',
+      {
+        title: '0RCU.L 股票分析：预测、收益、股息',
+        content: '0RCU.L Stock Analysis: Prediction, Earnings, Dividend   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '三名儿童和一名成人在佛罗里达州大规模刺伤事件中丧生',
+        content: 'Three children, one adult killed in Florida mass stabbing   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '据当地媒体报道，印度梅加拉亚邦煤矿爆炸造成至少五名工人死亡',
+        content: "At least five workers killed in coal mine explosion in India's Meghalaya, local media reported   Reuters",
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '尼日利亚北部圣诞节人群拥挤造成至少20人死亡，州长称',
+        content: 'At least 20 killed in Christmas crowd crush in northern Nigeria, governor says   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '刚果称埃博拉疫情死亡人数已超过 7,000 人',
+        content: 'Congo says Ebola death toll passes 7,000   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '求职面试电视节目：观看整集和最新剪辑',
+        content: 'The Job Interview TV Show: Watch Full Episodes and Latest Clips   CNBC',
+        source: 'cnbc',
+      },
+    ],
+    [
+      'profile_or_show',
+      { title: "Vaporized: America's E-Cigarette Addiction", source: 'cnbc' },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '独家：军情六处顶级女间谍的秘密生活',
+        content: "Exclusive: The secret life of MI6's top female spy",
+        source: 'ft',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '音乐大亨莱尔·科恩的演变',
+        content: 'The evolution of music mogul Lyor Cohen',
+        source: 'ft',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '杰夫·贝佐斯 (Jeff Bezos) 的亲生父亲在亚利桑那州经营一家小型自行车店，直到 2012 年才知道他的儿子创立了亚马逊',
+        content: "原始标题: Jeff Bezos' Biological Father Ran a Small Bike Shop in Arizona and Didn't Know Until 2012 His Son Founded Amazon",
+        source: 'yahoo_finance_us',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '关于 Nvidia 首席执行官黄仁勋你可能不知道的 5 件事',
+        content: "原始标题: 5 Things You Didn't Know About Nvidia CEO Jensen Huang",
+        source: 'yahoo_finance_us',
+      },
+    ],
+  ])('filters %s non-financial stub/incident/show noise before persistence and push: %j', (expectedReason, item) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it('preserves supply-chain and commodity-impacting industrial incidents', () => {
+    const item = {
+      title: 'Coal mine explosion halts output, coal futures jump 6%',
+      source: 'reuters',
+    };
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
 });
