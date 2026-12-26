@@ -1570,3 +1570,107 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Market Review Recaps, Look-Ahead Columns, and Quote/Section Stubs', () => {
+  const blockedItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Translated annual market review citing Fed rate hikes',
+      {
+        source: 'google_news',
+        market: 'hk',
+        title: '2026 年市场回顾：美联储加息和香港加息 - Longbridge',
+        content: '原始标题: 2026 Market Review: Fed Hikes and Higher HK Rates - Longbridge',
+      },
+    ],
+    [
+      'English annual market review citing Fed hikes',
+      {
+        source: 'google_news',
+        market: 'macro',
+        title: '2026 Market Review: Fed Hikes and Higher HK Rates - Longbridge',
+      },
+    ],
+    [
+      'A-share annual stock roundup',
+      {
+        source: 'eastmoney',
+        market: 'a',
+        title: 'A股2026年大盘点：涨超900% “最牛股”是它！这些正走出新一轮翻倍行情！',
+      },
+    ],
+    [
+      'Dated Look Ahead preview column (EN & ZH)',
+      {
+        source: 'cnbc',
+        market: 'us',
+        title: '展望未来：2026 年 12 月 24 日',
+        content: '原始标题: The Look Ahead: December 24, 2026',
+      },
+    ],
+    [
+      'Reuters stock quote page stub with pipe suffix',
+      {
+        source: 'reuters',
+        market: 'macro',
+        title: '法国巴黎银行 (BNPP.PA) |股价及最新消息',
+        content: 'BNP Paribas SA (BNPP.PA) | Stock Price & Latest News',
+      },
+    ],
+    [
+      'Bloomberg section and insights navigation stubs',
+      {
+        source: 'bloomberg',
+        market: 'macro',
+        title: '所有外汇见解',
+        content: 'All foreign-exhange Insights',
+      },
+    ],
+    [
+      'Bloomberg single-word section page stub',
+      {
+        source: 'bloomberg',
+        market: 'macro',
+        title: '投资',
+        content: 'Investing',
+      },
+    ],
+    [
+      'Bloomberg trending topic stub',
+      {
+        source: 'bloomberg',
+        market: 'macro',
+        title: '厄尔尼诺现象：趋势新闻、最新动态、分析',
+        content: 'El Niño: Trending News, Latest Updates, Analysis',
+      },
+    ],
+  ];
+
+  it.each(blockedItems)('blocks %s from high-signal ingestion and push alerts', async (_label, item) => {
+    expect(isHighSignalNews(item).pass).toBe(false);
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('does not block live central-bank policy framework reviews or earnings reports', () => {
+    const allowed: Partial<NewsItem>[] = [
+      {
+        source: 'reuters',
+        market: 'macro',
+        title: 'Fed holds rates steady and announces 2026 monetary policy framework review',
+      },
+      {
+        source: 'bloomberg',
+        market: 'us',
+        title: 'Apple Inc. Reports Record Q4 Revenue of $124 Billion',
+      },
+    ];
+    for (const item of allowed) {
+      expect(isHighSignalNews(item).pass).toBe(true);
+      expect(scoreNewsImportance(item).pushEligible).toBe(true);
+    }
+  });
+});

@@ -83,3 +83,34 @@ export function parseRSSItems(
   }
   return results;
 }
+
+const ENTITY_SUFFIX_RE =
+  /\b(?:ltd\.?|limited|inc\.?|corp\.?|corporation|holdings?|group|plc|lp|llc|llp|nv|sa|se|ag|gmbh|etf|etn|reit|fund|trust)\s*$/i;
+const TITLE_CASE_ENTITY_RE =
+  /^[A-Z][A-Za-z0-9.'&-]{0,24}(?:\s+[A-Z0-9][A-Za-z0-9.'&-]{0,24}){0,3}$/;
+const HEADLINE_ACTION_VERB_RE =
+  /\b(?:cuts?|hikes?|raises?|lowers?|rises?|falls?|drops?|surges?|plunges?|jumps?|tumbles?|soars?|slumps?|slides?|beats?|misses?|warns?|files?|halts?|approves?|rejects?|signs?|buys?|sells?|wins?|loses?|opens?|closes?|rebounds?|rallies?|holds?|keeps?|pauses?|bans?|blocks?|sues?|probes?|sets?|plans?|seeks?|backs?|faces?|calls?|says?|reports?|announces?|launches?|unveils?|expects?|delays?|trims?|boosts?|taps?|names?|picks?|joins?|exits?|weighs?|mulls?|considers?|eyes?|targets?|posts?|swings?|gains?|slips?|edges?|ticks?|climbs?|sinks?|dives?|reaches?|hits?|tops?|breaks?|extends?|widens?|narrows?|deepens?|sparks?|triggers?|prompts?|drives?|fuels?|lifts?)\b/i;
+
+/** Detect bare company/ETF profile stubs returned by Google News site-search feeds without an event headline. */
+export function isGoogleNewsEntityStub(
+  title: string,
+  content: string | undefined,
+  stripPublisherSuffix?: RegExp,
+): boolean {
+  const trimmedTitle = title.trim();
+  if (!trimmedTitle) return true;
+  if (/[:：—–%$¥€£]/.test(trimmedTitle) || HEADLINE_ACTION_VERB_RE.test(trimmedTitle)) return false;
+
+  const isBareCorpOrFund = ENTITY_SUFFIX_RE.test(trimmedTitle) && trimmedTitle.split(/\s+/).length <= 8;
+  const isBareTitleCaseLabel = TITLE_CASE_ENTITY_RE.test(trimmedTitle);
+  if (!isBareCorpOrFund && !isBareTitleCaseLabel) return false;
+
+  if (!content) return true;
+  const stripped = stripPublisherSuffix
+    ? content.replace(stripPublisherSuffix, '').trim()
+    : content.trim();
+  const withoutPublisher = stripped
+    .replace(/\s+(?:CNBC|Reuters|Bloomberg(?:\.com)?)\s*$/i, '')
+    .trim();
+  return !withoutPublisher || withoutPublisher.toLowerCase() === trimmedTitle.toLowerCase();
+}

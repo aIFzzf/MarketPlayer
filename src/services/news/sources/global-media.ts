@@ -2,7 +2,8 @@ import { proxyAwareFetch } from '../../../utils/http';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { isQuoteOrSectionStub } from '../quality-filter';
+import { canonicalizeNewsUrl, isGoogleNewsEntityStub, parseRSSItems } from '../utils/rss';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -296,6 +297,12 @@ export function parseGlobalMediaRssItems(
 
     const canonicalUrl = canonicalizeNewsUrl(item.link) || item.link;
     const cleanContent = stripHtml(item.description || '') || undefined;
+    if (
+      isQuoteOrSectionStub({ title, content: cleanContent, url: canonicalUrl, source: feed.source })
+      || (feed.url.includes('news.google.com') && isGoogleNewsEntityStub(title, cleanContent, feed.stripPublisherSuffix))
+    ) {
+      continue;
+    }
     const market = classifyGlobalMediaMarket(title, cleanContent || '', feed.defaultMarket);
 
     results.push({
