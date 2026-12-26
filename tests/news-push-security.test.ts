@@ -1,4 +1,8 @@
-import { fetchAStockNews, buildEastMoneyExternalId } from '../src/services/news/sources/a-stock';
+import {
+  fetchAStockNews,
+  buildEastMoneyExternalId,
+  resetAStockNewsStateForTests,
+} from '../src/services/news/sources/a-stock';
 import {
   buildSignalEmailHtml,
   buildWarningSignalEmailHtml,
@@ -17,6 +21,7 @@ jest.mock('../src/utils/logger', () => ({
 describe('Eastmoney A-stock deterministic unique externalId', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    resetAStockNewsStateForTests();
   });
 
   it('generates distinct SHA-256 externalIds for multiple news items of the same stock', async () => {

@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { proxyAwareFetch } from '../../../utils/http';
+import { SourceCooldownStore, TtlSingleFlightCache } from '../utils/cooldown';
 import { canonicalizeNewsUrl } from '../utils/rss';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
@@ -35,6 +36,37 @@ const PRIMARY_URL =
   'https://np-listapi.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_news_col&fastColumn=104&sortEnd=&pageSize=30';
 const FALLBACK_URL =
   'https://newsapi.eastmoney.com/kuaixun/v1/getlist_104_ajaxResult_30_1_.html';
+
+const A_STOCK_CACHE_TTL_MS = 2 * 60 * 1000;
+const PRIMARY_FAILURE_BASE_MS = 2 * 60 * 1000;
+const PRIMARY_FAILURE_MAX_MS = 15 * 60 * 1000;
+const FALLBACK_FAILURE_BASE_MS = 3 * 60 * 1000;
+const FALLBACK_FAILURE_MAX_MS = 30 * 60 * 1000;
+const RATE_LIMIT_BASE_MS = 5 * 60 * 1000;
+const RATE_LIMIT_MAX_MS = 30 * 60 * 1000;
+
+const cooldowns = new SourceCooldownStore();
+const aStockNewsCache = new TtlSingleFlightCache<Partial<NewsItem>[]>(
+  A_STOCK_CACHE_TTL_MS,
+  items => items.length > 0,
+);
+
+/** Reset A-stock news cache and endpoint cooldown state for deterministic unit tests. */
+export function resetAStockNewsStateForTests(): void {
+  cooldowns.clear();
+  aStockNewsCache.clear();
+}
+
+class EastMoneyFetchError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly retryAfterHeader?: string | null,
+  ) {
+    super(message);
+    this.name = 'EastMoneyFetchError';
+  }
+}
 
 export function buildEastMoneyExternalId(
   securityCode: string | undefined,
@@ -174,35 +206,40 @@ async function fetchEastMoneyNews(url: string): Promise<EastMoneyNewsItem[]> {
     },
     signal: AbortSignal.timeout(15000),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    const retryAfter = typeof res.headers?.get === 'function' ? res.headers.get('retry-after') : null;
+    throw new EastMoneyFetchError(`HTTP ${res.status}`, res.status, retryAfter);
+  }
   const text = await res.text();
   const data = parseEastMoneyPayload(text);
   return normalizeEastMoneyResponse(data);
 }
 
-export async function fetchAStockNews(): Promise<Partial<NewsItem>[]> {
-  logger.info('Fetching A-stock news via Eastmoney...');
+function recordEastMoneyFailure(
+  key: 'eastmoney_primary' | 'eastmoney_fallback',
+  error: unknown,
+): { message: string; cooldownMs: number; newlyEntered: boolean } {
+  const message = error instanceof Error ? error.message : String(error);
+  const status = error instanceof EastMoneyFetchError ? error.status : undefined;
+  const retryAfterHeader = error instanceof EastMoneyFetchError ? error.retryAfterHeader : undefined;
+  const isRateLimit = status === 429 || status === 403;
+  const baseMs = isRateLimit
+    ? RATE_LIMIT_BASE_MS
+    : (key === 'eastmoney_primary' ? PRIMARY_FAILURE_BASE_MS : FALLBACK_FAILURE_BASE_MS);
+  const maxMs = isRateLimit
+    ? RATE_LIMIT_MAX_MS
+    : (key === 'eastmoney_primary' ? PRIMARY_FAILURE_MAX_MS : FALLBACK_FAILURE_MAX_MS);
 
-  let items: EastMoneyNewsItem[] = [];
-  const primaryUrl = `${PRIMARY_URL}&req_trace=${Date.now()}`;
-  try {
-    items = await fetchEastMoneyNews(primaryUrl);
-    if (items.length === 0) {
-      throw new Error('Eastmoney primary API returned 0 items');
-    }
-  } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : String(error);
-    logger.warn(`Eastmoney primary API failed: ${msg}, trying fallback`);
-    try {
-      items = await fetchEastMoneyNews(FALLBACK_URL);
-    } catch (fallbackError: unknown) {
-      const fbMsg = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
-      logger.error(`Eastmoney fallback also failed: ${fbMsg}`);
-      return [];
-    }
-  }
+  const { cooldownMs, newlyEntered } = cooldowns.markFailure(key, {
+    baseMs,
+    maxMs,
+    retryAfterHeader,
+  });
+  return { message, cooldownMs, newlyEntered };
+}
 
-  const results: Partial<NewsItem>[] = items
+function mapEastMoneyItems(items: EastMoneyNewsItem[]): Partial<NewsItem>[] {
+  return items
     .filter(item => Boolean(item.Title?.trim()))
     .map((item): Partial<NewsItem> => {
       const title = item.Title!.trim();
@@ -227,9 +264,58 @@ export async function fetchAStockNews(): Promise<Partial<NewsItem>[]> {
         publishedAt: parseEastMoneyPublishedAt(publishedRaw),
       };
     });
+}
 
-  logger.info(`Fetched ${results.length} A-stock news items`);
-  return results;
+export async function fetchAStockNews(): Promise<Partial<NewsItem>[]> {
+  return aStockNewsCache.getOrLoad(async () => {
+    const primaryCoolingDown = cooldowns.isCoolingDown('eastmoney_primary');
+    const fallbackCoolingDown = cooldowns.isCoolingDown('eastmoney_fallback');
+    if (primaryCoolingDown && fallbackCoolingDown) {
+      return [];
+    }
+
+    logger.info('Fetching A-stock news via Eastmoney...');
+
+    let items: EastMoneyNewsItem[] = [];
+    let resolved = false;
+
+    if (!primaryCoolingDown) {
+      const primaryUrl = `${PRIMARY_URL}&req_trace=${Date.now()}`;
+      try {
+        items = await fetchEastMoneyNews(primaryUrl);
+        if (items.length === 0) {
+          throw new Error('Eastmoney primary API returned 0 items');
+        }
+        cooldowns.markSuccess('eastmoney_primary');
+        resolved = true;
+      } catch (error: unknown) {
+        const { message, cooldownMs, newlyEntered } = recordEastMoneyFailure('eastmoney_primary', error);
+        if (newlyEntered) {
+          logger.warn(`Eastmoney primary API failed: ${message} (cooling down ${Math.round(cooldownMs / 1000)}s), trying fallback`);
+        }
+      }
+    }
+
+    if (!resolved) {
+      if (fallbackCoolingDown) {
+        return [];
+      }
+      try {
+        items = await fetchEastMoneyNews(FALLBACK_URL);
+        cooldowns.markSuccess('eastmoney_fallback');
+      } catch (fallbackError: unknown) {
+        const { message, cooldownMs, newlyEntered } = recordEastMoneyFailure('eastmoney_fallback', fallbackError);
+        if (newlyEntered) {
+          logger.warn(`Eastmoney fallback also failed: ${message} (cooling down ${Math.round(cooldownMs / 1000)}s)`);
+        }
+        return [];
+      }
+    }
+
+    const results = mapEastMoneyItems(items);
+    logger.info(`Fetched ${results.length} A-stock news items`);
+    return results;
+  });
 }
 
 export async function getAStockPrice(symbol: string): Promise<number | null> {
