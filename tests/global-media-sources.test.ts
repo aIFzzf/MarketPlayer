@@ -681,4 +681,61 @@ describe('Bloomberg Market Classification Fix', () => {
       url: 'https://finance.eastmoney.com/a/202612183959010779.html',
     });
   });
+
+  it('extracts bracketed lead headlines from WallstreetCN untitled flashes and deduplicates against titled siblings', async () => {
+    const wscnFeed: GlobalMediaFeedConfig = {
+      id: 'wscn_test',
+      source: 'wallstreetcn',
+      sourceTier: 'tier1',
+      url: 'https://feeds.example.com/wscn-bracketed',
+      format: 'wscn_json',
+      defaultMarket: 'macro',
+      limit: 10,
+    };
+
+    const payload = {
+      data: {
+        items: [
+          {
+            id: 3221182,
+            title: '',
+            content_text:
+              '【工业和信息化部：将建立保持制造业合理比重投入机制】从今天（12月26日）在北京举行的全国工业和信息化工作会议上了解到，2027年将加快发展新一代智能制造。',
+            uri: 'https://wallstreetcn.com/livenews/3221182',
+            display_time: 1798264948,
+          },
+          {
+            id: 3221183,
+            title: '工业和信息化部：将建立保持制造业合理比重投入机制',
+            content_text: '工业和信息化部：将建立保持制造业合理比重投入机制',
+            uri: 'https://wallstreetcn.com/livenews/3221183',
+            display_time: 1798264957,
+          },
+          {
+            id: 3221184,
+            title: '',
+            content_text: '【快讯】央行今日开展1000亿元逆回购操作。',
+            uri: 'https://wallstreetcn.com/livenews/3221184',
+            display_time: 1798264960,
+          },
+        ],
+      },
+    };
+
+    const parsed = parseWallstreetCNLiveItems(payload, wscnFeed);
+    expect(parsed).toHaveLength(3);
+    expect(parsed[0]).toMatchObject({
+      externalId: 'wscn:3221182',
+      title: '工业和信息化部：将建立保持制造业合理比重投入机制',
+      content: expect.stringContaining('从今天（12月26日）在北京举行的全国工业和信息化工作会议上了解到'),
+    });
+    expect(parsed[1]?.title).toBe('工业和信息化部：将建立保持制造业合理比重投入机制');
+    // Short boilerplate prefix tags like 【快讯】 must not become the headline
+    expect(parsed[2]?.title).toBe('【快讯】央行今日开展1000亿元逆回购操作。');
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }));
+    const deduped = await fetchGlobalMediaNews(undefined, [wscnFeed]);
+    expect(deduped).toHaveLength(2);
+    expect(deduped.map(item => item.externalId)).toEqual(['wscn:3221184', 'wscn:3221182']);
+  });
 });

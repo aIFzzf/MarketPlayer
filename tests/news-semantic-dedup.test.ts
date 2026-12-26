@@ -134,4 +134,28 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates bracketed-lead flashes against bare titled siblings across in-memory and Redis windows', async () => {
+    const bracketedPboc = {
+      source: 'wallstreetcn',
+      title:
+        '【中国人民银行货币政策委员会召开2026年第四季度例会】会议研究了下阶段货币政策主要思路。要继续实施适度宽松的货币政策，加强宏观政策统筹协调，提高政策效能。',
+    };
+    const barePboc = {
+      source: 'wallstreetcn',
+      title: '中国人民银行货币政策委员会召开2026年第四季度例会',
+    };
+    const differentPboc = {
+      source: 'wallstreetcn',
+      title: '中国人民银行宣布下调存款准备金率0.5个百分点',
+    };
+
+    expect(areSemanticallyDuplicate(bracketedPboc, barePboc)).toBe(true);
+    expect(areSemanticallyDuplicate(bracketedPboc, differentPboc)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u3', bracketedPboc)).toBe(true);
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:u3', barePboc)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', differentPboc)).toBe(true);
+  });
 });
