@@ -1570,3 +1570,105 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Analyst Sales Projections and Retail Blog Cheerleading Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'TIKR blog Truist Google TPU sales projection (translated ZH)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Truist 预计 Google 的外部 TPU 销售额将达到“约 120 至 1300 亿美元”。这对 Alphabet 来说是个好消息',
+        url: 'https://www.tikr.com/blog/truist-sees-googles-outside-tpu-sales-going-to-about-120-130-billion-thats-great-news-for-alphabet?ref=yahoofinance&tlnk=yf-261226-cg39j2r4',
+        market: 'us',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'TIKR blog Truist Google TPU sales projection (EN original)',
+      {
+        source: 'yahoo_finance_us',
+        title: "Truist Sees Google's Outside TPU Sales Going to About $120-130 Billion. That's Great News for Alphabet",
+        url: 'https://www.tikr.com/blog/truist-sees-googles-outside-tpu-sales-going-to-about-120-130-billion-thats-great-news-for-alphabet',
+        market: 'us',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'Broker revenue projection without cheerleading tail (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Morgan Stanley Sees Nvidia AI Revenue Reaching $200 Billion',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Broker sales projection without cheerleading tail (ZH)',
+      {
+        source: 'eastmoney',
+        title: '高盛预计英伟达明年数据中心销售额将达到2000亿美元',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Broker market cap projection',
+      {
+        source: 'cnbc',
+        title: 'Wedbush forecasts Apple market cap hitting $5 trillion',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(scored.rejectReason).toBe('speculation');
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine corporate earnings reports, company guidance, and broker own earnings', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Nvidia expects Q4 revenue of $37.5 billion as AI chip demand stays strong',
+          market: 'us',
+          symbols: ['NVDA'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Goldman Sachs reports Q4 revenue of $13.8 billion, beating estimates',
+          market: 'us',
+          symbols: ['GS'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: '台积电公布第四季度营收300亿美元，净利润同比增长42%',
+          market: 'us',
+          symbols: ['TSM'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
