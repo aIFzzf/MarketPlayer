@@ -8,7 +8,7 @@
 
   const explainer = /^(why|how|what|here['’]?s why|here['’]?s what|opinion|commentary|analysis|editorial|podcast|video|watch|column|transcript|q&a)\b/i;
   const chineseExplainer = /^(为什么|为何|如何|深度|评论|观点|专栏|解读|科普|盘点|视频|直播)[:：]?/;
-  const opinion = /\b(analysts? say|could be good news|might be good|should you buy|stocks? to watch|best stocks|top \d+ stocks|is it time to buy)\b|分析师表示|可能是好事|值得买吗|怎么看|这几只股票|十大/i;
+  const opinion = /\b(analysts? say|could be good news|might be good|should you (?:buy|sell|hold|invest)|stocks? to watch|best stocks|top \d+ stocks|is it time to buy|is it (?:the )?best\b.{0,24}\bstock|dividend kings?|core of my portfolio|if i were in my \d+s|in this .{0,24}\bstock instead)\b|^\s*prediction\s*:|分析师表示|可能是好事|值得买吗|该买吗|该卖吗|应该(?:买入|卖出|出售)|怎么看|这几只股票|十大|是时候(?:买入|购买|卖出)了吗|最好的.{0,12}(?:股票|收益股)|股息之王|投资组合的核心|如果我\s*\d+\s*多岁|在这支.{0,16}股票中|^\s*预测\s*[:：]/i;
   const fluff = /\b(commits? to|committed to|wins? awards?|named to|honored)\b|致力于|荣膺|荣获/i;
   const socialFluff = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
   const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;
@@ -18,7 +18,8 @@
   const marketResearchReport = /\b(?:global\s+(?:market|strategic\s+business|industry)\s+report(?:\s+\d{4}(?:[-–]\d{4})?)?|market\s+(?:size|forecast|share)\s+report)\b|全球(?:战略业务|市场|行业)报告|\b(?:researchandmarkets(?:\.com)?|marketsandmarkets|grandviewresearch|mordorintelligence|technavio|reportlinker)\b/i;
   const partnership = /\bpartners? with\b/i;
   const dealSize = /(?:[$€£¥]\s*\d[\d,.]*|\b\d[\d,.]*\s*(?:billion|million|trillion)\b|\d[\d,.]*\s*(?:亿|万)\s*(?:美元|元|港元)|\b(?:USD|EUR|GBP|CNY)\s*\d[\d,.]*)/i;
-  const retailSource = /motley[\s.-]*fool|\bfool\.com\b|seeking[\s.-]*alpha|investor[\s.-]*place|tip[\s.-]*ranks|zacks|24\s*\/\s*7\s*wall\s*st|247wallst/i;
+  const retailSource = /motley[\s.-]*fool|\bfool\.com\b|seeking[\s.-]*alpha|investor[\s.-]*place|tip[\s.-]*ranks|zacks|24\s*\/\s*7\s*wall\s*st|247wallst|\btikr\.com\b|tikr\s+blog/i;
+  const retailClickbait = /\b(?:per\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+|great news for|lost a talking point)\b|是个好消息|失去了话题|熊市失去了|[?？]\s*$/;
   const opinionSource = /market[\s.-]*watch|市场观察/i;
   const sentiment = /\b(analyst(?:s)?|bullish|bearish|optimis(?:m|tic)|pessimis(?:m|tic))\b|分析师|看好|看空|乐观|悲观/i;
   const catalysts = [
@@ -116,6 +117,10 @@
       || (productPr.test(headline) && !dealSize.test(headline + '\n' + content))
       || (partnership.test(headline) && !dealSize.test(headline + '\n' + content))) {
       return { pass: false, reason: 'soft_pr', category: 'pr' };
+    }
+
+    if (retailSource.test(source) && headlines.some(text => speculation.test(text) || retailClickbait.test(text))) {
+      return { pass: false, reason: 'retail_opinion_source', category: 'commentary' };
     }
 
     const text = headline + '\n' + content;
