@@ -239,6 +239,185 @@ describe('Yahoo chart adapter', () => {
     expect(await publicFallback.quote('AAPL', 'us')).toBeNull();
     expect(await publicFallback.candlesticks('AAPL', 'us', '1d')).toEqual([]);
   });
+
+  it('rotates from query1 to query2 when query1 returns a transient error', async () => {
+    jest.mocked(axios.get).mockImplementation(async url => {
+      if (String(url).includes('query1.finance.yahoo.com')) {
+        throw Object.assign(new Error('HTTP 503'), { response: { status: 503 } });
+      }
+      return { data: chartResponse() };
+    });
+    expect(await publicFallback.candlesticks('AAPL', 'us', '1d')).toEqual(expectedBars);
+    expect(axios.get).toHaveBeenCalledWith(expect.stringContaining('query1.finance.yahoo.com'), expect.any(Object));
+    expect(axios.get).toHaveBeenCalledWith(expect.stringContaining('query2.finance.yahoo.com'), expect.any(Object));
+  });
+
+  it('cools down Yahoo on HTTP 403 and falls back to Sina US for daily/weekly/monthly bars and quotes (preserving BRK.B)', async () => {
+    jest.mocked(axios.get).mockImplementation(async (url, cfg) => {
+      const target = String(url);
+      if (target.includes('finance.yahoo.com')) {
+        throw Object.assign(new Error('HTTP 403'), { response: { status: 403 } });
+      }
+      if (target.includes('stock.finance.sina.com.cn/usstock')) {
+        const sym = (cfg?.params as { symbol?: string })?.symbol;
+        const rows = [
+          { d: '2026-12-18', o: '100', h: '105', l: '99', c: '104', v: '1000' },
+          { d: '2026-12-21', o: '104', h: '110', l: '103', c: '108', v: '1200' },
+          { d: '2026-12-22', o: '108', h: '112', l: '107', c: '111', v: '1500' },
+        ];
+        return { data: `/*guard*/\ndata(${JSON.stringify(rows)}); // ${sym}` };
+      }
+      throw new Error(`Unexpected URL: ${target}`);
+    });
+
+    const daily = await publicFallback.candlesticks('BRK.B', 'us', '1d');
+    expect(daily).toHaveLength(3);
+    expect(daily[2]).toEqual({
+      timestamp: Date.parse('2026-12-22T00:00:00Z') / 1000,
+      open: 108,
+      high: 112,
+      low: 107,
+      close: 111,
+      volume: 1500,
+    });
+    expect(axios.get).toHaveBeenCalledWith(
+      expect.stringContaining('stock.finance.sina.com.cn/usstock'),
+      expect.objectContaining({ params: expect.objectContaining({ symbol: 'BRK.B' }) }),
+    );
+
+    // Subsequent calls during 15m Yahoo cooldown skip Yahoo completely and aggregate weekly/monthly + quote
+    jest.mocked(axios.get).mockClear();
+    const weekly = await publicFallback.candlesticks('AAPL.US', 'us', '1w');
+    expect(weekly).toEqual([
+      {
+        timestamp: Date.parse('2026-12-14T00:00:00Z') / 1000,
+        open: 100,
+        high: 105,
+        low: 99,
+        close: 104,
+        volume: 1000,
+      },
+      {
+        timestamp: Date.parse('2026-12-21T00:00:00Z') / 1000,
+        open: 104,
+        high: 112,
+        low: 103,
+        close: 111,
+        volume: 2700,
+      },
+    ]);
+    const monthly = await publicFallback.candlesticks('AAPL.US', 'us', '1m');
+    expect(monthly).toEqual([
+      {
+        timestamp: Date.parse('2026-12-01T00:00:00Z') / 1000,
+        open: 100,
+        high: 112,
+        low: 99,
+        close: 111,
+        volume: 3700,
+      },
+    ]);
+    const q = await publicFallback.quote('AAPL', 'us');
+    expect(q).toMatchObject({ symbol: 'AAPL.US', market: 'us', price: 111, prevClose: 108, open: 108 });
+    for (const [calledUrl] of jest.mocked(axios.get).mock.calls) {
+      expect(String(calledUrl)).not.toContain('finance.yahoo.com');
+    }
+  });
+
+  it('falls back to Tencent for HK, A-share, and HSTECH/HSI bars and quotes on Yahoo 429', async () => {
+    jest.mocked(axios.get).mockImplementation(async (url, cfg) => {
+      const target = String(url);
+      if (target.includes('finance.yahoo.com')) {
+        throw Object.assign(new Error('HTTP 429'), { response: { status: 429 } });
+      }
+      if (target.includes('web.ifzq.gtimg.cn')) {
+        const param = String((cfg?.params as { param?: string })?.param || '');
+        const sym = param.split(',')[0];
+        const qt: Record<number, string> = { 3: '359.5', 4: '355.0', 5: '356.0', 33: '362.0', 34: '354.5', 36: '12345' };
+        const qtArr = Array.from({ length: 38 }, (_, i) => qt[i] ?? '0');
+        return {
+          data: {
+            code: 0,
+            data: {
+              [sym]: {
+                qfqday: [
+                  ['2026-12-23', '350', '355', '358', '349', '10000'],
+                  ['2026-12-24', '356', '359', '361', '354.5', '12000'],
+                ],
+                qt: { [sym]: qtArr },
+              },
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected URL: ${target}`);
+    });
+
+    const hkBars = await publicFallback.candlesticks('700.HK', 'hk', '1d');
+    expect(hkBars).toHaveLength(2);
+    expect(hkBars[1]).toMatchObject({ open: 356, close: 359, high: 361, low: 354.5, volume: 12000 });
+    expect(await publicFallback.quote('700.HK', 'hk')).toMatchObject({
+      symbol: '700.HK',
+      price: 359.5,
+      prevClose: 355,
+      high: 362,
+      low: 354.5,
+      volume: 12345,
+    });
+    expect(await publicFallback.candlesticks('600519.SH', 'a', '1d')).toHaveLength(2);
+    expect(await publicFallback.candlesticks('^HSTECH', 'index', '1d')).toHaveLength(2);
+  });
+
+  it('falls back to Sina futures (with HG=F cents-to-dollars scaling) and Coinbase crypto on Yahoo 403', async () => {
+    jest.mocked(axios.get).mockImplementation(async (url, cfg) => {
+      const target = String(url);
+      if (target.includes('finance.yahoo.com')) {
+        throw Object.assign(new Error('HTTP 403'), { response: { status: 403 } });
+      }
+      if (target.includes('GlobalFuturesService.getGlobalFuturesDailyKLine')) {
+        const code = (cfg?.params as { symbol?: string })?.symbol;
+        const rows = code === 'HG'
+          ? [
+              { date: '2026-12-23', open: '540', high: '548', low: '538', close: '545', volume: '0' },
+              { date: '2026-12-24', open: '546', high: '555', low: '544', close: '551', volume: '0' },
+            ]
+          : [
+              { date: '2026-12-23', open: '3610', high: '3640', low: '3580', close: '3635', volume: '0' },
+              { date: '2026-12-24', open: '3640', high: '3677', low: '3621', close: '3651', volume: '0' },
+            ];
+        return { data: `var _x=(${JSON.stringify(rows)});` };
+      }
+      if (target.includes('api.exchange.coinbase.com/products/BTC-USD/candles')) {
+        return {
+          data: [
+            [1798156800, 48000, 50000, 48500, 49500, 910],
+            [1798070400, 47000, 49000, 47500, 48500, 820],
+          ],
+        };
+      }
+      throw new Error(`Unexpected URL: ${target}`);
+    });
+
+    const goldBars = await publicFallback.candlesticks('GC=F', 'commodity', '1d');
+    expect(goldBars).toHaveLength(2);
+    expect(goldBars[1].close).toBe(3651);
+
+    const copperQuote = await publicFallback.quote('HG=F', 'commodity');
+    expect(copperQuote).toMatchObject({ symbol: 'HG=F', market: 'commodity' });
+    expect(copperQuote?.price).toBeCloseTo(5.51);
+    expect(copperQuote?.prevClose).toBeCloseTo(5.45);
+
+    const btcBars = await publicFallback.candlesticks('BTC', 'btc', '1d');
+    expect(btcBars).toHaveLength(2);
+    expect(btcBars[0].timestamp).toBe(1798070400);
+    expect(btcBars[1].close).toBe(49500);
+    expect(await publicFallback.quote('BTC', 'btc')).toMatchObject({
+      symbol: 'BTC-USD',
+      market: 'btc',
+      price: 49500,
+      prevClose: 48500,
+    });
+  });
 });
 
 describe('provider routing and Redis caching', () => {
