@@ -1570,3 +1570,66 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Bilingual Geopolitical Strike & Ceasefire Semantic Deduplication', () => {
+  const kyivMissileVariants: Array<Partial<NewsItem>> = [
+    {
+      source: 'reuters',
+      market: 'us',
+      title: '基辅市长称圣诞节停火后该市遭到导弹袭击',
+      content: 'Kyiv mayor says city hit by missiles after Christmas ceasefire',
+    },
+    {
+      source: 'bloomberg',
+      market: 'macro',
+      title: '圣诞节休战后基辅遭受弹道导弹袭击',
+      content: 'Kyiv Comes Under Ballistic Missile Attack After Christmas Truce',
+    },
+    {
+      source: 'reuters',
+      market: 'us',
+      title: 'Kyiv mayor says city hit by missiles after Christmas ceasefire',
+    },
+    {
+      source: 'bloomberg',
+      market: 'macro',
+      title: 'Kyiv Comes Under Ballistic Missile Attack After Christmas Truce',
+    },
+  ];
+
+  it('maps English and Chinese Kyiv ceasefire/missile variants to identical canonical tokens and marks them duplicate', () => {
+    const firstFp = buildSemanticFingerprint(kyivMissileVariants[0]);
+    expect(firstFp.canonicalTokens).toEqual(['ceasefire', 'ukraine', 'war']);
+
+    for (const variant of kyivMissileVariants.slice(1)) {
+      const fp = buildSemanticFingerprint(variant);
+      expect(fp.canonicalTokens).toEqual(['ceasefire', 'ukraine', 'war']);
+      expect(areSemanticallyDuplicate(firstFp, fp)).toBe(true);
+    }
+  });
+
+  it('pushes only the first geopolitical strike alert across Reuters and Bloomberg variants', async () => {
+    await pushRawNewsToSubscribers(makeNews(kyivMissileVariants[0]));
+    await pushRawNewsToSubscribers(makeNews(kyivMissileVariants[1]));
+    await pushRawNewsToSubscribers(makeNews(kyivMissileVariants[3]));
+
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not collapse distinct conflict regions or truce-only announcements', () => {
+    const kyivStrike = buildSemanticFingerprint(kyivMissileVariants[0]);
+    const gazaStrike = buildSemanticFingerprint({
+      source: 'reuters',
+      market: 'macro',
+      title: 'Gaza ceasefire collapses after Israel airstrike',
+    });
+    const truceOnly = buildSemanticFingerprint({
+      source: 'reuters',
+      market: 'macro',
+      title: 'Ukraine agrees to two-day Christmas ceasefire',
+    });
+
+    expect(areSemanticallyDuplicate(kyivStrike, gazaStrike)).toBe(false);
+    expect(areSemanticallyDuplicate(kyivStrike, truceOnly)).toBe(false);
+  });
+});
