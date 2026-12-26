@@ -681,4 +681,34 @@ describe('Bloomberg Market Classification Fix', () => {
       url: 'https://finance.eastmoney.com/a/202612183959010779.html',
     });
   });
+
+  it('drops Reuters quote-page stubs and bare company stubs from Google News RSS', () => {
+    const reutersFeed: GlobalMediaFeedConfig = {
+      id: 'reuters_test',
+      source: 'reuters',
+      sourceTier: 'tier1',
+      url: 'https://news.google.com/rss/search?q=site:reuters.com',
+      format: 'rss',
+      defaultMarket: 'us',
+      limit: 10,
+      stripPublisherSuffix: /\s+[-–—]\s+Reuters\s*$/i,
+    };
+
+    const xml = rssDoc(
+      rssItem('BNP Paribas SA (BNPP.PA) | Stock Price & Latest News - Reuters', 'https://news.google.com/rss/articles/bnpp', {
+        description: 'BNP Paribas SA (BNPP.PA) | Stock Price & Latest News Reuters',
+      }),
+      rssItem('Allianz SE (ALVG.DE) | Stock Price & Latest News - Reuters', 'https://news.google.com/rss/articles/alvg', {
+        description: 'Allianz SE (ALVG.DE) | Stock Price & Latest News Reuters',
+      }),
+      rssItem('Wuxi Biologics Cayman Inc - Reuters', 'https://news.google.com/rss/articles/wuxi', {
+        description: 'Wuxi Biologics Cayman Inc Reuters',
+      }),
+      rssItem('Fed holds rates steady as inflation cools - Reuters', 'https://news.google.com/rss/articles/fed-hold'),
+    );
+
+    const items = parseGlobalMediaRssItems(xml, reutersFeed);
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe('Fed holds rates steady as inflation cools');
+  });
 });
