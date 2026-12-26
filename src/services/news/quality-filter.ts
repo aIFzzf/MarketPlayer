@@ -217,7 +217,7 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|(?:较|从|自|距)(?:历史|阶段)?(?:峰值|高点|最高点)|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year)|(?:from|off|below)\s+(?:(?:its|all[- ]time|record|52[- ]week|the)\s+)?(?:peaks?|highs?))\b/i;
 
 function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
@@ -365,6 +365,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const corpEarningsText = text
     .replace(
       /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售|\brevenue\s+targets?\b|收入目标/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:s&p(?:\s*500)?|nasdaq(?:\s*100)?|dow(?:\s+jones)?|russell\s*2000|index|market)(?:['’]s)?\s+(?:earnings|profits?)(?:\s+growth)?\b|(?:标普|标准普尔)(?:\s*500)?(?:指数)?(?:的)?(?:盈利|利润|业绩)(?:增长)?|(?:纳指|道指|大盘|指数)(?:的)?(?:盈利|利润)(?:增长)?/gi,
       ' ',
     )
     .replace(

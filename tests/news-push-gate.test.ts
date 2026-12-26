@@ -1570,3 +1570,99 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Peak-Drawdown Moves and Index-Aggregate Earnings Commentary Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Nvidia cumulative drawdown from peak commentary (beincrypto via Yahoo Finance)',
+      {
+        source: 'yahoo_finance_us',
+        title: '英伟达股价较峰值暴跌 41%，吸引了自己的客户',
+        content:
+          'Nvidia stock faces a new test as Jensen Huang builds AI models that compete with chip buyers OpenAI and Anthropic.\n\n原始标题: Nvidia Takes On Its Own Customers as Stock Plunges 41% From Peak',
+        url: 'https://beincrypto.com/nvidia-stock-huang-ai-models-customers/',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Stock drawdown from 52-week/all-time high commentary',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Tesla Shares Fall 28% From All-Time High as Competition Builds',
+        market: 'us',
+        symbols: ['TSLA'],
+      },
+    ],
+    [
+      'Chinese drawdown from historical high commentary',
+      {
+        source: 'eastmoney',
+        title: '阿里巴巴股价自历史高点回落下跌35%，市场关注AI投入节奏',
+        market: 'hk',
+        symbols: ['9988.HK'],
+      },
+    ],
+    [
+      'MarketWatch S&P 500 earnings growth commentary mentioning Nvidia and Micron',
+      {
+        source: 'marketwatch',
+        title: '目前，标普 500 指数的盈利增长主要来自英伟达和美光',
+        content:
+          'Nvidia and Micron are poised to lift S&P 500 profit growth for one more year. Then come the tough questions.\n\n原始标题: The S&P 500’s earnings growth runs through Nvidia and Micron — for now',
+        url: 'https://www.marketwatch.com/story/the-s-p-500s-earnings-growth-runs-through-nvidia-and-micron-for-now-4d483bc0',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Nasdaq index-level profit growth commentary',
+      {
+        source: 'cnbc',
+        title: "Nasdaq's profit growth slows even as Microsoft expands cloud margin",
+        market: 'us',
+        symbols: ['MSFT'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine single-session >=5% moves and corporate earnings releases', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Nvidia shares plunge 9.5% after export rules tighten',
+          market: 'us',
+          symbols: ['NVDA'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Nvidia reports Q4 earnings beat as data center revenue jumps 78%',
+          market: 'us',
+          symbols: ['NVDA'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
