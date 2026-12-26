@@ -8,6 +8,22 @@ const LEADING_DECORATION_RE = /^(?:(?:🔴|⚡|🚨|🔥|📢)\s*)+/u;
 const VIP_PREFIX_RE = /^\[VIP[·•・][^\]]{1,24}\]\s*/iu;
 const BREAKING_PREFIX_RE = /^(?:breaking|exclusive|alert|update\s*\d*|flash|快讯|突发|独家|更新)\s*[:：\-—–]\s*/iu;
 const BRACKET_TAG_RE = /^(?:【(?:快讯|突发|独家|重磅|财联社|华尔街见闻|金十)】\s*)+/u;
+const BRACKETED_LEAD_RE = /^【([^】]{6,140})】/u;
+const BOILERPLATE_BRACKET_TAGS = new Set([
+  '快讯', '突发', '独家', '重磅', '财联社', '华尔街见闻', '金十',
+  '提醒', '预告', '公告', '视频', '直播', '图解', '早报', '晚报', '午评', '收评',
+]);
+
+/** Extract the clean headline from Chinese wire flashes formatted as `【Headline】Body`. */
+export function extractBracketedLeadHeadline(rawText: string): string | null {
+  const stripped = (rawText || '').trim().replace(BRACKET_TAG_RE, '').trim();
+  const match = stripped.match(BRACKETED_LEAD_RE);
+  if (!match) return null;
+  const lead = match[1].trim();
+  const normalizedTag = lead.normalize('NFKC');
+  if (lead.length < 6 || BOILERPLATE_BRACKET_TAGS.has(normalizedTag)) return null;
+  return lead;
+}
 
 // Trailing outlet/publisher suffixes common in Google News, Yahoo, and syndicated RSS feeds.
 const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo\s+finance|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|wral|fx\s*news\s*group|路透社?|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|密苏里州)\s*$/iu;
@@ -157,6 +173,7 @@ const PREVIEW_OR_REMINDER_RE =
 
 export interface SemanticFingerprint {
   normalizedTitle: string;
+  bracketedLeadTitle?: string | null;
   canonicalTokens: string[];
   lexicalTokens: string[];
   numericSignatures: string[];
@@ -195,6 +212,11 @@ export function extractNumericSignatures(text: string): string[] {
 export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFingerprint {
   const cleaned = stripHeadlineDecorations(item.title || '');
   const normalizedTitle = cleaned.toLowerCase();
+  const rawBracketLead = extractBracketedLeadHeadline(cleaned);
+  const normalizedBracketLead = rawBracketLead ? stripHeadlineDecorations(rawBracketLead).toLowerCase() : '';
+  const bracketedLeadTitle = normalizedBracketLead && normalizedBracketLead !== normalizedTitle
+    ? normalizedBracketLead
+    : null;
   const canonicalSet = new Set<string>();
   const isPreview = PREVIEW_OR_REMINDER_RE.test(cleaned);
 
@@ -237,6 +259,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
 
   return {
     normalizedTitle,
+    bracketedLeadTitle,
     canonicalTokens,
     lexicalTokens,
     numericSignatures,
@@ -330,6 +353,12 @@ export function areSemanticallyDuplicate(
   if (hasConflictingFigures(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
+  const leadA = a.bracketedLeadTitle ?? (a.normalizedTitle.length >= 6 ? a.normalizedTitle : null);
+  const leadB = b.bracketedLeadTitle ?? (b.normalizedTitle.length >= 6 ? b.normalizedTitle : null);
+  if (leadA && leadB && leadA === leadB && (a.bracketedLeadTitle || b.bracketedLeadTitle)) {
+    return true;
+  }
+
   if (a.canonicalTokens.length >= 3 && b.canonicalTokens.length >= 3) {
     const jaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
     if (jaccard >= 0.65) return true;
@@ -367,6 +396,32 @@ function pruneScope(scope: string, now: number): SemanticRecord[] {
 
 export function resetSemanticDedupCacheForTests(): void {
   semanticWindowByScope.clear();
+}
+
+async function checkFigureBucket(
+  redisKey: string,
+  numericSignatures: string[],
+): Promise<{ duplicate: boolean; nextPayload: string }> {
+  let seenFigures: string[][] = [];
+  const raw = await redisClient.get(redisKey);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        seenFigures = parsed.filter((entry): entry is string[] =>
+          Array.isArray(entry) && entry.every(value => typeof value === 'string'));
+        if (seenFigures.some(prevSigs => !areFigureSetsConflicting(numericSignatures, prevSigs))) {
+          return { duplicate: true, nextPayload: '' };
+        }
+      }
+    } catch {
+      // Ignore malformed Redis entry and overwrite cleanly below.
+    }
+  }
+  return {
+    duplicate: false,
+    nextPayload: JSON.stringify([...seenFigures, numericSignatures].slice(-10)),
+  };
 }
 
 /**
@@ -408,34 +463,29 @@ export async function claimSemanticEvent(
         }
       }
 
-      let canonRedisKey: string | null = null;
-      let seenCanonFigures: string[][] = [];
+      const bucketWrites: Array<[string, string]> = [];
       if (fp.canonicalTokens.length >= 3) {
         const canonHash = digest(['sem-canon:v1', fp.canonicalTokens, Boolean(fp.isPreview)]);
-        canonRedisKey = `news:sem:${scope}:c:${canonHash}`;
-        const rawCanon = await redisClient.get(canonRedisKey);
-        if (rawCanon) {
-          try {
-            const parsed = JSON.parse(rawCanon) as unknown;
-            if (Array.isArray(parsed)) {
-              seenCanonFigures = parsed.filter((entry): entry is string[] =>
-                Array.isArray(entry) && entry.every(item => typeof item === 'string'));
-              if (seenCanonFigures.some(prevSigs => !areFigureSetsConflicting(fp.numericSignatures, prevSigs))) {
-                return false;
-              }
-            }
-          } catch {
-            // Ignore malformed Redis entry and overwrite cleanly below.
-          }
-        }
+        const canonKey = `news:sem:${scope}:c:${canonHash}`;
+        const canonCheck = await checkFigureBucket(canonKey, fp.numericSignatures);
+        if (canonCheck.duplicate) return false;
+        bucketWrites.push([canonKey, canonCheck.nextPayload]);
+      }
+
+      const leadKey = fp.bracketedLeadTitle ?? (fp.normalizedTitle.length >= 6 ? fp.normalizedTitle : null);
+      if (leadKey) {
+        const leadHash = digest(['sem-lead:v1', leadKey, Boolean(fp.isPreview)]);
+        const leadRedisKey = `news:sem:${scope}:l:${leadHash}`;
+        const leadCheck = await checkFigureBucket(leadRedisKey, fp.numericSignatures);
+        if (leadCheck.duplicate) return false;
+        bucketWrites.push([leadRedisKey, leadCheck.nextPayload]);
       }
 
       for (const key of redisKeys) {
         await redisClient.setEx(key, ttlSeconds, '1');
       }
-      if (canonRedisKey) {
-        const nextCanonFigures = [...seenCanonFigures, fp.numericSignatures].slice(-10);
-        await redisClient.setEx(canonRedisKey, ttlSeconds, JSON.stringify(nextCanonFigures));
+      for (const [bucketKey, payload] of bucketWrites) {
+        await redisClient.setEx(bucketKey, ttlSeconds, payload);
       }
     } catch {
       // Fall back to in-memory window when Redis is unavailable

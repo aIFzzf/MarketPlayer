@@ -3,6 +3,7 @@ import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { extractBracketedLeadHeadline } from '../event';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -339,8 +340,11 @@ export function parseWallstreetCNLiveItems(
   for (const entry of list.slice(0, feed.limit)) {
     const rawContent = (entry.content_text || '').replace(/\s+/g, ' ').trim();
     const rawTitle = (entry.title || '').replace(/\s+/g, ' ').trim();
-    const title = rawTitle || rawContent.slice(0, 140);
+    const bracketedFromTitle = rawTitle ? extractBracketedLeadHeadline(rawTitle) : null;
+    const bracketedFromContent = !rawTitle && rawContent ? extractBracketedLeadHeadline(rawContent) : null;
+    const title = bracketedFromTitle || rawTitle || bracketedFromContent || rawContent.slice(0, 140);
     if (!title || OPINION_OR_SPAM_PATTERN.test(title)) continue;
+    const content = rawContent || (bracketedFromTitle ? rawTitle : undefined);
 
     const rawUrl = entry.uri?.trim() || `https://wallstreetcn.com/live/global/${entry.id ?? ''}`;
     const url = canonicalizeNewsUrl(rawUrl) || rawUrl;
@@ -349,16 +353,16 @@ export function parseWallstreetCNLiveItems(
       typeof entry.display_time === 'number' && entry.display_time > 0
         ? new Date(entry.display_time * 1000)
         : new Date();
-    const market = classifyGlobalMediaMarket(title, rawContent, feed.defaultMarket);
+    const market = classifyGlobalMediaMarket(title, content || '', feed.defaultMarket);
 
     results.push({
       source: feed.source,
       externalId,
       title,
-      content: rawContent || undefined,
+      content,
       url,
       market,
-      symbols: extractGlobalMediaSymbols(title, rawContent),
+      symbols: extractGlobalMediaSymbols(title, content || ''),
       triggerType: 'news',
       aiProcessed: false,
       publishedAt,
