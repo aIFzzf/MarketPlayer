@@ -241,4 +241,18 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    { title: 'BKBG.D', content: 'BKBG.D &nbsp;&nbsp; Reuters', source: 'reuters' },
+    { title: '学士', content: 'JPMm.BA &nbsp;&nbsp; Reuters', source: 'reuters' },
+    { title: 'SKCSyF', content: 'SKCSy.F &nbsp;&nbsp; Reuters', source: 'reuters' },
+    { title: 'AUBN.B', content: 'AUBN.B &nbsp;&nbsp; Reuters', source: 'reuters' },
+    { title: '泛印尼银行 Tbk PT (PNBN.F) |股价及最新消息', content: 'Bank Pan Indonesia Tbk PT (PNBN.F) | Stock Price & Latest News   Reuters', source: 'reuters' },
+    { title: 'CNBC 最新报道', content: 'Latest from CNBC   CNBC', source: 'cnbc' },
+    { title: 'BTC-USD', source: 'yahoo_finance_btc' },
+  ])('rejects bare ticker symbols and quote-page stubs in ingestion and push gates: %j', item => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'ticker_or_quote_stub' });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'ticker_or_quote_stub' });
+  });
 });

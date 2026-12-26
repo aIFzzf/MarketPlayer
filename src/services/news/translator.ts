@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import axios from 'axios';
 import { redisClient } from '../../db/redis';
+import { isBareTickerToken } from './quality-filter';
 
 const CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
 const CONCURRENCY = 4;
@@ -47,7 +48,7 @@ async function translate(text: string, key: string): Promise<string> {
 }
 
 export async function translateToChinese(text: string): Promise<string> {
-  if (!text.trim() || isChineseText(text)) return text;
+  if (!text.trim() || isChineseText(text) || isBareTickerToken(text)) return text;
   const key = `news:zh:${createHash('sha256').update(text).digest('hex')}`;
   const pending = inFlight.get(key);
   if (pending) return pending;

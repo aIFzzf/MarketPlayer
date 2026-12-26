@@ -83,3 +83,49 @@ export function parseRSSItems(
   }
   return results;
 }
+
+const SHORT_TOPIC_ACTION_RE =
+  /\b(?:cuts?|hikes?|raises?|lowers?|rises?|falls?|drops?|surges?|plunges?|jumps?|tumbles?|soars?|slumps?|slides?|beats?|misses?|warns?|files?|halts?|approves?|rejects?|signs?|buys?|sells?|wins?|loses?|opens?|closes?|rebounds?|rallies?|holds?|keeps?|pauses?|bans?|blocks?|sues?|probes?|sets?|plans?|seeks?|backs?|faces?|calls?|says?|reports?|announces?|launches?|unveils?|expects?|delays?|trims?|boosts?|taps?|names?|picks?|joins?|exits?|weighs?|mulls?|considers?|eyes?|targets?|posts?|swings?|gains?|slips?|edges?|ticks?|climbs?|sinks?|dives?|reaches?|hits?|tops?|breaks?|extends?|widens?|narrows?|deepens?|sparks?|triggers?|prompts?|drives?|fuels?|lifts?)\b/i;
+
+const SHORT_TOPIC_CATALYST_RE =
+  /\b(?:ipo|cpi|ppi|gdp|fomc|fed|ecb|boj|pboc|earnings|guidance|bankruptcy|merger|acquisition|tariff|sanctions?|dividend|buyback)\b|[0-9%$¥€£]/i;
+
+const TRAILING_RSS_PUBLISHER_RE =
+  /\s*(?:[-–—]\s*)?(?:CNBC|Reuters|Bloomberg(?:\.com)?|WSJ|Financial\s+Times|Nikkei\s+Asia|SCMP|MarketWatch)\s*$/i;
+
+/** Detect bare ticker/quote-page stubs and single-word Google News topic stubs lacking prose. */
+export function isRssTickerOrTopicStub(
+  title: string,
+  content: string | undefined,
+  stripPublisherSuffix?: RegExp,
+  isGoogleNewsFeed = false,
+): boolean {
+  const rawTitle = title.trim();
+  if (!rawTitle) return true;
+  if (!content || !isGoogleNewsFeed) return false;
+
+  const trimmedTitle = (stripPublisherSuffix ? rawTitle.replace(stripPublisherSuffix, '') : rawTitle)
+    .replace(TRAILING_RSS_PUBLISHER_RE, '')
+    .trim();
+  if (!trimmedTitle) return true;
+
+  const stripped = stripPublisherSuffix
+    ? content.replace(stripPublisherSuffix, '').trim()
+    : content.trim();
+  const withoutPublisher = stripped.replace(TRAILING_RSS_PUBLISHER_RE, '').trim();
+  if (!withoutPublisher) return true;
+
+  // Catch single-word non-catalyst topic stubs (e.g. "Medicaid   CNBC") whose description adds no prose.
+  const words = trimmedTitle.split(/\s+/);
+  if (
+    words.length === 1
+    && !/[\p{Script=Han}]/u.test(trimmedTitle)
+    && !SHORT_TOPIC_ACTION_RE.test(trimmedTitle)
+    && !SHORT_TOPIC_CATALYST_RE.test(trimmedTitle)
+    && withoutPublisher.toLowerCase() === trimmedTitle.toLowerCase()
+  ) {
+    return true;
+  }
+
+  return false;
+}
