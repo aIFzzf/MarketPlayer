@@ -241,4 +241,62 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    {
+      title: '湖人队的卢卡·东契奇（四人组）将缺席圣诞对阵 76 人队的比赛',
+      content: "原始标题: Lakers' Luka Doncic (quad) to miss Christmas game vs. 76ers",
+      source: 'reuters',
+    },
+    {
+      title: '前中量级冠军村田亮太将领导日本传奇的帝拳拳击馆',
+      content: "原始标题: Ex-middleweight champ Ryota Murata to lead Japan's storied Teiken boxing gym",
+      url: 'https://asia.nikkei.com/spotlight/sports/ex-middleweight-champ-ryota-murata-to-lead-japan-s-storied-teiken-boxing-gym',
+      source: 'nikkei',
+    },
+    {
+      title: '超越阿育吠陀：在印度健康疗养胜地放慢脚步',
+      content: '原始标题: Beyond Ayurveda: slowing down at an Indian wellness retreat',
+      url: 'https://asia.nikkei.com/life-arts/life/beyond-ayurveda-slowing-down-at-an-indian-wellness-retreat',
+      source: 'nikkei',
+    },
+    {
+      title: '2027 年孟买电视租赁价目表：Rentomojo 的 32 英寸 LED 每月 458 卢比起，Smart LED 每月 685 卢比，Google TV 748 卢比，55 英寸三星超高清每月 2,939 卢比',
+      content: '原始标题: Mumbai TV Rental Price List 2027: Rentomojo 32-inch LED Starts at Rs 458/Month, Smart LED at Rs 685, Google TV at Rs 748, and 55-inch Samsung Ultra HD at Rs 2,939',
+      url: 'https://finance.yahoo.com/real-estate/articles/mumbai-tv-rental-price-list-224200226.html',
+      source: 'yahoo_finance_us',
+      symbols: ['GOOGL'],
+    },
+    {
+      title: '南非短跑运动员 Munyai 去世，享年 28 岁',
+      content: '原始标题: South African sprinter Munyai dies at 28',
+      source: 'reuters',
+    },
+    {
+      title: '德鲁·罗森豪斯：NFL 的赛程最艰苦，而且没有完全保障的合同',
+      content: '原始标题: Drew Rosenhaus: NFL has toughest schedule without fully guaranteed contracts',
+      source: 'cnbc',
+    },
+  ])('filters non-financial sports, lifestyle, and consumer rental price-list noise before persistence and push: %j', item => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'non_financial_noise' });
+    expect(priorityNews(item)).toMatchObject({ pass: false, reason: 'non_financial_noise' });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'non_financial_noise' });
+  });
+
+  it.each([
+    {
+      title: '特许通讯公司就电视转播权起诉洛杉矶湖人队',
+      content: '原始标题: Charter Communications sues L.A. Lakers over TV rights',
+      url: 'https://www.wsj.com/business/media/charter-communications-sues-l-a-lakers-over-tv-rights-6ac73f18',
+      source: 'wsj',
+    },
+    {
+      title: '香港机场贵宾室运营商关注的不仅仅是亚洲航班的需求',
+      content: '原始标题: Hong Kong airport lounge operator eyes demand beyond just flights in Asia',
+      url: 'https://asia.nikkei.com/business/travel-leisure/hong-kong-airport-lounge-operator-eyes-demand-beyond-just-flights-in-asia',
+      source: 'nikkei',
+    },
+  ])('preserves legitimate business/corporate stories in sports media and travel sectors: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
 });

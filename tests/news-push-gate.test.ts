@@ -1522,6 +1522,25 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
         market: 'a',
       },
     ],
+    [
+      'Consumer TV rental price list mentioning Google TV',
+      {
+        source: 'yahoo_finance_us',
+        title: '2027 年孟买电视租赁价目表：Rentomojo 的 32 英寸 LED 每月 458 卢比起，Smart LED 每月 685 卢比，Google TV 748 卢比，55 英寸三星超高清每月 2,939 卢比',
+        url: 'https://finance.yahoo.com/real-estate/articles/mumbai-tv-rental-price-list-224200226.html',
+        market: 'us',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'NBA player injury game-absence headline (Reuters)',
+      {
+        source: 'reuters',
+        title: '湖人队的卢卡·东契奇（四人组）将缺席圣诞对阵 76 人队的比赛',
+        content: "原始标题: Lakers' Luka Doncic (quad) to miss Christmas game vs. 76ers",
+        market: 'macro',
+      },
+    ],
   ];
 
   it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
