@@ -83,6 +83,21 @@ describe('news filtering', () => {
     entries.set(`ai:daily:calls:${new Date().toISOString().split('T')[0]}`, '10');
     expect((await preFilter(item)).reason).toBe('daily_call_limit_reached');
   });
+
+  it('rejects non-financial disaster casualties and entertainment features in preFilter', async () => {
+    expect(await preFilter({
+      market: 'us',
+      source: 'reuters',
+      title: '印度克什米尔大雪过后发生雪崩、落石造成七人死亡',
+      content: 'Avalanche, falling boulder kill seven in Indian Kashmir after heavy snowfall',
+    })).toEqual({ pass: false, reason: 'non_financial_incident' });
+    expect(await preFilter({
+      market: 'macro',
+      source: 'scmp',
+      title: 'AI能否颠覆真人秀？中国引领潮流，微剧吸引全球观众',
+      content: 'Can AI topple live-action? China leads trend as microdramas captivate global audiences',
+    })).toEqual({ pass: false, reason: 'entertainment_feature' });
+  });
 });
 
 describe('news fetcher', () => {
