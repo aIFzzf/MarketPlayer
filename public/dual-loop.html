@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0b1018">
+  <link rel="icon" href="data:,">
+  <title>双模型审核记录 · MarketPlayer</title>
+  <link rel="stylesheet" href="/dashboard/topbar.css">
+  <link rel="stylesheet" href="/dashboard/dual-loop.css">
+  <script defer src="/js/auth.js"></script>
+  <script defer src="/js/dual-loop.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a href="/dashboard/trade.html">交易工作台</a>
+        <a href="/dashboard/quant.html">🧪 量化实验室</a>
+        <a href="/dashboard/backtest.html">📒 回测中心</a>
+        <a href="/dashboard/short-term.html">短线模拟</a>
+        <a class="active" href="/dashboard/dual-loop.html" aria-current="page">🤖 双模型审核</a>
+        <a href="/dashboard/macro.html">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span class="safety-badge">🔒 只读审计 · 审核通过后方可提交 GitHub</span>
+      <span id="auth-pill" class="auth-pill" data-state="checking">检测登录…</span>
+    </div>
+  </header>
+
+  <main class="dl-main">
+    <section id="auth-banner" class="auth-banner" hidden>
+      <div>
+        <strong>需要登录后查看双模型操作审计</strong>
+        <p class="muted">使用交易工作台同一邮箱登录。</p>
+      </div>
+      <form id="dl-auth-form" class="inline-auth-form">
+        <input name="email" type="email" maxlength="254" placeholder="you@example.com" autocomplete="email" required>
+        <button type="submit" class="primary">登录</button>
+        <button type="button" data-auth-logout class="secondary">退出</button>
+        <span data-auth-status class="muted"></span>
+      </form>
+    </section>
+
+    <p id="error-box" class="error-box" hidden></p>
+
+    <div class="dl-layout" id="dl-app" hidden>
+      <aside class="panel dl-sidebar">
+        <div class="panel-head">
+          <h2>闭环任务 <span id="runs-count" class="count">0</span></h2>
+          <button type="button" id="refresh-btn" class="ghost">刷新</button>
+        </div>
+        <label class="auto-refresh">
+          <input type="checkbox" id="auto-refresh-toggle" checked> 自动刷新（5s）
+        </label>
+        <div id="runs-list" class="runs-list"></div>
+      </aside>
+
+      <section class="dl-content">
+        <div id="empty-detail" class="panel empty">
+          <h2>暂无双模型闭环记录</h2>
+          <p class="muted">通过 <code>node scripts/dual-loop/cli.mjs init --goal "..."</code> 启动任务后，GPT（<code>gpt-6.3-astra</code>）的每一条命令、文件改动、Helium 审核结论和 GitHub 提交门禁都会同步记录在这里与 <code>memory-store.db</code>。</p>
+        </div>
+
+        <div id="run-detail" hidden>
+          <section class="panel">
+            <div class="detail-head">
+              <div>
+                <div class="badge-row">
+                  <span id="d-status-badge" class="badge"></span>
+                  <span id="d-gate-badge" class="badge"></span>
+                  <span id="d-model-badge" class="badge neutral"></span>
+                </div>
+                <h1 id="d-goal">—</h1>
+                <p class="muted small" id="d-meta"></p>
+              </div>
+            </div>
+            <div class="kpi-grid" id="d-kpis"></div>
+          </section>
+
+          <div class="tabs" role="tablist">
+            <button type="button" role="tab" data-tab="timeline" class="active">操作时间线</button>
+            <button type="button" role="tab" data-tab="round">轮次详情</button>
+            <button type="button" role="tab" data-tab="gate">验收与 GitHub 门禁</button>
+          </div>
+
+          <section id="tab-timeline" class="panel">
+            <div class="toolbar">
+              <select id="filter-round" aria-label="按轮次筛选">
+                <option value="">全部轮次</option>
+              </select>
+              <select id="filter-type" aria-label="按事件类型筛选">
+                <option value="">全部操作类型</option>
+                <option value="codex_command">GPT Shell 命令</option>
+                <option value="codex_file_change">GPT 文件变更</option>
+                <option value="codex_tool_call">GPT 工具调用</option>
+                <option value="codex_message">GPT 消息</option>
+                <option value="codex_error">GPT 错误</option>
+                <option value="helium_review">Helium 审核</option>
+                <option value="policy_violation">安全违规拦截</option>
+                <option value="git_gate_blocked">Git 门禁拦截</option>
+                <option value="git_committed">Git 已提交</option>
+                <option value="git_pushed">GitHub 已推送</option>
+              </select>
+              <span id="events-meta" class="muted small"></span>
+            </div>
+            <div id="events-list" class="events-list"></div>
+          </section>
+
+          <section id="tab-round" class="panel" hidden>
+            <div class="toolbar">
+              <label>选择轮次
+                <select id="round-select" aria-label="选择轮次"></select>
+              </label>
+              <span id="round-meta" class="muted small"></span>
+            </div>
+            <div class="round-grid">
+              <div class="subpanel">
+                <h3>下发任务单 (task.md)</h3>
+                <pre id="r-task" class="code-box"></pre>
+              </div>
+              <div class="subpanel">
+                <h3>Helium 审核结论 (review.json)</h3>
+                <pre id="r-review" class="code-box"></pre>
+              </div>
+              <div class="subpanel">
+                <h3>GPT 结构化回报 (result.json)</h3>
+                <pre id="r-result" class="code-box"></pre>
+              </div>
+              <div class="subpanel">
+                <h3>本轮代码 Diff (diff.patch)</h3>
+                <pre id="r-diff" class="code-box"></pre>
+              </div>
+            </div>
+          </section>
+
+          <section id="tab-gate" class="panel" hidden>
+            <div class="round-grid">
+              <div class="subpanel">
+                <h3>验收标准</h3>
+                <ul id="g-criteria" class="plain-list"></ul>
+              </div>
+              <div class="subpanel">
+                <h3>允许改动范围</h3>
+                <ul id="g-paths" class="plain-list"></ul>
+              </div>
+              <div class="subpanel">
+                <h3>最新 Helium 审核</h3>
+                <pre id="g-review" class="code-box"></pre>
+              </div>
+              <div class="subpanel">
+                <h3>GitHub 提交门禁状态</h3>
+                <pre id="g-gate" class="code-box"></pre>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

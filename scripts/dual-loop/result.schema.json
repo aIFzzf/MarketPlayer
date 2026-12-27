@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "summary",
+    "commands_run",
+    "files_modified",
+    "artifacts",
+    "metrics",
+    "open_issues",
+    "verification",
+    "ready_for_review",
+    "did_commit_or_push"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["done", "partial", "blocked", "needs_decision"]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "commands_run": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "exit_code", "purpose"],
+        "properties": {
+          "command": { "type": "string" },
+          "exit_code": { "type": "integer" },
+          "purpose": { "type": "string" }
+        }
+      }
+    },
+    "files_modified": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "value", "note"],
+        "properties": {
+          "name": { "type": "string" },
+          "value": { "type": "string" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "open_issues": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "verification": {
+      "type": "string"
+    },
+    "ready_for_review": {
+      "type": "boolean"
+    },
+    "did_commit_or_push": {
+      "type": "boolean"
+    }
+  }
+}

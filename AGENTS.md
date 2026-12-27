@@ -137,4 +137,13 @@ commander（总指挥）
 
 ---
 
+## 双模型审核闭环（Helium → GPT-6.3-Astra）
+
+- 总控与审核端：Antigravity（Gemini Helium）；执行端：`codex` CLI（`gpt-6.3-astra`，强制覆盖为 `workspace-write` / `read-only`）。
+- 操作入口与完整协议：见 [`.agents/skills/gpt-review-loop/SKILL.md`](.agents/skills/gpt-review-loop/SKILL.md) 与 `scripts/dual-loop/cli.mjs`。
+- 全量操作留痕：双写至 `reports/dual-loop/runs/<runId>/` 与 `memory-store.db`（`audit_log` / `agent_logs` / `state_transitions`），可在 MarketPlayer `/dashboard/dual-loop.html` 查看。
+- **GitHub 提交硬门禁**：GPT 严禁直接 `git commit` 或 `git push`；只有 Helium 完成原始证据核验并记录 `verdict=approved` + 文件指纹校验通过后，才能通过 `node scripts/dual-loop/cli.mjs commit` 提交与推送。
+
+---
+
 更新时间: 2026-12-30
