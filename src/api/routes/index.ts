@@ -13,10 +13,12 @@ import tradeRoutes from './trade';
 import accountRoutes from './account';
 import rulesRoutes from './rules';
 import quantRoutes, { paperRoutes } from './quant';
+import dualLoopRoutes from './dual-loop';
 
 const router = express.Router();
 router.use('/trade/quant', quantRoutes);
 router.use('/trade/paper', paperRoutes);
+router.use('/dual-loop', dualLoopRoutes);
 router.use(tradeRoutes);
 router.use('/account', accountRoutes);
 router.use('/rules', rulesRoutes);
