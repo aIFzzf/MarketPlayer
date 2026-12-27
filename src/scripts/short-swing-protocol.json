@@ -1,0 +1,118 @@
+{
+  "protocolId": "short-swing-track-b-v1-20261228",
+  "createdAt": "2026-12-28",
+  "status": "pre_registered_frozen",
+  "researchOnly": true,
+  "hardDisclaimers": [
+    "RESEARCH ONLY: NO live trading, NO cron scheduling, NO broker connections.",
+    "Does NOT modify or relax existing risk-agent 5% portfolio drawdown limit.",
+    "Honest falsification permitted: if no factor meets targets within 36 trials, report exact gaps without tuning."
+  ],
+  "trialBudget": {
+    "maxTotalTrials": 36,
+    "plannedTrials": 36,
+    "perFactorTrials": {
+      "pead_gap_go": 12,
+      "vcp_breakout": 12,
+      "mom_pullback": 12
+    },
+    "historicalRepoPriorTrialsDisclosure": 40368,
+    "historicalRepoPriorNote": "Prior short-us-precision research (docs/short-term-strategy-review-20261227.md) executed 30,000 random + 10,368 grid searches on the same 2017-2021 and 2022-2026 cohorts. Track B reports DSR/PSR both at N=36 (Track B cumulative) and at N=40404 (including historical repo context)."
+  },
+  "chronologicalSplits": {
+    "dev": {
+      "cohort": "combined2016",
+      "description": "Pre-registered 36-trial development evaluation ONLY (2017-01-19 to 2021-12-31, 901 stocks)."
+    },
+    "locked_validation": {
+      "cohort": "combined",
+      "description": "Evaluated ONCE on the 3 DEV-selected winners; zero re-tuning allowed (2022-02-28 to 2026-12-18, 900 stocks)."
+    },
+    "gap_stress_2012_2016": {
+      "cohort": "combined2011",
+      "description": "Untouched historical stress test; never tuned on (2012-01-05 to 2016-11-28, 900 stocks)."
+    },
+    "forward_tracking": {
+      "startDate": "2026-12-28",
+      "mode": "template_record_only_no_cron"
+    }
+  },
+  "sharedExecutionRules": {
+    "initialCapitalUsd": 100000,
+    "activeCapitalDenominatorPct": 100,
+    "shvReservePct": 0,
+    "maxPositions": 5,
+    "slotTargetWeight": 0.2,
+    "maxDailyEntries": 3,
+    "minPriceUsd": 5.0,
+    "minAvgDollarVol20Usd": 20000000,
+    "entryTiming": "signal_close_t_fill_open_t_plus_1",
+    "exitTiming": "stop_first_gap_at_open_trail_close_updated_next_session",
+    "sameDaySellProceedsReuse": false,
+    "allowFractionalShares": true,
+    "delistingHandling": "writeOff=0.0 recovery at terminal; non-writeOff exits at terminal close minus costs",
+    "panelEndHandling": "force_close_at_final_close_minus_costs_for_exact_reconciliation",
+    "maxAllowedHoldDays": 40,
+    "fixedStructuralGuards": {
+      "pead_gap_go": "PIT SEC EDGAR 8-K Item 2.02 first disclosure session t, close[t] > open[t]",
+      "vcp_breakout": "close[t-1] > sma50[t-1] > sma200[t-1], bbWidthRank120 computed strictly on [t-120..t-1]",
+      "mom_pullback": "close[t-1] > sma200[t-1], sma50[t-1] > sma200[t-1], pullback from 20d high <= 0.15, close[t] > high[t-1] and close[t] > open[t]"
+    }
+  },
+  "costModels": {
+    "standard": { "feeBps": 1, "slipBps": 2, "minCommissionUsd": 0 },
+    "double": { "feeBps": 2, "slipBps": 4, "minCommissionUsd": 0 },
+    "standard_min035": { "feeBps": 1, "slipBps": 2, "minCommissionUsd": 0.35 },
+    "double_min100": { "feeBps": 2, "slipBps": 4, "minCommissionUsd": 1.0 }
+  },
+  "acceptanceTargets": {
+    "avgWinNetReturnPctMin": 15.0,
+    "activeMaxCloseDrawdownPctMax": 20.0,
+    "excessSharpeVsShvMinExclusive": 0.0,
+    "avgHoldTradingDaysRange": [10, 40],
+    "minClosedTradesForSelection": 30,
+    "requirePositiveTop3ExcludedPnl": true,
+    "requirePositiveDoubleCostExcessSharpe": true
+  },
+  "selectionRule": "Per factor on DEV (standard cost, rankDesc ordering): pick the single trial with highest excessSharpeVsShv among trials with closedTrades >= 30 (fallback: highest excessSharpeVsShv overall if none reach 30). Evaluate that frozen winner ONCE on locked_validation and gap_stress_2012_2016.",
+  "trials": [
+    { "trialId": "T01", "factor": "pead_gap_go", "params": { "minGapPct": 0.03, "minVolRatio": 1.5, "minCloseLoc": 0.60, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T02", "factor": "pead_gap_go", "params": { "minGapPct": 0.03, "minVolRatio": 1.5, "minCloseLoc": 0.60, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T03", "factor": "pead_gap_go", "params": { "minGapPct": 0.03, "minVolRatio": 1.5, "minCloseLoc": 0.60, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T04", "factor": "pead_gap_go", "params": { "minGapPct": 0.03, "minVolRatio": 1.5, "minCloseLoc": 0.60, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } },
+    { "trialId": "T05", "factor": "pead_gap_go", "params": { "minGapPct": 0.05, "minVolRatio": 2.0, "minCloseLoc": 0.65, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T06", "factor": "pead_gap_go", "params": { "minGapPct": 0.05, "minVolRatio": 2.0, "minCloseLoc": 0.65, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T07", "factor": "pead_gap_go", "params": { "minGapPct": 0.05, "minVolRatio": 2.0, "minCloseLoc": 0.65, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T08", "factor": "pead_gap_go", "params": { "minGapPct": 0.05, "minVolRatio": 2.0, "minCloseLoc": 0.65, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } },
+    { "trialId": "T09", "factor": "pead_gap_go", "params": { "minGapPct": 0.07, "minVolRatio": 2.0, "minCloseLoc": 0.70, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T10", "factor": "pead_gap_go", "params": { "minGapPct": 0.07, "minVolRatio": 2.0, "minCloseLoc": 0.70, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T11", "factor": "pead_gap_go", "params": { "minGapPct": 0.07, "minVolRatio": 2.0, "minCloseLoc": 0.70, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T12", "factor": "pead_gap_go", "params": { "minGapPct": 0.07, "minVolRatio": 2.0, "minCloseLoc": 0.70, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } },
+
+    { "trialId": "T13", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.30, "breakoutLookback": 20, "minVolRatio": 1.5, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T14", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.30, "breakoutLookback": 20, "minVolRatio": 1.5, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T15", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.30, "breakoutLookback": 20, "minVolRatio": 1.5, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T16", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.30, "breakoutLookback": 20, "minVolRatio": 1.5, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } },
+    { "trialId": "T17", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.20, "breakoutLookback": 20, "minVolRatio": 1.8, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T18", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.20, "breakoutLookback": 20, "minVolRatio": 1.8, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T19", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.20, "breakoutLookback": 20, "minVolRatio": 1.8, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T20", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.20, "breakoutLookback": 20, "minVolRatio": 1.8, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } },
+    { "trialId": "T21", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.25, "breakoutLookback": 40, "minVolRatio": 1.5, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T22", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.25, "breakoutLookback": 40, "minVolRatio": 1.5, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T23", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.25, "breakoutLookback": 40, "minVolRatio": 1.5, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T24", "factor": "vcp_breakout", "params": { "maxBbPctRank": 0.25, "breakoutLookback": 40, "minVolRatio": 1.5, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } },
+
+    { "trialId": "T25", "factor": "mom_pullback", "params": { "minRs63": 0.08, "minPullbackPct": 0.04, "maxPullbackVolRatio": 0.95, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T26", "factor": "mom_pullback", "params": { "minRs63": 0.08, "minPullbackPct": 0.04, "maxPullbackVolRatio": 0.95, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T27", "factor": "mom_pullback", "params": { "minRs63": 0.08, "minPullbackPct": 0.04, "maxPullbackVolRatio": 0.95, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T28", "factor": "mom_pullback", "params": { "minRs63": 0.08, "minPullbackPct": 0.04, "maxPullbackVolRatio": 0.95, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } },
+    { "trialId": "T29", "factor": "mom_pullback", "params": { "minRs63": 0.12, "minPullbackPct": 0.05, "maxPullbackVolRatio": 0.90, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T30", "factor": "mom_pullback", "params": { "minRs63": 0.12, "minPullbackPct": 0.05, "maxPullbackVolRatio": 0.90, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T31", "factor": "mom_pullback", "params": { "minRs63": 0.12, "minPullbackPct": 0.05, "maxPullbackVolRatio": 0.90, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T32", "factor": "mom_pullback", "params": { "minRs63": 0.12, "minPullbackPct": 0.05, "maxPullbackVolRatio": 0.90, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } },
+    { "trialId": "T33", "factor": "mom_pullback", "params": { "minRs63": 0.18, "minPullbackPct": 0.06, "maxPullbackVolRatio": 0.85, "stopPct": 0.06, "trailPct": 0.12, "maxHoldDays": 25 } },
+    { "trialId": "T34", "factor": "mom_pullback", "params": { "minRs63": 0.18, "minPullbackPct": 0.06, "maxPullbackVolRatio": 0.85, "stopPct": 0.07, "trailPct": 0.15, "maxHoldDays": 35 } },
+    { "trialId": "T35", "factor": "mom_pullback", "params": { "minRs63": 0.18, "minPullbackPct": 0.06, "maxPullbackVolRatio": 0.85, "stopPct": 0.08, "trailPct": 0.18, "maxHoldDays": 40 } },
+    { "trialId": "T36", "factor": "mom_pullback", "params": { "minRs63": 0.18, "minPullbackPct": 0.06, "maxPullbackVolRatio": 0.85, "stopPct": 0.08, "trailPct": 0.22, "maxHoldDays": 40 } }
+  ]
+}
