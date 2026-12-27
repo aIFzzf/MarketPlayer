@@ -435,8 +435,15 @@ const CASH_BUFFER_FACTOR = 0.995;
 const MAX_RECENT_ACTIONS = 50;
 const MAX_SLEEVE_TRADES = 500;
 const MAX_LONG_TERM_CORE_CANDIDATES = 8;
+const LONG_TERM_SINGLE_CORE_CAP_PCT = 0.30;
+const LONG_TERM_SINGLE_CAP_TRIM_BUFFER = 1.1;
+const LONG_TERM_SLEEVE_TRIM_BUFFER = 1.05;
 const EXIT_COOLDOWN_MS = 24 * 3600_000;
 const RESTORED_HOLDING_REASON = '从持久化模拟账户自动恢复持仓';
+
+function isDefensiveAnchorSymbol(symbol: string): boolean {
+  return symbol === 'SGOV.US' || symbol === 'TLT.US' || symbol === 'GC=F';
+}
 
 const DEFAULT_LONG_TERM_SYMBOLS = new Set([
   'SGOV.US',
@@ -2038,8 +2045,7 @@ export class DualSleevePaperEngine {
 
       // Defensive cash/gold hedge anchors are managed by macro allocation weights;
       // all other long-term equities & trend commodities exit if trend breaks below both EMA20 and EMA120
-      const isDefensiveAnchor = holding.symbol === 'SGOV.US' || holding.symbol === 'TLT.US' || holding.symbol === 'GC=F';
-      if (!isDefensiveAnchor) {
+      if (!isDefensiveAnchorSymbol(holding.symbol)) {
         const trend = evaluateLongTermTrend(bars);
         if (trend && !trend.trendConfirmed) {
           await this.executeSleeveSell(userId, state, 'long_term', holding, holding.quantity, latestBar.close, 'signal', trend.reason, latestBar.timestamp, warnings);
@@ -2059,8 +2065,6 @@ export class DualSleevePaperEngine {
     warnings: string[],
   ): Promise<void> {
     const longTermBudgetUsd = account.equity * (LONG_TERM_BUDGET_PCT / 100);
-    let currentAllocated = this.computeSleeveAllocatedUsd(state, 'long_term');
-    let availableCash = account.cash * CASH_BUFFER_FACTOR;
     const nowMs = this.deps.now().getTime();
 
     // Defensive sleeve targets: SGOV.US and GC=F
@@ -2070,40 +2074,87 @@ export class DualSleevePaperEngine {
       { item: sgovItem, weightPct: macroRegime.sgovWeightPct, requireTrend: false },
       { item: goldItem, weightPct: macroRegime.goldWeightPct, requireTrend: macroRegime.regime === 'expansion' },
     ];
+    const defensiveTargetUsdByKey = new Map<string, number>(
+      defensiveTargets.map(target => [
+        instrumentKey(target.item.symbol, target.item.market),
+        longTermBudgetUsd * (target.weightPct / 100),
+      ]),
+    );
+
+    // Pre-rank core candidates so overweight rebalancing and entries share the same target weights
+    const equityBudgetPct = Math.max(0, 100 - macroRegime.defensiveTargetPct);
+    const coreBudgetUsd = longTermBudgetUsd * (equityBudgetPct / 100);
+    const coreCandidates: { item: DiscoveryInstrument; bars: Candlestick[]; trend: LongTermTrendEvaluation; score: number }[] = [];
+
+    for (const item of batch) {
+      if (item.role === 'defensive_cash' || item.symbol === 'GC=F' || item.preferredSleeve === 'short_term') continue;
+      const key = instrumentKey(item.symbol, item.market);
+      const bars = barsByKey.get(key);
+      if (!bars || bars.length < 2) continue;
+      const trend = evaluateLongTermTrend(bars);
+      if (trend?.trendConfirmed) {
+        coreCandidates.push({ item, bars, trend, score: scoreByKey.get(key) ?? 50 });
+      }
+    }
+
+    // Prioritize US equities & commodities over HK/crypto, then rank by scanner score descending
+    const isPrimaryClass = (ac: AssetClass) => ac === 'us_equity' || ac === 'commodity' || ac === 'bond_cash';
+    coreCandidates.sort((a, b) => {
+      const aPrimary = isPrimaryClass(a.item.assetClass) ? 0 : 1;
+      const bPrimary = isPrimaryClass(b.item.assetClass) ? 0 : 1;
+      if (aPrimary !== bPrimary) return aPrimary - bPrimary;
+      return b.score - a.score;
+    });
+
+    const selectedCandidates = coreCandidates.slice(0, MAX_LONG_TERM_CORE_CANDIDATES);
+    const singleCoreCapUsd = longTermBudgetUsd * LONG_TERM_SINGLE_CORE_CAP_PCT;
+    const nonUsCapUsd = longTermBudgetUsd * 0.15;
+    const perSymbolTargetUsd = selectedCandidates.length > 0
+      ? Math.min(coreBudgetUsd / selectedCandidates.length, singleCoreCapUsd)
+      : singleCoreCapUsd;
+
+    let nonUsTargetAllocated = 0;
+    const selectedCoreTargetByKey = new Map<string, number>();
+    for (const candidate of selectedCandidates) {
+      const norm = normalizeSymbol(candidate.item.symbol, candidate.item.market);
+      const key = instrumentKey(norm, candidate.item.market);
+      const primary = isPrimaryClass(candidate.item.assetClass);
+      const effectiveTargetUsd = primary
+        ? perSymbolTargetUsd
+        : Math.min(perSymbolTargetUsd, Math.max(0, nonUsCapUsd - nonUsTargetAllocated));
+      selectedCoreTargetByKey.set(key, effectiveTargetUsd);
+      if (!primary) nonUsTargetAllocated += effectiveTargetUsd;
+    }
+
+    // Trim overweight long-term holdings (single-position cap & sleeve budget cap) BEFORE buying,
+    // so excess capital is released back to defensive targets and the short_term sleeve.
+    const trimmedAny = await this.rebalanceOverweightLongTerm(
+      userId,
+      state,
+      longTermBudgetUsd,
+      coreBudgetUsd,
+      singleCoreCapUsd,
+      macroRegime,
+      defensiveTargets,
+      defensiveTargetUsdByKey,
+      selectedCoreTargetByKey,
+      barsByKey,
+      nowMs,
+      warnings,
+    );
+
+    let currentAllocated = this.computeSleeveAllocatedUsd(state, 'long_term');
+    const latestAccount = trimmedAny ? await this.deps.trader.summary(userId) : account;
+    let availableCash = latestAccount.cash * CASH_BUFFER_FACTOR;
 
     for (const target of defensiveTargets) {
       const key = instrumentKey(target.item.symbol, target.item.market);
       const bars = barsByKey.get(key);
       if (!bars || bars.length === 0) continue;
       const latestBar = bars[bars.length - 1];
-      const targetUsd = longTermBudgetUsd * (target.weightPct / 100);
+      const targetUsd = defensiveTargetUsdByKey.get(key) ?? 0;
       const existing = state.holdings.long_term.get(key);
       const currentValue = existing ? existing.quantity * latestBar.close : 0;
-
-      // Trim excess defensive allocation if macro turned expansion and significantly overweight
-      if (existing && currentValue > targetUsd * 1.35 && currentValue - targetUsd >= MIN_ORDER_NOTIONAL_USD) {
-        const trimQty = roundQty((currentValue - targetUsd) / latestBar.close);
-        if (trimQty > 0 && trimQty <= existing.quantity) {
-          const sold = await this.executeSleeveSell(
-            userId,
-            state,
-            'long_term',
-            existing,
-            trimQty,
-            latestBar.close,
-            'signal',
-            `宏观状态(${macroRegime.label})调降防御仓位至 ${target.weightPct}%`,
-            latestBar.timestamp,
-            warnings,
-          );
-          if (sold) {
-            currentAllocated = this.computeSleeveAllocatedUsd(state, 'long_term');
-            const refreshed = await this.deps.trader.summary(userId);
-            availableCash = refreshed.cash * CASH_BUFFER_FACTOR;
-          }
-        }
-        continue;
-      }
 
       if (target.requireTrend) {
         const trend = evaluateLongTermTrend(bars);
@@ -2142,43 +2193,14 @@ export class DualSleevePaperEngine {
       }
     }
 
-    // Autonomous Core Equities & Commodity Trend Leaders: split remaining weight across top trend-confirmed candidates
-    const equityBudgetPct = Math.max(0, 100 - macroRegime.defensiveTargetPct);
-    const coreBudgetUsd = longTermBudgetUsd * (equityBudgetPct / 100);
-    const coreCandidates: { item: DiscoveryInstrument; bars: Candlestick[]; trend: LongTermTrendEvaluation; score: number }[] = [];
+    if (selectedCandidates.length === 0) return;
 
-    for (const item of batch) {
-      if (item.role === 'defensive_cash' || item.symbol === 'GC=F' || item.preferredSleeve === 'short_term') continue;
-      const key = instrumentKey(item.symbol, item.market);
-      const bars = barsByKey.get(key);
-      if (!bars || bars.length < 2) continue;
-      const trend = evaluateLongTermTrend(bars);
-      if (trend?.trendConfirmed) {
-        coreCandidates.push({ item, bars, trend, score: scoreByKey.get(key) ?? 50 });
-      }
-    }
-
-    if (coreCandidates.length === 0) return;
-
-    // Prioritize US equities & commodities over HK/crypto, then rank by scanner score descending
-    const isPrimaryClass = (ac: AssetClass) => ac === 'us_equity' || ac === 'commodity' || ac === 'bond_cash';
-    coreCandidates.sort((a, b) => {
-      const aPrimary = isPrimaryClass(a.item.assetClass) ? 0 : 1;
-      const bPrimary = isPrimaryClass(b.item.assetClass) ? 0 : 1;
-      if (aPrimary !== bPrimary) return aPrimary - bPrimary;
-      return b.score - a.score;
-    });
-
-    const selectedCandidates = coreCandidates.slice(0, MAX_LONG_TERM_CORE_CANDIDATES);
-    const singleCoreCapUsd = longTermBudgetUsd * 0.30;
-    const nonUsCapUsd = longTermBudgetUsd * 0.15;
     let nonUsAllocated = 0;
     for (const pos of state.holdings.long_term.values()) {
       const ac = classifyAssetClass(pos.symbol, pos.market);
       if (!isPrimaryClass(ac)) nonUsAllocated += pos.quantity * pos.markPrice;
     }
 
-    const perSymbolTargetUsd = Math.min(coreBudgetUsd / selectedCandidates.length, singleCoreCapUsd);
     for (const candidate of selectedCandidates) {
       const norm = normalizeSymbol(candidate.item.symbol, candidate.item.market);
       const key = instrumentKey(norm, candidate.item.market);
@@ -2226,6 +2248,225 @@ export class DualSleevePaperEngine {
         availableCash = Math.max(0, availableCash - buyUsd);
       }
     }
+  }
+
+  private resolveLongTermMark(
+    holding: InternalPositionMeta,
+    barsByKey: ReadonlyMap<string, Candlestick[]>,
+    nowMs: number,
+  ): { price: number; timestamp: number } | null {
+    const key = instrumentKey(holding.symbol, holding.market);
+    const latestBar = barsByKey.get(key)?.at(-1);
+    const price = latestBar && Number.isFinite(latestBar.close) && latestBar.close > 0
+      ? latestBar.close
+      : holding.markPrice;
+    if (!Number.isFinite(price) || price <= 0) return null;
+    const timestamp = latestBar?.timestamp ?? Math.floor(nowMs / 1000);
+    return { price, timestamp };
+  }
+
+  private async trimLongTermHolding(
+    userId: string,
+    state: UserSleeveState,
+    holding: InternalPositionMeta,
+    price: number,
+    trimUsd: number,
+    keepFloorUsd: number,
+    reason: string,
+    timestamp: number,
+    warnings: string[],
+  ): Promise<boolean> {
+    if (holding.quantity <= 1e-9 || trimUsd < MIN_ORDER_NOTIONAL_USD) return false;
+    const currentValue = holding.quantity * price;
+    const maxSafeTrimUsd = keepFloorUsd > 0 ? Math.max(0, currentValue - keepFloorUsd) : currentValue;
+    const boundedTrimUsd = Math.min(trimUsd, maxSafeTrimUsd);
+    if (boundedTrimUsd < MIN_ORDER_NOTIONAL_USD) return false;
+
+    const trimQty = Math.min(holding.quantity, roundQty(boundedTrimUsd / price));
+    if (trimQty <= 0 || trimQty * price < MIN_ORDER_NOTIONAL_USD) return false;
+
+    return this.executeSleeveSell(
+      userId,
+      state,
+      'long_term',
+      holding,
+      trimQty,
+      price,
+      'signal',
+      reason,
+      timestamp,
+      warnings,
+    );
+  }
+
+  private async rebalanceOverweightLongTerm(
+    userId: string,
+    state: UserSleeveState,
+    longTermBudgetUsd: number,
+    coreBudgetUsd: number,
+    singleCoreCapUsd: number,
+    macroRegime: MacroRegimeSnapshot,
+    defensiveTargets: ReadonlyArray<{ item: DiscoveryInstrument; weightPct: number }>,
+    defensiveTargetUsdByKey: ReadonlyMap<string, number>,
+    selectedCoreTargetByKey: ReadonlyMap<string, number>,
+    barsByKey: ReadonlyMap<string, Candlestick[]>,
+    nowMs: number,
+    warnings: string[],
+  ): Promise<boolean> {
+    let trimmedAny = false;
+
+    // 1. Trim defensive anchors when significantly overweight (>1.35x macro target)
+    for (const target of defensiveTargets) {
+      const key = instrumentKey(target.item.symbol, target.item.market);
+      const holding = state.holdings.long_term.get(key);
+      if (!holding || holding.quantity <= 1e-9) continue;
+      const mark = this.resolveLongTermMark(holding, barsByKey, nowMs);
+      if (!mark) continue;
+      const targetUsd = defensiveTargetUsdByKey.get(key) ?? 0;
+      const currentValue = holding.quantity * mark.price;
+      if (currentValue > targetUsd * 1.35 && currentValue - targetUsd >= MIN_ORDER_NOTIONAL_USD) {
+        const sold = await this.trimLongTermHolding(
+          userId,
+          state,
+          holding,
+          mark.price,
+          currentValue - targetUsd,
+          targetUsd > 0 ? MIN_ORDER_NOTIONAL_USD : 0,
+          `宏观状态(${macroRegime.label})调降防御仓位至 ${target.weightPct}%`,
+          mark.timestamp,
+          warnings,
+        );
+        if (sold) trimmedAny = true;
+      }
+    }
+
+    // 2. Enforce per-position concentration cap (30% of long_term budget, with 10% hysteresis buffer)
+    for (const holding of [...state.holdings.long_term.values()]) {
+      if (!holding || holding.quantity <= 1e-9 || isDefensiveAnchorSymbol(holding.symbol)) continue;
+      const mark = this.resolveLongTermMark(holding, barsByKey, nowMs);
+      if (!mark) continue;
+      const currentValue = holding.quantity * mark.price;
+      if (currentValue > singleCoreCapUsd * LONG_TERM_SINGLE_CAP_TRIM_BUFFER) {
+        const sold = await this.trimLongTermHolding(
+          userId,
+          state,
+          holding,
+          mark.price,
+          currentValue - singleCoreCapUsd,
+          MIN_ORDER_NOTIONAL_USD,
+          `长线单仓超限减仓 (超过长期预算 ${Math.round(LONG_TERM_SINGLE_CORE_CAP_PCT * 100)}% 上限)`,
+          mark.timestamp,
+          warnings,
+        );
+        if (sold) trimmedAny = true;
+      }
+    }
+
+    // 3. Enforce sleeve-level budget cap (60% of total equity, with 5% hysteresis buffer)
+    let currentAllocated = this.computeSleeveAllocatedUsd(state, 'long_term');
+    if (currentAllocated <= longTermBudgetUsd * LONG_TERM_SLEEVE_TRIM_BUFFER) {
+      return trimmedAny;
+    }
+
+    const heldCoreCount = [...state.holdings.long_term.values()]
+      .filter(h => h.quantity > 1e-9 && !isDefensiveAnchorSymbol(h.symbol))
+      .length;
+    const fallbackCoreTargetUsd = heldCoreCount > 0
+      ? Math.min(coreBudgetUsd / heldCoreCount, singleCoreCapUsd)
+      : 0;
+
+    const overweightEntries: Array<{
+      holding: InternalPositionMeta;
+      price: number;
+      timestamp: number;
+      overweightUsd: number;
+      isDefensive: boolean;
+      targetUsd: number;
+    }> = [];
+
+    for (const [key, holding] of state.holdings.long_term.entries()) {
+      if (!holding || holding.quantity <= 1e-9) continue;
+      const mark = this.resolveLongTermMark(holding, barsByKey, nowMs);
+      if (!mark) continue;
+      const currentValue = holding.quantity * mark.price;
+      const isDefensive = isDefensiveAnchorSymbol(holding.symbol);
+      const targetUsd = isDefensive
+        ? (defensiveTargetUsdByKey.get(key) ?? currentValue)
+        : (selectedCoreTargetByKey.get(key) ?? fallbackCoreTargetUsd);
+      const overweightUsd = currentValue - targetUsd;
+      if (overweightUsd >= MIN_ORDER_NOTIONAL_USD) {
+        overweightEntries.push({
+          holding,
+          price: mark.price,
+          timestamp: mark.timestamp,
+          overweightUsd,
+          isDefensive,
+          targetUsd,
+        });
+      }
+    }
+
+    // Trim core equities above target first, then any remaining defensive excess
+    overweightEntries.sort((a, b) => {
+      if (a.isDefensive !== b.isDefensive) return a.isDefensive ? 1 : -1;
+      return b.overweightUsd - a.overweightUsd;
+    });
+
+    for (const entry of overweightEntries) {
+      const remainingExcess = currentAllocated - longTermBudgetUsd;
+      if (remainingExcess < MIN_ORDER_NOTIONAL_USD) break;
+      const sold = await this.trimLongTermHolding(
+        userId,
+        state,
+        entry.holding,
+        entry.price,
+        Math.min(entry.overweightUsd, remainingExcess),
+        entry.targetUsd > 0 ? MIN_ORDER_NOTIONAL_USD : 0,
+        `长线预算超配减仓 (目标总仓位 ${LONG_TERM_BUDGET_PCT}%)`,
+        entry.timestamp,
+        warnings,
+      );
+      if (sold) {
+        trimmedAny = true;
+        currentAllocated = this.computeSleeveAllocatedUsd(state, 'long_term');
+      }
+    }
+
+    // Proportional backstop if sleeve still exceeds budget + buffer (e.g. heavy manual overweight across few symbols)
+    if (currentAllocated > longTermBudgetUsd * LONG_TERM_SLEEVE_TRIM_BUFFER) {
+      const remainingExcess = currentAllocated - longTermBudgetUsd;
+      const ratio = currentAllocated > 0 ? Math.min(1, remainingExcess / currentAllocated) : 0;
+      const holdingsBySize = [...state.holdings.long_term.values()]
+        .filter(h => h.quantity > 1e-9)
+        .map(holding => {
+          const mark = this.resolveLongTermMark(holding, barsByKey, nowMs);
+          return mark ? { holding, ...mark, value: holding.quantity * mark.price } : null;
+        })
+        .filter((x): x is { holding: InternalPositionMeta; price: number; timestamp: number; value: number } => x !== null)
+        .sort((a, b) => b.value - a.value);
+
+      for (const item of holdingsBySize) {
+        const stillExcess = currentAllocated - longTermBudgetUsd;
+        if (stillExcess < MIN_ORDER_NOTIONAL_USD) break;
+        const sold = await this.trimLongTermHolding(
+          userId,
+          state,
+          item.holding,
+          item.price,
+          Math.min(item.value * ratio, stillExcess),
+          MIN_ORDER_NOTIONAL_USD,
+          `长线预算超配减仓 (目标总仓位 ${LONG_TERM_BUDGET_PCT}%)`,
+          item.timestamp,
+          warnings,
+        );
+        if (sold) {
+          trimmedAny = true;
+          currentAllocated = this.computeSleeveAllocatedUsd(state, 'long_term');
+        }
+      }
+    }
+
+    return trimmedAny;
   }
 
   private async processShortTermExits(

@@ -1294,6 +1294,110 @@ describe('DualSleevePaperEngine isolation & logic', () => {
     expect(after.sleeves.short_term.positions[0]?.quantity).toBe(50);
     expect(after.sleeves.short_term.trades.filter(t => t.side === 'sell')).toHaveLength(0);
   });
+
+  it('trims overweight long-term core holdings back within 60% budget and 30% single-cap without touching short-term overlap', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    await trader.reset('rebalance-user', { initialCapital: 100000, commissionBps: 0, slippageBps: 0 });
+    // Gentle oscillating uptrend for AMZN.US: Close > EMA20 > EMA120 (long-term hold) without RSI > 70 or KDJ/MACD death cross (short-term hold)
+    const amznCloses = Array.from({ length: 140 }, (_, i) =>
+      Number((200 + i * 0.25 + (i % 4 === 2 ? -1.4 : i % 4 === 3 ? 0.8 : 0.2)).toFixed(2)),
+    );
+    const amznBars = makeBars(amznCloses, { spreadPct: 0.002 });
+    const amznLatest = amznBars[amznBars.length - 1].close;
+
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore: new InMemoryDualSleeveStateStore(),
+      fetchMacroOverview: async () => makeMacroOverview(59, 'warn', '温和放缓 · 筑底观察'),
+      fetchCandlesticks: async (symbol, market) => {
+        if (symbol === 'SGOV.US' && market === 'us') return uptrendBars(100, 140, 0.01);
+        if (symbol === 'GC=F' && market === 'commodity') return uptrendBars(3600, 140, 2);
+        if (symbol === 'AMZN.US' && market === 'us') return amznBars;
+        if (symbol === 'META.US' && market === 'us') return uptrendBars(700, 140, 0.3);
+        if (symbol === 'AAPL.US' && market === 'us') return uptrendBars(330, 140, 0.15);
+        if (symbol === 'NVDA.US' && market === 'us') return swingBuyBars();
+        return [];
+      },
+      fetchQuote: async () => null,
+    });
+
+    // Simulate legacy overweight long_term sleeve (~$79k / 131% of $60k budget) + overlapping short_term AMZN.US
+    await engine.placeSleeveOrder('rebalance-user', {
+      sleeve: 'long_term', symbol: 'AMZN.US', market: 'us', side: 'buy', notionalUsd: 24000, price: amznLatest,
+    });
+    await engine.placeSleeveOrder('rebalance-user', {
+      sleeve: 'long_term', symbol: 'META.US', market: 'us', side: 'buy', notionalUsd: 20000, price: 700,
+    });
+    await engine.placeSleeveOrder('rebalance-user', {
+      sleeve: 'long_term', symbol: 'AAPL.US', market: 'us', side: 'buy', notionalUsd: 16000, price: 320,
+    });
+    await engine.placeSleeveOrder('rebalance-user', {
+      sleeve: 'long_term', symbol: 'SGOV.US', market: 'us', side: 'buy', notionalUsd: 11000, price: 100,
+    });
+    await engine.placeSleeveOrder('rebalance-user', {
+      sleeve: 'long_term', symbol: 'GC=F', market: 'commodity', side: 'buy', notionalUsd: 8000, price: 3600,
+    });
+    await engine.placeSleeveOrder('rebalance-user', {
+      sleeve: 'short_term', symbol: 'AMZN.US', market: 'us', side: 'buy', quantity: 50, price: amznLatest,
+    });
+    await engine.placeSleeveOrder('rebalance-user', {
+      sleeve: 'short_term', symbol: 'CL=F', market: 'commodity', side: 'buy', notionalUsd: 8900, price: 80,
+    });
+
+    const before = await engine.getStatus('rebalance-user');
+    expect(before.sleeves.long_term.utilizationPct).toBeGreaterThan(120);
+    expect(before.accountSummary.cash).toBeLessThan(2000);
+
+    const after = await engine.runCycle('rebalance-user');
+
+    expect(after.sleeves.long_term.utilizationPct).toBeLessThanOrEqual(105);
+    expect(after.sleeves.long_term.allocatedUsd).toBeLessThanOrEqual(after.sleeves.long_term.budgetUsd * 1.05);
+    const singleCapUsd = after.sleeves.long_term.budgetUsd * 0.30;
+    for (const pos of after.sleeves.long_term.positions) {
+      if (pos.symbol !== 'SGOV.US' && pos.symbol !== 'GC=F') {
+        expect(pos.marketValue).toBeLessThanOrEqual(singleCapUsd * 1.1 + 1);
+      }
+    }
+
+    // Overlapping short-term AMZN.US position must remain intact while freed cash funds short_term NVDA.US swing entry
+    const stAmzn = after.sleeves.short_term.positions.find(p => p.symbol === 'AMZN.US');
+    expect(stAmzn).toBeDefined();
+    expect(stAmzn!.quantity).toBeCloseTo(50, 4);
+    expect(after.sleeves.long_term.positions.some(p => p.symbol === 'AMZN.US')).toBe(true);
+    expect(after.sleeves.short_term.positions.some(p => p.symbol === 'NVDA.US')).toBe(true);
+
+    engine.stopAll();
+  });
+
+  it('trims a single oversized long-term core holding exceeding 30% of sleeve budget even when total sleeve is under budget', async () => {
+    const trader = new PaperTrader(new InMemoryPaperAccountStore());
+    await trader.reset('single-cap-user', { initialCapital: 100000, commissionBps: 0, slippageBps: 0 });
+    const engine = new DualSleevePaperEngine({
+      trader,
+      stateStore: new InMemoryDualSleeveStateStore(),
+      fetchMacroOverview: async () => makeMacroOverview(70, 'pos', '宏观扩张'),
+      fetchCandlesticks: async (symbol, market) => {
+        if (symbol === 'AMZN.US' && market === 'us') return uptrendBars(250, 140, 0.3);
+        if (symbol === 'SGOV.US' && market === 'us') return uptrendBars(100, 140, 0.01);
+        if (symbol === 'GC=F' && market === 'commodity') return uptrendBars(2400, 140, 1.5);
+        return [];
+      },
+      fetchQuote: async () => null,
+    });
+
+    // Long-term sleeve has only $25,000 total (< $60k budget), but all in AMZN.US (> 30% * 1.1 = $19,800 single cap)
+    await engine.placeSleeveOrder('single-cap-user', {
+      sleeve: 'long_term', symbol: 'AMZN.US', market: 'us', side: 'buy', notionalUsd: 25000, price: 250,
+    });
+
+    const after = await engine.runCycle('single-cap-user', { scope: 'long_term' });
+    const amznPos = after.sleeves.long_term.positions.find(p => p.symbol === 'AMZN.US');
+    expect(amznPos).toBeDefined();
+    const singleCapUsd = after.sleeves.long_term.budgetUsd * 0.30;
+    expect(amznPos!.marketValue).toBeLessThanOrEqual(singleCapUsd * 1.05 + 50);
+
+    engine.stopAll();
+  });
 });
 
 describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () => {
