@@ -33,6 +33,20 @@
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
   const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
   const directory = /\bprofile and biography\b|简介和传记|个人简历|^Bloomberg (?:Talks|TV|Radio|Podcasts?)\b/i;
+  const videoPromoUrl = /(?:^https?:\/\/[^/]*videonest\.co\/|\/(?:news\/)?(?:videos?|podcasts?)\/)/i;
+  const genericSectionStub = /^(?:latest\s+news|breaking\s+news|top\s+stories|world\s+news|business\s+news|markets?\s+news|latest\s+from\s+(?:cnbc|reuters|bloomberg|wsj|ft|marketwatch)|最新消息|突发新闻|头条新闻|财经要闻)$/iu;
+  const trailingPublisherLead = /\s+(?:reuters|cnbc|bloomberg(?:\.com)?|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei(?:\s+asia)?|scmp)\s*$/i;
+  const weatherAlert = /\b(?:tropical\s+cyclones?|cyclones?|typhoons?|hurricanes?|tropical\s+storms?|severe\s+storms?|blizzards?|heatwaves?|cold\s+snaps?|weather\s+(?:warning|advisory|alert|forecast))\b|(?:热带气旋|气旋|台风|飓风|热带风暴|强对流|暴雪|暴雨|寒潮|高温)(?:正在|酝酿|生成|逼近|登陆|预警|来袭|黄色|橙色|红色|蓝色)/iu;
+  const weatherMarketContext = /\b(?:stocks?|shares?|listed|company|corp\.?|inc\.?|ltd\.?|plc|etf|oil|crude|brent|wti|gas|lng|refiner(?:y|ies)|pipeline|mine|mining|coal|iron\s+ore|copper|gold|lithium|semiconductor|fab|factory|plant|grains?|corn|wheat|soybeans?|coffee|cocoa|sugar|orange\s+juice|crops?|harvest|port|ports|shipping|freight|airline|airport|power\s+grid|outage|halted|suspended|shutdown|shut\s+in|evacuat(?:e[sd]?|ing)|supply|exports?|imports?|output|production|insur(?:ance|er)|reinsur(?:er|ance)|damage|billion|million|economic\s+loss|gdp)\b|股市|股价|公司|集团|上市|原油|石油|天然气|液化天然气|炼油厂|管道|矿山|煤矿|铁矿|铜矿|黄金|锂矿|芯片|晶圆厂|工厂|农产品|玉米|小麦|大豆|咖啡|可可|蔗糖|收成|港口|航运|货运|机场|航空|电网|停电|停产|停工|暂停|撤离|供应|出口|进口|产量|保险|再保险|损失|亿美元|亿元/i;
+  const routineDiplomacy = /\b(?:osce|unesco|council\s+of\s+europe|inter-?parliamentary)\b|(?:欧安组织|联合国教科文组织|欧洲委员会|议会联盟)|(?:agrees?|adopts?|approves?|backs?)\s+(?:a\s+)?(?:four|five|multi)-?year\s+plan\s+for\s+(?:future\s+)?chairs?\b|同意.{0,12}未来主席的.{0,8}计划/iu;
+  const diplomacyMarketContext = /\b(?:tariffs?|sanctions?|trade|export|import|oil|gas|energy|ceasefire|truce|missile|air\s*strike|invasion|troops|war|central\s+bank|inflation|gdp|budget|debt|stocks?|shares?|billion|million|company|corp\.?|inc\.?)\b|关税|制裁|贸易|出口|进口|石油|原油|天然气|能源|停火|导弹|空袭|入侵|战争|央行|通胀|债务|股市|股价|亿美元|亿元|公司/i;
+  const cleanLeadLine = text =>
+    (text || '').replace(/&nbsp;/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().replace(trailingPublisherLead, '').trim();
+  const isSectionStub = (item, headlines) => {
+    if (headlines.some(h => genericSectionStub.test(cleanLeadLine(h)))) return true;
+    const firstLine = cleanLeadLine((item.content || '').split('\n')[0]);
+    return Boolean(firstLine && genericSectionStub.test(firstLine));
+  };
   const routineDividendMaterial = /\b(?:special|extraordinary|supplemental|raises?|raised|raising|boosts?|boosted|hikes?|hiked|increases?|increased|cuts?|cut|cutting|slashes?|slashed|reduces?|reduced|suspends?|suspended|omits?|omitted|eliminates?|eliminated|initiates?|initiated|resumes?|resumed|reinstates?|reinstated|billion|million)\b|\d+(?:\.\d+)?\s*%|特别|额外|上调|提高|增派|增加|下调|削减|减少|暂停|中止|取消|首次|恢复|亿元|亿美元|万美元/i;
   const routineDividend = /\b(?:declares?|announces?)\s+(?:(?:a|an|its)\s+)?(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?\s+(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:dividends?|distributions?)|(?:dividends?|distributions?)\s+(?:of\s+)?(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?)|宣布(?:派发|发放)?(?:季度|月度|年度|半年度|中期|常规|现金)?(?:股息|派息|分红|分配)(?:为)?\s*(?:每股)?\s*\d+(?:\.\d+)?\s*(?:美元|港元|港币|元|欧元|英镑|加元)/iu;
   const isRoutineDividendNotice = headlines =>
@@ -91,8 +105,18 @@
       return { pass: false, reason: 'social_fluff', category: 'commentary' };
     }
     if (isVipNews(item)) return { pass: true, category: 'vip' };
-    if (headlines.some(title => directory.test(title)) || /\/news\/(?:videos|podcasts)\//i.test(item.url || '')) {
+    if (headlines.some(title => directory.test(title)) || videoPromoUrl.test(item.url || '')) {
       return { pass: false, reason: 'profile_or_show' };
+    }
+    if (isSectionStub(item, headlines)) {
+      return { pass: false, reason: 'section_or_topic_stub' };
+    }
+    const combinedText = `${headlines.join('\n')}\n${content}`;
+    if (headlines.some(h => weatherAlert.test(h)) && !weatherMarketContext.test(combinedText)) {
+      return { pass: false, reason: 'non_financial_weather' };
+    }
+    if (headlines.some(h => routineDiplomacy.test(h)) && !diplomacyMarketContext.test(combinedText)) {
+      return { pass: false, reason: 'non_financial_diplomacy' };
     }
     if (isRoutineDividendNotice(headlines)) {
       return { pass: false, reason: 'routine_dividend_notice', category: 'pr' };
