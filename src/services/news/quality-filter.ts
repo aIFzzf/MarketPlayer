@@ -95,6 +95,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     /(?:我的(?:妻子|丈夫|老公|老婆|父母|孩子)|我压力很大|谁是对的|该怎么办[？?]?$)|\b(?:my\s+(?:wife|husband|partner|fianc[eé]e?|kids)\s+wants?\s+to\s+buy|who['’]?s\s+right\??|dear\s+(?:penny|moneyist)|the\s+moneyist)\b/iu,
   ],
   [
+    'personal_finance_advice',
+    /\b(?:i\s+have\s+(?:a\s+)?\$[\d,.]+(?:-[a-z]+)*\s+(?:income|salary|in\s+debt|debt|saved|savings)|how\s+do\s+i\s+(?:dig\s+myself\s+out|get\s+out\s+of\s+debt|pay\s+off|afford\s+to\s+retire)|at\s+\d{2}\s*,?\s*how\s+do\s+i|(?:can|should)\s+retirees?\b[^?!\n]{0,80}\b(?:risking\s+(?:their|your)\s+savings|without\s+risking))\b|(?:^|[:：]\s*[“"'‘]?)\s*what\s+to\s+do\s+(?:if|when)\s+(?:your|you)\b|(?:如果|当).{0,16}(?:个人数据|隐私|账号|密码|银行卡|身份信息).{0,16}(?:被黑客|被盗|窃取|泄露).{0,12}该怎么办|退休人员可以在不冒.{0,12}(?:风险|储蓄)/iu,
+  ],
+  [
     'unnamed_listicle_clickbait',
     /\b\d+\s+(?:[a-z]+\s+){0,3}(?:stocks?|giants?|companies|etfs?|picks?|names?|losers?|winners?)\b.{0,50}\b(?:1|one)\s+(?:of\s+them\s+)?(?:just\s+)?(?:jumped|surged|soared|plunged|dropped|fell|rose)\b|\d+\s*个[^，。]{1,20}(?:巨头|股票|公司|标的).{0,24}(?:其中\s*1\s*个|有\s*1\s*只)/i,
   ],

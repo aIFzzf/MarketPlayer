@@ -83,6 +83,20 @@ describe('news filtering', () => {
     entries.set(`ai:daily:calls:${new Date().toISOString().split('T')[0]}`, '10');
     expect((await preFilter(item)).reason).toBe('daily_call_limit_reached');
   });
+
+  it('hard-rejects personal finance advice and consumer how-to columns in preFilter', async () => {
+    expect(await preFilter({
+      market: 'us',
+      source: 'marketwatch',
+      title: '‘I work full time’: I have a $4,000-a-month income and $146,000 in debt. At 69, how do I dig myself out of this hole?',
+    })).toEqual({ pass: false, reason: 'personal_finance_advice' });
+
+    expect(await preFilter({
+      market: 'us',
+      source: 'yahoo_finance_us',
+      title: 'Vodafone cyber attack: What to do if your personal data is stolen by hackers',
+    })).toEqual({ pass: false, reason: 'personal_finance_advice' });
+  });
 });
 
 describe('news fetcher', () => {

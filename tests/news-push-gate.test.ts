@@ -1570,3 +1570,53 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Personal Finance Advice, Consumer How-To, and Trefis Clickbait Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'MarketWatch personal debt Q&A column',
+      {
+        source: 'marketwatch',
+        title: '‘I work full time’: I have a $4,000-a-month income and $146,000 in debt. At 69, how do I dig myself out of this hole?',
+        market: 'us',
+      },
+    ],
+    [
+      'Consumer cyber-attack how-to advice (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Vodafone cyber attack: What to do if your personal data is stolen by hackers',
+        market: 'us',
+      },
+    ],
+    [
+      'Consumer cyber-attack how-to advice (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '沃达丰网络攻击：如果您的个人数据被黑客窃取该怎么办',
+        content: '原始标题: Vodafone cyber attack: What to do if your personal data is stolen by hackers',
+        market: 'us',
+      },
+    ],
+    [
+      'Trefis retiree savings clickbait',
+      {
+        source: 'yahoo_finance_us',
+        title: '退休人员可以在不冒储蓄风险的情况下拥有 Anthropic 吗？',
+        content: '原始标题: Can Retirees Own Anthropic Without Risking Their Savings?',
+        url: 'https://www.trefis.com/stock/ant/articles/638659/can-retirees-own-anthropic-without-risking-their-savings/2026-12-27',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});

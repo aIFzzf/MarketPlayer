@@ -18,7 +18,8 @@
   const marketResearchReport = /\b(?:global\s+(?:market|strategic\s+business|industry)\s+report(?:\s+\d{4}(?:[-–]\d{4})?)?|market\s+(?:size|forecast|share)\s+report)\b|全球(?:战略业务|市场|行业)报告|\b(?:researchandmarkets(?:\.com)?|marketsandmarkets|grandviewresearch|mordorintelligence|technavio|reportlinker)\b/i;
   const partnership = /\bpartners? with\b/i;
   const dealSize = /(?:[$€£¥]\s*\d[\d,.]*|\b\d[\d,.]*\s*(?:billion|million|trillion)\b|\d[\d,.]*\s*(?:亿|万)\s*(?:美元|元|港元)|\b(?:USD|EUR|GBP|CNY)\s*\d[\d,.]*)/i;
-  const retailSource = /motley[\s.-]*fool|\bfool\.com\b|seeking[\s.-]*alpha|investor[\s.-]*place|tip[\s.-]*ranks|zacks|24\s*\/\s*7\s*wall\s*st|247wallst/i;
+  const retailSource = /motley[\s.-]*fool|\bfool\.com\b|seeking[\s.-]*alpha|investor[\s.-]*place|tip[\s.-]*ranks|zacks|24\s*\/\s*7\s*wall\s*st|247wallst|\btrefis(?:\.com)?\b/i;
+  const personalAdvice = /\b(?:i\s+have\s+(?:a\s+)?\$[\d,.]+(?:-[a-z]+)*\s+(?:income|salary|in\s+debt|debt|saved|savings)|how\s+do\s+i\s+(?:dig\s+myself\s+out|get\s+out\s+of\s+debt|pay\s+off|afford\s+to\s+retire)|at\s+\d{2}\s*,?\s*how\s+do\s+i|(?:can|should)\s+retirees?\b[^?!\n]{0,80}\b(?:risking\s+(?:their|your)\s+savings|without\s+risking))\b|(?:^|[:：]\s*[“"'‘]?)\s*what\s+to\s+do\s+(?:if|when)\s+(?:your|you)\b|(?:如果|当).{0,16}(?:个人数据|隐私|账号|密码|银行卡|身份信息).{0,16}(?:被黑客|被盗|窃取|泄露).{0,12}该怎么办|退休人员可以在不冒.{0,12}(?:风险|储蓄)/iu;
   const opinionSource = /market[\s.-]*watch|市场观察/i;
   const sentiment = /\b(analyst(?:s)?|bullish|bearish|optimis(?:m|tic)|pessimis(?:m|tic))\b|分析师|看好|看空|乐观|悲观/i;
   const catalysts = [
@@ -102,6 +103,9 @@
     if (!headlines.length) return { pass: false, reason: 'missing_title' };
 
     // Format and intent outrank incidental catalyst words in a commentary title.
+    if (headlines.some(text => personalAdvice.test(text))) {
+      return { pass: false, reason: 'personal_finance_advice', category: 'commentary' };
+    }
     if (explainer.test(headline) || headlines.some(text => explainer.test(text) || chineseExplainer.test(text)) || opinion.test(headline)) {
       return { pass: false, reason: 'commentary_or_explainer', category: 'commentary' };
     }

@@ -241,4 +241,81 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    {
+      title: '‘I work full time’: I have a $4,000-a-month income and $146,000 in debt. At 69, how do I dig myself out of this hole?',
+      source: 'marketwatch',
+      url: 'https://www.marketwatch.com/story/i-work-full-time-im-69-have-a-4-000-a-month-income-and-146-000-in-debt-how-do-i-recover-5d2af4ac',
+    },
+    {
+      title: 'Vodafone cyber attack: What to do if your personal data is stolen by hackers',
+      source: 'yahoo_finance_us',
+      url: 'https://www.independent.co.uk/tech/vodafone-cyber-attack-data-breach-email-b3108844.html',
+    },
+    {
+      title: '沃达丰网络攻击：如果您的个人数据被黑客窃取该怎么办',
+      content: '原始标题: Vodafone cyber attack: What to do if your personal data is stolen by hackers',
+      source: 'yahoo_finance_us',
+    },
+    {
+      title: 'Can Retirees Own Anthropic Without Risking Their Savings?',
+      source: 'yahoo_finance_us',
+      url: 'https://www.trefis.com/stock/ant/articles/638659/can-retirees-own-anthropic-without-risking-their-savings/2026-12-27',
+    },
+    {
+      title: '退休人员可以在不冒储蓄风险的情况下拥有 Anthropic 吗？',
+      content: '原始标题: Can Retirees Own Anthropic Without Risking Their Savings?',
+      source: 'yahoo_finance_us',
+      url: 'https://www.trefis.com/stock/ant/articles/638659/can-retirees-own-anthropic-without-risking-their-savings/2026-12-27',
+    },
+  ])('rejects personal debt Q&A, consumer cyber how-to advice, and retiree savings clickbait at ingestion: %j', item => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'personal_finance_advice', category: 'commentary' });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'personal_finance_advice' });
+  });
+
+  it('recognizes trefis.com as a retail opinion source while keeping genuine cyber breach and earnings reports', () => {
+    expect(isHighSignalNews({
+      title: 'Anthropic valuation and long-term outlook for patient investors',
+      source: 'yahoo_finance_us',
+      url: 'https://www.trefis.com/stock/ant/articles/638659/outlook',
+    })).toMatchObject({ pass: false, reason: 'retail_opinion_source', category: 'commentary' });
+
+    expect(isHighSignalNews({
+      title: 'Vodafone suffers cyber breach affecting 2M corporate accounts',
+      source: 'reuters',
+    }).pass).toBe(true);
+    expect(isHighSignalNews({
+      title: 'Vodafone reports €12B revenue and raises guidance',
+      source: 'reuters',
+    }).pass).toBe(true);
+  });
+
+  it('blocks English consumer cyber how-to and MarketWatch personal debt Q&A before translation in runUSStockFetch', async () => {
+    jest.mocked(newsService.fetchNews).mockResolvedValue({
+      items: [
+        {
+          source: 'yahoo_finance_us',
+          title: 'Vodafone cyber attack: What to do if your personal data is stolen by hackers',
+          url: 'https://www.independent.co.uk/tech/vodafone-cyber-attack-data-breach-email-b3108844.html',
+          market: 'us',
+        },
+        {
+          source: 'marketwatch',
+          title: '‘I work full time’: I have a $4,000-a-month income and $146,000 in debt. At 69, how do I dig myself out of this hole?',
+          url: 'https://www.marketwatch.com/story/i-work-full-time-im-69-have-a-4-000-a-month-income-and-146-000-in-debt-how-do-i-recover-5d2af4ac',
+          market: 'us',
+        },
+      ],
+      source: 'rss',
+      fetchedAt: new Date(),
+    });
+    jest.mocked(translateNewsItemsToChinese).mockResolvedValue([]);
+
+    expect(await runUSStockFetch()).toBe(0);
+    expect(translateNewsItemsToChinese).toHaveBeenCalledWith([]);
+    expect(createNewsItem).not.toHaveBeenCalled();
+    expect(enqueueNewsItem).not.toHaveBeenCalled();
+  });
 });
