@@ -219,8 +219,21 @@ function parseDollarSizeMillions(text: string): number {
 
 const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
 
+// Explicit calendar-year cumulative stock gains/losses (e.g. "is up 27.5% in 2026" / "2026 年股价上涨 27.5%"),
+// excluding full calendar dates ("2026年12月...") and intraday session moves.
+const INTRADAY_MOVE_MARKER_RE = /\b(?:today|intraday|this\s+(?:morning|afternoon)|after[- ]hours|pre[- ]market)\b|今日|今天|当日|单日|盘中|盘前|盘后/i;
+const CALENDAR_YEAR_MOVE_RE = /(?:在\s*)?20\d{2}\s*年(?!\s*\d{1,2}\s*月)[^\n。；;]{0,24}(?:股价|股票|以来|至今|全年)?[^\n。；;]{0,12}(?:已|累计|共)?(?:上涨|下跌|大涨|大跌|飙升|暴跌|涨幅|跌幅|累涨|累跌|涨|跌)\s*(?:逾|超|近|超过)?\s*\d+(?:\.\d+)?[%％]|\b(?:is|are|was|were|up|down|gained|lost|rose|fell|dropped|surged|plunged|rallied|slumped|climbed|slid)\b.{0,45}\b\d+(?:\.\d+)?%\s+(?:so\s+far\s+)?in\s+20\d{2}\b|\bin\s+20\d{2}\b.{0,45}\b(?:up|down|gained|lost|rose|fell|dropped|surged|plunged|rallied|slumped|climbed|slid)\s+(?:about\s+|nearly\s+|over\s+|more\s+than\s+)?\d+(?:\.\d+)?%/i;
+
+// Pre-report/pre-earnings pundit expectations & multi-year analyst projections that must not trigger push alerts.
+const PRE_REPORT_PREVIEW_RE = /\b(?:must|needs?\s+to|has\s+to)\s+(?:show|prove|demonstrate|convince|deliver)\b|(?:报告|财报|业绩)\s*(?:必须|需要|亟需)\s*(?:显示|证明|交出|体现)|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|到\s*20(?:2[89]|3\d|4\d)\s*年[^\n。；;]{0,28}(?:将达到|有望达到|预计|将达|收入|营收)/iu;
+
+function isTrailingWindowMove(text: string): boolean {
+  if (TRAILING_WINDOW_MOVE_RE.test(text)) return true;
+  return !INTRADAY_MOVE_MARKER_RE.test(text) && CALENDAR_YEAR_MOVE_RE.test(text);
+}
+
 function hasMajorPriceMove5Pct(text: string): boolean {
-  if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
+  if (isTrailingWindowMove(text)) return false;
   return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
 }
 
@@ -507,6 +520,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
   const hasSpeculation = cleanedHeadlines.some(h =>
     PUSH_SPECULATION_RE.test(h)
+    || PRE_REPORT_PREVIEW_RE.test(h)
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
     || POLITICAL_CB_JAWBONING_RE.test(h)
     || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),

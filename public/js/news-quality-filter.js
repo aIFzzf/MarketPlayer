@@ -37,7 +37,9 @@
   const routineDividend = /\b(?:declares?|announces?)\s+(?:(?:a|an|its)\s+)?(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?\s+(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:dividends?|distributions?)|(?:dividends?|distributions?)\s+(?:of\s+)?(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?)|宣布(?:派发|发放)?(?:季度|月度|年度|半年度|中期|常规|现金)?(?:股息|派息|分红|分配)(?:为)?\s*(?:每股)?\s*\d+(?:\.\d+)?\s*(?:美元|港元|港币|元|欧元|英镑|加元)/iu;
   const isRoutineDividendNotice = headlines =>
     headlines.some(h => routineDividend.test(h)) && !headlines.some(h => routineDividendMaterial.test(h));
-  const speculation = /\b(?:could|might|may soon|rumou?rs?|reportedly|in talks|predictions?|forecasts? for|preview|expected to|price target|worried|urges?|calls for|threatens? to|argues?|support for|what's next|investors? should)\b|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|可能|敦促|要求(?:降息|加息)|的理由|的支持|担心|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|[?？]/i;
+  const speculation = /\b(?:could|might|may soon|rumou?rs?|reportedly|in talks|predictions?|forecasts? for|preview|expected to|price target|worried|urges?|calls for|threatens? to|argues?|support for|what's next|investors? should|(?:must|needs? to|has to)\s+(?:show|prove|demonstrate|convince|deliver))\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|可能|敦促|要求(?:降息|加息)|的理由|的支持|担心|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|(?:报告|财报|业绩)\s*(?:必须|需要|亟需)\s*(?:显示|证明|交出|体现)|到\s*20(?:2[89]|3\d|4\d)\s*年[^\n。；;]{0,28}(?:将达到|有望达到|预计|将达|收入|营收)|[?？]/i;
+  const intradayMoveMarker = /\b(?:today|intraday|this\s+(?:morning|afternoon)|after[- ]hours|pre[- ]market)\b|今日|今天|当日|单日|盘中|盘前|盘后/i;
+  const calendarYearMove = /(?:在\s*)?20\d{2}\s*年(?!\s*\d{1,2}\s*月)[^\n。；;]{0,24}(?:股价|股票|以来|至今|全年)?[^\n。；;]{0,12}(?:已|累计|共)?(?:上涨|下跌|大涨|大跌|飙升|暴跌|涨幅|跌幅|累涨|累跌|涨|跌)\s*(?:逾|超|近|超过)?\s*\d+(?:\.\d+)?[%％]|\b(?:is|are|was|were|up|down|gained|lost|rose|fell|dropped|surged|plunged|rallied|slumped|climbed|slid)\b.{0,45}\b\d+(?:\.\d+)?%\s+(?:so\s+far\s+)?in\s+20\d{2}\b/i;
   // Require an event in the headline. Body keywords, source prestige and AI
   // summaries alone never qualify a story for external delivery.
   const priorityRules = [
@@ -69,7 +71,11 @@
     const headlines = [item.title, original].filter(Boolean);
     if (headlines.some(title => speculation.test(title))) return { pass: false, reason: 'speculation' };
     for (const [category, subject, evidence] of priorityRules) {
-      if (headlines.some(title => subject.test(title) && (!evidence || evidence.test(title)))) return { pass: true, category };
+      if (headlines.some(title => {
+        if (!subject.test(title) || (evidence && !evidence.test(title))) return false;
+        if (category === 'market' && !intradayMoveMarker.test(title) && calendarYearMove.test(title)) return false;
+        return true;
+      })) return { pass: true, category };
     }
     return { pass: false, reason: 'no_material_event' };
   }

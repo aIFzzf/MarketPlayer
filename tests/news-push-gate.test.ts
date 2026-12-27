@@ -1570,3 +1570,74 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Calendar-Year Cumulative Move and Pre-Report Preview Push Guard', () => {
+  const calendarYearFalsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Apple 2026 YTD move + January report preview ("must show")',
+      {
+        source: 'yahoo_finance_us',
+        title: '苹果 2026 年股价上涨 27.5%。其 1 月份报告必须显示内存压力已达顶峰',
+        content: 'Key TakeawaysApple shares are up 27. 5% in 2026 heading into the final trading days.\n\n原始标题: Apple Is Up 27.5% in 2026. Its January Report Must Show the Memory Squeeze Is Peaking',
+        url: 'https://www.tikr.com/blog/apple-is-up-27-5-in-2026-its-january-report-must-show-the-memory-squeeze-is-peaking?ref=yahoofinance',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ],
+    [
+      'Meta 2026 YTD move + Evercore 2030 revenue projection',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Muse Hype 推动 Meta 在 2026 年上涨 13.3%。到 2030 年，Evercore 每年的收入将达到 450 亿美元',
+        content: 'Key TakeawaysMeta stock is up 13. 3% in 2026 and sits within 6% of its 52-week high.\n\n原始标题: Meta Is Up 13.3% in 2026 on Muse Hype. Evercore Sees $45 Billion a Year From It by 2030',
+        url: 'https://www.tikr.com/blog/meta-is-up-13-3-in-2026-on-muse-hype-evercore-sees-45-billion-a-year-from-it-by-2030?ref=yahoofinance',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Non-blog Reuters/Yahoo headline summarizing calendar-year return without intraday catalyst',
+      {
+        source: 'yahoo_finance_us',
+        title: '英伟达在 2026 年上涨 42.3%，市值稳居全球前列',
+        content: '原始标题: Nvidia Stock Gained 42.3% in 2026 as AI Spending Persisted',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+  ];
+
+  it.each(calendarYearFalsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows dated or intraday >=5% moves in the same year', () => {
+    const genuineMoves: Partial<NewsItem>[] = [
+      {
+        source: 'reuters',
+        title: '2026年12月28日苹果股价暴跌8%，因供应链中断预警',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+      {
+        source: 'reuters',
+        title: 'Apple shares plunge 8% today in 2026 after guidance cut',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ];
+
+    for (const item of genuineMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
