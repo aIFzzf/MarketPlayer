@@ -1522,6 +1522,34 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
         market: 'a',
       },
     ],
+    [
+      'Yahoo Finance syndicated Motley Fool credit-rating clickbait explainer',
+      {
+        source: 'yahoo_finance_us',
+        title: '标准普尔全球刚刚降低了英伟达的信用评级。这对 NVDA 股票实际上意味着什么',
+        content: 'S&P Global’s downgrade of Nvidia to an AA- rating raises fresh questions about governance and regulatory risks. What should investors do?\n\n原始标题: S&P Global Just Lowered Nvidia\'s Credit Rating. What It Actually Means for NVDA Stock',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Google News CNBC section hub stub',
+      {
+        source: 'cnbc',
+        title: '购物',
+        content: 'Shopify &nbsp;&nbsp; CNBC',
+        market: 'us',
+      },
+    ],
+    [
+      'Reuters non-financial landslide CCTV footage',
+      {
+        source: 'reuters',
+        title: '闭路电视录像显示印度尼西亚圣诞节发生山体滑坡',
+        content: 'CCTV footage shows Christmas Day landslide in Indonesia &nbsp;&nbsp; Reuters',
+        market: 'macro',
+      },
+    ],
   ];
 
   it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {

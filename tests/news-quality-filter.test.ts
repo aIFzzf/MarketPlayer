@@ -241,4 +241,60 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    {
+      source: 'cnbc',
+      title: 'Shopping',
+      content: 'Shopify &nbsp;&nbsp; CNBC',
+      url: 'https://news.google.com/rss/articles/cnbc-shopping',
+    },
+    {
+      source: 'cnbc',
+      title: '购物',
+      content: 'Shopify &nbsp;&nbsp; CNBC',
+      url: 'https://news.google.com/rss/articles/cnbc-shopping-zh',
+    },
+    {
+      source: 'reuters',
+      title: '蒙特利尔银行',
+      content: 'BMO.GO &nbsp;&nbsp; Reuters',
+      url: 'https://news.google.com/rss/articles/reuters-bmo-stub',
+    },
+    {
+      source: 'reuters',
+      title: '闭路电视录像显示印度尼西亚圣诞节发生山体滑坡',
+      content: 'CCTV footage shows Christmas Day landslide in Indonesia &nbsp;&nbsp; Reuters',
+      url: 'https://news.google.com/rss/articles/reuters-landslide-cctv',
+    },
+    {
+      source: 'yahoo_finance_us',
+      title: '标准普尔全球刚刚降低了英伟达的信用评级。这对 NVDA 股票实际上意味着什么',
+      content: 'S&P Global’s downgrade of Nvidia to an AA- rating raises fresh questions about governance and regulatory risks. What should investors do?\n\n原始标题: S&P Global Just Lowered Nvidia\'s Credit Rating. What It Actually Means for NVDA Stock',
+      url: 'https://finance.yahoo.com/news/sp-global-nvidia-means-nvda-stock.html',
+      symbols: ['NVDA'],
+    },
+  ])('filters observed section stub, disaster CCTV, and clickbait explainer leaks at ingestion: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+
+  it('preserves concise real news and market-relevant footage reports', () => {
+    expect(isHighSignalNews({
+      source: 'wsj',
+      title: 'Fed cuts rates by 25 bps',
+      content: 'Federal Reserve &nbsp;&nbsp; WSJ',
+    }).pass).toBe(true);
+    expect(isHighSignalNews({
+      source: 'reuters',
+      title: 'CCTV footage shows explosion halting crude pipeline at export port',
+      content: 'Crude oil exports suspended after port pipeline blast',
+    }).pass).toBe(true);
+    expect(isHighSignalNews({
+      source: 'reuters',
+      title: 'S&P Global lowers company credit rating to AA- amid debt surge',
+      content: 'Rating agency cites rising leverage following acquisition.',
+    }).pass).toBe(true);
+  });
 });
