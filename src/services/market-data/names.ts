@@ -162,6 +162,15 @@ export function parseTencentNames(body: string): Map<string, string> {
   return result;
 }
 
+function decodeTencentBody(data: unknown): string {
+  if (typeof data === 'string') return data;
+  if (data instanceof ArrayBuffer) return gbkDecoder.decode(new Uint8Array(data));
+  if (ArrayBuffer.isView(data)) {
+    return gbkDecoder.decode(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+  }
+  return '';
+}
+
 async function fetchTencentNames(codes: string[]): Promise<Map<string, string>> {
   if (!codes.length) return new Map();
   try {
@@ -170,8 +179,8 @@ async function fetchTencentNames(codes: string[]): Promise<Map<string, string>> 
       timeout: 2500,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MarketPlayer/1.0)' },
     });
-    const decoded = gbkDecoder.decode(new Uint8Array(data));
-    return parseTencentNames(decoded);
+    const decoded = decodeTencentBody(data);
+    return decoded ? parseTencentNames(decoded) : new Map();
   } catch {
     return new Map();
   }

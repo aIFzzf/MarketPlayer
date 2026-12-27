@@ -16,6 +16,7 @@ import { getPool, query, queryOne } from '../src/db/postgres';
 import { runMigrations } from '../src/db/migrations/runner';
 import { getQuote } from '../src/services/market-data';
 import { getMarketAnalysis } from '../src/services/market-data/analysis';
+import { clearNameCacheForTests, parseTencentNames, resolveChineseNames, toTencentCode } from '../src/services/market-data/names';
 import { toYahooSymbol } from '../src/services/market-data/public-fallback';
 import { newsService } from '../src/services/news/adapters/service';
 import { preFilter } from '../src/services/news/filter';
@@ -72,6 +73,7 @@ afterAll(async () => { await new Promise<void>(resolve => server.close(() => res
 
 beforeEach(() => {
   jest.resetAllMocks();
+  clearNameCacheForTests();
   watchlist.length = 0;
   news.length = 0;
   clock += 60_000;
@@ -166,7 +168,7 @@ it('searches Yahoo by company name with bounded requests and returns only suppor
     ['AAPL.US', 'us'], ['700.HK', 'hk'], ['600519.SH', 'a'], ['000001.SZ', 'a'], ['BRK.B.US', 'us'],
     ['SPY.US', 'us'], ['^GSPC', 'index'], ['BTC-USD', 'btc'], ['GC=F', 'commodity'], ['^FTSE', 'index'],
   ]);
-  expect(result.body.results[0]).toEqual({ symbol: 'AAPL.US', name: 'Apple Inc.', market: 'us', exchange: 'NASDAQ', type: 'EQUITY' });
+  expect(result.body.results[0]).toEqual({ symbol: 'AAPL.US', name: 'Apple Inc.', nameCn: '苹果', market: 'us', exchange: 'NASDAQ', type: 'EQUITY' });
   expect(result.body.results[3].name).toBe('000001.SZ');
   expect(axios.get).toHaveBeenCalledWith('https://query1.finance.yahoo.com/v1/finance/search', expect.objectContaining({
     params: { q: 'Apple Inc.', quotesCount: 10, newsCount: 0 }, timeout: 5000,
@@ -174,8 +176,20 @@ it('searches Yahoo by company name with bounded requests and returns only suppor
 });
 
 it('limits search results and preserves an empty successful search', async () => {
-  jest.mocked(axios.get).mockResolvedValueOnce({ data: { quotes: Array.from({ length: 15 }, (_, i) => ({ symbol: `STOCK${i}`, exchange: 'NMS', quoteType: 'EQUITY' })) } })
-    .mockResolvedValueOnce({ data: { quotes: [] } });
+  let yahooCalls = 0;
+  jest.mocked(axios.get).mockImplementation(async url => {
+    if (String(url).includes('finance.yahoo.com/v1/finance/search')) {
+      yahooCalls += 1;
+      return {
+        data: {
+          quotes: yahooCalls === 1
+            ? Array.from({ length: 15 }, (_, i) => ({ symbol: `STOCK${i}`, exchange: 'NMS', quoteType: 'EQUITY' }))
+            : [],
+        },
+      };
+    }
+    return { data: new ArrayBuffer(0) };
+  });
   expect((await api('/market/search?q=stock')).body.results).toHaveLength(10);
   expect((await api('/market/search?q=AAPL')).body).toEqual({ results: [], fallback: false });
 });
@@ -428,4 +442,54 @@ it('continues healthy markets when one source fails and reports total refresh fa
   clock += 15_000;
   jest.mocked(newsService.fetchNews).mockResolvedValue({ items: [], source: 'wire', fetchedAt: new Date() });
   expect(await triggerImmediateNewsRefresh()).toMatchObject({ persistedCount: 0, cooldown: false });
+});
+
+describe('localized stock names resolution and symbol-name route', () => {
+  it('maps symbols to Tencent codes and parses valid quote lines', () => {
+    expect(toTencentCode('AAPL.US', 'us')).toBe('usAAPL');
+    expect(toTencentCode('BRK.B.US', 'us')).toBe('usBRK.B');
+    expect(toTencentCode('700.HK', 'hk')).toBe('hk00700');
+    expect(toTencentCode('600519.SH', 'a')).toBe('sh600519');
+    expect(toTencentCode('002594.SZ', 'a')).toBe('sz002594');
+    expect(toTencentCode('BTC-USD', 'btc')).toBeNull();
+
+    const parsed = parseTencentNames('v_usAAPL="200~苹果~AAPL.OQ";\nv_usEMPTY="200~--~BAD";');
+    expect(parsed.get('usAAPL')).toBe('苹果');
+    expect(parsed.has('usEMPTY')).toBe(false);
+  });
+
+  it('decodes GBK buffer and string responses from Tencent and caches resolved names', async () => {
+    const payload = Buffer.concat([
+      Buffer.from('v_usSMCIX="200~', 'ascii'),
+      Buffer.from([0xb3, 0xac, 0xce, 0xa2]),
+      Buffer.from('~SMCIX.OQ";', 'ascii'),
+    ]);
+    jest.mocked(axios.get).mockResolvedValueOnce({ data: payload });
+    const first = await resolveChineseNames([{ symbol: 'SMCIX.US', market: 'us' }]);
+    expect(first.get('us:SMCIX.US')).toBe('超微');
+    expect(axios.get).toHaveBeenCalledTimes(1);
+
+    const second = await resolveChineseNames([{ symbol: 'SMCIX.US', market: 'us' }]);
+    expect(second.get('us:SMCIX.US')).toBe('超微');
+    expect(axios.get).toHaveBeenCalledTimes(1);
+
+    jest.mocked(axios.get).mockResolvedValueOnce({ data: 'v_usSTRX="200~测试公司~STRX.OQ";' });
+    const fromStr = await resolveChineseNames([{ symbol: 'STRX.US', market: 'us' }]);
+    expect(fromStr.get('us:STRX.US')).toBe('测试公司');
+  });
+
+  it('serves /market/symbol-name for known, fetched, and invalid tickers', async () => {
+    const known = await api('/market/symbol-name?symbol=AAPL&market=us');
+    expect(known.status).toBe(200);
+    expect(known.body).toEqual({ symbol: 'AAPL', market: 'us', nameCn: '苹果' });
+
+    jest.mocked(axios.get).mockResolvedValueOnce({ data: 'v_usUNKN="200~未知科技~UNKN.OQ";' });
+    const fetched = await api('/market/symbol-name?symbol=UNKN&market=us');
+    expect(fetched.status).toBe(200);
+    expect(fetched.body).toEqual({ symbol: 'UNKN', market: 'us', nameCn: '未知科技' });
+
+    const invalid = await api('/market/symbol-name?symbol=bad!sym&market=us');
+    expect(invalid.status).toBe(200);
+    expect(invalid.body).toEqual({ symbol: 'BAD!SYM', market: 'us', nameCn: null });
+  });
 });
