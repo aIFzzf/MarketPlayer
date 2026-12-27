@@ -1570,3 +1570,44 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Component Price Surge Forecast & Non-Financial Feature Push Guard', () => {
+  it('blocks investment-bank component price surge commentary and next-year price forecast from critical push alerts', async () => {
+    const item: Partial<NewsItem> = {
+      source: 'wallstreetcn',
+      title: '高盛：今年存储芯片价格暴涨300%，明年电脑价格再涨10%',
+      market: 'us',
+    };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('blocks non-mega-cap component or commodity price surges without equity/index subject from corporate_catalyst move alerts', () => {
+    const item: Partial<NewsItem> = {
+      source: 'wallstreetcn',
+      title: 'DRAM存储芯片现货价格本月暴涨20%',
+      market: 'us',
+    };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).not.toBe('corporate_catalyst');
+  });
+
+  it('continues to push genuine equity/index >=5% moves and mega-cap surges', () => {
+    const equityMoves: Partial<NewsItem>[] = [
+      { source: 'wallstreetcn', title: '美股标普指数暴跌5.8%', market: 'us' },
+      { source: 'wallstreetcn', title: '英伟达暴涨6.5%，Q4营收指引超预期', market: 'us', symbols: ['NVDA.US'] },
+    ];
+    for (const item of equityMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

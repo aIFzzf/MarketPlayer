@@ -241,4 +241,64 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    {
+      title: 'See How China’s Navy Is Advancing in the Pacific',
+      content: 'An analysis of more than a decade of ship movements shows how Chinese ships are extending their reach.',
+      source: 'wsj',
+      expectedReason: 'commentary_or_explainer',
+    },
+    {
+      title: '我国海洋垃圾污染态势得到有效遏制，重点海湾清洁程度稳中向好',
+      content: '在生态文明论坛上，《中国海洋垃圾状况研究报告（2025）》对外发布。',
+      source: 'wallstreetcn',
+      expectedReason: 'non_financial_ecology',
+    },
+    {
+      title: '日本必须进行移民辩论，而不是关门',
+      content: 'Japan must have immigration debate, not close its doors',
+      url: 'https://asia.nikkei.com/spotlight/comment/japan-must-have-immigration-debate-not-close-its-doors',
+      source: 'nikkei',
+      expectedReason: 'commentary_or_explainer',
+    },
+    {
+      title: '随着富裕买家的涌入，豪华综合体充分利用了上海的历史和遗产',
+      content: 'Luxury complexes leverage Shanghai’s history, heritage as affluent buyers flock',
+      source: 'scmp',
+      expectedReason: 'lifestyle_or_feature',
+    },
+    {
+      title: '将欧洲一系列灾难与破坏活动联系起来的线索',
+      content: '原始标题: The Clue Linking a Chain of European Disasters to Sabotage',
+      source: 'wsj',
+      expectedReason: 'lifestyle_or_feature',
+    },
+    {
+      title: 'A股2026年大盘点：涨超900% “最牛股”是它！这些正走出新一轮翻倍行情！',
+      source: 'eastmoney',
+      expectedReason: 'retail_stock_listicle',
+    },
+  ])('filters non-financial explainers, ecology bulletins, opinion columns, and features: $title', ({ expectedReason, ...item }) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it.each([
+    {
+      title: '某上市公司因海洋排污违法被生态环保部门罚款5000万元并停产整改',
+      source: 'wallstreetcn',
+    },
+    {
+      title: 'Nord Stream pipeline sabotage disrupts European natural gas supply, crude surges 6%',
+      source: 'reuters',
+    },
+    {
+      title: '美股三大指数暴跌5.5%，标普500触发熔断',
+      source: 'wallstreetcn',
+    },
+  ])('preserves genuine market, corporate penalty, and energy-supply catalysts: $title', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
 });

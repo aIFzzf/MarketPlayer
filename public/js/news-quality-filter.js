@@ -6,9 +6,9 @@
 })(typeof globalThis === 'object' ? globalThis : this, function () {
   'use strict';
 
-  const explainer = /^(why|how|what|here['’]?s why|here['’]?s what|opinion|commentary|analysis|editorial|podcast|video|watch|column|transcript|q&a)\b/i;
+  const explainer = /^(why|how|what|see\s+how|watch\s+how|here['’]?s\s+(?:why|what|how)|look\s+at\s+how|opinion|commentary|analysis|editorial|podcast|video|watch|column|transcript|q&a)\b/i;
   const chineseExplainer = /^(为什么|为何|如何|深度|评论|观点|专栏|解读|科普|盘点|视频|直播)[:：]?/;
-  const opinion = /\b(analysts? say|could be good news|might be good|should you buy|stocks? to watch|best stocks|top \d+ stocks|is it time to buy)\b|分析师表示|可能是好事|值得买吗|怎么看|这几只股票|十大/i;
+  const opinion = /\b(analysts? say|could be good news|might be good|should you buy|stocks? to watch|best stocks|top \d+ stocks|is it time to buy)\b|分析师表示|可能是好事|值得买吗|怎么看|这几只股票|十大|大盘点|年终盘点|年度盘点|最牛股|牛股榜|翻倍行情|翻倍股/i;
   const fluff = /\b(commits? to|committed to|wins? awards?|named to|honored)\b|致力于|荣膺|荣获/i;
   const socialFluff = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
   const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;
@@ -29,6 +29,29 @@
     ['market', /\b(ipo|buybacks?|dividends?|bankruptcy|halted|surges|plunges)\b|回购|特别股息|特别分红|股息|派息|分红|亿美元|亿元/i],
   ];
 
+  const nonFinancialEcology = /(?:海洋垃圾|海滩垃圾|海漂垃圾|海底垃圾|生态文明论坛|湿地保护|生物多样性|野生动物保护|植树造林|森林覆盖率)|\b(?:marine\s+(?:litter|debris|trash)|beach\s+cleanup|wildlife\s+conservation|ecological\s+civilization)\b/i;
+  const ecologyMarketContext = /(?:上市公司|股份|集团|罚款|处罚|停产|限产|碳排放|碳交易|碳配额|排污权|环保税|新能源|光伏|风电|锂电|矿山|炼厂|\b(?:inc\.?|corp\.?|ltd\.?|plc|carbon\s+(?:market|credit|tax)|fine[sd]?|penalt(?:y|ies)|shutdown|output\s+cut)\b)/i;
+  const opinionUrl = /\/(?:comment|opinion|editorial|viewpoints?)\//i;
+  const opinionDebate = /(?:\bmust\s+have\s+(?:an?\s+)?[\w\s-]{1,30}\bdebate\b|必须进行.{1,20}辩论)/i;
+  const policyCatalystGuard = /(?:央行|美联储|关税|制裁|利率|财报|营收|利润|并购|收购|\b(?:fed|ecb|boj|pboc|tariff|sanction|rate\s+(?:cut|hike)|earnings|revenue|merger|acquir))/i;
+  const lifestyleFeature = /(?:豪华综合体|豪宅).{0,30}(?:历史|遗产|生活方式|建筑)|\bluxury\s+(?:complex(?:es)?|homes?|residences?|condos?)\b.{0,50}\b(?:history|heritage|lifestyle)\b/i;
+  const investigativeCrimeFeature = /(?:一系列灾难与破坏活动|联系起来的线索)|\bthe\s+clue\s+linking\b.{0,50}\bsabotage\b/i;
+  const featureMarketGuard = /(?:管道|油气|原油|天然气|航运|港口|电网|停产|违约|央行|制裁|关税|\b(?:pipeline|crude|oil|lng|shipping|port|grid|outage|default|sanction|tariff|earnings|revenue)\b)/i;
+  function classifyNonFinancialNoise(item) {
+    const text = [item && item.title, item && item.content].filter(Boolean).join('\n');
+    const url = (item && item.url) || '';
+    if (nonFinancialEcology.test(text) && !ecologyMarketContext.test(text)) {
+      return 'non_financial_ecology';
+    }
+    if ((opinionUrl.test(url) || opinionDebate.test(text)) && !policyCatalystGuard.test(text)) {
+      return 'commentary_or_explainer';
+    }
+    if ((lifestyleFeature.test(text) || investigativeCrimeFeature.test(text)) && !featureMarketGuard.test(text)) {
+      return 'lifestyle_or_feature';
+    }
+    return null;
+  }
+
   // The bundled MCP demo cycles through fixed example.com/news/<number> records.
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
   const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
@@ -47,7 +70,7 @@
       /加息|降息|降准|维持|宣布|公布|上调|下调|加征|生效|实施|取消|同比|环比|\d[\d,.]*\s*(?:%|基点|万|bps|basis points)|\b(?:raises?|cuts?|hikes?|holds?|keeps?|announces?|imposes?|lifts?|rises?|falls?|beats?|misses?)\b/i],
     ['catalyst', /(?:收购|并购|合并|回购|分红|派息|增发|发行|融资|筹集|贷款(?!人)|中标|签约|订单|合同|上市|裁员|召回|acquisition|merger|buyout|buyback|dividend|contract|deal|layoffs?|recall|\bipo\b)/i,
       /宣布|完成|批准|通过|签署|获得|达成|启动|终止|取消|披露|申请|\d[\d,.]*\s*(?:亿|万|%|million|billion)|\b(?:signs?|wins?|announces?|approves?|agrees?|completes?|closes?|cancels?|files?|declares?|launches?)\b/i],
-    ['market', /(?:股价|股票|指数|暴跌|暴涨|股指|shares?|stocks?|bitcoin|比特币)/i,
+    ['market', /(?:股价|股票|美股|港股|A股(?:大盘|指数|市场)|中概股|大盘|指数|股指|shares?|stocks?|equities|bitcoin|比特币)/i,
       /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|涨幅|跌幅|plunges?|surges?|jumps?|tumbles?|drops?)\s*(?:逾|超|近|超过|over )?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i],
     ['catalyst', /(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)|\b(?:acquires?|to acquire|files for bankruptcy|trading halt(?:ed)?|delisted|(?:ceo|cfo) (?:resigns?|steps down)|(?:sec|fda|doj) (?:approves?|rejects?|sues?|charges?|opens? investigation)|phase (?:iii|3) .{0,60}(?:data|results))\b/i],
   ];
@@ -58,6 +81,8 @@
 
   function priorityNews(item) {
     if (isDemoNews(item)) return { pass: false, reason: 'demo' };
+    const nonFinancialReason = classifyNonFinancialNoise(item);
+    if (nonFinancialReason) return { pass: false, reason: nonFinancialReason, category: 'commentary' };
     const combinedHeadlines = getHeadlines(item).join('\n');
     if (socialFluff.test(combinedHeadlines + '\n' + (item.url || ''))) {
       return { pass: false, reason: 'social_fluff', category: 'commentary' };
@@ -85,6 +110,8 @@
 
   function isHighSignalNews(item) {
     if (isDemoNews(item)) return { pass: false, reason: 'demo' };
+    const nonFinancialReason = classifyNonFinancialNoise(item);
+    if (nonFinancialReason) return { pass: false, reason: nonFinancialReason, category: 'commentary' };
     const headlines = getHeadlines(item);
     const content = item.content || '';
     if (socialFluff.test(headlines.join('\n') + '\n' + (item.url || ''))) {
@@ -131,5 +158,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, classifyNonFinancialNoise };
 });

@@ -83,6 +83,29 @@ describe('news filtering', () => {
     entries.set(`ai:daily:calls:${new Date().toISOString().split('T')[0]}`, '10');
     expect((await preFilter(item)).reason).toBe('daily_call_limit_reached');
   });
+
+  it.each([
+    {
+      title: '我国海洋垃圾污染态势得到有效遏制，重点海湾清洁程度稳中向好',
+      source: 'wallstreetcn',
+      market: 'a',
+      reason: 'non_financial_ecology',
+    },
+    {
+      title: '随着富裕买家的涌入，豪华综合体充分利用了上海的历史和遗产',
+      source: 'scmp',
+      market: 'macro',
+      reason: 'lifestyle_or_feature',
+    },
+    {
+      title: 'See How China’s Navy Is Advancing in the Pacific',
+      source: 'wsj',
+      market: 'macro',
+      reason: 'commentary_or_explainer',
+    },
+  ])('rejects hard non-financial noise in preFilter ($reason)', async ({ reason, ...news }) => {
+    expect(await preFilter(news)).toEqual({ pass: false, reason });
+  });
 });
 
 describe('news fetcher', () => {
