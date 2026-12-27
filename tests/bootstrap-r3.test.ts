@@ -16,7 +16,10 @@ jest.mock('../src/services/futu/connection', () => ({ initAllFutuConnections: je
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ startAllFetchers: jest.fn() }));
 jest.mock('../src/services/scheduler/expiry-checker', () => ({ startExpiryChecker: jest.fn() }));
 jest.mock('../src/services/scheduler/daily-review-scheduler', () => ({ startDailyReviewScheduler: jest.fn(), drainDailyReviewScheduler: jest.fn() }));
+jest.mock('../src/services/scheduler/pre-market-scheduler', () => ({ startPreMarketSchedulers: jest.fn(), drainPreMarketSchedulers: jest.fn() }));
+jest.mock('../src/services/scheduler/weekly-events', () => ({ startWeeklyEventsScheduler: jest.fn(), drainWeeklyEventsScheduler: jest.fn() }));
 jest.mock('../src/services/scheduler/quant-trainer-scheduler', () => ({ startQuantTrainerScheduler: jest.fn(), drainQuantTrainerScheduler: jest.fn() }));
+jest.mock('../src/services/quant/loop-job-manager', () => ({ drainLoopJobs: jest.fn() }));
 jest.mock('../src/services/sl-tp/engine', () => ({ slTpEngine: { start: jest.fn(), stop: jest.fn() } }));
 jest.mock('../src/services/notification/events', () => ({ closeTradingEventBus: jest.fn() }));
 jest.mock('../src/api/server', () => {
@@ -65,14 +68,25 @@ beforeEach(async () => {
   const { deliveryWorker, deliveryQueue } = await import('../src/queues/delivery-queue');
   workers = [newsWorker, orderWorker, remindWorker, deliveryWorker] as unknown as typeof workers;
   queues = [newsQueue, orderQueue, remindQueue, deliveryQueue] as unknown as typeof queues;
-  tasks = [{ stop: jest.fn() }, { stop: jest.fn() }, { stop: jest.fn() }];
+  tasks = [
+    { stop: jest.fn() },
+    { stop: jest.fn() },
+    { stop: jest.fn() },
+    { stop: jest.fn() },
+    { stop: jest.fn() },
+    { stop: jest.fn() },
+  ];
   const { startAllFetchers } = await import('../src/services/scheduler/news-fetcher');
   const { startExpiryChecker } = await import('../src/services/scheduler/expiry-checker');
   const { startDailyReviewScheduler } = await import('../src/services/scheduler/daily-review-scheduler');
+  const { startPreMarketSchedulers } = await import('../src/services/scheduler/pre-market-scheduler');
+  const { startWeeklyEventsScheduler } = await import('../src/services/scheduler/weekly-events');
   const { startQuantTrainerScheduler } = await import('../src/services/scheduler/quant-trainer-scheduler');
   jest.mocked(startAllFetchers).mockReturnValue([tasks[0]] as unknown as ReturnType<typeof startAllFetchers>);
   jest.mocked(startExpiryChecker).mockReturnValue(tasks[1] as unknown as ReturnType<typeof startExpiryChecker>);
   jest.mocked(startDailyReviewScheduler).mockReturnValue(tasks[2] as unknown as ReturnType<typeof startDailyReviewScheduler>);
+  jest.mocked(startPreMarketSchedulers).mockReturnValue([tasks[3], tasks[4]] as unknown as ReturnType<typeof startPreMarketSchedulers>);
+  jest.mocked(startWeeklyEventsScheduler).mockReturnValue(tasks[5] as unknown as ReturnType<typeof startWeeklyEventsScheduler>);
   jest.mocked(startQuantTrainerScheduler).mockReturnValue(null);
   jest.mocked(api.startAPIServer).mockResolvedValue({ httpServer: api.httpServer, webSocketHub: api.webSocketHub });
   jest.mocked(api.httpServer.close).mockImplementation((cb?: (error?: Error) => void) => { cb?.(); return api.httpServer; });
@@ -115,6 +129,14 @@ it('closes every tracked resource, drains workers before dependencies and is ide
   releaseWorker();
   await closing;
   for (const task of tasks) expect(task.stop).toHaveBeenCalledTimes(1);
+  const { drainPreMarketSchedulers } = await import('../src/services/scheduler/pre-market-scheduler');
+  const { drainWeeklyEventsScheduler } = await import('../src/services/scheduler/weekly-events');
+  const { drainQuantTrainerScheduler } = await import('../src/services/scheduler/quant-trainer-scheduler');
+  const { drainLoopJobs } = await import('../src/services/quant/loop-job-manager');
+  expect(drainPreMarketSchedulers).toHaveBeenCalledTimes(1);
+  expect(drainWeeklyEventsScheduler).toHaveBeenCalledTimes(1);
+  expect(drainQuantTrainerScheduler).toHaveBeenCalledTimes(1);
+  expect(drainLoopJobs).toHaveBeenCalledTimes(1);
   expect(api.httpServer.close).toHaveBeenCalledTimes(1);
   expect(api.webSocketHub.shutdown).toHaveBeenCalledTimes(1);
   expect(mcpHandle.close).toHaveBeenCalledTimes(1);
