@@ -1570,3 +1570,85 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Undisclosed Commercial Licensing Deals and Retail Takeaways Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Motley Fool TrueCut licensing deal leak (Pixelworks + Meta)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Pixelworks 与 Meta 签署 TrueCut 许可协议',
+        content: 'Pixelworks signed a multiyear deal to license its TrueCut Motion technology for Meta\'s VR devices.\n\n原始标题: Pixelworks Signs TrueCut Licensing Deal With Meta',
+        url: 'https://www.fool.com/earnings/takeaways/2026/12/27/pixelworks-3-key-takeaways-for-long-term-investors/',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Undisclosed mega-cap licensing deal on wire without blog URL',
+      {
+        source: 'reuters',
+        title: 'Pixelworks 与 Meta 签署 TrueCut 许可协议',
+        content: '原始标题: Pixelworks Signs TrueCut Licensing Deal With Meta',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Undisclosed mega-cap cloud contract without financial size',
+      {
+        source: 'reuters',
+        title: 'SmallVendor Signs Multiyear Cloud Contract With Amazon',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Sub-billion mega-cap licensing deal ($200M)',
+      {
+        source: 'reuters',
+        title: 'Vendor signs $200 million patent licensing deal with Apple',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts and priority news', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    await pushVipBreakingNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows >=$1B licensing deals, >=70亿 RMB contracts, and mega-cap M&A/buybacks', () => {
+    const genuineItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'reuters',
+        title: 'Meta signs $2 billion AI chip licensing deal with Nvidia',
+        market: 'us',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '宁德时代：签订锂电设备采购合同，金额120亿元',
+        market: 'a',
+      },
+      {
+        source: 'reuters',
+        title: 'Microsoft announces acquisition of AI infrastructure startup',
+        market: 'us',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

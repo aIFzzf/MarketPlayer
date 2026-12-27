@@ -84,7 +84,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'newsletter_or_digest',
-    /\/(?:newsletters?|magazine)\//i,
+    /\/(?:newsletters?|magazine)\/|\/earnings\/takeaways\/|\b\d+\s+key\s+takeaways\b|-key-takeaways-for-/i,
   ],
   [
     'editorial_bluster',
@@ -400,7 +400,11 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
+  const hasBigRmbSize = [...text.normalize('NFKC').matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*亿元(?!美元)/g)]
+    .some(m => Number(m[1].replace(/,/g, '')) >= 70);
+  const hasBigSize = dollarMillions >= 1000
+    || hasBigRmbSize
+    || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
   const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge
@@ -414,10 +418,13 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
+  const structuralDealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|上市|裁员|召回/i;
+  const commercialDealSubject = /\b(?:contract|order|deal|licens(?:e[sd]?|ing)\s+(?:deal|agreement|contract|pact)|patent\s+(?:deal|agreement)|ip\s+(?:deal|agreement))\b|中标|签约|订单|合同|许可协议|授权协议|许可合同|授权合同/i;
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
-  if (dealSubject.test(text) && dealEvidence.test(text)) {
-    if (hasBigSize || MEGA_CAP_RE.test(text)) {
+  const isStructuralDeal = structuralDealSubject.test(text);
+  const isCommercialDealOnly = !isStructuralDeal && commercialDealSubject.test(text);
+  if ((isStructuralDeal || isCommercialDealOnly) && dealEvidence.test(text)) {
+    if (hasBigSize || (!isCommercialDealOnly && MEGA_CAP_RE.test(text))) {
       return {
         category: 'corporate_catalyst',
         baseScore: hasBigSize ? 82 : 77,

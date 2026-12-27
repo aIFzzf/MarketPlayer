@@ -17,6 +17,8 @@
   const prWireDateline = /\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
   const marketResearchReport = /\b(?:global\s+(?:market|strategic\s+business|industry)\s+report(?:\s+\d{4}(?:[-–]\d{4})?)?|market\s+(?:size|forecast|share)\s+report)\b|全球(?:战略业务|市场|行业)报告|\b(?:researchandmarkets(?:\.com)?|marketsandmarkets|grandviewresearch|mordorintelligence|technavio|reportlinker)\b/i;
   const partnership = /\bpartners? with\b/i;
+  const licensingPr = /\b(?:licens(?:e[sd]?|ing)\s+(?:deal|agreement|contract|pact)|(?:patent|ip|software|technology)\s+licens(?:e|ing)\s+(?:deal|agreement))\b|(?:许可|授权)(?:协议|合同|交易)/i;
+  const takeawayColumn = /\/earnings\/takeaways\/|\b\d+\s+key\s+takeaways\b|-key-takeaways-for-/i;
   const dealSize = /(?:[$€£¥]\s*\d[\d,.]*|\b\d[\d,.]*\s*(?:billion|million|trillion)\b|\d[\d,.]*\s*(?:亿|万)\s*(?:美元|元|港元)|\b(?:USD|EUR|GBP|CNY)\s*\d[\d,.]*)/i;
   const retailSource = /motley[\s.-]*fool|\bfool\.com\b|seeking[\s.-]*alpha|investor[\s.-]*place|tip[\s.-]*ranks|zacks|24\s*\/\s*7\s*wall\s*st|247wallst/i;
   const opinionSource = /market[\s.-]*watch|市场观察/i;
@@ -102,7 +104,8 @@
     if (!headlines.length) return { pass: false, reason: 'missing_title' };
 
     // Format and intent outrank incidental catalyst words in a commentary title.
-    if (explainer.test(headline) || headlines.some(text => explainer.test(text) || chineseExplainer.test(text)) || opinion.test(headline)) {
+    if (explainer.test(headline) || headlines.some(text => explainer.test(text) || chineseExplainer.test(text))
+      || opinion.test(headline) || takeawayColumn.test(headline + '\n' + (item.url || ''))) {
       return { pass: false, reason: 'commentary_or_explainer', category: 'commentary' };
     }
     if (roundupPreview.test(headline)) {
@@ -114,7 +117,8 @@
     if (prWireSource.test(source) || prWireDateline.test(content)
       || marketResearchReport.test(headline + '\n' + content) || fluff.test(headline)
       || (productPr.test(headline) && !dealSize.test(headline + '\n' + content))
-      || (partnership.test(headline) && !dealSize.test(headline + '\n' + content))) {
+      || (partnership.test(headline) && !dealSize.test(headline + '\n' + content))
+      || (licensingPr.test(headline) && !dealSize.test(headline + '\n' + content))) {
       return { pass: false, reason: 'soft_pr', category: 'pr' };
     }
 
