@@ -34,6 +34,8 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   priorityNews(item: Partial<NewsItem>): NewsQualityResult;
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
   isRoutineDividendNotice(headlines: string[]): boolean;
+  isNonFinancialSports(item: Partial<NewsItem>, headlinesOverride?: string[]): boolean;
+  isOpinionOrFeatureUrl(url?: string): boolean;
 };
 
 export const { isDemoNews } = qualityFilter;
@@ -60,7 +62,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'retail_pundit_clickbait',
-    /\b(?:jim\s+cramer|one\s+(?:type\s+of\s+|chip\s+|tech\s+|ai\s+)?stock\b|retirees\s+love|won['’]?t\s+recommend)\b|吉姆[·•・]?克莱默|不会推荐|一种股票|一只.{0,6}股|退休人员喜爱/iu,
+    /\b(?:jim\s+cramer|one\s+(?:type\s+of\s+|chip\s+|tech\s+|ai\s+)?stock\b|retirees\s+love|won['’]?t\s+recommend|is\s+(?:the|this|[a-z0-9'.&-]+(?:'s)?)\s+stock\s+(?:a\s+)?buy|worth\s+buying)\b|\b\d+\s+(?:[a-z]+\s+){0,3}(?:stocks?|etfs?|picks?|companies)\s+(?:to\s+(?:buy|own|hold|avoid|watch)|you\s+should)\b|吉姆[·•・]?克莱默|不会推荐|一种股票|一只.{0,6}股|退休人员喜爱|值得(?:买入|购买|买)吗|该买(?:入)?吗|适合(?:买入|购买)吗|(?:值得|适合)(?:买入|购买|关注|持有)的\s*\d+\s*只/iu,
   ],
   [
     'retail_stock_listicle',
@@ -265,6 +267,14 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
   if (qualityFilter.isRoutineDividendNotice(cleanedHeadlines)) {
     return 'routine_dividend_notice';
+  }
+
+  if (qualityFilter.isNonFinancialSports(item, cleanedHeadlines)) {
+    return 'non_financial_sports';
+  }
+
+  if (qualityFilter.isOpinionOrFeatureUrl(item.url)) {
+    return 'commentary_or_explainer';
   }
 
   if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {

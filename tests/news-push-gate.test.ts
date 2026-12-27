@@ -1570,3 +1570,77 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Sports Match Recaps, Opinion/Feature URLs, and Stock-Buy Clickbait Push Guard', () => {
+  const noiseCases: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Reuters soccer match recap (Chelsea reunion treble)',
+      {
+        source: 'reuters',
+        title: '若奥·佩德罗三冠王，兰帕德遭遇切尔西重聚不愉快',
+        content: 'João Pedro treble as Lampard suffers unhappy Chelsea reunion   Reuters',
+        market: 'us',
+      },
+    ],
+    [
+      'Stock-picker "Is the Stock a Buy?" clickbait (CN + EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'SK 海力士刚刚巩固了其在 AI 内存领域的领先地位。该股票值得买入吗？',
+        content: '原始标题: SK Hynix Just Cemented Its AI Memory Lead. Is the Stock a Buy?',
+        url: 'https://beincrypto.com/sk-hynix-stock-ai-memory-lead/',
+        market: 'us',
+      },
+    ],
+    [
+      'Consumer stocks-to-buy listicle',
+      {
+        source: 'yahoo_finance_us',
+        title: '科技股下跌时值得买入的 5 只最明智的消费类股票',
+        content: '原始标题: 5 Smartest Consumer Stocks to Buy When Tech Drops',
+        url: 'https://finance.yahoo.com/news/5-smartest-consumer-stocks-buy-191609991.html',
+        market: 'us',
+      },
+    ],
+    [
+      'Nikkei /opinion/ URL commentary',
+      {
+        source: 'nikkei',
+        title: '停战一年后，泰国集束炸弹仍然威胁柬埔寨',
+        url: 'https://asia.nikkei.com/opinion/a-year-since-truce-thai-cluster-bombs-still-threaten-cambodia',
+        market: 'macro',
+      },
+    ],
+    [
+      'Bloomberg /news/features/ retrospective feature',
+      {
+        source: 'bloomberg',
+        title: '2026 年 12 个定义市场的行业：伊朗战争赌注、人工智能财富、Polymarket 利润',
+        content: '原始标题: 12 Defining Market Trades of 2026: Iran War Bets, AI Riches, Polymarket Profit',
+        url: 'https://www.bloomberg.com/news/features/2026-12-27/12-defining-market-trades-of-2026-iran-war-bets-ai-riches-polymarket-profit',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(noiseCases)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows sports broadcast-rights M&A/deals with billion-dollar size', () => {
+    const item: Partial<NewsItem> = {
+      source: 'reuters',
+      title: 'Premier League signs $6 billion TV broadcast rights deal',
+      market: 'macro',
+    };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+});
