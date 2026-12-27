@@ -87,3 +87,46 @@ it('does not apply the local-sidecar cooldown or quiet logging to remote failure
   expect(fetchMock).toHaveBeenCalledTimes(3);
   expect(logger.warn).not.toHaveBeenCalled();
 });
+
+it('opens a 5-minute cooldown after consecutive local MCP sidecar timeouts and recovers after cooldown', async () => {
+  const server = 'http://127.0.0.1:3109/timeout';
+  const params = { server, tool: 'fetch_news', arguments: { market: 'a' } };
+  const timeoutErr = () => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+  fetchMock.mockRejectedValue(timeoutErr());
+
+  // First timeout surfaces once; second consecutive timeout opens the cooldown circuit cleanly.
+  await expect(callMCP(params)).rejects.toThrow('The operation was aborted due to timeout');
+  await expect(callMCP(params)).rejects.toBeInstanceOf(SidecarUnavailableError);
+  await expect(callMCP(params)).rejects.toThrow('cooling down');
+  expect(await new MCPClient({ server }).ping()).toBe(false);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(logger.error).toHaveBeenCalledTimes(1);
+  expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('timed out'));
+
+  // After 5 minutes, the circuit probes again and resets on recovery.
+  jest.advanceTimersByTime(5 * 60 * 1000);
+  fetchMock.mockResolvedValueOnce(new Response('{"items":[]}'));
+  await expect(callMCP(params)).resolves.toEqual({ items: [] });
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it('resets consecutive timeouts after a healthy call or non-timeout failure', async () => {
+  const circuit = new SidecarCircuitBreaker('http://localhost:3110');
+  const timeoutErr = () => new TypeError('fetch failed', { cause: { code: 'UND_ERR_HEADERS_TIMEOUT' } });
+  const request = jest.fn()
+    .mockRejectedValueOnce(timeoutErr())
+    .mockResolvedValueOnce('ok')
+    .mockRejectedValueOnce(timeoutErr())
+    .mockRejectedValueOnce(new Error('HTTP 500'))
+    .mockRejectedValueOnce(timeoutErr())
+    .mockRejectedValueOnce(timeoutErr());
+
+  await expect(circuit.run(request)).rejects.toThrow('fetch failed');
+  await expect(circuit.run(request)).resolves.toBe('ok');
+  await expect(circuit.run(request)).rejects.toThrow('fetch failed');
+  await expect(circuit.run(request)).rejects.toThrow('HTTP 500');
+  await expect(circuit.run(request)).rejects.toThrow('fetch failed');
+  await expect(circuit.run(request)).rejects.toBeInstanceOf(SidecarUnavailableError);
+  await expect(circuit.run(request)).rejects.toThrow('cooling down');
+  expect(request).toHaveBeenCalledTimes(6);
+});
