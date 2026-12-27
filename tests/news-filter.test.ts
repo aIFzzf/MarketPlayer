@@ -83,6 +83,26 @@ describe('news filtering', () => {
     entries.set(`ai:daily:calls:${new Date().toISOString().split('T')[0]}`, '10');
     expect((await preFilter(item)).reason).toBe('daily_call_limit_reached');
   });
+
+  it('rejects weekly wraps, op-ed tags, and retail stock-picker listicles in preFilter', async () => {
+    expect(await preFilter({
+      market: 'a',
+      source: 'eastmoney',
+      title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+    })).toEqual({ pass: false, reason: 'commentary_or_explainer' });
+
+    expect(await preFilter({
+      market: 'us',
+      source: 'yahoo_finance_us',
+      title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股',
+    })).toEqual({ pass: false, reason: 'retail_stock_listicle' });
+
+    expect(await preFilter({
+      market: 'btc',
+      source: 'wallstreetcn',
+      title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%',
+    })).toEqual({ pass: false, reason: 'routine_market_wrap' });
+  });
 });
 
 describe('news fetcher', () => {

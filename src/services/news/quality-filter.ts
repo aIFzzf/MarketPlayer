@@ -52,7 +52,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:社论|评论|观点|专栏|解读|科普|盘点|深度|视频|直播|为什么|为何|如何|查看|一览|一图看懂|图解)[:：\s]?/u,
+    /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:社论|评论|观点|专栏|解读|科普|盘点|深度|视频|直播|为什么|为何|如何|查看|一览|一图看懂|图解|年份简述)[:：\s]?|^(?:year\s+in\s+a\s+word)\s*[:：]|[|｜\-–—]\s*(?:人民锐评|人民日报评论|新华社评论|新华时评|央视锐评|央视热评|环球时报社评|经济日报评论|光明日报评论|中新时评|第一财经评论|界面评论|意见|社论|评论|时评|锐评|社评|专栏|editorial|opinion|commentary|op-ed)\s*$/iu,
   ],
   [
     'commentary_or_explainer',
@@ -64,7 +64,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'retail_stock_listicle',
-    /(?:概念股|潜力股|龙头股|受益股|核心标的)\s*(?:出炉|一览|梳理|汇总|名单|来了|曝光)|业绩(?:高增长|暴增|预增).{0,6}(?:概念股|名单|股出炉)/u,
+    /(?:概念股|潜力股|龙头股|受益股|核心标的)\s*(?:出炉|一览|梳理|汇总|名单|来了|曝光)|业绩(?:高增长|暴增|预增).{0,6}(?:概念股|名单|股出炉)|(?:散户(?:投资者)?|投资者|华尔街)(?:正|正在)?(?:关注|瞄准|盯上)\s*\d+\s*[只支个].{0,10}股|\d+\s*[只支个](?:值得(?:关注|买|买入|持有)的|最值得|国防|军工|芯片|AI|人工智能|科技|医药|能源|高息|红利)(?:股票|股|标的)|\b(?:retail\s+)?investors?\s+(?:are\s+)?(?:eyeing|watching|buying|loading\s+up\s+on)\s+\d+\s+(?:[a-z0-9-]+\s+){0,3}(?:stocks?|shares?|etfs?|names?|picks?)\b|\b\d+\s+(?:defense|ai|chip|tech|dividend|growth|value|penny|hot|cheap)\s+stocks?\s+(?:to\s+(?:buy|watch|own|hold)|investors?\s+are)\b/iu,
   ],
   [
     'markets_pulse_or_poll',
@@ -80,7 +80,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|(?:本周|这周|过去一周)[，,：:\s]*(?:美股|A股|港股|欧股|标普|道指|纳指|恒指|沪指|三大指数).{0,24}(?:累涨|累跌|累计|涨|跌)|\b(?:stocks?|indexes?|indices|s&p\s*500|nasdaq|dow)\b.{0,24}\b(?:for\s+the\s+week|on\s+the\s+week|weekly\s+(?:gain|loss|advance|decline))\b|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
   ],
   [
     'newsletter_or_digest',
@@ -217,7 +217,7 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|一周内|这周内?|本周(?:内|以来|累[涨跌]|累计|[，,：:\s]*(?:美股|A股|港股|欧股|标普|道指|纳指|恒指|沪指|三大指数))|过去一周|累计(?:上涨|下跌|涨|跌)|累涨|累跌|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|(?:this|for\s+the|on\s+the)\s+week|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
 
 function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
@@ -373,8 +373,12 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
+  const hasConcreteEarningsDetail = /\d[\d,.]*\s*(?:%|％|亿|万|million|billion|trillion)|\$\s*\d|\beps\b|每股收益|\bguidance\b|指引|\b(?:beats?|miss(?:es)?|tops?|surpasses?|exceeds?|warns?)\b|超预期|超出预期|不及预期|低于预期|扭亏|同比|环比|财报|季报|年报/i.test(corpEarningsText);
+  const isUnquantifiedStockMoveRecap = !hasConcreteEarningsDetail
+    && /(?:股价|股票|\b(?:stock|shares?)\b).{0,24}(?:上涨|下跌|攀升|走高|走低|收涨|收跌|微涨|微跌|\b(?:climbs?|rises?|gains?|edges?|slips?|dips?|falls?|drops?|ticks?)\b)|(?:上涨|下跌|攀升|走高|走低|收涨|收跌|\b(?:climbs?|rises?|gains?|slips?|dips?|falls?|drops?)\b).{0,24}(?:股价|股票|\b(?:stock|shares?)\b)/i.test(corpEarningsText);
   const isMegaCap = MEGA_CAP_RE.test(text);
   if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
+    && !isUnquantifiedStockMoveRecap
     && earningsSubject.test(corpEarningsText)
     && earningsEvidence.test(corpEarningsText)) {
     const hasGuidanceOrBigMove = /\bguidance\b|指引/i.test(corpEarningsText) || hasMajorPriceMove5Pct(text);

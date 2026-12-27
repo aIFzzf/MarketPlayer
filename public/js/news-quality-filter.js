@@ -8,10 +8,15 @@
 
   const explainer = /^(why|how|what|here['’]?s why|here['’]?s what|opinion|commentary|analysis|editorial|podcast|video|watch|column|transcript|q&a)\b/i;
   const chineseExplainer = /^(为什么|为何|如何|深度|评论|观点|专栏|解读|科普|盘点|视频|直播)[:：]?/;
-  const opinion = /\b(analysts? say|could be good news|might be good|should you buy|stocks? to watch|best stocks|top \d+ stocks|is it time to buy)\b|分析师表示|可能是好事|值得买吗|怎么看|这几只股票|十大/i;
+  const trailingCommentaryTag = /[|｜\-–—]\s*(?:人民锐评|人民日报评论|新华社评论|新华时评|央视锐评|央视热评|环球时报社评|经济日报评论|光明日报评论|中新时评|第一财经评论|界面评论|意见|社论|评论|时评|锐评|社评|专栏|editorial|opinion|commentary|op-ed)\s*$/iu;
+  const columnPrefix = /^(?:year\s+in\s+a\s+word|年份简述)\s*[:：]/i;
+  const questionColumn = /^(?:can|could|should|will|would|is|are|do|does|did|has|have)\b[^?!\n]{4,140}\?\s*$|^[^？?\n]{4,80}(?:能否|是否|会否|该如何|怎么办|值得吗|秘密武器)[？?]\s*$/iu;
+  const lifestyleOrPopFeature = /(?:^|[?？.!！]\s*)(?:why|how)\s+(?:young\s+(?:investors|people|consumers)|retirees|gen\s*z|millennials)\b|\b(?:financial\s+freedom|early\s+retirement|\bfire\s+movement)\b|回归手写笔记本|手写笔记本|韩国流行音乐风格|\bk-?pop\b/i;
+  const lifestyleFinanceGuard = /(?:营收|利润|财报|股价|市值|ipo|收购|并购|美联储|央行|降息|加息|关税|制裁|\b(?:earnings|revenue|profit|ipo|acquir(?:e|ed|es)|merger|fed|ecb|boj|pboc|tariff|sanction)\b)/i;
+  const opinion = /\b(analysts? say|could be good news|might be good|should you buy|stocks? to watch|best stocks|top \d+ stocks|is it time to buy)\b|\b(?:retail\s+)?investors?\s+(?:are\s+)?(?:eyeing|watching|buying|loading\s+up\s+on)\s+\d+\s+(?:[a-z0-9-]+\s+){0,3}(?:stocks?|shares?|etfs?|names?|picks?)\b|\b\d+\s+(?:defense|ai|chip|tech|dividend|growth|value|penny|hot|cheap)\s+stocks?\s+(?:to\s+(?:buy|watch|own|hold)|investors?\s+are)\b|分析师表示|可能是好事|值得买吗|怎么看|这几只股票|十大|(?:散户(?:投资者)?|投资者|华尔街)(?:正|正在)?(?:关注|瞄准|盯上)\s*\d+\s*[只支个].{0,10}股|\d+\s*[只支个](?:值得(?:关注|买|买入|持有)的|最值得|国防|军工|芯片|AI|人工智能|科技|医药|能源|高息|红利)(?:股票|股|标的)/i;
   const fluff = /\b(commits? to|committed to|wins? awards?|named to|honored)\b|致力于|荣膺|荣获/i;
   const socialFluff = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
-  const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;
+  const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|(?:本周|这周|过去一周)[，,：:\s]*(?:美股|A股|港股|欧股|标普|道指|纳指|恒指|沪指|三大指数).{0,24}(?:累涨|累跌|累计|涨|跌)|\b(?:stocks?|indexes?|indices|s&p\s*500|nasdaq|dow)\b.{0,24}\b(?:for\s+the\s+week|on\s+the\s+week|weekly\s+(?:gain|loss|advance|decline))\b|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;
   const productPr = /\b(launches?|unveils?|introduces?|rolls?\s+out|adds?\s+support\s+for|expands?\s+offering)\b|推出|上线|新增支持/i;
   const prWireSource = /fx\s*news\s*group|fxnewsgroup|finance\s*magnates|leaprate|pr\s*newswire|globenewswire|business\s*wire|accesswire|einpresswire/i;
   const prWireDateline = /\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
@@ -102,7 +107,15 @@
     if (!headlines.length) return { pass: false, reason: 'missing_title' };
 
     // Format and intent outrank incidental catalyst words in a commentary title.
-    if (explainer.test(headline) || headlines.some(text => explainer.test(text) || chineseExplainer.test(text)) || opinion.test(headline)) {
+    if (explainer.test(headline)
+      || headlines.some(text =>
+        explainer.test(text)
+        || chineseExplainer.test(text)
+        || trailingCommentaryTag.test(text)
+        || columnPrefix.test(text)
+        || questionColumn.test(text)
+        || (lifestyleOrPopFeature.test(text) && !lifestyleFinanceGuard.test(text)))
+      || opinion.test(headline)) {
       return { pass: false, reason: 'commentary_or_explainer', category: 'commentary' };
     }
     if (roundupPreview.test(headline)) {

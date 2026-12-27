@@ -1570,3 +1570,151 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Weekly Cumulative Wraps, Op-Ed Bylines, Stock-Picker Listicles, Unquantified Profit Recaps, and Non-Financial Columns', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Weekly cumulative multi-index market wrap (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%，存储芯片指数跌5.2%，光通信网络指数跌5.7%，半导体设备指数跌1.8%，科技股七巨头指数涨2.3%、超大市值科技股指数涨1.2%。 周四当天，美国股市提前收盘，标普500指数',
+        market: 'btc',
+      },
+    ],
+    [
+      'Weekly cumulative index wrap (EN)',
+      {
+        source: 'marketwatch',
+        title: 'S&P 500 rises 1.7% for the week while chip index drops 5.7% on the week',
+        market: 'us',
+      },
+    ],
+    [
+      'Retail stock-picker listicle after policy news (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股',
+        content: '原始标题: Retail Investors Are Eyeing 3 Defense Stocks After New AI Chip Export Controls',
+        market: 'us',
+      },
+    ],
+    [
+      'Trailing op-ed commentary tag (人民锐评)',
+      {
+        source: 'eastmoney',
+        title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+        market: 'a',
+      },
+    ],
+    [
+      'Unquantified profit-drop stock-move recap (CN + EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管利润下降，亚马逊 (AMZN) 股价仍上涨',
+        content: '原始标题: Amazon (AMZN) Stock Climbs Despite Profit Drop',
+        market: 'us',
+      },
+    ],
+    [
+      'FT Year-in-a-word lexicon column',
+      {
+        source: 'ft',
+        title: '年份简述：曼彻斯特主义',
+        content: '原始标题: Year in a word: Manchesterism',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT personal self-help question column',
+      {
+        source: 'ft',
+        title: 'Can a bit more discipline liberate me in 2027?',
+        market: 'macro',
+      },
+    ],
+    [
+      'SCMP FIRE personal-finance question/explainer column',
+      {
+        source: 'scmp',
+        title: 'Can FIRE work in China? Why young investors are struggling to find financial freedom',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT UK NHS pension HR retention feature',
+      {
+        source: 'ft',
+        title: 'NHS养老金能否成为其留住员工的秘密武器？',
+        market: 'macro',
+      },
+    ],
+    [
+      'Nikkei consumer stationery lifestyle feature',
+      {
+        source: 'nikkei',
+        title: '人工智能时代中国年轻人回归手写笔记本',
+        market: 'macro',
+      },
+    ],
+    [
+      'Nikkei K-pop entertainment feature',
+      {
+        source: 'nikkei',
+        title: '土耳其的韩国流行音乐风格 Manifest 面临政府打压',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s at push gate', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to ingest and push genuine macro, earnings, and geopolitical catalysts', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'ft',
+          title: '霍尔木兹袭击导致“灾难性”石油泄漏',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple reports quarterly profit of $25 billion, beats expectations',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Tesla shares plunge 8% after Q4 deliveries miss forecasts',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      expect(isHighSignalNews(item).pass).toBe(true);
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+    }
+
+    expect(isHighSignalNews({
+      source: 'wallstreetcn',
+      title: '多家支付机构银企直联端口遭入侵？有机构回应：近期确实受到攻击',
+      market: 'macro',
+    }).pass).toBe(true);
+  });
+});

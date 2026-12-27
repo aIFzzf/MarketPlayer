@@ -241,4 +241,18 @@ describe('material news alerts', () => {
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
   });
+
+  it.each([
+    { title: '年份简述：曼彻斯特主义', content: 'Year in a word: Manchesterism', source: 'ft' },
+    { title: 'Can a bit more discipline liberate me in 2027?', source: 'ft' },
+    { title: 'Can FIRE work in China? Why young investors are struggling to find financial freedom', source: 'scmp' },
+    { title: 'NHS养老金能否成为其留住员工的秘密武器？', source: 'ft' },
+    { title: '人工智能时代中国年轻人回归手写笔记本', source: 'nikkei' },
+    { title: '土耳其的韩国流行音乐风格 Manifest 面临政府打压', source: 'nikkei' },
+    { title: '美国的出口管制，中国的突破阶梯 | 人民锐评', source: 'eastmoney' },
+    { title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股', source: 'yahoo_finance_us' },
+    { title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%', source: 'wallstreetcn' },
+  ])('filters weekly wraps, op-ed tags, stock-picker listicles, and non-financial columns at ingestion: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(false);
+  });
 });
