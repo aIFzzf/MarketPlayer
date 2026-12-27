@@ -431,7 +431,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
   const hasClauseMajorMove = priceMoveClauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
-    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+    && (/(?:股价|股票|指数|股指|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
       || MEGA_CAP_RE.test(clause)),
   );
   if (hasClauseMajorMove) {
