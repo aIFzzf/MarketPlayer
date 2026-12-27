@@ -8,6 +8,7 @@
 
   const explainer = /^(why|how|what|here['’]?s why|here['’]?s what|opinion|commentary|analysis|editorial|podcast|video|watch|column|transcript|q&a)\b/i;
   const chineseExplainer = /^(为什么|为何|如何|深度|评论|观点|专栏|解读|科普|盘点|视频|直播)[:：]?/;
+  const chineseOpEdTail = /[|｜—–-]\s*(?:(?:人民|新华|央视|环球|光明|澎湃|中新|经济日报|证券时报|中国基金报|每日经济新闻|第一财经)(?:锐评|时评|热评|社论|评论|快评|专评)|(?:锐评|时评|热评|社论|快评|专评|专栏|观察家))\s*$/;
   const opinion = /\b(analysts? say|could be good news|might be good|should you buy|stocks? to watch|best stocks|top \d+ stocks|is it time to buy)\b|分析师表示|可能是好事|值得买吗|怎么看|这几只股票|十大/i;
   const fluff = /\b(commits? to|committed to|wins? awards?|named to|honored)\b|致力于|荣膺|荣获/i;
   const socialFluff = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
@@ -102,7 +103,7 @@
     if (!headlines.length) return { pass: false, reason: 'missing_title' };
 
     // Format and intent outrank incidental catalyst words in a commentary title.
-    if (explainer.test(headline) || headlines.some(text => explainer.test(text) || chineseExplainer.test(text)) || opinion.test(headline)) {
+    if (explainer.test(headline) || headlines.some(text => explainer.test(text) || chineseExplainer.test(text) || chineseOpEdTail.test(text)) || opinion.test(headline)) {
       return { pass: false, reason: 'commentary_or_explainer', category: 'commentary' };
     }
     if (roundupPreview.test(headline)) {

@@ -56,6 +56,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
+    /[|｜—–-]\s*(?:(?:人民|新华|央视|环球|光明|澎湃|中新|经济日报|证券时报|中国基金报|每日经济新闻|第一财经)(?:锐评|时评|热评|社论|评论|快评|专评)|(?:锐评|时评|热评|社论|快评|专评|专栏|观察家))\s*$/u,
+  ],
+  [
+    'commentary_or_explainer',
     /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
   ],
   [
@@ -191,27 +195,54 @@ function extractPriorityHeadlines(item: Partial<NewsItem>): string[] {
   return [title, original].filter((v): v is string => Boolean(v));
 }
 
+const CJK_CURRENCY_USD_RATES: Array<[RegExp, number]> = [
+  [/^(?:美元|usd)$/i, 1.0],
+  [/^(?:欧元|eur)$/i, 1.05],
+  [/^(?:英镑|gbp)$/i, 1.25],
+  [/^(?:港元|港币|hkd)$/i, 0.128],
+  [/^(?:日元|jpy)$/i, 0.0065],
+  [/^(?:韩元|krw)$/i, 0.0007],
+  [/^(?:人民币元?|元)$/i, 0.138],
+];
+
+const EN_CURRENCY_USD_RATES: Array<[RegExp, number]> = [
+  [/^(?:\$|usd)$/i, 1.0],
+  [/^(?:€|eur|euros?)$/i, 1.05],
+  [/^(?:£|gbp|pounds?)$/i, 1.25],
+  [/^(?:hk\$|hkd)$/i, 0.128],
+  [/^(?:¥|jpy|yen)$/i, 0.0065],
+  [/^(?:cny|rmb)$/i, 0.138],
+];
+
 function parseDollarSizeMillions(text: string): number {
   let maxMillions = 0;
   const normalized = (text || '').normalize('NFKC');
-  const scaleMillions = (val: number, unit: string): number => {
+  const scaleEnMillions = (val: number, unit: string): number => {
     const lower = unit.toLowerCase();
     return lower.startsWith('t') ? val * 1_000_000 : lower.startsWith('b') ? val * 1_000 : val;
   };
-  for (const m of normalized.matchAll(/(?:\$|usd\s*)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\b/gi)) {
-    const millions = scaleMillions(Number(m[1].replace(/,/g, '')), m[2]);
+  const scaleCjkMillions = (val: number, unit: string): number => {
+    const compact = unit.replace(/\s+/g, '');
+    return compact === '万亿' ? val * 1_000_000 : compact === '亿' ? val * 100 : val / 100;
+  };
+  const resolveRate = (currency: string, table: Array<[RegExp, number]>): number =>
+    table.find(([pattern]) => pattern.test(currency.trim()))?.[1] ?? 1.0;
+
+  for (const m of normalized.matchAll(/(?:(\$|€|£|hk\$|¥|\b(?:usd|eur|gbp|hkd|jpy|cny|rmb))\s*)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\b(?:\s*(euros?|pounds?|yen))?/gi)) {
+    const currency = m[4] || m[1];
+    const rate = resolveRate(currency, EN_CURRENCY_USD_RATES);
+    const millions = scaleEnMillions(Number(m[2].replace(/,/g, '')), m[3]) * rate;
     if (millions > maxMillions) maxMillions = millions;
   }
-  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\s*美元/gi)) {
-    const millions = scaleMillions(Number(m[1].replace(/,/g, '')), m[2]);
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\s*(美元|欧元|英镑|日元|港元|港币|人民币元?|元|(?:euros?|pounds?|yen)\b)/gi)) {
+    const isCjk = /[\u4e00-\u9fff]/.test(m[3]);
+    const rate = resolveRate(m[3], isCjk ? CJK_CURRENCY_USD_RATES : EN_CURRENCY_USD_RATES);
+    const millions = scaleEnMillions(Number(m[1].replace(/,/g, '')), m[2]) * rate;
     if (millions > maxMillions) maxMillions = millions;
   }
-  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿美元/g)) {
-    const millions = Number(m[1]) * 100;
-    if (millions > maxMillions) maxMillions = millions;
-  }
-  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万美元/g)) {
-    const millions = Number(m[1]) / 100;
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(万\s*亿|亿|万)\s*(美元|欧元|英镑|港元|港币|日元|韩元|人民币元?|元(?![旦首年气老素宵]))/g)) {
+    const rate = resolveRate(m[3], CJK_CURRENCY_USD_RATES);
+    const millions = scaleCjkMillions(Number(m[1].replace(/,/g, '')), m[2]) * rate;
     if (millions > maxMillions) maxMillions = millions;
   }
   return maxMillions;
@@ -400,7 +431,8 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
+  const hasBigSize = dollarMillions >= 1000
+    || /\b\d+(?:\.\d+)?\s*(?:亿股|billion(?!\s*(?:yen|jpy|krw|won)\b))\b|\d+\s*亿股/i.test(text);
   const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge
@@ -416,7 +448,11 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
-  if (dealSubject.test(text) && dealEvidence.test(text)) {
+  const plannedBigMa = hasBigSize
+    && !sovereignInvestmentPledge
+    && /(?:收购|并购|合并|\b(?:acquisition|merger|buyout)\b)/i.test(text)
+    && /(?:计划|拟|将)\s*(?:收购|并购|合并)|(?:拟|计划)\s*(?:投入|出资|斥资)/i.test(text);
+  if (dealSubject.test(text) && (dealEvidence.test(text) || plannedBigMa)) {
     if (hasBigSize || MEGA_CAP_RE.test(text)) {
       return {
         category: 'corporate_catalyst',
@@ -539,7 +575,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   let score = coreMatch.baseScore + authorityBonus;
   // Extra clarity bonus for concrete numeric figures (%, bps, $B)
   const combinedClean = cleanedHeadlines.join(' ');
-  if (/\d+(?:\.\d+)?\s*(?:%|％|bps|basis\s+points?|个?基点|billion|亿美元)|\$\d+(?:\.\d+)?\s*(?:b|bn|t|tn)\b/i.test(combinedClean)) {
+  if (/\d+(?:\.\d+)?\s*(?:%|％|bps|basis\s+points?|个?基点|billion|亿美元|万?亿(?:日元|欧元|英镑|港元|元))|(?:[$€£])\d+(?:\.\d+)?\s*(?:b|bn|t|tn)\b/i.test(combinedClean)) {
     score += 4;
   }
   score = Math.max(0, Math.min(100, score));

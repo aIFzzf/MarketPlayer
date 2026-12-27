@@ -1570,3 +1570,99 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('non-USD multi-billion M&A sizing and op-ed column gate', () => {
+  it('blocks trailing Chinese op-ed commentary column badges across ingestion and push gates', async () => {
+    const opEds: Array<Partial<NewsItem>> = [
+      {
+        source: 'eastmoney',
+        title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+        market: 'a',
+      },
+      {
+        source: 'eastmoney',
+        title: '稳汇率政策信号明确 — 央视热评',
+        market: 'macro',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '关税冲击下的产业链韧性 | 新华时评',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of opEds) {
+      expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'commentary_or_explainer' });
+      expect(priorityNews(item).pass).toBe(false);
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(scored.score).toBeLessThan(75);
+
+      await pushRawNewsToSubscribers(makeNews(item));
+    }
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('promotes >=$1B equivalent non-USD M&A and financing headlines', () => {
+    const majorNonUsdDeals: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '三井住友金融集团（SMFG）计划收购Yes Bank，拟投入超过1.3万亿日元。（日经新闻）',
+          market: 'macro',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'European lender signs €2.5 billion acquisition agreement',
+          market: 'macro',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'Konecta 与贷方达成削减 11 亿欧元债务并融资的协议',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of majorNonUsdDeals) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(priorityNews(item).pass).toBe(true);
+    }
+  });
+
+  it('does not promote sub-billion non-USD deals as >=$1B catalysts', () => {
+    const smallNonUsdDeals: Array<Partial<NewsItem>> = [
+      {
+        source: 'wallstreetcn',
+        title: '某公司拟投入100亿日元收购软件子公司股权',
+        market: 'macro',
+      },
+      {
+        source: 'reuters',
+        title: 'Midcap firm announces 10 billion yen share repurchase',
+        market: 'macro',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '某公司签署7.8亿港元合作协议',
+        market: 'hk',
+      },
+    ];
+
+    for (const item of smallNonUsdDeals) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(priorityNews(item).pass).toBe(false);
+    }
+  });
+});
