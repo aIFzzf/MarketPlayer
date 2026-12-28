@@ -1570,3 +1570,117 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Rate-Hike/Cut Bet Speculation Push Guard', () => {
+  const rateBetWraps: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Reuters gold wrap citing Fed rate-hike bets (1%)',
+      {
+        source: 'reuters',
+        title: '美联储加息押注金价下跌 1%，美元坚挺承压',
+        market: 'macro',
+      },
+    ],
+    [
+      'CNBC gold wrap citing firmer dollar and Fed rate-hike bets',
+      {
+        source: 'cnbc',
+        title: '美元坚挺、美联储加息押注令金价下跌',
+        market: 'macro',
+      },
+    ],
+    [
+      'Google News Macro syndicated CNBC gold wrap',
+      {
+        source: 'google_news_macro',
+        title: '美元坚挺、美联储加息押注拖累金价下跌 - CNBC',
+        market: 'macro',
+      },
+    ],
+    [
+      'Google News Macro syndicated Reuters Chinese gold wrap',
+      {
+        source: 'google_news_macro',
+        title: '美元坚挺、美联储加息押注打压金价下滑 - 路透中文网',
+        market: 'macro',
+      },
+    ],
+    [
+      'English gold wrap on Fed rate hike bets',
+      {
+        source: 'reuters',
+        title: 'Gold dips 1% on Fed rate hike bets, firm dollar',
+        market: 'macro',
+      },
+    ],
+    [
+      'English gold wrap on traders betting on Fed rate hikes',
+      {
+        source: 'cnbc',
+        title: 'Gold slips as traders bet on Fed rate hikes',
+        market: 'macro',
+      },
+    ],
+    [
+      'Chinese gold wrap on market betting on Fed rate hike',
+      {
+        source: 'bloomberg',
+        title: '金价下跌1%，因市场押注美联储加息',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(rateBetWraps)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.rejectReason).toBe('speculation');
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('preserves genuine macro releases that also mention Fed rate-hike bets', () => {
+    const genuineMacro: Array<Partial<NewsItem>> = [
+      {
+        source: 'reuters',
+        title: '美国CPI同比上涨3.5%超预期，推升美联储加息押注',
+        market: 'macro',
+      },
+      {
+        source: 'bloomberg',
+        title: 'US CPI rises 3.5% YoY, beating estimates and boosting Fed rate-hike bets',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of genuineMacro) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('macro_data');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(priorityNews(item)).toEqual({ pass: true, category: 'macro' });
+    }
+  });
+
+  it('keeps browser NewsQualityFilter.priorityNews consistent on rate-hike bets vs genuine CPI', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const browserFilter = require('../public/js/news-quality-filter.js') as {
+      priorityNews(item: Partial<NewsItem>): { pass: boolean; reason?: string; category?: string };
+    };
+    expect(browserFilter.priorityNews({
+      source: 'reuters',
+      title: '美联储加息押注金价下跌 1%，美元坚挺承压',
+    }).pass).toBe(false);
+    expect(browserFilter.priorityNews({
+      source: 'reuters',
+      title: 'Gold dips 1% on Fed rate hike bets, firm dollar',
+    }).pass).toBe(false);
+    expect(browserFilter.priorityNews({
+      source: 'reuters',
+      title: '美国CPI同比上涨3.5%超预期，推升美联储加息押注',
+    })).toEqual({ pass: true, category: 'macro' });
+  });
+});

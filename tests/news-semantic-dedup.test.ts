@@ -134,4 +134,18 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('aligns bilingual gold and Fed rate-hike headlines via canonical gold token', () => {
+    const cnGold = buildSemanticFingerprint({
+      source: 'reuters',
+      title: '美联储加息押注金价下跌 1%，美元坚挺承压',
+    });
+    const enGold = buildSemanticFingerprint({
+      source: 'cnbc',
+      title: 'Gold dips 1% on Fed rate hike bets, firm dollar',
+    });
+    expect(cnGold.canonicalTokens).toEqual(expect.arrayContaining(['fed', 'gold', 'rate', 'rate_hike']));
+    expect(enGold.canonicalTokens).toEqual(expect.arrayContaining(['fed', 'gold', 'rate', 'rate_hike']));
+    expect(areSemanticallyDuplicate(cnGold, enGold)).toBe(true);
+  });
 });

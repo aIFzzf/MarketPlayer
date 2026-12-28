@@ -37,6 +37,8 @@
   const routineDividend = /\b(?:declares?|announces?)\s+(?:(?:a|an|its)\s+)?(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?\s+(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:dividends?|distributions?)|(?:dividends?|distributions?)\s+(?:of\s+)?(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?)|宣布(?:派发|发放)?(?:季度|月度|年度|半年度|中期|常规|现金)?(?:股息|派息|分红|分配)(?:为)?\s*(?:每股)?\s*\d+(?:\.\d+)?\s*(?:美元|港元|港币|元|欧元|英镑|加元)/iu;
   const isRoutineDividendNotice = headlines =>
     headlines.some(h => routineDividend.test(h)) && !headlines.some(h => routineDividendMaterial.test(h));
+  const rateSpeculationPhrase = /(?:进一步)?(?:加息|降息|降准|升息)(?:预期|押注|前景|担忧|忧虑|概率|几率|可能性)|押注(?:美联储|央行|欧央行|日央行|英国央行)?(?:进一步)?(?:加息|降息|降准|按兵不动)|停止加息|\b(?:expected\s+(?:interest\s+)?rate\s+(?:hike|cut)|(?:interest\s+)?rate[- ]?(?:hike|cut|hold|pause)\s+(?:odds|bets?|wagers?|expectations?|speculation|fears?|worries?|concerns?)|fed\s+(?:rate[- ]?(?:hike|cut|hold|pause)\s+)?(?:odds|bets?|wagers?)|(?:bets?|betting|wagers?|wagering|odds)\s+(?:on|of|for)\s+(?:a\s+|further\s+|more\s+)?(?:(?:fed|fomc|ecb|boj|pboc|boe)\s+)?(?:interest\s+)?rate\s+(?:hikes?|cuts?|holds?|pauses?))\b/i;
+  const macroDataOrTradeSubject = /非农|通胀|失业率|利率决议|关税|制裁|\b(?:payrolls?|inflation|unemployment|gdp|cpi|ppi|tariffs?|sanctions?)\b/i;
   const speculation = /\b(?:could|might|may soon|rumou?rs?|reportedly|in talks|predictions?|forecasts? for|preview|expected to|price target|worried|urges?|calls for|threatens? to|argues?|support for|what's next|investors? should)\b|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|可能|敦促|要求(?:降息|加息)|的理由|的支持|担心|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|[?？]/i;
   // Require an event in the headline. Body keywords, source prestige and AI
   // summaries alone never qualify a story for external delivery.
@@ -69,8 +71,15 @@
     const headlines = [item.title, original].filter(Boolean);
     if (headlines.some(title => speculation.test(title))) return { pass: false, reason: 'speculation' };
     for (const [category, subject, evidence] of priorityRules) {
-      if (headlines.some(title => subject.test(title) && (!evidence || evidence.test(title)))) return { pass: true, category };
+      if (headlines.some(title => {
+        if (category === 'macro' && rateSpeculationPhrase.test(title)) {
+          const stripped = title.replace(new RegExp(rateSpeculationPhrase.source, 'gi'), ' ');
+          return macroDataOrTradeSubject.test(stripped) && (!evidence || evidence.test(stripped));
+        }
+        return subject.test(title) && (!evidence || evidence.test(title));
+      })) return { pass: true, category };
     }
+    if (headlines.some(title => rateSpeculationPhrase.test(title))) return { pass: false, reason: 'speculation' };
     return { pass: false, reason: 'no_material_event' };
   }
 

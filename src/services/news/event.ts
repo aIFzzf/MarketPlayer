@@ -108,7 +108,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['baba', /\b(?:alibaba|baba)\b|阿里巴巴|阿里/i],
   ['btc', /\b(?:bitcoin|btc)\b|比特币/i],
   ['eth', /\b(?:ethereum|eth)\b|以太坊/i],
-  ['gold', /\b(?:gold|bullion|xau(?:usd)?)\b|黄金/i],
+  ['gold', /\b(?:gold|bullion|xau(?:usd)?)\b|黄金|金价/i],
   ['oil', /\b(?:crude|oil|brent|wti)\b|原油|石油/i],
   ['sp500', /\b(?:s&p\s*500|sp500|spy)\b|标普\s*500|标准普尔\s*500/i],
 
