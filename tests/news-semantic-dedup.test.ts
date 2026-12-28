@@ -134,4 +134,128 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('extracts RMB 亿元/万元 and 万吨 figures and detects conflicts within those unit families', () => {
+    expect(areFigureSetsConflicting(['¥30000w', '¥60000w'], ['¥30000w', '¥60000w'])).toBe(false);
+    expect(areFigureSetsConflicting(['¥14900w'], ['¥14900w'])).toBe(false); // 1.49亿元 == 14900万元
+    expect(areFigureSetsConflicting(['¥92000w'], ['¥150000w'])).toBe(true);
+    expect(areFigureSetsConflicting(['225wt'], ['50wt'])).toBe(true);
+    expect(areFigureSetsConflicting(['¥766100w'], ['225wt'])).toBe(false);
+  });
+
+  it('deduplicates A-share and mega-cap short flashes against detailed announcements across sources and Redis restarts', async () => {
+    const groups: Array<Array<{ source: string; market?: 'a' | 'macro' | 'us'; title: string }>> = [
+      [
+        {
+          source: 'wallstreetcn',
+          market: 'a',
+          title: '天赐材料：子公司与宁德时代签采购合作协议，预计供应电解液225万吨',
+        },
+        {
+          source: 'wallstreetcn',
+          market: 'a',
+          title: '天赐材料：全资子公司天赐（广州）供应链有限公司与宁德时代签订《采购合作协议》，协议为框架性协议，有效期2027年1月1日至2029年12月31日。宁德时代向天赐供应链预计采购电解液产品225万吨，并将额外采购六氟磷酸锂产品，具体采购量以实际订单为准。',
+        },
+        {
+          source: 'eastmoney',
+          market: 'a',
+          title: '天赐材料：子公司与宁德时代签订采购合作协议 预计供应电解液225万吨',
+        },
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          market: 'a',
+          title: '中国电建：与下属子公司中电建成都建设投资有限公司、中国水利水电第五工程局有限公司、中国水利水电第七工程局有限公司、中国水利水电第十工程局有限公司及其他外部单位组成联合体，中标成都轨道交通12号线一期工程施工总承包项目施工1标段，中标总金额约76.61亿元。',
+        },
+        {
+          source: 'eastmoney',
+          market: 'a',
+          title: '中国电建：联合体中标76.61亿元成都轨道交通施工总承包项目',
+        },
+        {
+          source: 'wallstreetcn',
+          market: 'macro',
+          title: '中国电建：联合体中标成都轨道交通12号线一期工程，中标总金额约76.61亿元',
+        },
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          market: 'a',
+          title: '厦门钨业：子公司拟投资9.2亿元建设阳储山钨钼矿采选二期工程',
+        },
+        {
+          source: 'wallstreetcn',
+          market: 'macro',
+          title: '厦门钨业：拟9.2亿元投建阳储山钨钼矿采选二期工程',
+        },
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          market: 'a',
+          title: '南山铝业：拟以集中竞价交易方式回购股份，回购金额不低于3亿元（含）、不超过6亿元（含），价格上限6.27元/股，回购股份用于注销并减少公司注册资本，实施期限为自股东会审议通过最终回购股份方案之日起不超过12个月。',
+        },
+        {
+          source: 'eastmoney',
+          market: 'a',
+          title: '南山铝业：拟3亿元-6亿元回购公司股份',
+        },
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          market: 'a',
+          title: '报道：台积电2027年涨价方案确定，先进制程涨5-10%',
+        },
+        {
+          source: 'wallstreetcn',
+          market: 'macro',
+          title: '【报道：台积电2027年涨价方案确定 先进制程涨5-10%】据报道，台积电2027年涨价方案已确定，依据个别客户采用制程与用量涨价幅度不一，先进制程定案涨幅约5-10%。台积电此前已多次对外指出，不评论价格问题，并强调定价以策略导向为主。',
+        },
+        {
+          source: 'eastmoney',
+          market: 'a',
+          title: '消息称台积电2027年涨价方案确定 先进制程涨5-10%',
+        },
+      ],
+    ];
+
+    for (const [idx, group] of groups.entries()) {
+      const [first, ...rest] = group;
+      for (const variant of rest) {
+        expect(areSemanticallyDuplicate(first, variant)).toBe(true);
+      }
+
+      const scope = `push:group-${idx}`;
+      expect(await claimSemanticEvent(scope, first)).toBe(true);
+      resetSemanticDedupCacheForTests();
+      for (const variant of rest) {
+        expect(await claimSemanticEvent(scope, variant)).toBe(false);
+      }
+    }
+  });
+
+  it('preserves distinct deals, issuers, amounts, and drug codes from the same corporate group', () => {
+    expect(areSemanticallyDuplicate(
+      { source: 'wallstreetcn', title: '厦门钨业：子公司拟投资9.2亿元建设阳储山钨钼矿采选二期工程' },
+      { source: 'eastmoney', title: '厦门钨业：拟投资15亿元建设稀土永磁材料扩产项目' },
+    )).toBe(false);
+
+    expect(areSemanticallyDuplicate(
+      { source: 'wallstreetcn', title: '中国电建：联合体中标成都轨道交通12号线一期工程' },
+      { source: 'eastmoney', title: '中国电建：联合体中标深圳地铁5号线施工总承包项目' },
+    )).toBe(false);
+
+    expect(areSemanticallyDuplicate(
+      { source: 'wallstreetcn', title: '恒瑞医药：HRS-3095片获批开展原发性膜性肾病临床试验' },
+      { source: 'eastmoney', title: '恒瑞医药：HRS-5041片获批开展晚期前列腺癌临床试验' },
+    )).toBe(false);
+
+    expect(areSemanticallyDuplicate(
+      { source: 'wallstreetcn', title: '中国电建：联合体中标76.61亿元成都轨道交通施工总承包项目' },
+      { source: 'eastmoney', title: '中国能建：联合体中标76.61亿元成都轨道交通施工总承包项目' },
+    )).toBe(false);
+  });
 });
