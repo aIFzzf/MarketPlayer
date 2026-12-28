@@ -56,7 +56,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
+    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[.?!]\s+why\s+[a-z0-9]|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|(?:[。？！]\s*)(?:为什么|为何)[^。？！]{2,}|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
   ],
   [
     'retail_pundit_clickbait',
@@ -104,7 +104,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'pundit_commentary',
-    /(?:著名卖空者|知名空头|市场评论员).{0,12}(?:表示|称|警告|认为)|\b(?:famous|noted|prominent)\s+short[- ]seller\b|“先行指标中的先行指标”|\bleading\s+indicator\s+of\s+leading\s+indicators\b|(?:迈克·桑托利|Mike\s+Santoli|Jim\s+Cramer|吉姆·克拉默|Paul\s+Meeks|保罗·米克斯|Ed\s+Yardeni|Yardeni)\s*(?:\([^)]*\)\s*)?(?:[:：]|表示|说|称|认为|警告)/iu,
+    /(?:著名卖空者|知名空头|市场评论员).{0,12}(?:表示|称|警告|认为)|\b(?:famous|noted|prominent)\s+short[- ]seller\b|“先行指标中的先行指标”|\bleading\s+indicator\s+of\s+leading\s+indicators\b|(?:迈克·桑托利|Mike\s+Santoli|Jim\s+Cramer|吉姆·克拉默|Paul\s+Meeks|保罗·米克斯|Ed\s+Yardeni|Yardeni)\s*(?:\([^)]*\)\s*)?(?:[:：]|表示|说|称|认为|警告)|\bon\s+(?:the\s+)?market\s+reaction\s+to\b|谈(?:市场对|美股对|华尔街对|股市对).{1,40}(?:的反应|表现|走势)/iu,
   ],
   [
     'market_pundit_warning',
@@ -386,9 +386,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
+  // Strip negated regulatory/delisting/investigation clauses and sovereign annual arms/budget approval tallies
+  // so "未获批准", "不会...退市", or "德国2026年获批出口武器装备总额创新高" never trigger false corporate alerts.
   const corpEventText = text.replace(
-    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
+    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|获批\s*(?:出口|进口|采购)?\s*(?:武器装备|武器|军火|军售|军备|国防预算|财政预算|拨款|对外援助)|(?:\d{4}年|全年|年内)\s*获批\s*(?:出口|进口).{0,24}(?:总额|规模|金额)创(?:历史)?新高|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;

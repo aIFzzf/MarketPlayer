@@ -1570,3 +1570,104 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Sovereign Arms-Tally Approval, Pundit Reaction & Mid-Headline Why Explainer Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Sovereign annual arms-export approval tally (德国2026年获批出口武器装备总额创新高)',
+      {
+        source: 'wallstreetcn',
+        title: '德国2026年获批出口武器装备总额创新高',
+        content: '德国经济部发布的数据显示，截至本月3日德国政府2026年已批准总额207.1亿欧元的武器装备出口，远超2024年创下的全年134亿欧元的此前最高纪录。',
+        market: 'macro',
+      },
+    ],
+    [
+      'CNBC TV guest market-reaction commentary (维多利亚·格林谈市场对...的反应)',
+      {
+        source: 'cnbc',
+        title: '维多利亚·格林谈市场对美国对古巴精确打击的反应',
+        content: 'Victoria Greene on market reaction to U.S. precision strike on Cuba   CNBC',
+        market: 'us',
+      },
+    ],
+    [
+      'English-only CNBC guest market-reaction headline',
+      {
+        source: 'cnbc',
+        title: 'Victoria Greene on market reaction to U.S. precision strike on Cuba',
+        market: 'us',
+      },
+    ],
+    [
+      'MarketWatch multi-sentence ". Why" / "。为什么" explainer headline',
+      {
+        source: 'marketwatch',
+        title: '美国空袭古巴。为什么科技股已经下跌。',
+        content: 'Who will get chips now that U.S. restrictions look like they’re here to stay.\n\n原始标题: U.S. strikes Cuba. Why tech stocks were already falling.',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects pundit market-reaction commentary and mid-headline Why explainers in isHighSignalNews', () => {
+    expect(isHighSignalNews({
+      source: 'cnbc',
+      title: '维多利亚·格林谈市场对美国对古巴精确打击的反应',
+      content: 'Victoria Greene on market reaction to U.S. precision strike on Cuba   CNBC',
+      market: 'us',
+    }).pass).toBe(false);
+    expect(isHighSignalNews({
+      source: 'marketwatch',
+      title: '美国空袭古巴。为什么科技股已经下跌。',
+      content: '原始标题: U.S. strikes Cuba. Why tech stocks were already falling.',
+      market: 'us',
+    }).pass).toBe(false);
+  });
+
+  it('still allows genuine corporate drug/export approvals and direct military strike news', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '恒瑞医药：收到国家药监局核准签发的药物临床试验批准通知书，HRS-3095片获批开展临床试验',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '英伟达对华定制AI芯片出口获批',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美股股指期货短线跳水，纳指期货跌幅扩大至1%，美国对古巴实施空袭打击',
+          market: 'us',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
