@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-28T03:43:55.952Z",
+  "mode": "readonly_calibration_check",
+  "cronEnabled": false,
+  "liveOrdersEnabled": false,
+  "trialsSpent": 0,
+  "frozenH15": {
+    "file": "h15-3m-20261217.csv",
+    "sha256": "cd8d02b1bf3fd5287a209470197deb16f3e6b84f5bea0356b953b7c2c87f6158",
+    "matchesRateHash": true,
+    "rows": 5014,
+    "firstDate": "2006-12-01",
+    "lastDate": "2026-12-17",
+    "secondToLastDate": "2026-12-16"
+  },
+  "supplement": null,
+  "h15ExpiryAudit": {
+    "lastObservationDate": "2026-12-17",
+    "secondToLastObservationDate": "2026-12-16",
+    "checks": [
+      {
+        "date": "2026-12-24",
+        "startDate": "2026-12-23",
+        "status": "pass",
+        "quoteAsOf": "2026-12-16",
+        "yieldPct": 4.39,
+        "lagDays": 7,
+        "intervalDays": 1,
+        "error": null
+      },
+      {
+        "date": "2026-12-28",
+        "startDate": "2026-12-24",
+        "status": "pass",
+        "quoteAsOf": "2026-12-16",
+        "yieldPct": 4.39,
+        "lagDays": 8,
+        "intervalDays": 4,
+        "error": null
+      },
+      {
+        "date": "2026-12-29",
+        "startDate": "2026-12-28",
+        "status": "throw",
+        "quoteAsOf": "2026-12-16",
+        "yieldPct": 4.39,
+        "lagDays": 12,
+        "intervalDays": 1,
+        "error": "Stale or missing Treasury input 2026-12-29"
+      },
+      {
+        "date": "2026-12-30",
+        "startDate": "2026-12-29",
+        "status": "throw",
+        "quoteAsOf": "2026-12-16",
+        "yieldPct": 4.39,
+        "lagDays": 13,
+        "intervalDays": 1,
+        "error": "Stale or missing Treasury input 2026-12-30"
+      },
+      {
+        "date": "2026-12-31",
+        "startDate": "2026-12-30",
+        "status": "throw",
+        "quoteAsOf": "2026-12-16",
+        "yieldPct": 4.39,
+        "lagDays": 14,
+        "intervalDays": 1,
+        "error": "Stale or missing Treasury input 2026-12-31"
+      }
+    ],
+    "firstFailureDate": "2026-12-29",
+    "minAdditionalObsRequiredForFirstFailure": 2,
+    "requiredWindowForFirstFailure": {
+      "afterExclusive": "2026-12-17",
+      "beforeExclusive": "2026-12-28"
+    }
+  },
+  "forwardLedgerReadiness": {
+    "integrityOk": true,
+    "errors": [],
+    "status": "no_new_session_skip",
+    "cronEnabled": false,
+    "liveOrdersEnabled": false,
+    "anchorCutoff": "2026-12-24",
+    "forwardStartDate": "2026-12-28",
+    "latestAvailableMarketDate": "2026-12-24",
+    "lastEntryDate": null,
+    "entryCount": 0,
+    "runHashes": {
+      "HG": "9cbd1c81f1847b9c7c9a483596a12f13a0d4685bbed49cdba14e51acb7e6a0ac",
+      "H1": "af3fb80481bd23c0c1bb25a812559eae5f3a9c44109d20adfcde2a4d44257a20"
+    },
+    "balancedNavDiffUsd": 1.1641532182693481e-10
+  },
+  "exitReason": "ok"
+}
