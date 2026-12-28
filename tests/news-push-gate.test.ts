@@ -1570,3 +1570,69 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Routine NMPA IND/Supplementary Approvals & Non-Binding Order Disclaimer Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Routine NMPA IND clinical trial initiation notice (恒瑞医药)',
+      {
+        source: 'wallstreetcn',
+        title: '恒瑞医药：公司及子公司成都盛迪医药有限公司收到国家药监局核准签发的《药物临床试验批准通知书》，HRS-3095片获批开展原发性膜性肾病（PMN）临床试验，HRS-5041片获批开展联合HS-10502片用于晚期前列腺癌的临床试验。',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine NMPA supplementary drug filing approval (安科生物)',
+      {
+        source: 'eastmoney',
+        title: '安科生物：人生长激素注射液补充申请获批准',
+        market: 'a',
+      },
+    ],
+    [
+      'Non-binding framework supply agreement with subject-to-actual-order disclaimer (天赐材料/宁德时代)',
+      {
+        source: 'wallstreetcn',
+        title: '天赐材料：全资子公司天赐（广州）供应链有限公司与宁德时代签订《采购合作协议》，协议为框架性协议，有效期2027年1月1日至2029年12月31日。宁德时代向天赐供应链预计采购电解液产品225万吨，并将额外采购六氟磷酸锂产品，具体采购量以实际订单为准。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows NDA drug registration approvals, Phase III trials, and binding >=$1B supply contracts', () => {
+    const genuineItems: Partial<NewsItem>[] = [
+      {
+        source: 'wallstreetcn',
+        title: '福安药业：全资子公司福安药业集团湖北人民制药有限公司收到国家药监局签发的药品注册证书，药品氨磺必利口服溶液获批注册，适用于治疗精神分裂症。',
+        market: 'a',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '康方生物：依沃西单抗III期临床试验达到主要终点并获批上市',
+        market: 'hk',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '宁德时代：签订锂电设备采购合同，金额120亿元，具体交付节点以实际订单为准',
+        market: 'a',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

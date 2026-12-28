@@ -225,6 +225,9 @@ function hasMajorPriceMove5Pct(text: string): boolean {
 }
 
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
+const PIVOTAL_OR_NDA_PHARMA_RE = /III期|三期|关键(?:性)?临床|\bphase\s*(?:iii|3)\b|药品注册证书|上市许可|获批上市|获批注册/i;
+const ROUTINE_NMPA_PHARMA_APPROVAL_RE = /(?:新适应症|补充申请|仿制药|一致性评价|化学原料药|临床试验(?:申请)?|药物临床试验)[^\n，。；]{0,16}获批(?:准)?|获批(?:开展|进行|启动)?[^\n，。；]{0,60}(?:临床(?:试验|研究)|补充申请|一致性评价)/gi;
+const NON_BINDING_ORDER_DISCLAIMER_RE = /(?:具体(?:采购|供货|合作|执行)?(?:数量|金额|量)?|实际(?:采购|供货|交易)?(?:量|金额)?)\s*(?:将|均)?以(?:实际|后续|另行)?(?:签订的)?(?:正式)?(?:订单|合同|协议)为准/g;
 
 function matchHardNoise(item: Partial<NewsItem>): string | null {
   const headlines = extractHeadlines(item);
@@ -387,10 +390,15 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
-  const corpEventText = text.replace(
+  let corpEventText = text.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
+  // Routine non-mega-cap IND clinical trial initiations and supplementary/generic filings are not material catalysts
+  // unless accompanied by a pivotal Phase III readout or marketing registration approval.
+  if (dollarMillions < 1000 && !MEGA_CAP_RE.test(text) && !PIVOTAL_OR_NDA_PHARMA_RE.test(text)) {
+    corpEventText = corpEventText.replace(ROUTINE_NMPA_PHARMA_APPROVAL_RE, '');
+  }
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
     return {
@@ -414,9 +422,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
+  const corpDealText = text.replace(NON_BINDING_ORDER_DISCLAIMER_RE, ' ');
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
-  if (dealSubject.test(text) && dealEvidence.test(text)) {
+  if (dealSubject.test(corpDealText) && dealEvidence.test(corpDealText)) {
     if (hasBigSize || MEGA_CAP_RE.test(text)) {
       return {
         category: 'corporate_catalyst',
