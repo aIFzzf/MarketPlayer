@@ -73,8 +73,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['ueda', /\bueda\b|植田和男/i],
 
   // Countries / Regions
-  ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概/i],
-  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美方|华盛顿|白宫/i],
+  ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概|中美|美中(?:关系|贸易|经贸|芯片|关税|协议|谈判|摩擦|峰会|冲突|竞争)/i],
+  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美方|华盛顿|白宫|中美|美中(?:关系|贸易|经贸|芯片|关税|协议|谈判|摩擦|峰会|冲突|竞争)/i],
   ['eu', /\b(?:european\s+union|eurozone|eu\b)\b|欧盟|欧元区/i],
   ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
   ['iran', /\biran(?:ian)?\b|伊朗/i],
@@ -113,11 +113,15 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['sp500', /\b(?:s&p\s*500|sp500|spy)\b|标普\s*500|标准普尔\s*500/i],
 
   // Core Catalysts / Actions
+  ['ai', /\b(?:ai|artificial\s+intelligence)\b|人工智能/i],
   ['chip', /\b(?:computing\s+chips?|ai\s+chips?|semiconductors?|chips?|gpus?)\b|计算芯片|芯片|半导体|算力/i],
   ['export', /\bexport(?:s|ed|ing)?\b|出口/i],
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
   ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制/i],
+  ['legislation', /\b(?:bills?|legislations?|statutes?)\b|法案|立法/i],
+  ['wont_sign', /\b(?:won['’]?t|will\s+not|refuses?\s+to|declines?\s+to)\s+sign\b|\bwithout\s+(?:his|her|the\s+president['’]?s)?\s*signature\b|不会签署|不签署|拒绝签署|无需(?:他|总统)?签署|没有(?:他)?签字|不签字/i],
+  ['become_law', /\bbecome\s+law\b|\blet\s+(?:it|.{0,30}\bbill)\s+(?:become\s+law|advance)\b|(?:即可|让它|将)?成为法律|允许.{0,16}立法继续推进/i],
   ['rate_cut', /\b(?:rate\s+cuts?|cuts?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|slashes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|lowers?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|降息|下调(?:[\u4e00-\u9fff]{0,4})?利率|将利率下调/i],
   ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
   ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged)\b|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
@@ -154,6 +158,8 @@ const STOP_WORDS = new Set([
 
 const PREVIEW_OR_REMINDER_RE =
   /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
+const SIGNED_LAW_RE =
+  /\b(?:signs?|signed|signing)\b.{0,40}\b(?:bills?|legislations?|acts?|into\s+law)\b|签署.{0,20}(?:法案|立法|成为法律)/i;
 
 export interface SemanticFingerprint {
   normalizedTitle: string;
@@ -205,6 +211,9 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
         canonicalSet.add('rate');
       }
     }
+  }
+  if (!canonicalSet.has('wont_sign') && SIGNED_LAW_RE.test(cleaned)) {
+    canonicalSet.add('signed_law');
   }
 
   // Extract lexical tokens (English words >= 3 chars + CJK 2-grams) for fallback similarity
@@ -310,9 +319,17 @@ function hasConflictingFigures(a: SemanticFingerprint, b: SemanticFingerprint): 
   return areFigureSetsConflicting(a.numericSignatures, b.numericSignatures);
 }
 
+function hasConflictingLegislativeOutcome(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const aWontSign = a.canonicalTokens.includes('wont_sign');
+  const bWontSign = b.canonicalTokens.includes('wont_sign');
+  const aSigned = a.canonicalTokens.includes('signed_law');
+  const bSigned = b.canonicalTokens.includes('signed_law');
+  return (aWontSign && bSigned) || (bWontSign && aSigned);
+}
+
 export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFingerprint): number {
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return 0;
-  if (hasConflictingFigures(a, b)) return 0;
+  if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
   const canonicalJaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
   const lexicalJaccard = jaccardSimilarity(a.lexicalTokens, b.lexicalTokens);
@@ -327,15 +344,24 @@ export function areSemanticallyDuplicate(
   const b = 'canonicalTokens' in bInput ? bInput : buildSemanticFingerprint(bInput);
 
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
-  if (hasConflictingFigures(a, b)) return false;
+  if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
   if (a.canonicalTokens.length >= 3 && b.canonicalTokens.length >= 3) {
     const jaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
     if (jaccard >= 0.65) return true;
     const overlap = overlapCoefficient(a.canonicalTokens, b.canonicalTokens);
-    const sharedCount = a.canonicalTokens.filter(t => b.canonicalTokens.includes(t)).length;
-    if (sharedCount >= 3 && overlap >= 0.75) return true;
+    const shared = a.canonicalTokens.filter(t => b.canonicalTokens.includes(t));
+    if (shared.length >= 3 && overlap >= 0.75) return true;
+    if (shared.length >= 5 && overlap >= 0.7) return true;
+    if (
+      shared.length >= 4
+      && shared.includes('legislation')
+      && shared.includes('wont_sign')
+      && (shared.includes('become_law') || shared.includes('export') || shared.includes('chip'))
+    ) {
+      return true;
+    }
   }
 
   if (a.lexicalTokens.length >= 4 && b.lexicalTokens.length >= 4) {
