@@ -296,7 +296,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     && /(?:维持在|守住|稳居|涨破|跌破|报于|\bholds?\s+(?:above|near|steady)\b|\btrades?\s+(?:above|near)\b)/i.test(cbText);
   const majorCB = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|央行|鲍威尔|拉加德|植田和男/i;
   const cbAction = /\b(?:cuts?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?|hikes?\s+(?:interest\s+)?rates?|holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged|rate\s+cut|rate\s+hike|rate\s+decision|emergency|quantitative\s+(?:tightening|easing)|\bqt\b|\bqe\b|signals?\s+(?:fed\s+)?rate|announces?\s+rate|basis\s+points?|\bbps\b)\b|加息|降息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|按兵不动|利率决议|紧急|缩表|扩表|量化宽松|量化紧缩|宣布|基点/i;
-  if (!isMinorRegionalCbOnly && !isCryptoPriceWrap && !ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && cbAction.test(cbText)) {
+  const cbMinutesSignal = /(?:会议摘要|会议纪要|议息纪要|(?:在|于)\s*\d+\s*月会议|\bmeeting\s+minutes\b|\bsummary\s+of\s+opinions\b|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+(?:policy\s+)?meeting\b)/i.test(cbText)
+    && /(?:通胀|日元疲软|汇率|货币政策|紧缩|宽松|加息|降息|\binflation\b|\bweak\s+yen\b|\byen\s+weakness\b|\bmonetary\s+policy\b|\brate\s+(?:hike|cut|path)\b)/i.test(cbText);
+  if (!isMinorRegionalCbOnly && !isCryptoPriceWrap && !ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && (cbAction.test(cbText) || cbMinutesSignal)) {
     const isDecision = /\b(?:cuts?|raises?|hikes?|holds?|keeps?|rate\s+decision|emergency|\d+\s*(?:bps|basis\s+points?))\b|宣布|降息|加息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|利率决议|基点/i.test(cbText);
     return {
       category: 'central_bank',
@@ -327,11 +329,13 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
+  // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts / Maritime Strikes
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
   const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
-    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
+  const isMaritimeStrike = /(?:油轮|商船|货轮|\boil\s+tanker\b|\btanker\b|\bcommercial\s+(?:vessel|ship)\b|\bmerchant\s+(?:vessel|ship)\b)/i.test(text)
+    && /(?:击中|袭击|遇袭|被.{0,12}击中|遭.{0,12}袭击|爆炸|\bstruck\b|\bhit\s+by\b|\battacked\b|\bprojectile\b|\bmissile\b|\bdrone\b)/i.test(text);
+  if ((geoSubject.test(text) && geoAction.test(text)) || isMaritimeStrike) {
+    const isCriticalGeo = isMaritimeStrike || /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
       category: 'geopolitics_trade',
       baseScore: isCriticalGeo ? 84 : 78,
@@ -388,11 +392,22 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
   const corpEventText = text.replace(
-    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
+    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约|展期失败|展期受阻)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy|default)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
-  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
+  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:bond|debt)\s+default|missed\s+(?:bond\s+|interest\s+|debt\s+)?payment|grace\s+period|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|展期(?:受阻|失败)|宽限期|未能(?:按期)?兑付|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
+    return {
+      category: 'corporate_catalyst',
+      baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
+      legacyCategory: 'catalyst',
+    };
+  }
+
+  // Corporate payment-account, banking-interface, or core financial-system cyberattacks
+  const corpCyberAction = /\b(?:cyber[- ]?attack|ransomware|data\s+breach|hack(?:ed|ers?)?)\b|黑客入侵|遭黑客|网络攻击|遭攻击|被攻击|勒索软件|数据外泄|数据泄露/i;
+  const corpCyberTarget = /\b(?:payment\s+accounts?|banking\s+(?:accounts?|systems?)|trading\s+systems?|customer\s+data|clearinghouse|exchange|broker(?:age)?)\b|支付账户|银企直联|支付系统|交易系统|银行卡|客户数据|金融机构|清算|交易所|券商/i;
+  if (corpCyberAction.test(text) && (corpCyberTarget.test(text) || MEGA_CAP_RE.test(text))) {
     return {
       category: 'corporate_catalyst',
       baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,

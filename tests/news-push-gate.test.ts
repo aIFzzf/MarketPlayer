@@ -1570,3 +1570,99 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Debt Distress, BoJ Meeting Summaries, Maritime Strikes, and Payment Cyberattack Push Catalysts', () => {
+  const realCatalysts: Array<[string, Partial<NewsItem>, string]> = [
+    [
+      'Corporate bond extension setback and grace period distress',
+      {
+        source: 'eastmoney',
+        title: '万科企业盘中跌超10% 两笔中票展期受阻获宽限期',
+        market: 'a',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Corporate payment-account cyberattack',
+      {
+        source: 'eastmoney',
+        title: '金蝶国际一度跌近9% 多家银企直联支付账户遭攻击 ERP系统成关注焦点',
+        market: 'hk',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'BoJ December meeting summary on weak yen and inflation',
+      {
+        source: 'reuters',
+        title: '12 月会议摘要显示，日本央行讨论日元疲软对通胀的影响',
+        content: '原始标题: BOJ debated weak yen\'s impact on inflation in Dec, summary shows',
+        market: 'macro',
+      },
+      'central_bank',
+    ],
+    [
+      'BoJ December meeting warning on weak yen',
+      {
+        source: 'bloomberg',
+        title: '日本央行在 12 月会议上表达了对日元疲软的担忧',
+        content: '原始标题: BOJ Flagged Concerns Over Weak Yen During December Meeting',
+        market: 'macro',
+      },
+      'central_bank',
+    ],
+    [
+      'Maritime oil tanker struck by projectile near Oman',
+      {
+        source: 'reuters',
+        title: 'UKMTO称，阿曼海塞卜附近的油轮被不明弹丸击中',
+        content: '原始标题: UKMTO says tanker hit by unknown projectile off Oman\'s Khasab',
+        market: 'macro',
+      },
+      'geopolitics_trade',
+    ],
+  ];
+
+  it.each(realCatalysts)('promotes %s as push-eligible', async (_label, item, expectedCategory) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe(expectedCategory);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).toHaveBeenCalled();
+  });
+
+  it('keeps negated default claims and unrelated non-financial cyber/shipping stories blocked', async () => {
+    const negatives: Partial<NewsItem>[] = [
+      {
+        source: 'eastmoney',
+        title: '万科回应称不会违约，将按期完成债券兑付',
+        market: 'a',
+      },
+      {
+        source: 'reuters',
+        title: '2025年全球商船交付量增长5%',
+        market: 'macro',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '某地医院信息系统遭攻击，已报警处理',
+        market: 'a',
+      },
+      {
+        source: 'google_news_macro',
+        title: '上田讲话：日本央行行长讨论加息预期后的政策前景 - FXStreet',
+        content: '原始标题: Ueda Speech: BoJ Governor discusses policy outlook after the expected interest rate hike - FXStreet',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of negatives) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(scored.score).toBeLessThan(75);
+    }
+  });
+});
