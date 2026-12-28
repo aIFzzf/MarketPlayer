@@ -1570,3 +1570,103 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Military Strikes, Controller Detention, and Prosecutor Chip-Transfer Charges Push Catalysts', () => {
+  const realCatalysts: Array<[string, Partial<NewsItem>, string]> = [
+    [
+      'US precision military strike announcement',
+      {
+        source: 'cnbc',
+        title: '特朗普称美国对古巴发动“精确打击”',
+        content: '原始标题: Trump says US launched precision strike on Cuba',
+        market: 'us',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'Defense secretary fighter-jet strike report with futures reaction',
+      {
+        source: 'wallstreetcn',
+        title: '美防长称F-35战机对古巴实施打击',
+        market: 'macro',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'US equity futures drop on military precision strike',
+      {
+        source: 'wallstreetcn',
+        title: '美股股指期货短线跳水，纳指期货跌幅扩大至1%，标普500指数期货跌约0.5%。特朗普表示，美国军方已对古巴发动精确打击。',
+        market: 'us',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'Listed-company actual controller criminal detention',
+      {
+        source: 'eastmoney',
+        title: '*ST高科：部分实际控制人因涉嫌挪用资金被刑事拘留',
+        market: 'a',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Prosecutor charges over Nvidia AI chip transfers',
+      {
+        source: 'reuters',
+        title: '新加坡检察官指控 Megaspeed 涉嫌与 Nvidia 芯片相关的案件',
+        content: '原始标题: Singapore prosecutors charge Megaspeed in case linked to Nvidia AI chips',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Sovereign lawsuit over Nvidia AI chip transfers',
+      {
+        source: 'ft',
+        title: '新加坡就 Nvidia 芯片转让向 Megaspeed 提起诉讼',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+  ];
+
+  it.each(realCatalysts)('promotes %s as push-eligible', async (_label, item, expectedCategory) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe(expectedCategory);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).toHaveBeenCalled();
+  });
+
+  it('keeps negated detentions and non-corporate criminal blotters blocked', async () => {
+    const negatives: Partial<NewsItem>[] = [
+      {
+        source: 'eastmoney',
+        title: '某公司澄清：实际控制人未被刑事拘留，已解除留置',
+        market: 'a',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '某地警方通报：一名男子因涉嫌盗窃被检方起诉',
+        market: 'a',
+      },
+      {
+        source: 'reuters',
+        title: '以色列军官因伊朗袭击而被起诉',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of negatives) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(scored.score).toBeLessThan(75);
+      await pushRawNewsToSubscribers(makeNews(item));
+    }
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
