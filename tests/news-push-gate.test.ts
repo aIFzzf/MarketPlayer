@@ -1570,3 +1570,70 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Political / Diplomatic Congressional Subpoena Guard', () => {
+  const politicalSubpoenas: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Chinese congressional subpoena of cabinet official (鲁比奥将被美国会传唤作证)',
+      {
+        source: 'wallstreetcn',
+        title: '鲁比奥将被美国会传唤作证',
+        market: 'macro',
+      },
+    ],
+    [
+      'English congressional subpoena of diplomatic official to testify',
+      {
+        source: 'reuters',
+        title: 'House Foreign Affairs Committee subpoenas Secretary of State Rubio to testify',
+        market: 'macro',
+      },
+    ],
+    [
+      'Chinese Senate committee subpoena of diplomat',
+      {
+        source: 'wallstreetcn',
+        title: '美国参议院外交委员会传唤驻外大使作证',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(politicalSubpoenas)('blocks %s from corporate_catalyst push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still promotes congressional subpoenas targeting companies, executives, or banking/financial entities', () => {
+    const corporateSubpoenas: Partial<NewsItem>[] = [
+      {
+        source: 'wallstreetcn',
+        title: '美国参议院银行委员会将传唤英伟达总法律顾问及董事会成员',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+      {
+        source: 'reuters',
+        title: 'Senate committee subpoenas OpenAI CEO over AI safety disclosures',
+        market: 'us',
+      },
+      {
+        source: 'bloomberg',
+        title: 'House panel subpoenas major crypto exchange executives over compliance controls',
+        market: 'btc',
+      },
+    ];
+
+    for (const item of corporateSubpoenas) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

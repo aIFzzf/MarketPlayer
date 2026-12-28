@@ -225,6 +225,11 @@ function hasMajorPriceMove5Pct(text: string): boolean {
 }
 
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
+const LEGISLATIVE_SUBPOENA_RE = /\b(?:senate|house|congress(?:ional)?)\b.{0,32}\bsubpoenas?\b|(?:参议院|众议院|国会|委员会).{0,24}传唤/i;
+const CORP_SUBPOENA_CONTEXT_RE = new RegExp(
+  `${MEGA_CAP_RE.source}|\\b(?:corp(?:oration)?|inc\\.?|llc|plc|ltd|company|companies|firms?|lenders?|brokers?|exchanges?|crypto|bitcoin|semiconductors?|chipmakers?|tech\\s+(?:firms?|giants?|companies)|executives?|ceo|cfo|board|general\\s+counsel|shareholders?|antitrust|banking\\s+committee|financial\\s+services|sec|fed|federal\\s+reserve)\\b|公司|企业|集团|商业银行|银行业|券商|基金|交易所|加密货币|半导体|芯片|科技巨头|高管|董事会|总法律顾问|董事长|首席执行官|反垄断|银行委员会|金融委员会|美联储`,
+  'i',
+);
 
 function matchHardNoise(item: Partial<NewsItem>): string | null {
   const headlines = extractHeadlines(item);
@@ -391,8 +396,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
-  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
-  if (corpHardEvent.test(corpEventText)) {
+  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust)|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|监管机构.{0,24}(?:传唤|立案调查)|(?:参议院|众议院|国会|委员会).{0,24}立案调查|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
+  // Legislative/committee subpoenas are only corporate catalysts when targeting a company, executive, or financial/market sector (not diplomatic/political testimony).
+  if (corpHardEvent.test(corpEventText) || (LEGISLATIVE_SUBPOENA_RE.test(corpEventText) && CORP_SUBPOENA_CONTEXT_RE.test(corpEventText))) {
     return {
       category: 'corporate_catalyst',
       baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
