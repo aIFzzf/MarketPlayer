@@ -56,7 +56,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'commentary_or_explainer',
-    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
+    /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?|how)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由|方法)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,
   ],
   [
     'retail_pundit_clickbait',
@@ -80,7 +80,11 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|盘前概要|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+  ],
+  [
+    'retrospective_market_tally',
+    /(?:^|[，,；;。！!\s])(?:年内|今年以来|全年)\s*(?:已有|累计|共)?\s*\d+\s*(?:股|家|只)(?:公司)?\s*(?:退市|摘牌|\bipo\b|上市)/iu,
   ],
   [
     'newsletter_or_digest',
@@ -191,27 +195,55 @@ function extractPriorityHeadlines(item: Partial<NewsItem>): string[] {
   return [title, original].filter((v): v is string => Boolean(v));
 }
 
+const CJK_CURRENCY_USD_RATES: Array<[RegExp, number]> = [
+  [/^(?:美元|usd)$/i, 1.0],
+  [/^(?:欧元|eur)$/i, 1.05],
+  [/^(?:英镑|gbp)$/i, 1.25],
+  [/^(?:港元|港币|hkd)$/i, 0.128],
+  [/^(?:日元|jpy)$/i, 0.0065],
+  [/^(?:韩元|krw)$/i, 0.0007],
+  [/^(?:人民币元?|元)$/i, 0.138],
+];
+
+const EN_CURRENCY_USD_RATES: Array<[RegExp, number]> = [
+  [/^(?:\$|usd|dollars?)$/i, 1.0],
+  [/^(?:€|eur|euros?)$/i, 1.05],
+  [/^(?:£|gbp|pounds?)$/i, 1.25],
+  [/^(?:hk\$|hkd)$/i, 0.128],
+  [/^(?:¥|jpy|yen)$/i, 0.0065],
+  [/^(?:krw|won)$/i, 0.0007],
+  [/^(?:cny|rmb|yuan)$/i, 0.138],
+];
+
 function parseDollarSizeMillions(text: string): number {
   let maxMillions = 0;
   const normalized = (text || '').normalize('NFKC');
-  const scaleMillions = (val: number, unit: string): number => {
+  const scaleEnMillions = (val: number, unit: string): number => {
     const lower = unit.toLowerCase();
     return lower.startsWith('t') ? val * 1_000_000 : lower.startsWith('b') ? val * 1_000 : val;
   };
-  for (const m of normalized.matchAll(/(?:\$|usd\s*)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\b/gi)) {
-    const millions = scaleMillions(Number(m[1].replace(/,/g, '')), m[2]);
+  const scaleCjkMillions = (val: number, unit: string): number => {
+    const compact = unit.replace(/\s+/g, '');
+    return compact === '万亿' ? val * 1_000_000 : compact === '亿' ? val * 100 : val / 100;
+  };
+  const resolveRate = (currency: string | undefined, table: Array<[RegExp, number]>): number =>
+    (currency ? table.find(([pattern]) => pattern.test(currency.trim()))?.[1] : undefined) ?? 1.0;
+
+  for (const m of normalized.matchAll(/(?:(\$|€|£|hk\$|¥|\b(?:usd|eur|gbp|hkd|jpy|krw|cny|rmb))\s*)(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\b(?:\s*(dollars?|euros?|pounds?|yen|won|yuan))?/gi)) {
+    const currency = m[4] || m[1];
+    const rate = resolveRate(currency, EN_CURRENCY_USD_RATES);
+    const millions = scaleEnMillions(Number(m[2].replace(/,/g, '')), m[3]) * rate;
     if (millions > maxMillions) maxMillions = millions;
   }
-  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\s*美元/gi)) {
-    const millions = scaleMillions(Number(m[1].replace(/,/g, '')), m[2]);
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(trillion|tn|t|billion|bn|b|million|mn|m)\s*(美元|欧元|英镑|日元|韩元|港元|港币|人民币元?|元|(?:dollars?|euros?|pounds?|yen|won|yuan)\b)/gi)) {
+    const isCjk = /[\u4e00-\u9fff]/.test(m[3]);
+    const rate = resolveRate(m[3], isCjk ? CJK_CURRENCY_USD_RATES : EN_CURRENCY_USD_RATES);
+    const millions = scaleEnMillions(Number(m[1].replace(/,/g, '')), m[2]) * rate;
     if (millions > maxMillions) maxMillions = millions;
   }
-  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿美元/g)) {
-    const millions = Number(m[1]) * 100;
-    if (millions > maxMillions) maxMillions = millions;
-  }
-  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万美元/g)) {
-    const millions = Number(m[1]) / 100;
+  for (const m of normalized.matchAll(/(\d+(?:,\d{3})*(?:\.\d+)?)\s*(万\s*亿|亿|万)\s*(美元|欧元|英镑|港元|港币|日元|韩元|人民币元?|元(?![旦首年气老素宵/]))/g)) {
+    const rate = resolveRate(m[3], CJK_CURRENCY_USD_RATES);
+    const millions = scaleCjkMillions(Number(m[1].replace(/,/g, '')), m[2]) * rate;
     if (millions > maxMillions) maxMillions = millions;
   }
   return maxMillions;
@@ -223,6 +255,9 @@ function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text)) return false;
   return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
 }
+
+const ACTUAL_DELISTING_DECISION_RE = /(?:决定(?:公司股票)?终止上市|收到.{0,16}终止上市(?:的)?决定|强制退市(?:决定|生效)|进入退市整理期|将被(?:强制)?(?:退市|终止上市|摘牌)|已(?:被)?(?:退市|终止上市)|正式摘牌|确定终止上市)/;
+const ROUTINE_PENNY_DELISTING_RISK_RE = /(?:股票)?(?:收盘价|股价)(?:首次|再次)?低于\s*1\s*元|(?:可能)?(?:存在|存|触发)(?:被)?(?:终止上市|退市)(?:的)?风险(?:提示|警示|预警)?|退市风险(?:提示|警示|预警)|提示退市风险/gi;
 
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
 
@@ -387,10 +422,14 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
-  const corpEventText = text.replace(
+  let corpEventText = text.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
+  // Routine single-session <1 RMB par-value delisting risk notices are not an actual exchange delisting decision.
+  if (!ACTUAL_DELISTING_DECISION_RE.test(text)) {
+    corpEventText = corpEventText.replace(ROUTINE_PENNY_DELISTING_RISK_RE, '');
+  }
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
     return {
@@ -400,7 +439,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);
+  // Only fall back to share-count heuristics (e.g. "6 亿股") when no explicit monetary deal value is stated.
+  const hasExplicitMonetarySize = dollarMillions > 0;
+  const hasBigSize = dollarMillions >= 1000
+    || (!hasExplicitMonetarySize && /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text));
   const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge

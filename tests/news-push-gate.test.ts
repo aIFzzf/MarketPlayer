@@ -1570,3 +1570,109 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Small RMB Share-Count Buybacks, Penny Delisting Risk Notices & Retrospective Tallies Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Small RMB buyback quoting >=1亿股 share count (南极电商 3-5亿元 / 1.31亿股)',
+      {
+        source: 'wallstreetcn',
+        title: '南极电商：拟以3亿元至5亿元回购股份，价格不超过3.81元/股，用于注销并减少注册资本。按价格上限测算，预计回购7874.02万股至1.31亿股，约占总股本3.21%至5.35%。回购期限为股东会审议通过之日起12个月内，资金来源为自有资金及自筹资金。',
+        market: 'a',
+      },
+    ],
+    [
+      'Small RMB stake increase quoting >=1亿股 share count (广田集团 1.51亿元 / 1.32亿股)',
+      {
+        source: 'wallstreetcn',
+        title: '广田集团：深投控12月24日至28日以集中竞价方式累计增持公司股份1.32亿股，占总股本3.52%，增持金额1.51亿元（不含交易费用）；深投控及一致行动人合计持股比例由0.29%升至3.81%，增持计划尚未实施完毕。',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine A-share <1 RMB closing price delisting risk notice (中公教育)',
+      {
+        source: 'wallstreetcn',
+        title: '中公教育：股票收盘价首次低于1元，存在被终止上市风险',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine *ST <1 RMB delisting risk notice (ST华谊)',
+      {
+        source: 'eastmoney',
+        title: 'ST华谊：股价再次低于1元 存终止上市风险',
+        market: 'a',
+      },
+    ],
+    [
+      'Retrospective annual market delisting countup (年内29股退市)',
+      {
+        source: 'eastmoney',
+        title: '年内29股退市！财务退占比近半 另有8股等待摘牌',
+        market: 'a',
+      },
+    ],
+    [
+      'CNBC Chinese premarket rundown bulletin (盘前概要)',
+      {
+        source: 'cnbc',
+        title: '盘前概要：2026 年 12 月 28 日',
+        content: '原始标题: Premarket Rundown: December 28, 2026',
+        market: 'us',
+      },
+    ],
+    [
+      'MarketWatch clickbait explainer tail (方法如下 / Here’s how)',
+      {
+        source: 'marketwatch',
+        title: '谷歌刚刚令人惊讶地在人工智能领域卷土重来。方法如下。',
+        content: '原始标题: Google just made a surprising AI comeback. Here’s how.',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects premarket rundown and clickbait "方法如下" in isHighSignalNews', () => {
+    expect(isHighSignalNews({
+      source: 'cnbc',
+      title: '盘前概要：2026 年 12 月 28 日',
+      market: 'us',
+    }).pass).toBe(false);
+    expect(isHighSignalNews({
+      source: 'marketwatch',
+      title: '谷歌刚刚令人惊讶地在人工智能领域卷土重来。方法如下。',
+      market: 'us',
+    }).pass).toBe(false);
+  });
+
+  it('still allows GameStop 6亿股 offering without explicit small RMB amount and actual exchange delisting decisions', () => {
+    const genuineShareCount = scoreNewsImportance({
+      source: 'google_news',
+      title: 'GameStop 申请发行 6 亿股新股',
+      market: 'us',
+      symbols: ['GME.US'],
+    });
+    expect(genuineShareCount.pushEligible).toBe(true);
+    expect(genuineShareCount.coreEventCategory).toBe('corporate_catalyst');
+
+    const actualDelisting = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '某公司：收到上交所关于公司股票终止上市的决定，公司股票将被强制退市并摘牌',
+      market: 'a',
+    });
+    expect(actualDelisting.pushEligible).toBe(true);
+    expect(actualDelisting.coreEventCategory).toBe('corporate_catalyst');
+    expect(actualDelisting.score).toBeGreaterThanOrEqual(75);
+  });
+});
