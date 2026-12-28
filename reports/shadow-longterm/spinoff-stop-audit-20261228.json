@@ -1,0 +1,2898 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-12-28",
+  "mode": "diagnostic_only_not_for_baseline_override",
+  "trialsSpent": 0,
+  "forwardLedgerWritten": false,
+  "cronEnabled": false,
+  "liveOrdersEnabled": false,
+  "inputsSha256": {
+    "reports/shadow-longterm/corporate-actions-audit-20261228.json": "7565a3e44ebc7fe1f8638172fcf13c2f236c812485647feb1da89d21bd22bff3",
+    "src/services/quant/weekly-momentum-replay.ts": "8312497cc27f3fb788abc68ee1e311f8dd5cbc4bde27a5f9e5dd8cbfbb2fb3af",
+    "src/services/quant/paper-trader.ts": "d5ca05eb7a4717d22be45911eca160bfc14f40373df9c618c1ecba19159de7f5",
+    "src/services/quant/momentum-income.ts": "46712279e548a49daa4187d35787bc0389713492295640118e3db20303f794fc",
+    "src/services/quant/momentum-cash.ts": "3a35c5755091063c39e6f49a2f5615b7522e9dfee4d5f58816fe1909eec184d3",
+    "src/services/quant/cash-sweep.ts": "b966b70fbba2f0e35ac4bca73d83abccab311771e3a1c2f591ac2d37b90aeaa7",
+    "src/services/quant/balanced-portfolio.ts": "30c40ab9b8998d61961d284809a6dc73271b1fb422e7a9a4a30437067905966e",
+    "src/services/quant/backtest-metrics.ts": "deba142f1460cab9ca8bb97c6ae62ba4b0b9dc8982277187f1a11bfddd8ad94a",
+    "src/services/quant/momentum-replacement.ts": "f8c21b010c6e5850e5808484775a23c9eda607185eadb0afddb787ab2b715610",
+    "src/services/quant/shadow-longterm-corporate-actions.ts": "41eae2ebf4d4d4b7347042469d70a5ace908af06cf1c433dc41cb414e51220dd",
+    "data/m03g-pit/h/built/inputs.json": "ce45c8cf913edb2a3b1c600cc0e5403313c9e6ce8906b233660d5b5cb065179b",
+    "data/m03g-pit/manifest.json": "e926dc00cc6606f807603ff0d0bcd5aa59595247a062165c1fcd4b3cf33e3c17",
+    "reports/weekly-momentum/m03h-20261227-235718/income.csv": "145f62312092df7cf32ee00f344b24f69821fa912dbf8874929507d71ca8cf16",
+    "reports/weekly-momentum/m03h-20261227-235718/unconfirmed.csv": "5bf11e6ccd6afe81a94dcd77e9b0847e7e8e2e193b222f922ff96df7198fda8b",
+    "reports/weekly-momentum/m03h-20261227-235718/estimated.csv": "9538eeae55e417104a5e3f98606a2112b60cb9ce5cda81f4912e1bf6131c2d86",
+    "data/m03g-pit/panel/MO.gz": "1948a991d63ab150aaabef810953baa4bf5dcf5220026b66f8ffc97da258ea9f",
+    "data/m03g-pit/h/built/MO.gz": "91e77b83db69478fe881736ec485a51c4a3b09df540afcb6bf8e37e22b993798",
+    "data/m03g-pit/wiki/MO.gz": "6dc33cb50234319a148ad9c11385c2e82b7007ea6106dfcab15eefc5f2509546",
+    "data/m03g-pit/yahoo/MO.gz": "c6d3c48675fb2340e42381e7204eee0a8d6b7db7e592b23f720763bb0cb6cf80",
+    "data/m03g-pit/panel/TYC.gz": "749c043766f78a2196f23a911c62361a795f5ab1e3688d38818bd945a058bf43",
+    "data/m03g-pit/h/built/TYC.gz": "6a2d44d08b83c07e10e0f4b69efd369f839fde521fbc53801a8e668a3303c13c",
+    "data/m03g-pit/wiki/TYC.gz": "5b84dd309125067b29d2952d38857fdefc1c8808595df462cf170c00e9f9beab",
+    "data/m03g-pit/sp500_changes.csv": "901f3526eb113317084859b13226ff2350d1f8b995e4dca20759821a386d13ad",
+    "reports/backtests/weekly-momentum-htv/20261227-235719.json": "9cbd1c81f1847b9c7c9a483596a12f13a0d4685bbed49cdba14e51acb7e6a0ac",
+    "reports/backtests/weekly-momentum-htv/20261227-235831.json": "af3fb80481bd23c0c1bb25a812559eae5f3a9c44109d20adfcde2a4d44257a20",
+    "reports/weekly-momentum/m03h-20261227-235718/benchmark-daily.csv": "aaf9887a7388951a6bb3c5072dafe56722977605a192faf496b27026550093ae",
+    "public/data/h15-3m-20261217.csv": "cd8d02b1bf3fd5287a209470197deb16f3e6b84f5bea0356b953b7c2c87f6158",
+    "reports/long-term-track-a/reconciliation-20261228.json": "6401969b4f566c887550ff66802ca0c5607970e1944c988b8eefe5b389e65c87"
+  },
+  "method": {
+    "sources": "CSV rows include the header. Trade IDs are 1-based. Split-adjusted OHLC, no dividend adjustment. Lot factor 1 throughout each entry-to-252 window. No second split adjustment.",
+    "stop": "weekly-momentum-replay.ts uses averageCost * (1 - stopLossPct / 100), gap at open <= stop before intraday low. paper-trader.ts weights fills excluding fees. Protection signal uses entry fill directly. Cost basis includes buy commission.",
+    "guard": "Opening information only. historicalGap is an independent full-bar check. Adjusted breach windows use a static hypothetical stop less only the event amount, inclusive of equality.",
+    "income": "Prior-close holders own the ex-date claim even on an opening sale. Combined economic PnL adds only this estimate to realized PnL. The round-trip ledger also includes earlier entitlements. estimate45 is an unconfirmed value and date proxy. No verified child-share value or payment is inferred.",
+    "path": "Day 0 is the ex-date open. The shared ex-date claim cancels in timing differences, including wiki vs Yahoo. Later distributions are accrued on ex-date and swept only after payable close. Confirmed-only excludes subsequent estimates. Net liquidation applies original sell costs. USD except percentages, bp, counts and Sharpe.",
+    "returns": "Fixed shares TR = (close value plus later claims) / open value - 1. Chained TR reinvests later distributions at ex-date closes. Net comparisons use actual net sale proceeds in cash at 0% or swept independently. Absolute marks exclude the common ex-date claim.",
+    "substitution": "One delayed close sale at a time. All other trades and cash flows stay fixed. No strategy rerun, sizing, or financing. Only incremental rights through the sale close are added. Frozen estimates remain unchanged. Separate confirmed-only variants appear when incremental estimates exist.",
+    "sweep": "Track A reconstructed cash is approximate. Floor negative idle cash at 0 only for interest, never erase NAV deficits. Accrue on prior close plus interest at max(0, lagged H.15 3M minus 35 bp), actual/365, second observation strictly before interval start.",
+    "metrics": "Scenario minus frozen baseline, unrounded. CAGR actual/365.25 and positive peak-to-close MaxDD in bp. Daily excess Sharpe uses gross lagged H.15, sample SD and sqrt(252). Balanced rebalances 20% SPY TR and 80% swept H1 monthly at zero fee. HG cannot change balanced."
+  },
+  "issuerContext": [
+    {
+      "file": "data/m03g-pit/sp500_changes.csv",
+      "row": 208,
+      "raw": "2007-04-02,add,KFT,Kraft Foods,spin-off,MO,\"Altria spun off Kraft Foods, which replaced Sabre (acquired by TPG and Silver Lake). No S&P notice has been found; the date is the original list's.\","
+    },
+    {
+      "file": "data/m03g-pit/sp500_changes.csv",
+      "row": 274,
+      "raw": "2008-03-31,add,PM,Philip Morris International,spin-off,MO,\"Altria spun off Philip Morris International, which replaced Circuit City. S&P announced the change on about 2008-03-21; the date is the original list's.\",https://cogtrader.blogspot.com/2008/03/stocks-to-keep-your-eye-on-03242008.html"
+    },
+    {
+      "file": "data/m03g-pit/sp500_changes.csv",
+      "row": 516,
+      "raw": "2012-10-01,add,ADT,The ADT Corporation,spin-off,TYC,\"Tyco spun off ADT and its flow control business, which merged with Pentair Inc. to form Pentair Ltd. ADT and Pentair replaced Lexmark and DeVry (moved to the S&P MidCap 400). Effective after the close on 2012-09-28.\",https://press.spglobal.com/2012-09-24-ADT-Pentair-Set-to-Join-the-S-P-500-Lexmark-DeVry-to-Join-the-S-P-MidCap-400-and-MarketAxess-to-Join-the-S-P-SmallCap-600"
+    },
+    {
+      "file": "data/m03g-pit/sp500_changes.csv",
+      "row": 518,
+      "raw": "2012-10-01,add,PNR,Pentair,replacement,DV,\"Tyco spun off ADT and its flow control business, which merged with Pentair Inc. to form Pentair Ltd. ADT and Pentair replaced Lexmark and DeVry (moved to the S&P MidCap 400). Effective after the close on 2012-09-28.\",https://press.spglobal.com/2012-09-24-ADT-Pentair-Set-to-Join-the-S-P-500-Lexmark-DeVry-to-Join-the-S-P-MidCap-400-and-MarketAxess-to-Join-the-S-P-SmallCap-600"
+    }
+  ],
+  "vendors": [
+    {
+      "symbol": "MO.US",
+      "ex": "2007-04-02",
+      "panelCash": 21.909,
+      "yahoo": {
+        "amount": 21.909,
+        "date": 1175520600
+      },
+      "wikiRow": "2007-04-02,67.0,68.43,66.91,68.22,23953400.0,22.565546865672,1.0",
+      "wikiPerShare": 22.565546865672,
+      "replayPanelMatches": true
+    },
+    {
+      "symbol": "TYC.US",
+      "ex": "2012-10-01",
+      "panelCash": 28.68,
+      "yahoo": null,
+      "wikiRow": "2012-10-01,27.82,28.65,27.82,28.5,8807600.0,28.68,1.0",
+      "wikiPerShare": 28.68,
+      "replayPanelMatches": true
+    }
+  ],
+  "strategyNames": {
+    "HG": "HG (0% cash)",
+    "H1": "H1 (0% cash)",
+    "HGsweep": "HG + sweep (Rf-35bp)",
+    "H1sweep": "H1 + sweep (Rf-35bp)",
+    "balanced": "20% SPY + 80% H1 + sweep (month-end)"
+  },
+  "matchesTrackA": true,
+  "baseline": {
+    "accounting": {
+      "HG": {
+        "removedCount": 0,
+        "removedNet": 0,
+        "totalInterest": 32616.75186571401,
+        "deficitSessions": 0,
+        "minCash": 29.931321370855585
+      },
+      "H1": {
+        "removedCount": 0,
+        "removedNet": 0,
+        "totalInterest": 26278.57963666528,
+        "deficitSessions": 0,
+        "minCash": 4.728178316704543
+      },
+      "monthEndRebalances": 239
+    },
+    "metrics": {
+      "HG": {
+        "start": "2007-01-03",
+        "end": "2026-12-24",
+        "sessions": 5027,
+        "startEquity": 100000,
+        "endEquity": 563407.5766706518,
+        "totalReturnPct": 463.4075766706518,
+        "cagrPct": 9.041695461066702,
+        "annualVolPct": 8.545876534869913,
+        "maxDrawdownPct": 12.034998870744607,
+        "excessSharpe": 0.8651924399277443,
+        "zeroSharpe": 1.0572858652295016
+      },
+      "H1": {
+        "start": "2007-01-03",
+        "end": "2026-12-24",
+        "sessions": 5027,
+        "startEquity": 100000,
+        "endEquity": 539840.8952641473,
+        "totalReturnPct": 439.8408952641473,
+        "cagrPct": 8.808664187170233,
+        "annualVolPct": 7.907047146536369,
+        "maxDrawdownPct": 10.681689809151573,
+        "excessSharpe": 0.9013175262751969,
+        "zeroSharpe": 1.1089376948789451
+      },
+      "HGsweep": {
+        "start": "2007-01-03",
+        "end": "2026-12-24",
+        "sessions": 5027,
+        "startEquity": 100000,
+        "endEquity": 596024.3285363658,
+        "totalReturnPct": 496.0243285363657,
+        "cagrPct": 9.349382782436443,
+        "annualVolPct": 8.400156151341045,
+        "maxDrawdownPct": 11.945155361555804,
+        "excessSharpe": 0.9124061476289286,
+        "zeroSharpe": 1.1077581964206773
+      },
+      "H1sweep": {
+        "start": "2007-01-03",
+        "end": "2026-12-24",
+        "sessions": 5027,
+        "startEquity": 100000,
+        "endEquity": 566119.4749008126,
+        "totalReturnPct": 466.1194749008126,
+        "cagrPct": 9.067914532881982,
+        "annualVolPct": 7.771382779570864,
+        "maxDrawdownPct": 10.543337772304117,
+        "excessSharpe": 0.9464357520334062,
+        "zeroSharpe": 1.157602666729949
+      },
+      "balanced": {
+        "start": "2007-01-03",
+        "end": "2026-12-24",
+        "sessions": 5027,
+        "startEquity": 100000,
+        "endEquity": 615179.888855756,
+        "totalReturnPct": 515.1798888557561,
+        "cagrPct": 9.52271086335763,
+        "annualVolPct": 8.612204127928727,
+        "maxDrawdownPct": 15.178044556716841,
+        "excessSharpe": 0.9103919304139783,
+        "zeroSharpe": 1.101007853063799
+      }
+    }
+  },
+  "cases": [
+    {
+      "mode": "diagnostic_only_not_for_baseline_override",
+      "sleeve": "HG",
+      "runId": "20261227-235719",
+      "symbol": "MO.US",
+      "ex": "2007-04-02",
+      "tradeId": 35,
+      "entry": {
+        "date": "2007-03-12",
+        "id": 27,
+        "symbol": "MO.US",
+        "market": "us",
+        "side": "buy",
+        "quantity": 83,
+        "referencePrice": 86.36000061,
+        "fillPrice": 86.403180610305,
+        "commission": 5,
+        "realizedPnl": 0,
+        "timestamp": 1173706200,
+        "reason": "signal"
+      },
+      "costBasis": 7176.463990655315,
+      "averageCost": 86.403180610305,
+      "costs": {
+        "commissionBps": 5,
+        "minimumCommission": 5,
+        "slippageBps": 5
+      },
+      "signal": {
+        "date": "2007-03-09",
+        "level": {
+          "label": "保护止损",
+          "price": 70.8506081004501,
+          "color": "#ff7c8b",
+          "style": 1
+        },
+        "shares": 83,
+        "reason": "跳空止损"
+      },
+      "stopLossPct": 18,
+      "stop": 70.8506081004501,
+      "minPreExLow": 83.16000366,
+      "previousClose": 87.80999756,
+      "previousDate": "2007-03-30",
+      "bar": {
+        "symbol": "MO.US",
+        "date": "2007-04-02",
+        "open": 67.12999725,
+        "high": 68.43000031,
+        "low": 66.91000366,
+        "close": 68.22000122,
+        "volume": 23953400,
+        "lotFactor": 1,
+        "panelCash": 21.909
+      },
+      "exit": {
+        "date": "2007-04-02",
+        "id": 35,
+        "symbol": "MO.US",
+        "market": "us",
+        "side": "sell",
+        "quantity": 83,
+        "referencePrice": 67.12999725,
+        "fillPrice": 67.096432251375,
+        "commission": 5,
+        "realizedPnl": -1612.4601137911895,
+        "realizedPnlPct": -22.47,
+        "timestamp": 1175520600,
+        "reason": "stop_loss"
+      },
+      "proceeds": 5564.003876864125,
+      "imputed": {
+        "symbol": "MO.US",
+        "ex": "2007-04-02",
+        "payable": "2007-05-17",
+        "perShare": 21.909,
+        "source": "estimate45",
+        "sourceRow": 5440,
+        "evidence": [],
+        "evidenceRow": 424,
+        "quantity": 83,
+        "net": 1818.447,
+        "confirmed": false
+      },
+      "imputedSettlementSession": "2007-05-17",
+      "combinedEconomicPnl": 205.98688620881035,
+      "earlierEntitlements": [
+        {
+          "symbol": "MO.US",
+          "ex": "2007-03-13",
+          "payable": "2007-04-10",
+          "perShare": 0.86,
+          "source": "matched",
+          "sourceRow": 5439,
+          "quantity": 83,
+          "net": 71.38,
+          "confirmed": true
+        }
+      ],
+      "roundTripPnlIncludingEarlierIncome": 277.36688620881023,
+      "guard": {
+        "decision": "hold_for_corporate_action_review",
+        "symbol": "MO.US",
+        "date": "2007-04-02",
+        "previousDate": "2007-03-30",
+        "previousClose": 87.80999756,
+        "open": 67.12999725,
+        "stop": 70.8506081004501,
+        "unadjustedBreach": true,
+        "adjustedBreach": true,
+        "appliedSplitRatio": 1,
+        "splitStop": 70.8506081004501,
+        "confirmedCash": 0,
+        "adjustedStop": 70.8506081004501,
+        "gapPct": -23.55084943017962,
+        "residualOpenPct": -23.55084943017962,
+        "severity": "warning_corporate_action_gap",
+        "pendingSplit": false,
+        "pendingCash": true,
+        "suspectedAction": false,
+        "conflict": false,
+        "panelCash": 21.909,
+        "source": "estimate45",
+        "candidateDistribution": 21.909,
+        "openPlusCandidate": 89.03899725,
+        "candidateClearsStop": true
+      },
+      "historicalGap": {
+        "symbol": "MO.US",
+        "date": "2007-04-02",
+        "severity": "warning_corporate_action_gap",
+        "reason": "large_unexplained_drop",
+        "previousDate": "2007-03-30",
+        "previousClose": 87.80999756,
+        "open": 67.12999725,
+        "close": 68.22000122,
+        "closeToOpenPct": -23.55084943017962,
+        "closeToClosePct": -22.309528395800584,
+        "residualOpenPct": -23.55084943017962,
+        "residualClosePct": -22.309528395800584,
+        "high": 68.43000031,
+        "low": 66.91000366,
+        "volumeRatio": 1.8762258357615065,
+        "lotRatio": 1,
+        "split": null,
+        "panelCash": 21.909,
+        "cashSource": "estimate45",
+        "confirmedCash": 0,
+        "cashConflict": false
+      },
+      "panelComparison": {
+        "mode": "diagnostic_only_not_for_baseline_override",
+        "perShare": 21.909,
+        "net": 1818.447,
+        "adjustedStop": 48.941608100450104,
+        "combinedEconomicPnl": 205.98688620881035,
+        "openPlusDistribution": 89.03899725,
+        "marginOverStop": 18.18838914954989,
+        "clearsStop": true,
+        "exDate": {
+          "lowBreached": true,
+          "closeBreached": true,
+          "adjustedLowBreached": false,
+          "adjustedCloseBreached": false
+        },
+        "following": [
+          {
+            "from": 1,
+            "through": 20,
+            "firstDate": "2007-04-03",
+            "lastDate": "2007-05-01",
+            "unadjusted": {
+              "low": {
+                "count": 20,
+                "first": "2007-04-03",
+                "min": 68.22000122
+              },
+              "close": {
+                "count": 20,
+                "first": "2007-04-03",
+                "min": 68.80999756
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 68.22000122
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 68.80999756
+              }
+            }
+          },
+          {
+            "from": 1,
+            "through": 63,
+            "firstDate": "2007-04-03",
+            "lastDate": "2007-07-02",
+            "unadjusted": {
+              "low": {
+                "count": 58,
+                "first": "2007-04-03",
+                "min": 67.84999847
+              },
+              "close": {
+                "count": 55,
+                "first": "2007-04-03",
+                "min": 68.04000092
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 67.84999847
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 68.04000092
+              }
+            }
+          }
+        ]
+      },
+      "wikiSensitivity": {
+        "mode": "diagnostic_only_not_for_baseline_override",
+        "perShare": 22.565546865672,
+        "net": 1872.940389850776,
+        "adjustedStop": 48.2850612347781,
+        "combinedEconomicPnl": 260.48027605958646,
+        "openPlusDistribution": 89.695544115672,
+        "marginOverStop": 18.844936015221904,
+        "clearsStop": true,
+        "exDate": {
+          "lowBreached": true,
+          "closeBreached": true,
+          "adjustedLowBreached": false,
+          "adjustedCloseBreached": false
+        },
+        "following": [
+          {
+            "from": 1,
+            "through": 20,
+            "firstDate": "2007-04-03",
+            "lastDate": "2007-05-01",
+            "unadjusted": {
+              "low": {
+                "count": 20,
+                "first": "2007-04-03",
+                "min": 68.22000122
+              },
+              "close": {
+                "count": 20,
+                "first": "2007-04-03",
+                "min": 68.80999756
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 68.22000122
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 68.80999756
+              }
+            }
+          },
+          {
+            "from": 1,
+            "through": 63,
+            "firstDate": "2007-04-03",
+            "lastDate": "2007-07-02",
+            "unadjusted": {
+              "low": {
+                "count": 58,
+                "first": "2007-04-03",
+                "min": 67.84999847
+              },
+              "close": {
+                "count": 55,
+                "first": "2007-04-03",
+                "min": 68.04000092
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 67.84999847
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 68.04000092
+              }
+            }
+          }
+        ],
+        "wikiMinusYahooPerShare": 0.656546865672,
+        "wikiMinusYahooNet": 54.493389850776
+      },
+      "postExitDistributions": [
+        {
+          "symbol": "MO.US",
+          "ex": "2007-06-13",
+          "payable": "2007-07-10",
+          "perShare": 0.69,
+          "source": "matched",
+          "sourceRow": 5441,
+          "quantity": 83,
+          "net": 57.27,
+          "confirmed": true
+        },
+        {
+          "symbol": "MO.US",
+          "ex": "2007-09-12",
+          "payable": "2007-10-10",
+          "perShare": 0.75,
+          "source": "matched",
+          "sourceRow": 5442,
+          "quantity": 83,
+          "net": 62.25,
+          "confirmed": true
+        },
+        {
+          "symbol": "MO.US",
+          "ex": "2007-12-21",
+          "payable": "2008-01-10",
+          "perShare": 0.75,
+          "source": "matched",
+          "sourceRow": 5443,
+          "quantity": 83,
+          "net": 62.25,
+          "confirmed": true
+        },
+        {
+          "symbol": "MO.US",
+          "ex": "2008-03-17",
+          "payable": "2008-04-10",
+          "perShare": 0.75,
+          "source": "matched",
+          "sourceRow": 5444,
+          "quantity": 83,
+          "net": 62.25,
+          "confirmed": true
+        },
+        {
+          "symbol": "MO.US",
+          "ex": "2008-03-31",
+          "payable": "2008-05-15",
+          "perShare": 51.06,
+          "source": "estimate45",
+          "sourceRow": 5445,
+          "evidence": [],
+          "evidenceRow": 425,
+          "quantity": 83,
+          "net": 4237.9800000000005,
+          "confirmed": false
+        }
+      ],
+      "path": [
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 5,
+          "date": "2007-04-10",
+          "close": 70.16000366,
+          "lotFactor": 1,
+          "marketValue": 5823.28030378,
+          "sale": {
+            "offset": 5,
+            "date": "2007-04-10",
+            "referencePrice": 70.16000366,
+            "quantity": 83,
+            "fillPrice": 70.12492365817,
+            "commission": 5,
+            "proceeds": 5815.36866362811
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 0,
+          "cash0": 5564.003876864125,
+          "cashSweep": 5569.733015751444,
+          "sweepReturnPct": 0.10296791688340079,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 4.513640003165653,
+            "fixedSharesTrPct": 4.513640003165653,
+            "nav": 5823.28030378,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 259.27642691587516,
+            "markVsSweep": 253.54728802855607,
+            "liquidation": 5815.36866362811,
+            "netVsCash0": 251.36478676398474,
+            "netVsSweep": 245.63564787666564,
+            "netReturnVsCash0Pct": 4.517696111054015,
+            "netReturnVsSweepPct": 4.410187116366204
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 4.513640003165653,
+            "fixedSharesTrPct": 4.513640003165653,
+            "nav": 5823.28030378,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 259.27642691587516,
+            "markVsSweep": 253.54728802855607,
+            "liquidation": 5815.36866362811,
+            "netVsCash0": 251.36478676398474,
+            "netVsSweep": 245.63564787666564,
+            "netReturnVsCash0Pct": 4.517696111054015,
+            "netReturnVsSweepPct": 4.410187116366204
+          },
+          "sharedExClaim": {
+            "panel": 1818.447,
+            "wiki": 1872.940389850776,
+            "wikiMinusPanelWithSweep": 54.49338985077618,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 20,
+          "date": "2007-05-01",
+          "close": 68.80999756,
+          "lotFactor": 1,
+          "marketValue": 5711.22979748,
+          "sale": {
+            "offset": 20,
+            "date": "2007-05-01",
+            "referencePrice": 68.80999756,
+            "quantity": 83,
+            "fillPrice": 68.77559256122001,
+            "commission": 5,
+            "proceeds": 5703.37418258126
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 0,
+          "cash0": 5564.003876864125,
+          "cashSweep": 5584.667439510296,
+          "sweepReturnPct": 0.37137937182418757,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 2.502607446479521,
+            "fixedSharesTrPct": 2.502607446479521,
+            "nav": 5711.22979748,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 147.2259206158751,
+            "markVsSweep": 126.56235796970395,
+            "liquidation": 5703.37418258126,
+            "netVsCash0": 139.37030571713512,
+            "netVsSweep": 118.70674307096397,
+            "netReturnVsCash0Pct": 2.5048563732432916,
+            "netReturnVsSweepPct": 2.125583024535005
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 2.502607446479521,
+            "fixedSharesTrPct": 2.502607446479521,
+            "nav": 5711.22979748,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 147.2259206158751,
+            "markVsSweep": 126.56235796970395,
+            "liquidation": 5703.37418258126,
+            "netVsCash0": 139.37030571713512,
+            "netVsSweep": 118.70674307096397,
+            "netReturnVsCash0Pct": 2.5048563732432916,
+            "netReturnVsSweepPct": 2.125583024535005
+          },
+          "sharedExClaim": {
+            "panel": 1818.447,
+            "wiki": 1872.940389850776,
+            "wikiMinusPanelWithSweep": 54.49338985077618,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 63,
+          "date": "2007-07-02",
+          "close": 70.90000153,
+          "lotFactor": 1,
+          "marketValue": 5884.70012699,
+          "sale": {
+            "offset": 63,
+            "date": "2007-07-02",
+            "referencePrice": 70.90000153,
+            "quantity": 83,
+            "fillPrice": 70.864551529235,
+            "commission": 5,
+            "proceeds": 5876.757776926505
+          },
+          "confirmedNet": 57.27,
+          "unconfirmedNet": 0,
+          "cash0": 5564.003876864125,
+          "cashSweep": 5627.156465967127,
+          "sweepReturnPct": 1.1350205805139346,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 6.653194820621389,
+            "fixedSharesTrPct": 6.643832061232513,
+            "nav": 5941.970126990001,
+            "paid": 0,
+            "receivable": 57.27,
+            "interest": 0,
+            "markVsCash0": 377.9662501258754,
+            "markVsSweep": 314.81366102287393,
+            "liquidation": 5934.027776926506,
+            "netVsCash0": 370.02390006238056,
+            "netVsSweep": 306.8713109593791,
+            "netReturnVsCash0Pct": 6.650317078336143,
+            "netReturnVsSweepPct": 5.453399293503347
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 6.653194820621389,
+            "fixedSharesTrPct": 6.643832061232513,
+            "nav": 5941.970126990001,
+            "paid": 0,
+            "receivable": 57.27,
+            "interest": 0,
+            "markVsCash0": 377.9662501258754,
+            "markVsSweep": 314.81366102287393,
+            "liquidation": 5934.027776926506,
+            "netVsCash0": 370.02390006238056,
+            "netVsSweep": 306.8713109593791,
+            "netReturnVsCash0Pct": 6.650317078336143,
+            "netReturnVsSweepPct": 5.453399293503347
+          },
+          "sharedExClaim": {
+            "panel": 1818.447,
+            "wiki": 1872.940389850776,
+            "wikiMinusPanelWithSweep": 54.798725165524765,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 126,
+          "date": "2007-10-01",
+          "close": 69.76999664,
+          "lotFactor": 1,
+          "marketValue": 5790.9097211200005,
+          "sale": {
+            "offset": 126,
+            "date": "2007-10-01",
+            "referencePrice": 69.76999664,
+            "quantity": 83,
+            "fillPrice": 69.73511164168,
+            "commission": 5,
+            "proceeds": 5783.014266259441
+          },
+          "confirmedNet": 119.52000000000001,
+          "unconfirmedNet": 0,
+          "cash0": 5564.003876864125,
+          "cashSweep": 5685.040157682081,
+          "sweepReturnPct": 2.1753450122715012,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 6.119503591416109,
+            "fixedSharesTrPct": 6.0777589112742225,
+            "nav": 5910.429721120001,
+            "paid": 57.27,
+            "receivable": 62.25,
+            "interest": 0.531490200748234,
+            "markVsCash0": 346.42584425587575,
+            "markVsSweep": 225.92105363866813,
+            "liquidation": 5902.534266259441,
+            "netVsCash0": 338.530389395316,
+            "netVsSweep": 218.02559877810836,
+            "netReturnVsCash0Pct": 6.084294635432785,
+            "netReturnVsSweepPct": 3.835075790687159
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 6.119503591416109,
+            "fixedSharesTrPct": 6.0777589112742225,
+            "nav": 5910.429721120001,
+            "paid": 57.27,
+            "receivable": 62.25,
+            "interest": 0.531490200748234,
+            "markVsCash0": 346.42584425587575,
+            "markVsSweep": 225.92105363866813,
+            "liquidation": 5902.534266259441,
+            "netVsCash0": 338.530389395316,
+            "netVsSweep": 218.02559877810836,
+            "netReturnVsCash0Pct": 6.084294635432785,
+            "netReturnVsSweepPct": 3.835075790687159
+          },
+          "sharedExClaim": {
+            "panel": 1818.447,
+            "wiki": 1872.940389850776,
+            "wikiMinusPanelWithSweep": 55.362411733161125,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 252,
+          "date": "2008-04-02",
+          "close": 22.07999992,
+          "lotFactor": 1,
+          "marketValue": 1832.6399933599998,
+          "sale": {
+            "offset": 252,
+            "date": "2008-04-02",
+            "referencePrice": 22.07999992,
+            "quantity": 83,
+            "fillPrice": 22.06895992004,
+            "commission": 5,
+            "proceeds": 1826.7236733633201
+          },
+          "confirmedNet": 244.02,
+          "unconfirmedNet": 4237.9800000000005,
+          "cash0": 5564.003876864125,
+          "cashSweep": 5756.490217063143,
+          "sweepReturnPct": 3.4594932796399025,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": -65.72777029127789,
+            "fixedSharesTrPct": -62.72903181148275,
+            "nav": 2076.65999336,
+            "paid": 181.77,
+            "receivable": 62.25,
+            "interest": 2.2250906131657078,
+            "markVsCash0": -3487.343883504125,
+            "markVsSweep": -3677.6051330899772,
+            "liquidation": 2070.7436733633203,
+            "netVsCash0": -3493.260203500805,
+            "netVsSweep": -3683.521453086657,
+            "netReturnVsCash0Pct": -62.78320937241344,
+            "netReturnVsSweepPct": -63.98901612249978
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 13.098355340230894,
+            "fixedSharesTrPct": 13.332344758884984,
+            "nav": 6314.6399933600005,
+            "paid": 181.77,
+            "receivable": 4300.2300000000005,
+            "interest": 2.2250906131657078,
+            "markVsCash0": 750.6361164958753,
+            "markVsSweep": 560.3748669100232,
+            "liquidation": 6308.723673363321,
+            "netVsCash0": 744.7197964991956,
+            "netVsSweep": 554.4585469133435,
+            "netReturnVsCash0Pct": 13.384602401084589,
+            "netReturnVsSweepPct": 9.631885506724934
+          },
+          "sharedExClaim": {
+            "panel": 1818.447,
+            "wiki": 1872.940389850776,
+            "wikiMinusPanelWithSweep": 56.058211146375115,
+            "timingDelta": 0
+          }
+        }
+      ],
+      "substitutions": [
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 0,
+            "date": "2007-04-02",
+            "referencePrice": 68.22000122,
+            "quantity": 83,
+            "fillPrice": 68.18589121939,
+            "commission": 5,
+            "proceeds": 5654.4289712093705
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": 120.35641571609085,
+            "deficitSessions": 0,
+            "floorTriggered": false,
+            "totalInterest": 32644.889694533278
+          },
+          "endDeltaBeforeSweep": 90.42509434524527,
+          "delta": {
+            "HG": {
+              "cagrBp": 0.08761746973284801,
+              "maxDrawdownBp": -0.44916894499476,
+              "excessSharpe": 0.0003812015662468804,
+              "endEquityUsd": 90.42509434523527
+            },
+            "H1": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "HGsweep": {
+              "cagrBp": 0.10889931452595647,
+              "maxDrawdownBp": -0.46088310511223085,
+              "excessSharpe": 0.0004409976083304956,
+              "endEquityUsd": 118.56292316457257
+            },
+            "H1sweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "balanced": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 5,
+            "date": "2007-04-10",
+            "referencePrice": 70.16000366,
+            "quantity": 83,
+            "fillPrice": 70.12492365817,
+            "commission": 5,
+            "proceeds": 5815.36866362811
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -3683.5449458916078,
+            "deficitSessions": 5,
+            "floorTriggered": true,
+            "totalInterest": 32691.527463977487
+          },
+          "endDeltaBeforeSweep": 251.36478676398474,
+          "delta": {
+            "HG": {
+              "cagrBp": 0.2435270826794067,
+              "maxDrawdownBp": -1.247776496972186,
+              "excessSharpe": 0.0010366827156670366,
+              "endEquityUsd": 251.36478676402476
+            },
+            "H1": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "HGsweep": {
+              "cagrBp": 0.2995084020330552,
+              "maxDrawdownBp": -1.2669318231218085,
+              "excessSharpe": 0.0011878473604494122,
+              "endEquityUsd": 326.1403850275092
+            },
+            "H1sweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "balanced": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 20,
+            "date": "2007-05-01",
+            "referencePrice": 68.80999756,
+            "quantity": 83,
+            "fillPrice": 68.77559256122001,
+            "commission": 5,
+            "proceeds": 5703.37418258126
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -3683.5449458916078,
+            "deficitSessions": 20,
+            "floorTriggered": true,
+            "totalInterest": 32649.503977154003
+          },
+          "endDeltaBeforeSweep": 139.37030571713512,
+          "delta": {
+            "HG": {
+              "cagrBp": 0.13503740156721733,
+              "maxDrawdownBp": -0.6921548697203406,
+              "excessSharpe": 0.00048766782730558234,
+              "endEquityUsd": 139.37030571710784
+            },
+            "H1": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "HGsweep": {
+              "cagrBp": 0.15808663372371967,
+              "maxDrawdownBp": -0.6689653894021319,
+              "excessSharpe": 0.0005298718481423492,
+              "endEquityUsd": 172.12241715716664
+            },
+            "H1sweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "balanced": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 63,
+            "date": "2007-07-02",
+            "referencePrice": 70.90000153,
+            "quantity": 83,
+            "fillPrice": 70.864551529235,
+            "commission": 5,
+            "proceeds": 5876.757776926505
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 57.27,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -4907.367816326205,
+            "deficitSessions": 47,
+            "floorTriggered": true,
+            "totalInterest": 32679.352112258435
+          },
+          "endDeltaBeforeSweep": 370.0239000623801,
+          "delta": {
+            "HG": {
+              "cagrBp": 0.35845049184857203,
+              "maxDrawdownBp": -1.835902596518757,
+              "excessSharpe": 0.0011008164207118032,
+              "endEquityUsd": 370.02390006242786
+            },
+            "H1": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "HGsweep": {
+              "cagrBp": 0.39726321504183204,
+              "maxDrawdownBp": -1.679999214171346,
+              "excessSharpe": 0.0011037165063157994,
+              "endEquityUsd": 432.62414660688955
+            },
+            "H1sweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "balanced": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            }
+          }
+        }
+      ],
+      "estimatedCsvRow": 2
+    },
+    {
+      "mode": "diagnostic_only_not_for_baseline_override",
+      "sleeve": "H1",
+      "runId": "20261227-235831",
+      "symbol": "MO.US",
+      "ex": "2007-04-02",
+      "tradeId": 49,
+      "entry": {
+        "date": "2007-03-12",
+        "id": 35,
+        "symbol": "MO.US",
+        "market": "us",
+        "side": "buy",
+        "quantity": 55,
+        "referencePrice": 86.36000061,
+        "fillPrice": 86.403180610305,
+        "commission": 5,
+        "realizedPnl": 0,
+        "timestamp": 1173706200,
+        "reason": "signal"
+      },
+      "costBasis": 4757.174933566775,
+      "averageCost": 86.40318061030499,
+      "costs": {
+        "commissionBps": 5,
+        "minimumCommission": 5,
+        "slippageBps": 5
+      },
+      "signal": {
+        "date": "2007-03-09",
+        "level": {
+          "label": "保护止损",
+          "price": 70.8506081004501,
+          "color": "#ff7c8b",
+          "style": 1
+        },
+        "shares": 55,
+        "reason": "跳空止损"
+      },
+      "stopLossPct": 18,
+      "stop": 70.85060810045009,
+      "minPreExLow": 83.16000366,
+      "previousClose": 87.80999756,
+      "previousDate": "2007-03-30",
+      "bar": {
+        "symbol": "MO.US",
+        "date": "2007-04-02",
+        "open": 67.12999725,
+        "high": 68.43000031,
+        "low": 66.91000366,
+        "close": 68.22000122,
+        "volume": 23953400,
+        "lotFactor": 1,
+        "panelCash": 21.909
+      },
+      "exit": {
+        "date": "2007-04-02",
+        "id": 49,
+        "symbol": "MO.US",
+        "market": "us",
+        "side": "sell",
+        "quantity": 55,
+        "referencePrice": 67.12999725,
+        "fillPrice": 67.096432251375,
+        "commission": 5,
+        "realizedPnl": -1071.8711597411493,
+        "realizedPnlPct": -22.53,
+        "timestamp": 1175520600,
+        "reason": "stop_loss"
+      },
+      "proceeds": 3685.3037738256253,
+      "imputed": {
+        "symbol": "MO.US",
+        "ex": "2007-04-02",
+        "payable": "2007-05-17",
+        "perShare": 21.909,
+        "source": "estimate45",
+        "sourceRow": 5440,
+        "evidence": [],
+        "evidenceRow": 424,
+        "quantity": 55,
+        "net": 1204.995,
+        "confirmed": false
+      },
+      "imputedSettlementSession": "2007-05-17",
+      "combinedEconomicPnl": 133.12384025885058,
+      "earlierEntitlements": [
+        {
+          "symbol": "MO.US",
+          "ex": "2007-03-13",
+          "payable": "2007-04-10",
+          "perShare": 0.86,
+          "source": "matched",
+          "sourceRow": 5439,
+          "quantity": 55,
+          "net": 47.3,
+          "confirmed": true
+        }
+      ],
+      "roundTripPnlIncludingEarlierIncome": 180.42384025885053,
+      "guard": {
+        "decision": "hold_for_corporate_action_review",
+        "symbol": "MO.US",
+        "date": "2007-04-02",
+        "previousDate": "2007-03-30",
+        "previousClose": 87.80999756,
+        "open": 67.12999725,
+        "stop": 70.85060810045009,
+        "unadjustedBreach": true,
+        "adjustedBreach": true,
+        "appliedSplitRatio": 1,
+        "splitStop": 70.85060810045009,
+        "confirmedCash": 0,
+        "adjustedStop": 70.85060810045009,
+        "gapPct": -23.55084943017962,
+        "residualOpenPct": -23.55084943017962,
+        "severity": "warning_corporate_action_gap",
+        "pendingSplit": false,
+        "pendingCash": true,
+        "suspectedAction": false,
+        "conflict": false,
+        "panelCash": 21.909,
+        "source": "estimate45",
+        "candidateDistribution": 21.909,
+        "openPlusCandidate": 89.03899725,
+        "candidateClearsStop": true
+      },
+      "historicalGap": {
+        "symbol": "MO.US",
+        "date": "2007-04-02",
+        "severity": "warning_corporate_action_gap",
+        "reason": "large_unexplained_drop",
+        "previousDate": "2007-03-30",
+        "previousClose": 87.80999756,
+        "open": 67.12999725,
+        "close": 68.22000122,
+        "closeToOpenPct": -23.55084943017962,
+        "closeToClosePct": -22.309528395800584,
+        "residualOpenPct": -23.55084943017962,
+        "residualClosePct": -22.309528395800584,
+        "high": 68.43000031,
+        "low": 66.91000366,
+        "volumeRatio": 1.8762258357615065,
+        "lotRatio": 1,
+        "split": null,
+        "panelCash": 21.909,
+        "cashSource": "estimate45",
+        "confirmedCash": 0,
+        "cashConflict": false
+      },
+      "panelComparison": {
+        "mode": "diagnostic_only_not_for_baseline_override",
+        "perShare": 21.909,
+        "net": 1204.995,
+        "adjustedStop": 48.94160810045009,
+        "combinedEconomicPnl": 133.12384025885058,
+        "openPlusDistribution": 89.03899725,
+        "marginOverStop": 18.188389149549906,
+        "clearsStop": true,
+        "exDate": {
+          "lowBreached": true,
+          "closeBreached": true,
+          "adjustedLowBreached": false,
+          "adjustedCloseBreached": false
+        },
+        "following": [
+          {
+            "from": 1,
+            "through": 20,
+            "firstDate": "2007-04-03",
+            "lastDate": "2007-05-01",
+            "unadjusted": {
+              "low": {
+                "count": 20,
+                "first": "2007-04-03",
+                "min": 68.22000122
+              },
+              "close": {
+                "count": 20,
+                "first": "2007-04-03",
+                "min": 68.80999756
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 68.22000122
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 68.80999756
+              }
+            }
+          },
+          {
+            "from": 1,
+            "through": 63,
+            "firstDate": "2007-04-03",
+            "lastDate": "2007-07-02",
+            "unadjusted": {
+              "low": {
+                "count": 58,
+                "first": "2007-04-03",
+                "min": 67.84999847
+              },
+              "close": {
+                "count": 55,
+                "first": "2007-04-03",
+                "min": 68.04000092
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 67.84999847
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 68.04000092
+              }
+            }
+          }
+        ]
+      },
+      "wikiSensitivity": {
+        "mode": "diagnostic_only_not_for_baseline_override",
+        "perShare": 22.565546865672,
+        "net": 1241.10507761196,
+        "adjustedStop": 48.285061234778084,
+        "combinedEconomicPnl": 169.23391787081073,
+        "openPlusDistribution": 89.695544115672,
+        "marginOverStop": 18.84493601522192,
+        "clearsStop": true,
+        "exDate": {
+          "lowBreached": true,
+          "closeBreached": true,
+          "adjustedLowBreached": false,
+          "adjustedCloseBreached": false
+        },
+        "following": [
+          {
+            "from": 1,
+            "through": 20,
+            "firstDate": "2007-04-03",
+            "lastDate": "2007-05-01",
+            "unadjusted": {
+              "low": {
+                "count": 20,
+                "first": "2007-04-03",
+                "min": 68.22000122
+              },
+              "close": {
+                "count": 20,
+                "first": "2007-04-03",
+                "min": 68.80999756
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 68.22000122
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 68.80999756
+              }
+            }
+          },
+          {
+            "from": 1,
+            "through": 63,
+            "firstDate": "2007-04-03",
+            "lastDate": "2007-07-02",
+            "unadjusted": {
+              "low": {
+                "count": 58,
+                "first": "2007-04-03",
+                "min": 67.84999847
+              },
+              "close": {
+                "count": 55,
+                "first": "2007-04-03",
+                "min": 68.04000092
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 67.84999847
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 68.04000092
+              }
+            }
+          }
+        ],
+        "wikiMinusYahooPerShare": 0.656546865672,
+        "wikiMinusYahooNet": 36.11007761196
+      },
+      "postExitDistributions": [
+        {
+          "symbol": "MO.US",
+          "ex": "2007-06-13",
+          "payable": "2007-07-10",
+          "perShare": 0.69,
+          "source": "matched",
+          "sourceRow": 5441,
+          "quantity": 55,
+          "net": 37.949999999999996,
+          "confirmed": true
+        },
+        {
+          "symbol": "MO.US",
+          "ex": "2007-09-12",
+          "payable": "2007-10-10",
+          "perShare": 0.75,
+          "source": "matched",
+          "sourceRow": 5442,
+          "quantity": 55,
+          "net": 41.25,
+          "confirmed": true
+        },
+        {
+          "symbol": "MO.US",
+          "ex": "2007-12-21",
+          "payable": "2008-01-10",
+          "perShare": 0.75,
+          "source": "matched",
+          "sourceRow": 5443,
+          "quantity": 55,
+          "net": 41.25,
+          "confirmed": true
+        },
+        {
+          "symbol": "MO.US",
+          "ex": "2008-03-17",
+          "payable": "2008-04-10",
+          "perShare": 0.75,
+          "source": "matched",
+          "sourceRow": 5444,
+          "quantity": 55,
+          "net": 41.25,
+          "confirmed": true
+        },
+        {
+          "symbol": "MO.US",
+          "ex": "2008-03-31",
+          "payable": "2008-05-15",
+          "perShare": 51.06,
+          "source": "estimate45",
+          "sourceRow": 5445,
+          "evidence": [],
+          "evidenceRow": 425,
+          "quantity": 55,
+          "net": 2808.3,
+          "confirmed": false
+        }
+      ],
+      "path": [
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 5,
+          "date": "2007-04-10",
+          "close": 70.16000366,
+          "lotFactor": 1,
+          "marketValue": 3858.8002013,
+          "sale": {
+            "offset": 5,
+            "date": "2007-04-10",
+            "referencePrice": 70.16000366,
+            "quantity": 55,
+            "fillPrice": 70.12492365817,
+            "commission": 5,
+            "proceeds": 3851.8708011993504
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 0,
+          "cash0": 3685.3037738256253,
+          "cashSweep": 3689.098454352359,
+          "sweepReturnPct": 0.10296791688340079,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 4.513640003165653,
+            "fixedSharesTrPct": 4.513640003165631,
+            "nav": 3858.8002013,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 173.49642747437474,
+            "markVsSweep": 169.7017469476409,
+            "liquidation": 3851.8708011993504,
+            "netVsCash0": 166.56702737372507,
+            "netVsSweep": 162.77234684699124,
+            "netReturnVsCash0Pct": 4.519763840276747,
+            "netReturnVsSweepPct": 4.4122527186812865
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 4.513640003165653,
+            "fixedSharesTrPct": 4.513640003165631,
+            "nav": 3858.8002013,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 173.49642747437474,
+            "markVsSweep": 169.7017469476409,
+            "liquidation": 3851.8708011993504,
+            "netVsCash0": 166.56702737372507,
+            "netVsSweep": 162.77234684699124,
+            "netReturnVsCash0Pct": 4.519763840276747,
+            "netReturnVsSweepPct": 4.4122527186812865
+          },
+          "sharedExClaim": {
+            "panel": 1204.995,
+            "wiki": 1241.10507761196,
+            "wikiMinusPanelWithSweep": 36.11007761196012,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 20,
+          "date": "2007-05-01",
+          "close": 68.80999756,
+          "lotFactor": 1,
+          "marketValue": 3784.5498658,
+          "sale": {
+            "offset": 20,
+            "date": "2007-05-01",
+            "referencePrice": 68.80999756,
+            "quantity": 55,
+            "fillPrice": 68.77559256122001,
+            "commission": 5,
+            "proceeds": 3777.6575908671007
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 0,
+          "cash0": 3685.3037738256253,
+          "cashSweep": 3698.9902318306717,
+          "sweepReturnPct": 0.37137937182418757,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 2.502607446479521,
+            "fixedSharesTrPct": 2.502607446479521,
+            "nav": 3784.5498658,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 99.24609197437485,
+            "markVsSweep": 85.55963396932839,
+            "liquidation": 3777.6575908671007,
+            "netVsCash0": 92.3538170414754,
+            "netVsSweep": 78.66735903642893,
+            "netReturnVsCash0Pct": 2.5060028347569707,
+            "netReturnVsSweepPct": 2.126725244080885
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 2.502607446479521,
+            "fixedSharesTrPct": 2.502607446479521,
+            "nav": 3784.5498658,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 99.24609197437485,
+            "markVsSweep": 85.55963396932839,
+            "liquidation": 3777.6575908671007,
+            "netVsCash0": 92.3538170414754,
+            "netVsSweep": 78.66735903642893,
+            "netReturnVsCash0Pct": 2.5060028347569707,
+            "netReturnVsSweepPct": 2.126725244080885
+          },
+          "sharedExClaim": {
+            "panel": 1204.995,
+            "wiki": 1241.10507761196,
+            "wikiMinusPanelWithSweep": 36.11007761196012,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 63,
+          "date": "2007-07-02",
+          "close": 70.90000153,
+          "lotFactor": 1,
+          "marketValue": 3899.50008415,
+          "sale": {
+            "offset": 63,
+            "date": "2007-07-02",
+            "referencePrice": 70.90000153,
+            "quantity": 55,
+            "fillPrice": 70.864551529235,
+            "commission": 5,
+            "proceeds": 3892.550334107925
+          },
+          "confirmedNet": 37.949999999999996,
+          "unconfirmedNet": 0,
+          "cash0": 3685.3037738256253,
+          "cashSweep": 3727.132730113003,
+          "sweepReturnPct": 1.1350205805139346,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 6.653194820621389,
+            "fixedSharesTrPct": 6.643832061232491,
+            "nav": 3937.45008415,
+            "paid": 0,
+            "receivable": 37.949999999999996,
+            "interest": 0,
+            "markVsCash0": 252.14631032437455,
+            "markVsSweep": 210.31735403699668,
+            "liquidation": 3930.500334107925,
+            "netVsCash0": 245.19656028229974,
+            "netVsSweep": 203.36760399492186,
+            "netReturnVsCash0Pct": 6.653360898598781,
+            "netReturnVsSweepPct": 5.456408953505543
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 6.653194820621389,
+            "fixedSharesTrPct": 6.643832061232491,
+            "nav": 3937.45008415,
+            "paid": 0,
+            "receivable": 37.949999999999996,
+            "interest": 0,
+            "markVsCash0": 252.14631032437455,
+            "markVsSweep": 210.31735403699668,
+            "liquidation": 3930.500334107925,
+            "netVsCash0": 245.19656028229974,
+            "netVsSweep": 203.36760399492186,
+            "netReturnVsCash0Pct": 6.653360898598781,
+            "netReturnVsSweepPct": 5.456408953505543
+          },
+          "sharedExClaim": {
+            "panel": 1204.995,
+            "wiki": 1241.10507761196,
+            "wikiMinusPanelWithSweep": 36.312408242215206,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 126,
+          "date": "2007-10-01",
+          "close": 69.76999664,
+          "lotFactor": 1,
+          "marketValue": 3837.3498152,
+          "sale": {
+            "offset": 126,
+            "date": "2007-10-01",
+            "referencePrice": 69.76999664,
+            "quantity": 55,
+            "fillPrice": 69.73511164168,
+            "commission": 5,
+            "proceeds": 3830.4311402924004
+          },
+          "confirmedNet": 79.19999999999999,
+          "unconfirmedNet": 0,
+          "cash0": 3685.3037738256253,
+          "cashSweep": 3765.471845656594,
+          "sweepReturnPct": 2.175345012271479,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 6.119503591416109,
+            "fixedSharesTrPct": 6.0777589112742,
+            "nav": 3916.5498152,
+            "paid": 37.949999999999996,
+            "receivable": 41.25,
+            "interest": 0.3521923017006369,
+            "markVsCash0": 231.24604137437473,
+            "markVsSweep": 151.4301618451068,
+            "liquidation": 3909.6311402924002,
+            "netVsCash0": 224.32736646677495,
+            "netVsSweep": 144.51148693750702,
+            "netReturnVsCash0Pct": 6.087079389765093,
+            "netReturnVsSweepPct": 3.83780553569133
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 6.119503591416109,
+            "fixedSharesTrPct": 6.0777589112742,
+            "nav": 3916.5498152,
+            "paid": 37.949999999999996,
+            "receivable": 41.25,
+            "interest": 0.3521923017006369,
+            "markVsCash0": 231.24604137437473,
+            "markVsSweep": 151.4301618451068,
+            "liquidation": 3909.6311402924002,
+            "netVsCash0": 224.32736646677495,
+            "netVsSweep": 144.51148693750702,
+            "netReturnVsCash0Pct": 6.087079389765093,
+            "netReturnVsSweepPct": 3.83780553569133
+          },
+          "sharedExClaim": {
+            "panel": 1204.995,
+            "wiki": 1241.10507761196,
+            "wikiMinusPanelWithSweep": 36.68593548582967,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 252,
+          "date": "2008-04-02",
+          "close": 22.07999992,
+          "lotFactor": 1,
+          "marketValue": 1214.3999956,
+          "sale": {
+            "offset": 252,
+            "date": "2008-04-02",
+            "referencePrice": 22.07999992,
+            "quantity": 55,
+            "fillPrice": 22.06895992004,
+            "commission": 5,
+            "proceeds": 1208.7927956022002
+          },
+          "confirmedNet": 161.7,
+          "unconfirmedNet": 2808.3,
+          "cash0": 3685.3037738256253,
+          "cashSweep": 3812.7966102154382,
+          "sweepReturnPct": 3.4594932796399025,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": -65.72777029127789,
+            "fixedSharesTrPct": -62.72903181148276,
+            "nav": 1376.0999956,
+            "paid": 120.44999999999999,
+            "receivable": 41.25,
+            "interest": 1.4744576352302885,
+            "markVsCash0": -2309.2037782256252,
+            "markVsSweep": -2435.2221569802077,
+            "liquidation": 1370.4927956022002,
+            "netVsCash0": -2314.810978223425,
+            "netVsSweep": -2440.829356978008,
+            "netReturnVsCash0Pct": -62.811944965407164,
+            "netReturnVsSweepPct": -64.01677315906163
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 13.098355340230894,
+            "fixedSharesTrPct": 13.332344758884961,
+            "nav": 4184.3999956,
+            "paid": 120.44999999999999,
+            "receivable": 2849.55,
+            "interest": 1.4744576352302885,
+            "markVsCash0": 499.0962217743745,
+            "markVsSweep": 373.077843019792,
+            "liquidation": 4178.7927956022,
+            "netVsCash0": 493.4890217765751,
+            "netVsSweep": 367.4706430219926,
+            "netReturnVsCash0Pct": 13.390728473498292,
+            "netReturnVsSweepPct": 9.637824426234708
+          },
+          "sharedExClaim": {
+            "panel": 1204.995,
+            "wiki": 1241.10507761196,
+            "wikiMinusPanelWithSweep": 37.14700738615218,
+            "timingDelta": 0
+          }
+        }
+      ],
+      "substitutions": [
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 0,
+            "date": "2007-04-02",
+            "referencePrice": 68.22000122,
+            "quantity": 55,
+            "fillPrice": 68.18589121939,
+            "commission": 5,
+            "proceeds": 3745.22401706645
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": 64.64842155754104,
+            "deficitSessions": 0,
+            "floorTriggered": false,
+            "totalInterest": 26297.225185882882
+          },
+          "endDeltaBeforeSweep": 59.920243240824675,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": 0.060466286691074345,
+              "maxDrawdownBp": -0.4505963920475864,
+              "excessSharpe": 0.0002965927149557457,
+              "endEquityUsd": 59.92024324077647
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": 0.07578071745442116,
+              "maxDrawdownBp": -0.457165796700032,
+              "excessSharpe": 0.00034150708503477567,
+              "endEquityUsd": 78.56579245836474
+            },
+            "balanced": {
+              "cagrBp": 0.06057829679217974,
+              "maxDrawdownBp": -0.1472638997046971,
+              "excessSharpe": 0.00022545883414470946,
+              "endEquityUsd": 67.96305027091876
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 5,
+            "date": "2007-04-10",
+            "referencePrice": 70.16000366,
+            "quantity": 55,
+            "fillPrice": 70.12492365817,
+            "commission": 5,
+            "proceeds": 3851.8708011993504
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -2032.7696904399356,
+            "deficitSessions": 5,
+            "floorTriggered": true,
+            "totalInterest": 26327.714751682517
+          },
+          "endDeltaBeforeSweep": 166.56702737372507,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": 0.1680691576222415,
+              "maxDrawdownBp": -1.2516336578372034,
+              "excessSharpe": 0.0008078287467913059,
+              "endEquityUsd": 166.56702737370506
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": 0.2080317960917455,
+              "maxDrawdownBp": -1.254198043165644,
+              "excessSharpe": 0.0009195472004376315,
+              "endEquityUsd": 215.70214239088818
+            },
+            "balanced": {
+              "cagrBp": 0.16637624967721365,
+              "maxDrawdownBp": -0.40394240428902606,
+              "excessSharpe": 0.0006025047915825255,
+              "endEquityUsd": 186.67533213098068
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 20,
+            "date": "2007-05-01",
+            "referencePrice": 68.80999756,
+            "quantity": 55,
+            "fillPrice": 68.77559256122001,
+            "commission": 5,
+            "proceeds": 3777.6575908671007
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -2032.7696904399356,
+            "deficitSessions": 20,
+            "floorTriggered": true,
+            "totalInterest": 26298.444197592456
+          },
+          "endDeltaBeforeSweep": 92.3538170414754,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": 0.0931927633175178,
+              "maxDrawdownBp": -0.6943362500853922,
+              "excessSharpe": 0.000385486396607293,
+              "endEquityUsd": 92.35381704149768
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": 0.10823729848610242,
+              "maxDrawdownBp": -0.6528652734282048,
+              "excessSharpe": 0.0004090657755647653,
+              "endEquityUsd": 112.21837796864565
+            },
+            "balanced": {
+              "cagrBp": 0.0862506638533489,
+              "maxDrawdownBp": -0.21029509015058068,
+              "excessSharpe": 0.0002682463933334489,
+              "endEquityUsd": 96.767140419106
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 63,
+            "date": "2007-07-02",
+            "referencePrice": 70.90000153,
+            "quantity": 55,
+            "fillPrice": 70.864551529235,
+            "commission": 5,
+            "proceeds": 3892.550334107925
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 37.949999999999996,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -2032.7696904399356,
+            "deficitSessions": 43,
+            "floorTriggered": true,
+            "totalInterest": 26312.974160816262
+          },
+          "endDeltaBeforeSweep": 245.1965602822999,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": 0.24739067549184313,
+              "maxDrawdownBp": -1.8414605228899816,
+              "excessSharpe": 0.0008269605851154438,
+              "endEquityUsd": 245.19656028226018
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": 0.26963440575844544,
+              "maxDrawdownBp": -1.6251070987449268,
+              "excessSharpe": 0.0007915984817461474,
+              "endEquityUsd": 279.59108443325385
+            },
+            "balanced": {
+              "cagrBp": 0.21946641417525115,
+              "maxDrawdownBp": -0.5233630976121617,
+              "excessSharpe": 0.0005297316954505638,
+              "endEquityUsd": 246.25419723428786
+            }
+          }
+        }
+      ],
+      "estimatedCsvRow": 204
+    },
+    {
+      "mode": "diagnostic_only_not_for_baseline_override",
+      "sleeve": "H1",
+      "runId": "20261227-235831",
+      "symbol": "TYC.US",
+      "ex": "2012-10-01",
+      "tradeId": 509,
+      "entry": {
+        "date": "2012-06-18",
+        "id": 506,
+        "symbol": "TYC.US",
+        "market": "us",
+        "side": "buy",
+        "quantity": 128,
+        "referencePrice": 53.49,
+        "fillPrice": 53.516745,
+        "commission": 5,
+        "realizedPnl": 0,
+        "timestamp": 1340026200,
+        "reason": "signal"
+      },
+      "costBasis": 6855.14336,
+      "averageCost": 53.516745,
+      "costs": {
+        "commissionBps": 5,
+        "minimumCommission": 5,
+        "slippageBps": 5
+      },
+      "signal": {
+        "date": "2012-06-15",
+        "level": {
+          "label": "保护止损",
+          "price": 43.8837309,
+          "color": "#ff7c8b",
+          "style": 1
+        },
+        "shares": 128,
+        "reason": "跳空止损"
+      },
+      "stopLossPct": 18,
+      "stop": 43.8837309,
+      "minPreExLow": 50.47,
+      "previousClose": 56.26,
+      "previousDate": "2012-09-28",
+      "bar": {
+        "symbol": "TYC.US",
+        "date": "2012-10-01",
+        "open": 27.82,
+        "high": 28.65,
+        "low": 27.82,
+        "close": 28.5,
+        "volume": 8807600,
+        "lotFactor": 1,
+        "panelCash": 28.68
+      },
+      "exit": {
+        "date": "2012-10-01",
+        "id": 509,
+        "symbol": "TYC.US",
+        "market": "us",
+        "side": "sell",
+        "quantity": 128,
+        "referencePrice": 27.82,
+        "fillPrice": 27.80609,
+        "commission": 5,
+        "realizedPnl": -3300.96384,
+        "realizedPnlPct": -48.15,
+        "timestamp": 1349098200,
+        "reason": "stop_loss"
+      },
+      "proceeds": 3554.17952,
+      "imputed": {
+        "symbol": "TYC.US",
+        "ex": "2012-10-01",
+        "payable": "2012-11-15",
+        "perShare": 28.68,
+        "source": "estimate45",
+        "sourceRow": 8123,
+        "evidence": [],
+        "evidenceRow": 587,
+        "quantity": 128,
+        "net": 3671.04,
+        "confirmed": false
+      },
+      "imputedSettlementSession": "2012-11-15",
+      "combinedEconomicPnl": 370.0761600000001,
+      "earlierEntitlements": [
+        {
+          "symbol": "TYC.US",
+          "ex": "2012-07-25",
+          "payable": "2012-09-08",
+          "perShare": 0.25,
+          "source": "estimate45",
+          "sourceRow": 8122,
+          "evidence": [],
+          "evidenceRow": 586,
+          "quantity": 128,
+          "net": 32,
+          "confirmed": false
+        }
+      ],
+      "roundTripPnlIncludingEarlierIncome": 402.0761600000001,
+      "guard": {
+        "decision": "hold_for_corporate_action_review",
+        "symbol": "TYC.US",
+        "date": "2012-10-01",
+        "previousDate": "2012-09-28",
+        "previousClose": 56.26,
+        "open": 27.82,
+        "stop": 43.8837309,
+        "unadjustedBreach": true,
+        "adjustedBreach": true,
+        "appliedSplitRatio": 1,
+        "splitStop": 43.8837309,
+        "confirmedCash": 0,
+        "adjustedStop": 43.8837309,
+        "gapPct": -50.551013153217205,
+        "residualOpenPct": -50.551013153217205,
+        "severity": "critical_spinoff_suspect",
+        "pendingSplit": false,
+        "pendingCash": true,
+        "suspectedAction": false,
+        "conflict": false,
+        "panelCash": 28.68,
+        "source": "estimate45",
+        "candidateDistribution": 28.68,
+        "openPlusCandidate": 56.5,
+        "candidateClearsStop": true
+      },
+      "historicalGap": {
+        "symbol": "TYC.US",
+        "date": "2012-10-01",
+        "severity": "critical_spinoff_suspect",
+        "reason": "large_unexplained_drop",
+        "previousDate": "2012-09-28",
+        "previousClose": 56.26,
+        "open": 27.82,
+        "close": 28.5,
+        "closeToOpenPct": -50.551013153217205,
+        "closeToClosePct": -49.34233913970849,
+        "residualOpenPct": -50.551013153217205,
+        "residualClosePct": -49.34233913970849,
+        "high": 28.65,
+        "low": 27.82,
+        "volumeRatio": 0.6293975145958538,
+        "lotRatio": 1,
+        "split": null,
+        "panelCash": 28.68,
+        "cashSource": "estimate45",
+        "confirmedCash": 0,
+        "cashConflict": false
+      },
+      "panelComparison": {
+        "mode": "diagnostic_only_not_for_baseline_override",
+        "perShare": 28.68,
+        "net": 3671.04,
+        "adjustedStop": 15.203730900000004,
+        "combinedEconomicPnl": 370.0761600000001,
+        "openPlusDistribution": 56.5,
+        "marginOverStop": 12.616269099999997,
+        "clearsStop": true,
+        "exDate": {
+          "lowBreached": true,
+          "closeBreached": true,
+          "adjustedLowBreached": false,
+          "adjustedCloseBreached": false
+        },
+        "following": [
+          {
+            "from": 1,
+            "through": 20,
+            "firstDate": "2012-10-02",
+            "lastDate": "2012-10-31",
+            "unadjusted": {
+              "low": {
+                "count": 20,
+                "first": "2012-10-02",
+                "min": 26.43
+              },
+              "close": {
+                "count": 20,
+                "first": "2012-10-02",
+                "min": 26.52
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 26.43
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 26.52
+              }
+            }
+          },
+          {
+            "from": 1,
+            "through": 63,
+            "firstDate": "2012-10-02",
+            "lastDate": "2013-01-03",
+            "unadjusted": {
+              "low": {
+                "count": 63,
+                "first": "2012-10-02",
+                "min": 26.17
+              },
+              "close": {
+                "count": 63,
+                "first": "2012-10-02",
+                "min": 26.5
+              }
+            },
+            "adjusted": {
+              "low": {
+                "count": 0,
+                "first": null,
+                "min": 26.17
+              },
+              "close": {
+                "count": 0,
+                "first": null,
+                "min": 26.5
+              }
+            }
+          }
+        ]
+      },
+      "wikiSensitivity": null,
+      "postExitDistributions": [
+        {
+          "symbol": "TYC.US",
+          "ex": "2012-10-12",
+          "payable": "2012-11-26",
+          "perShare": 0.15,
+          "source": "estimate45",
+          "sourceRow": 8124,
+          "evidence": [],
+          "evidenceRow": 588,
+          "quantity": 128,
+          "net": 19.2,
+          "confirmed": false
+        },
+        {
+          "symbol": "TYC.US",
+          "ex": "2013-01-23",
+          "payable": "2013-03-09",
+          "perShare": 0.15,
+          "source": "estimate45",
+          "sourceRow": 8125,
+          "evidence": [],
+          "evidenceRow": 589,
+          "quantity": 128,
+          "net": 19.2,
+          "confirmed": false
+        },
+        {
+          "symbol": "TYC.US",
+          "ex": "2013-04-24",
+          "payable": "2013-06-08",
+          "perShare": 0.16,
+          "source": "estimate45",
+          "sourceRow": 8126,
+          "evidence": [],
+          "evidenceRow": 590,
+          "quantity": 128,
+          "net": 20.48,
+          "confirmed": false
+        },
+        {
+          "symbol": "TYC.US",
+          "ex": "2013-07-24",
+          "payable": "2013-09-07",
+          "perShare": 0.16,
+          "source": "estimate45",
+          "sourceRow": 8127,
+          "evidence": [],
+          "evidenceRow": 591,
+          "quantity": 128,
+          "net": 20.48,
+          "confirmed": false
+        }
+      ],
+      "path": [
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 5,
+          "date": "2012-10-08",
+          "close": 28.17,
+          "lotFactor": 1,
+          "marketValue": 3605.76,
+          "sale": {
+            "offset": 5,
+            "date": "2012-10-08",
+            "referencePrice": 28.17,
+            "quantity": 128,
+            "fillPrice": 28.155915000000004,
+            "commission": 5,
+            "proceeds": 3598.9571200000005
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 0,
+          "cash0": 3554.17952,
+          "cashSweep": 3554.17952,
+          "sweepReturnPct": 0,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 1.258087706685873,
+            "fixedSharesTrPct": 1.258087706685851,
+            "nav": 3605.76,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 51.58048000000008,
+            "markVsSweep": 51.58048000000008,
+            "liquidation": 3598.9571200000005,
+            "netVsCash0": 44.77760000000035,
+            "netVsSweep": 44.77760000000035,
+            "netReturnVsCash0Pct": 1.2598575774810605,
+            "netReturnVsSweepPct": 1.2598575774810605
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 1.258087706685873,
+            "fixedSharesTrPct": 1.258087706685851,
+            "nav": 3605.76,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 51.58048000000008,
+            "markVsSweep": 51.58048000000008,
+            "liquidation": 3598.9571200000005,
+            "netVsCash0": 44.77760000000035,
+            "netVsSweep": 44.77760000000035,
+            "netReturnVsCash0Pct": 1.2598575774810605,
+            "netReturnVsSweepPct": 1.2598575774810605
+          },
+          "sharedExClaim": {
+            "panel": 3671.04,
+            "wiki": 3671.04,
+            "wikiMinusPanelWithSweep": 0,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 20,
+          "date": "2012-10-31",
+          "close": 26.87,
+          "lotFactor": 1,
+          "marketValue": 3439.36,
+          "sale": {
+            "offset": 20,
+            "date": "2012-10-31",
+            "referencePrice": 26.87,
+            "quantity": 128,
+            "fillPrice": 26.856565000000003,
+            "commission": 5,
+            "proceeds": 3432.6403200000004
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 19.2,
+          "cash0": 3554.17952,
+          "cashSweep": 3554.17952,
+          "sweepReturnPct": 0,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": -3.4148094895758097,
+            "fixedSharesTrPct": -3.414809489575843,
+            "nav": 3439.36,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": -114.81952000000001,
+            "markVsSweep": -114.81952000000001,
+            "liquidation": 3432.6403200000004,
+            "netVsCash0": -121.53919999999971,
+            "netVsSweep": -121.53919999999971,
+            "netReturnVsCash0Pct": -3.419613424591439,
+            "netReturnVsSweepPct": -3.419613424591439
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": -2.8798102806923853,
+            "fixedSharesTrPct": -2.875629043853345,
+            "nav": 3458.56,
+            "paid": 0,
+            "receivable": 19.2,
+            "interest": 0,
+            "markVsCash0": -95.6195200000002,
+            "markVsSweep": -95.6195200000002,
+            "liquidation": 3451.8403200000002,
+            "netVsCash0": -102.33919999999989,
+            "netVsSweep": -102.33919999999989,
+            "netReturnVsCash0Pct": -2.8794043582806905,
+            "netReturnVsSweepPct": -2.8794043582806905
+          },
+          "sharedExClaim": {
+            "panel": 3671.04,
+            "wiki": 3671.04,
+            "wikiMinusPanelWithSweep": 0,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 63,
+          "date": "2013-01-03",
+          "close": 29.82,
+          "lotFactor": 1,
+          "marketValue": 3816.96,
+          "sale": {
+            "offset": 63,
+            "date": "2013-01-03",
+            "referencePrice": 29.82,
+            "quantity": 128,
+            "fillPrice": 29.805090000000003,
+            "commission": 5,
+            "proceeds": 3810.0515200000004
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 19.2,
+          "cash0": 3554.17952,
+          "cashSweep": 3554.17952,
+          "sweepReturnPct": 0,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 7.1890726096333735,
+            "fixedSharesTrPct": 7.189072609633351,
+            "nav": 3816.96,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 262.7804799999999,
+            "markVsSweep": 262.7804799999999,
+            "liquidation": 3810.0515200000004,
+            "netVsCash0": 255.8720000000003,
+            "netVsSweep": 255.8720000000003,
+            "netReturnVsCash0Pct": 7.199186157034632,
+            "netReturnVsSweepPct": 7.199186157034632
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 7.782808240779748,
+            "fixedSharesTrPct": 7.728253055355849,
+            "nav": 3836.16,
+            "paid": 19.2,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 281.9804799999997,
+            "markVsSweep": 281.9804799999997,
+            "liquidation": 3829.2515200000003,
+            "netVsCash0": 275.0720000000001,
+            "netVsSweep": 275.0720000000001,
+            "netReturnVsCash0Pct": 7.739395223345391,
+            "netReturnVsSweepPct": 7.739395223345391
+          },
+          "sharedExClaim": {
+            "panel": 3671.04,
+            "wiki": 3671.04,
+            "wikiMinusPanelWithSweep": 0,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 126,
+          "date": "2013-04-05",
+          "close": 31.11,
+          "lotFactor": 1,
+          "marketValue": 3982.08,
+          "sale": {
+            "offset": 126,
+            "date": "2013-04-05",
+            "referencePrice": 31.11,
+            "quantity": 128,
+            "fillPrice": 31.094445,
+            "commission": 5,
+            "proceeds": 3975.08896
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 38.4,
+          "cash0": 3554.17952,
+          "cashSweep": 3554.17952,
+          "sweepReturnPct": 0,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 11.82602444284695,
+            "fixedSharesTrPct": 11.826024442846862,
+            "nav": 3982.08,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 427.9004799999998,
+            "markVsSweep": 427.9004799999998,
+            "liquidation": 3975.08896,
+            "netVsCash0": 420.9094399999999,
+            "netVsSweep": 420.9094399999999,
+            "netReturnVsCash0Pct": 11.84266122832196,
+            "netReturnVsSweepPct": 11.84266122832196
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 12.987786188279804,
+            "fixedSharesTrPct": 12.904385334291879,
+            "nav": 4020.48,
+            "paid": 38.4,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 466.3004799999999,
+            "markVsSweep": 466.3004799999999,
+            "liquidation": 4013.48896,
+            "netVsCash0": 459.30944,
+            "netVsSweep": 459.30944,
+            "netReturnVsCash0Pct": 12.923079360943479,
+            "netReturnVsSweepPct": 12.923079360943479
+          },
+          "sharedExClaim": {
+            "panel": 3671.04,
+            "wiki": 3671.04,
+            "wikiMinusPanelWithSweep": 0,
+            "timingDelta": 0
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "offset": 252,
+          "date": "2013-10-03",
+          "close": 34.79,
+          "lotFactor": 1,
+          "marketValue": 4453.12,
+          "sale": {
+            "offset": 252,
+            "date": "2013-10-03",
+            "referencePrice": 34.79,
+            "quantity": 128,
+            "fillPrice": 34.772605,
+            "commission": 5,
+            "proceeds": 4445.89344
+          },
+          "confirmedNet": 0,
+          "unconfirmedNet": 79.36,
+          "cash0": 3554.17952,
+          "cashSweep": 3554.17952,
+          "sweepReturnPct": 0,
+          "confirmedOnly": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 25.05391804457231,
+            "fixedSharesTrPct": 25.053918044572242,
+            "nav": 4453.12,
+            "paid": 0,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 898.9404799999998,
+            "markVsSweep": 898.9404799999998,
+            "liquidation": 4445.89344,
+            "netVsCash0": 891.7139199999997,
+            "netVsSweep": 891.7139199999997,
+            "netReturnVsCash0Pct": 25.089163757265688,
+            "netReturnVsSweepPct": 25.089163757265688
+          },
+          "includingEstimates": {
+            "mode": "diagnostic_only_not_for_baseline_override",
+            "chainedTrPct": 27.593243949311706,
+            "fixedSharesTrPct": 27.28253055355858,
+            "nav": 4532.48,
+            "paid": 79.36,
+            "receivable": 0,
+            "interest": 0,
+            "markVsCash0": 978.3004799999994,
+            "markVsSweep": 978.3004799999994,
+            "liquidation": 4525.2534399999995,
+            "netVsCash0": 971.0739199999994,
+            "netVsSweep": 971.0739199999994,
+            "netReturnVsCash0Pct": 27.32202789801679,
+            "netReturnVsSweepPct": 27.32202789801679
+          },
+          "sharedExClaim": {
+            "panel": 3671.04,
+            "wiki": 3671.04,
+            "wikiMinusPanelWithSweep": 0,
+            "timingDelta": 0
+          }
+        }
+      ],
+      "substitutions": [
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 0,
+            "date": "2012-10-01",
+            "referencePrice": 28.5,
+            "quantity": 128,
+            "fillPrice": 28.485750000000003,
+            "commission": 5,
+            "proceeds": 3641.1760000000004
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": 4.728178316704543,
+            "deficitSessions": 0,
+            "floorTriggered": false,
+            "totalInterest": 26301.116612812217
+          },
+          "endDeltaBeforeSweep": 86.99648000000025,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": 0.08778717371278333,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.0002857343582969296,
+              "endEquityUsd": 86.99647999997251
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": 0.10564786538047599,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.00032394949796177297,
+              "endEquityUsd": 109.5334561469499
+            },
+            "balanced": {
+              "cagrBp": 0.08549445771102171,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.00021760368648116035,
+              "endEquityUsd": 95.91866782237776
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 5,
+            "date": "2012-10-08",
+            "referencePrice": 28.17,
+            "quantity": 128,
+            "fillPrice": 28.155915000000004,
+            "commission": 5,
+            "proceeds": 3598.9571200000005
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -1995.5957917848514,
+            "deficitSessions": 5,
+            "floorTriggered": true,
+            "totalInterest": 26290.1795508586
+          },
+          "endDeltaBeforeSweep": 44.77760000000035,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": 0.045186252959439344,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.00014127389228257847,
+              "endEquityUsd": 44.77760000003036
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": 0.05438000260973297,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.0001605509168243202,
+              "endEquityUsd": 56.37751419330016
+            },
+            "balanced": {
+              "cagrBp": 0.04400265442683349,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.00010840864455619048,
+              "endEquityUsd": 49.36605744436383
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 20,
+            "date": "2012-10-31",
+            "referencePrice": 26.87,
+            "quantity": 128,
+            "fillPrice": 26.856565000000003,
+            "commission": 5,
+            "proceeds": 3432.6403200000004
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 19.2,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -1995.5957917848514,
+            "deficitSessions": 13,
+            "floorTriggered": true,
+            "totalInterest": 26252.07040411348
+          },
+          "endDeltaBeforeSweep": -102.3391999999997,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": -0.10328654512772317,
+              "maxDrawdownBp": 0,
+              "excessSharpe": -0.00044049737041551573,
+              "endEquityUsd": -102.33920000004582
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": -0.12430252037010092,
+              "maxDrawdownBp": 0,
+              "excessSharpe": -0.0004924651932891599,
+              "endEquityUsd": -128.8484325518366
+            },
+            "balanced": {
+              "cagrBp": -0.10055147920731144,
+              "maxDrawdownBp": 0,
+              "excessSharpe": -0.00032975094116904913,
+              "endEquityUsd": -112.79339182877447
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 20,
+            "date": "2012-10-31",
+            "referencePrice": 26.87,
+            "quantity": 128,
+            "fillPrice": 26.856565000000003,
+            "commission": 5,
+            "proceeds": 3432.6403200000004
+          },
+          "incrementalIncome": "confirmed_only",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -1995.5957917848514,
+            "deficitSessions": 13,
+            "floorTriggered": true,
+            "totalInterest": 26247.099074732185
+          },
+          "endDeltaBeforeSweep": -121.53919999999971,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": -0.12266635036386475,
+              "maxDrawdownBp": 0,
+              "excessSharpe": -0.0005073622382848475,
+              "endEquityUsd": -121.53919999999925
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": -0.1476240533925477,
+              "maxDrawdownBp": 0,
+              "excessSharpe": -0.0005680120358321217,
+              "endEquityUsd": -153.0197619331302
+            },
+            "balanced": {
+              "cagrBp": -0.11941215757751422,
+              "maxDrawdownBp": 0,
+              "excessSharpe": -0.00038043046151248205,
+              "endEquityUsd": -133.94812649080995
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 63,
+            "date": "2013-01-03",
+            "referencePrice": 29.82,
+            "quantity": 128,
+            "fillPrice": 29.805090000000003,
+            "commission": 5,
+            "proceeds": 3810.0515200000004
+          },
+          "incrementalIncome": "panel_including_estimates",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 19.2,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -3093.8492672051016,
+            "deficitSessions": 38,
+            "floorTriggered": true,
+            "totalInterest": 26349.838739363273
+          },
+          "endDeltaBeforeSweep": 275.0720000000003,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": 0.27752616036842426,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.0004230763609215371,
+              "endEquityUsd": 275.0720000000438
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": 0.33397901412648423,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.0005119911634262619,
+              "endEquityUsd": 346.33110269799363
+            },
+            "balanced": {
+              "cagrBp": 0.26860983379108916,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.0003187785692289058,
+              "endEquityUsd": 301.4088283603778
+            }
+          }
+        },
+        {
+          "mode": "diagnostic_only_not_for_baseline_override",
+          "sale": {
+            "offset": 63,
+            "date": "2013-01-03",
+            "referencePrice": 29.82,
+            "quantity": 128,
+            "fillPrice": 29.805090000000003,
+            "commission": 5,
+            "proceeds": 3810.0515200000004
+          },
+          "incrementalIncome": "confirmed_only",
+          "extraConfirmed": 0,
+          "extraUnconfirmed": 0,
+          "idleCash": {
+            "floor": 0,
+            "minCash": -3093.8492672051016,
+            "deficitSessions": 38,
+            "floorTriggered": true,
+            "totalInterest": 26344.864860626796
+          },
+          "endDeltaBeforeSweep": 255.8720000000003,
+          "delta": {
+            "HG": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1": {
+              "cagrBp": 0.25815921939074116,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.0003562179291375367,
+              "endEquityUsd": 255.87199999997392
+            },
+            "HGsweep": {
+              "cagrBp": 0,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0,
+              "endEquityUsd": 0
+            },
+            "H1sweep": {
+              "cagrBp": 0.31067360782621734,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.00043644617418880927,
+              "endEquityUsd": 322.15722396143246
+            },
+            "balanced": {
+              "cagrBp": 0.24976135775780506,
+              "maxDrawdownBp": 0,
+              "excessSharpe": 0.00026812211594029467,
+              "endEquityUsd": 280.2542561083101
+            }
+          }
+        }
+      ],
+      "estimatedCsvRow": 210
+    }
+  ]
+}
