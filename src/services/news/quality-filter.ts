@@ -154,6 +154,15 @@ const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rum
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
 
+// Sell-side brokerage / equity analyst upside and forward-growth commentary (not realized corporate earnings or deals)
+const SELL_SIDE_BROKER_NAME_RE = /\b(?:wedbush|truist|tigress(?:\s+financial)?|rosenblatt|needham|piper\s+sandler|evercore|bernstein|stifel|oppenheimer|keybanc|mizuho|jefferies|wolfe|baird|raymond\s+james|loop\s+capital|cantor|goldman(?:\s+sachs)?|morgan\s+stanley|jpmorgan|jp\s*morgan|bank\s+of\s+america|bofa|citigroup|citi|barclays|ubs|deutsche\s+bank|hsbc|nomura|macquarie|wells\s+fargo|rbc)\b|韦德布什|高盛|摩根士丹利|大摩|小摩|摩根大通|美银|美国银行|花旗|巴克莱|瑞银|德银|德意志银行|汇丰|野村|富国银行|杰富瑞|伯恩斯坦|瑞穗|投行|券商|分析师/i;
+const SELL_SIDE_ANALYST_UPSIDE_RE = new RegExp(
+  `(?:${SELL_SIDE_BROKER_NAME_RE.source})\\s*(?:[:：]|称|表示|认为|预计|预期|预测|指出|看好).{0,48}(?:将(?:推动|提振|拉动|带动|助力|促进)|有望(?:推动|提振|带动|助力)).{0,48}(?:业绩|营收|收入|盈利|利润|股价|估值|增长|上涨|上行)`
+  + `|\\b(?:to\\s+(?:drive|boost|lift|fuel)|drives?|boosts?|lifts?|fuels?)\\b.{0,48}\\b(?:20\\d{2}\\s+)?upside\\b.{0,48},\\s*(?:${SELL_SIDE_BROKER_NAME_RE.source}|analysts?)\\s+says?\\b`
+  + `|\\b(?:${SELL_SIDE_BROKER_NAME_RE.source})\\b.{0,24}\\b(?:says?|sees?|projects?|expects?|forecasts?|believes?)\\b.{0,60}\\b(?:to\\s+(?:drive|boost|lift|fuel)\\b.{0,32}\\b(?:upside|growth|earnings|revenues?)|20\\d{2}\\s+upside|growth\\s+potential)\\b`,
+  'iu',
+);
+
 // ─── Source Authority Tiers ─────────────────────────────────────────────────────
 
 const TIER1_SOURCES_RE = /\b(?:reuters|bloomberg|wsj|wall\s+street\s+journal|ft|financial\s+times|cnbc|marketwatch|nikkei|fed_official|ecb_official|boj_official|pboc_official|wallstreetcn|cls|scmp|sec_edgar|dow_jones|barrons|jin10|caixin|yicai|ap_news)\b|路透|彭博|华尔街日报|金融时报|华尔街见闻|财联社|日经|南华早报|金十|财新|第一财经/i;
@@ -509,6 +518,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     PUSH_SPECULATION_RE.test(h)
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
     || POLITICAL_CB_JAWBONING_RE.test(h)
+    || SELL_SIDE_ANALYST_UPSIDE_RE.test(h)
     || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),
   );
   if (hasSpeculation) {

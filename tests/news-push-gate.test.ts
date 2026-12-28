@@ -1522,6 +1522,33 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
         market: 'a',
       },
     ],
+    [
+      'Sell-side broker upside commentary (Wedbush on Nvidia 2027 upside)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Wedbush 称 SpaceX 芯片扩建将推动 Nvidia 2027 年业绩增长',
+        content: "SpaceX (SPCX) could deliver substantial 2027 upside for Nvidia (NVDA)\n\n原始标题: SpaceX Chip Buildout to Drive Nvidia's 2027 Upside, Wedbush Says",
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Sell-side broker trailing attribution upside commentary (English only)',
+      {
+        source: 'yahoo_finance_us',
+        title: "SpaceX Chip Buildout to Drive Nvidia's 2027 Upside, Wedbush Says",
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Chinese brokerage forward upside commentary (高盛称...将提振...业绩增长)',
+      {
+        source: 'wallstreetcn',
+        title: '高盛称 AI 资本开支将提振台积电 2027 年营收增长',
+        market: 'us',
+      },
+    ],
   ];
 
   it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
