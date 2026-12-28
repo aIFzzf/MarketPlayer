@@ -80,7 +80,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|[《【\[]?(?:全日|半日|午市|早市|收市|開市|开市)速[报報][》】\]]?|整[点點]回[顾顧]|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
   ],
   [
     'newsletter_or_digest',
@@ -113,6 +113,14 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   [
     'speech_outlook_wrap',
     /\b(?:policy\s+outlook|discusses?\s+(?:policy\s+)?outlook)\b|(?:讨论|探讨|评估).{0,20}(?:政策前景|前景)/i,
+  ],
+  [
+    'judicial_guiding_cases',
+    /(?:最高法|最高人民法院|最高检|最高人民检察院|司法部).{0,24}(?:发布|公布|印发).{0,16}(?:指导性案例|典型案例)/u,
+  ],
+  [
+    'routine_delisting_risk_warning',
+    /^(?!.*(?:终止上市|决定.{0,8}退市|强制退市(?:决定|生效)|进入退市整理期|将被摘牌|正式摘牌|已退市)).*(?:拉响.{0,12}退市.{0,6}[“"']?警报[”"']?|踏入.{0,8}退市风险预警|退市风险(?:提示|警示|预警)|提示退市风险)/u,
   ],
 ];
 
@@ -360,8 +368,8 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // 5. Mega-Cap / Major Corporate Catalysts (earnings, guidance, M&A, buyback, antitrust/SEC/FDA, bankruptcy, >=5% move)
   // Exclude macro aggregate sales releases (home/retail/auto sales), aspirational revenue-target PR, routine contract-impact disclaimers, and third-party industry shipment trackers.
-  const isIndustryResearchTracker = /^(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|dell['’]?oro|rho\s*motion|sne\s*research|wood\s*mackenzie|statista)\s*[:：]|^(?:据|根据)\s*(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower)/i.test(text);
-  const isIndustryAggregateShipments = /(?:全球|中国|国内|欧洲|北美|亚太|全行业|行业)\s*(?:[a-z0-9\u4e00-\u9fff-]{1,20})?(?:出货量|销量|销售额|装机量)\s*(?:同比|环比|增长|下滑|下降)|\bglobal\s+(?:[a-z0-9-]+\s+){1,4}(?:shipments?|deliveries|sales)\b/i.test(text);
+  const isIndustryResearchTracker = /^(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|dell['’]?oro|rho\s*motion|sne\s*research|wood\s*mackenzie|statista|(?:研究|调研|咨询|分析|行业|市场(?:研究|调研)?|数据)?机构|research\s+firm|industry\s+tracker)\s*[:：]|^(?:据|根据)\s*(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|(?:研究|调研|咨询|分析|行业|市场(?:研究|调研)?|数据)?机构)/iu.test(text);
+  const isIndustryAggregateShipments = /(?:全球|中国|国内|欧洲|北美|亚太|全行业|行业)\s*(?:[a-z0-9\u4e00-\u9fff-]{1,20})?(?:出货量|销量|销售额|装机量)\s*(?:同比|环比|增长|下滑|下降)|(?:晶圆代工(?:\d+(?:\.\d+)?)?|半导体|芯片|存储|内存|面板|光伏|锂电|动力电池|行业|全行业)\s*(?:总)?(?:营收|收入|产值|销售额|市场规模)\s*(?:达|达到|突破|同比|环比|增长|下滑|下降|为)|\b(?:global|worldwide|industry|foundry)\s+(?:[a-z0-9.-]+\s+){0,4}(?:shipments?|deliveries|sales|revenues?|market\s+size)\b/iu.test(text);
   const corpEarningsText = text
     .replace(
       /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售|\brevenue\s+targets?\b|收入目标/gi,
