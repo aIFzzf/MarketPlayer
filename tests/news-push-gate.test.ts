@@ -1570,3 +1570,101 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Crypto Non-Price Network & Mining Metric Push Guard', () => {
+  const nonPriceMetrics: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Bitcoin mining difficulty drop 5.9% (bilingual)',
+      {
+        source: 'theblock',
+        title: '比特币挖矿难度下降 5.9%，2026 年首次出现下降',
+        content:
+          "Miner revenue hit an all-time low earlier this month, per Luxor's hashprice estimate, as more and more BTC miners pivot to AI.\n\n原始标题: Bitcoin mining difficulty drops 5.9%, making 2026 its first down year ever",
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Bitcoin network hashrate plunge 12%',
+      {
+        source: 'coindesk',
+        title: 'Bitcoin hashrate plunges 12% amid winter storm curtailments',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Ethereum gas fees surge 45%',
+      {
+        source: 'cointelegraph',
+        title: 'Ethereum gas fees surge 45% as on-chain minting spikes',
+        market: 'btc',
+        symbols: ['ETH'],
+      },
+    ],
+    [
+      'Bitcoin holds steady as mining difficulty drops 6%',
+      {
+        source: 'theblock',
+        title: 'Bitcoin holds steady near $95,000 as mining difficulty drops 6%',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Non-equity drop with "slowdown" substring must not match Dow index',
+      {
+        source: 'cointelegraph',
+        title: 'Bitcoin transaction fees drop 8% during winter slowdown',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+  ];
+
+  it.each(nonPriceMetrics)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still promotes genuine >=5% crypto spot price moves even when paired with secondary clauses', () => {
+    const genuineCryptoMoves: Partial<NewsItem>[] = [
+      {
+        source: 'coindesk',
+        title: 'Bitcoin plunges 8% as spot ETF outflows accelerate',
+        market: 'btc',
+        symbols: ['BTC-USD'],
+      },
+      {
+        source: 'wallstreetcn',
+        title: '比特币跌超6%，跌破90000美元关口',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+      {
+        source: 'theblock',
+        title: 'Bitcoin surges past $100k, jumps 6% on ETF inflows',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+      {
+        source: 'coindesk',
+        title: 'Bitcoin plunges 8% as mining difficulty drops 5.9%',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ];
+
+    for (const item of genuineCryptoMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('crypto_shock');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});

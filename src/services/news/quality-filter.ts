@@ -34,6 +34,7 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   priorityNews(item: Partial<NewsItem>): NewsQualityResult;
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
   isRoutineDividendNotice(headlines: string[]): boolean;
+  isCryptoNonPriceMetricClause(clause: string): boolean;
 };
 
 export const { isDemoNews } = qualityFilter;
@@ -347,8 +348,14 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
       && (dollarMillions >= 300 || /\b(?:approves?|approved|rejects?|rejected)\b|获批|批准/i.test(text));
     const isMajorHack = /\b(?:hack(?:ed)?|exploit(?:ed)?|stolen|breach)\b|黑客|被盗|攻击/i.test(text) && dollarMillions >= 20;
     const isSecCrypto = /\b(?:sec|cftc|doj)\b|监管|证监会/i.test(text) && /\b(?:approves?|rejects?|sues?|charges?|ruling|settlement|enforcement)\b|获批|起诉|裁决|和解|执法/i.test(text);
-    const isBigMove = !/\b(?:family'?s?\s+(?:massive\s+)?crypto\s+portfolio|crypto\s+portfolio|personal\s+fortune|net\s+worth)\b|(?:家族|个人).{0,12}(?:加密货币)?投资组合|个人净资产|身家/i.test(text)
-      && hasMajorPriceMove5Pct(text);
+    const cryptoPortfolioGossip = /\b(?:family'?s?\s+(?:massive\s+)?crypto\s+portfolio|crypto\s+portfolio|personal\s+fortune|net\s+worth)\b|(?:家族|个人).{0,12}(?:加密货币)?投资组合|个人净资产|身家/i;
+    const cryptoSentences = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
+    const isBigMove = !cryptoPortfolioGossip.test(text)
+      && cryptoSentences.some(sentence => {
+        if (!cryptoSubject.test(sentence)) return false;
+        const clauses = sentence.split(/(?<=[^0-9]),(?=\s)|，|——|--|\b(?:as|while|amid|after)\b|随着/i);
+        return clauses.some(clause => hasMajorPriceMove5Pct(clause) && !qualityFilter.isCryptoNonPriceMetricClause(clause));
+      });
     if (isEtfFlow || isMajorHack || isSecCrypto || isBigMove) {
       return {
         category: 'crypto_shock',
@@ -431,7 +438,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
   const hasClauseMajorMove = priceMoveClauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
-    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+    && (/(?:股价|股票|指数|股指|暴跌|暴涨|半导体指数|纳指|标普|道指|恒指)|\b(?:shares?|stocks?|nasdaq|s&p(?:\s*500)?|dow(?:\s+jones)?)\b/i.test(clause)
       || MEGA_CAP_RE.test(clause)),
   );
   if (hasClauseMajorMove) {

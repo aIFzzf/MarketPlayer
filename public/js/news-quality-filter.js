@@ -38,6 +38,8 @@
   const isRoutineDividendNotice = headlines =>
     headlines.some(h => routineDividend.test(h)) && !headlines.some(h => routineDividendMaterial.test(h));
   const speculation = /\b(?:could|might|may soon|rumou?rs?|reportedly|in talks|predictions?|forecasts? for|preview|expected to|price target|worried|urges?|calls for|threatens? to|argues?|support for|what's next|investors? should)\b|或将|据传|传闻|有望|预测|前瞻|目标价|值得关注|可能|敦促|要求(?:降息|加息)|的理由|的支持|担心|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|[?？]/i;
+  const cryptoNonPriceMetric = /\b(?:(?:mining|network)\s+difficulty|hash\s*rate|hashprice|min(?:er|ing)\s+revenue|miners?'?\s+revenue|(?:gas|transaction|network|mining)\s+fees?|active\s+addresses|transaction\s+count|block\s+reward|circulating\s+supply|staking\s+yield|(?:bitcoin|btc|ethereum|eth|crypto)\s+dominance)\b|挖矿难度|全网算力|矿工算力|算力|矿工收入|挖矿收入|矿工费|手续费|活跃地址|交易笔数|区块奖励|流通量|质押收益率|市占率/i;
+  const marketMoveEvidence = /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|plunges?|surges?|jumps?|tumbles?|drops?)\s*(?:逾|超|近|超过|over )?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i;
   // Require an event in the headline. Body keywords, source prestige and AI
   // summaries alone never qualify a story for external delivery.
   const priorityRules = [
@@ -48,9 +50,16 @@
     ['catalyst', /(?:收购|并购|合并|回购|分红|派息|增发|发行|融资|筹集|贷款(?!人)|中标|签约|订单|合同|上市|裁员|召回|acquisition|merger|buyout|buyback|dividend|contract|deal|layoffs?|recall|\bipo\b)/i,
       /宣布|完成|批准|通过|签署|获得|达成|启动|终止|取消|披露|申请|\d[\d,.]*\s*(?:亿|万|%|million|billion)|\b(?:signs?|wins?|announces?|approves?|agrees?|completes?|closes?|cancels?|files?|declares?|launches?)\b/i],
     ['market', /(?:股价|股票|指数|暴跌|暴涨|股指|shares?|stocks?|bitcoin|比特币)/i,
-      /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|涨幅|跌幅|plunges?|surges?|jumps?|tumbles?|drops?)\s*(?:逾|超|近|超过|over )?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i],
+      marketMoveEvidence],
     ['catalyst', /(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)|\b(?:acquires?|to acquire|files for bankruptcy|trading halt(?:ed)?|delisted|(?:ceo|cfo) (?:resigns?|steps down)|(?:sec|fda|doj) (?:approves?|rejects?|sues?|charges?|opens? investigation)|phase (?:iii|3) .{0,60}(?:data|results))\b/i],
   ];
+
+  function matchesPriorityRule(title, category, subject, evidence) {
+    if (!subject.test(title) || (evidence && !evidence.test(title))) return false;
+    if (category !== 'market') return true;
+    const clauses = title.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)|(?<=[^0-9]),(?=\s)|，|——|--|\b(?:as|while|amid|after)\b|随着/i);
+    return clauses.some(clause => marketMoveEvidence.test(clause) && !cryptoNonPriceMetric.test(clause));
+  }
 
   function headlineKey(item) {
     return (item.title || '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -69,7 +78,7 @@
     const headlines = [item.title, original].filter(Boolean);
     if (headlines.some(title => speculation.test(title))) return { pass: false, reason: 'speculation' };
     for (const [category, subject, evidence] of priorityRules) {
-      if (headlines.some(title => subject.test(title) && (!evidence || evidence.test(title)))) return { pass: true, category };
+      if (headlines.some(title => matchesPriorityRule(title, category, subject, evidence))) return { pass: true, category };
     }
     return { pass: false, reason: 'no_material_event' };
   }
@@ -128,8 +137,21 @@
     return { pass: true };
   }
 
+  function isCryptoNonPriceMetricClause(clause) {
+    return cryptoNonPriceMetric.test(clause || '');
+  }
+
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice };
+  return {
+    isHighSignalNews,
+    filterHighSignalNews,
+    isDemoNews,
+    isVipNews,
+    priorityNews,
+    headlineKey,
+    isRoutineDividendNotice,
+    isCryptoNonPriceMetricClause,
+  };
 });
