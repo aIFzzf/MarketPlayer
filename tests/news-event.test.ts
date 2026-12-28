@@ -16,3 +16,19 @@ it.each([{ market: 'hk' as const }, { symbols: ['MSFT'] }, { title: 'Apple earni
 it('leaves ambiguous short titles ungrouped', () => {
   expect(newsIdentity({ ...item, title: '快讯' })).toBeNull();
 });
+it('strips guillemet-wrapped Chinese publisher tails in newsIdentity', () => {
+  const base = newsIdentity({
+    market: 'hk',
+    symbols: [],
+    title: '美国对北京芯片的限制令香港股市下跌',
+    publishedAt: new Date('2026-12-28T05:00:07Z'),
+  });
+  const withTail = newsIdentity({
+    market: 'hk',
+    symbols: [],
+    title: '美国对北京芯片的限制令香港股市下跌 - 《南华早报》',
+    publishedAt: new Date('2026-12-28T05:00:07Z'),
+  });
+  expect(base).not.toBeNull();
+  expect(withTail).toEqual(base);
+});
