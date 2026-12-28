@@ -344,23 +344,149 @@ async function handleRemind(
   await interaction.reply({ content: '⏰ 好的，将在 30 分钟后提醒您此信号', ephemeral: true });
 }
 
+export const DISCORD_MAX_CONTENT_LENGTH = 2000;
+
+function adjustSurrogateBoundary(text: string, end: number): number {
+  if (end <= 0 || end >= text.length) return end;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xD800 && code <= 0xDBFF) {
+    return end - 1;
+  }
+  return end;
+}
+
+/** Splits Discord message text into chunks that stay within Discord's 2000-character content limit. */
+export function splitDiscordContent(
+  text: string,
+  maxLength = DISCORD_MAX_CONTENT_LENGTH,
+): string[] {
+  if (maxLength < 2) {
+    throw new RangeError('maxLength must be at least 2');
+  }
+  if (text.length <= maxLength) {
+    return [text];
+  }
+
+  const chunks: string[] = [];
+  const minPreferredSplit = Math.floor(maxLength * 0.3);
+  let remaining = text;
+
+  while (remaining.length > maxLength) {
+    const window = remaining.slice(0, maxLength);
+    let splitIdx = -1;
+
+    const paraIdx = window.lastIndexOf('\n\n');
+    if (paraIdx >= minPreferredSplit) {
+      splitIdx = paraIdx;
+    } else {
+      const lineIdx = window.lastIndexOf('\n');
+      if (lineIdx >= minPreferredSplit) {
+        splitIdx = lineIdx;
+      } else {
+        const spaceIdx = window.lastIndexOf(' ');
+        if (spaceIdx >= minPreferredSplit) {
+          splitIdx = spaceIdx;
+        }
+      }
+    }
+
+    if (splitIdx > 0) {
+      const candidate = remaining.slice(0, splitIdx).trimEnd();
+      if (candidate.length > 0) {
+        chunks.push(candidate);
+        remaining = remaining.slice(splitIdx).replace(/^[ \t]*\n+|^[ \t]+/, '');
+        continue;
+      }
+    }
+
+    const hardEnd = adjustSurrogateBoundary(remaining, maxLength);
+    const sliceEnd = hardEnd > 0 ? hardEnd : maxLength;
+    chunks.push(remaining.slice(0, sliceEnd));
+    remaining = remaining.slice(sliceEnd);
+  }
+
+  if (remaining.length > 0) {
+    chunks.push(remaining);
+  }
+
+  return chunks;
+}
+
+function truncateDiscordContent(
+  text: string,
+  maxLength = DISCORD_MAX_CONTENT_LENGTH,
+): string {
+  if (text.length <= maxLength) return text;
+  const end = adjustSurrogateBoundary(text, Math.max(1, maxLength - 1));
+  return `${text.slice(0, end)}…`;
+}
+
+function buildDiscordMessageChunks(message: any): any[] {
+  if (typeof message === 'string') {
+    return splitDiscordContent(message);
+  }
+  if (!message || typeof message !== 'object') {
+    return [message];
+  }
+  if (typeof message.content !== 'string' || message.content.length <= DISCORD_MAX_CONTENT_LENGTH) {
+    return [message];
+  }
+
+  const contentChunks = splitDiscordContent(message.content);
+  return contentChunks.map((content, idx) =>
+    idx === contentChunks.length - 1
+      ? { ...message, content }
+      : { content },
+  );
+}
+
+function buildRestMessageBody(message: any): Record<string, any> {
+  const body: Record<string, any> = {};
+  if (typeof message === 'string') {
+    body.content = message;
+  } else if (message && typeof message === 'object') {
+    if (message.content) body.content = message.content;
+    if (message.embeds) body.embeds = message.embeds;
+    if (message.components) body.components = message.components;
+  }
+  return body;
+}
+
+async function sendWithTimeout<T>(promise: Promise<T>, ms = 8000): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error('gateway send timeout')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 // 推送信号给单个用户（gateway 可用时走 discord.js，否则降级 REST）
 export async function sendSignalToUser(
   userId: string,
   message: any
 ): Promise<{ messageId: string; channelId: string } | null> {
+  const chunks = buildDiscordMessageChunks(message);
+  let nextChunkIdx = 0;
+  let lastSent: { messageId: string; channelId: string } | null = null;
+
   if (discordClient.isReady()) {
     try {
-      const timeout = new Promise<never>((_, rej) =>
-        setTimeout(() => rej(new Error('gateway send timeout')), 8000)
-      );
-      const send = (async () => {
+      const dm = await sendWithTimeout((async () => {
         const user = await discordClient.users.fetch(userId);
-        const dm = await user.createDM();
-        return dm.send(message);
-      })();
-      const sent = await Promise.race([send, timeout]);
-      return { messageId: sent.id, channelId: sent.channelId };
+        return user.createDM();
+      })());
+      while (nextChunkIdx < chunks.length) {
+        const sent = await sendWithTimeout(dm.send(chunks[nextChunkIdx]));
+        lastSent = { messageId: sent.id, channelId: sent.channelId };
+        nextChunkIdx += 1;
+      }
+      return lastSent;
     } catch (err: any) {
       logger.warn(`Gateway DM failed for user ${userId}: ${err.message}, falling back to REST`);
     }
@@ -376,18 +502,12 @@ export async function sendSignalToUser(
       body: { recipient_id: userId },
     }) as any;
 
-    // REST 发送同样支持卡片和链接按钮。
-    const body: Record<string, any> = {};
-    if (typeof message === 'string') {
-      body.content = message;
-    } else {
-      if (message.content) body.content = message.content;
-      if (message.embeds)  body.embeds  = message.embeds;
-      if (message.components) body.components = message.components;
+    for (let idx = nextChunkIdx; idx < chunks.length; idx += 1) {
+      const body = buildRestMessageBody(chunks[idx]);
+      const sent = await rest.post(Routes.channelMessages(dmChannel.id), { body }) as any;
+      lastSent = { messageId: sent.id, channelId: dmChannel.id };
     }
-
-    const sent = await rest.post(Routes.channelMessages(dmChannel.id), { body }) as any;
-    return { messageId: sent.id, channelId: dmChannel.id };
+    return lastSent;
   } catch (err) {
     logger.error(`Failed to send REST DM to user ${userId}:`, err);
     return null;
@@ -404,7 +524,12 @@ export async function editMessage(
     const channel = await discordClient.channels.fetch(channelId);
     if (channel?.isTextBased()) {
       const message = await (channel as any).messages.fetch(messageId);
-      await message.edit(newContent);
+      const bounded = typeof newContent === 'string'
+        ? truncateDiscordContent(newContent)
+        : newContent && typeof newContent === 'object' && typeof newContent.content === 'string'
+          ? { ...newContent, content: truncateDiscordContent(newContent.content) }
+          : newContent;
+      await message.edit(bounded);
     }
   } catch (err) {
     logger.error(`Failed to edit message ${messageId}:`, err);
