@@ -1570,3 +1570,86 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('HK Session Bulletins, Antitrust Clearances, Judicial Roundups, Pundit Commentary, and Concrete Tariff Threats', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Traditional-Chinese HK full-day session wrap bulletin',
+      {
+        source: 'yahoo_finance_hk',
+        title: '《全日速報》恆指跌313點; 恆生科技指數跌126點 小米集團跌逾5% 阿里巴巴跌逾3% 中遠海運港口、江蘇寧滬高速、招商局港口、中遠海控創新高 成交暢旺',
+        market: 'hk',
+      },
+    ],
+    [
+      'Routine SAMR antitrust merger clearance notice',
+      {
+        source: 'eastmoney',
+        title: '天邦食品：通威集团收到《经营者集中反垄断审查不实施进一步审查决定书》',
+        market: 'a',
+      },
+    ],
+    [
+      'Supreme Court guiding-case roundup mentioning delisting',
+      {
+        source: 'wallstreetcn',
+        title: '涉非法经营犯罪、上市公司退市等，最高法发布指导性案例',
+        market: 'a',
+      },
+    ],
+    [
+      'CNBC pundit commentary on next steps',
+      {
+        source: 'cnbc',
+        title: '米歇尔·卡鲁索-卡布雷拉谈美国对古巴的精确打击以及下一步行动',
+        content: '原始标题: Michelle Caruso-Cabrera on the U.S. precision strike on Cuba and what’s next',
+        market: 'us',
+      },
+    ],
+    [
+      'Political Fed-enemy jawboning',
+      {
+        source: 'google_news_macro',
+        title: '特朗普称美联储“是我们国家最大、最危险的敌人” - 财富',
+        content: '原始标题: Trump says the Fed ‘is our country’s biggest and most dangerous enemy’ - Fortune',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('allows concrete dated/% presidential tariff threat while still blocking vague Fed speculation and genuine antitrust probes', () => {
+    const tariffThreat = scoreNewsImportance({
+      source: 'cnbc',
+      title: 'Trump could hike tariffs on Canadian vehicles and auto parts to 50% on Jan. 1',
+      market: 'macro',
+    });
+    expect(tariffThreat.pushEligible).toBe(true);
+    expect(tariffThreat.coreEventCategory).toBe('geopolitics_trade');
+    expect(tariffThreat.score).toBeGreaterThanOrEqual(75);
+
+    const antitrustProbe = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '市场监管总局对某平台企业涉嫌垄断行为立案调查，涉反垄断处罚',
+      market: 'a',
+    });
+    expect(antitrustProbe.pushEligible).toBe(true);
+    expect(antitrustProbe.coreEventCategory).toBe('corporate_catalyst');
+
+    const vagueCryptoCould = scoreNewsImportance({
+      source: 'cointelegraph',
+      title: 'AI IPOs could hit crypto markets later this year',
+      market: 'btc',
+    });
+    expect(vagueCryptoCould.pushEligible).toBe(false);
+  });
+});

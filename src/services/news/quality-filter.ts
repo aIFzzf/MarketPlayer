@@ -80,7 +80,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|(?:《|【)?(?:全日|半日|午市|開市|开市|收市|收盤|收盘)速[報报](?:》|】)?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
   ],
   [
     'newsletter_or_digest',
@@ -104,7 +104,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'pundit_commentary',
-    /(?:著名卖空者|知名空头|市场评论员).{0,12}(?:表示|称|警告|认为)|\b(?:famous|noted|prominent)\s+short[- ]seller\b|“先行指标中的先行指标”|\bleading\s+indicator\s+of\s+leading\s+indicators\b|(?:迈克·桑托利|Mike\s+Santoli|Jim\s+Cramer|吉姆·克拉默|Paul\s+Meeks|保罗·米克斯|Ed\s+Yardeni|Yardeni)\s*(?:\([^)]*\)\s*)?(?:[:：]|表示|说|称|认为|警告)/iu,
+    /(?:著名卖空者|知名空头|市场评论员).{0,12}(?:表示|称|警告|认为)|\b(?:famous|noted|prominent)\s+short[- ]seller\b|“先行指标中的先行指标”|\bleading\s+indicator\s+of\s+leading\s+indicators\b|(?:迈克·桑托利|Mike\s+Santoli|Jim\s+Cramer|吉姆·克拉默|Paul\s+Meeks|保罗·米克斯|Ed\s+Yardeni|Yardeni)\s*(?:\([^)]*\)\s*)?(?:[:：]|表示|说|称|认为|警告)|\bon\s+.{1,60}\s+and\s+what['’]?s\s+next\b|谈.{1,40}(?:以及下一步行动|及下一步)/iu,
   ],
   [
     'market_pundit_warning',
@@ -137,7 +137,7 @@ const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利�
 const EXPLICIT_G5_CB_RE = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|英国央行|英央行|鲍威尔|拉加德|植田和男/i;
 
 // Political jawboning / criticism of central bank chairs over interest rates (commentary, not policy decision)
-const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b/iu;
+const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|(?:称|抨击|炮轰).{0,16}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:最大|最危险).{0,12}敌人|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b|\b(?:says?|calls?)\s+(?:the\s+)?(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\s+(?:is\s+)?(?:our\s+country['’]?s\s+|the\s+|america['’]?s\s+)?(?:biggest|most\s+dangerous|worst)(?:\s+and\s+most\s+dangerous)?\s+enemy\b/iu;
 
 // Implied-path macro commentary or pundit-attributed columns that are not concrete policy actions
 const MACRO_COMMENTARY_SPECULATION_RE = /意味着.{0,24}(?:将|会)(?:逐步|继续|开始|放缓|暂停)?(?:加息|降息)|\bmeans\s+.{0,40}\bwill\s+(?:gradually\s+|continue\s+to\s+)?(?:hike|cut|raise|lower)\b|——\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\s*$/u;
@@ -151,8 +151,8 @@ const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+s
 // Speculation, analyst target revisions, previews, jawboning, and trader positioning that must not trigger push alerts
 const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rumou?rs?|reportedly|in\s+talks|predictions?|forecasts?\s+for|preview|expected\s+to|expected\s+(?:interest\s+)?rate\s+(?:hike|cut)|policy\s+outlook|price\s+target|worried|urges?|calls\s+for|threatens?\s+to|argues?|support\s+for|what's\s+next|investors?\s+should|looks?\s+to\s+replace|hopes?\s+(?:to|for)|seeks?\s+to|wants?\s+to|aims?\s+to|proposes?|eyes\s+(?:\$?\d|an?\s+|up\s+to\b)|should\s+(?:cut|lower|raise|hike)\s+(?:interest\s+)?rates?|if\s+(?:the\s+)?fed|now\s+.{1,40}\bare\s+planning|flashing\s+(?:a\s+)?warning|if\s+there['’]?s\s+a\s+decline|is\s+set\s+to\s+report\s+earnings|ahead\s+of\s+earnings)\b|\bper\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b|\b(?:famed|famous|noted|veteran|prominent)\s+(?:short[- ]seller|strategist|commentator|pundit|economist|investor)\b|\b(?:short[- ]seller|strategist|commentator|pundit)\s+(?:says|warns)\b|\bgoing\s+to\s+be\s+(?:bad|good)\s+news\s+if\b|\b(?:sees?|predicts?|projects?|expects?|forecasts?)\s+(?:an?\s+)?\d+(?:\.\d+)?%\s+(?:upside|downside|gain|drop|fall|decline|rally|jump|surge|pullback|correction)\b|\b(?:hours|days)\s+before\s+earnings\b|\breports?\s+earnings\s+(?:today|tonight|after\s+the\s+bell|before\s+the\s+bell|after\s+hours)\b|\btraders?\s+(?:brace|prepare|bet|price\s+in)\s+for\b|\b(?:sees?|expects?|projects?|forecasts?)\b.{0,50}\bby\s+20(?:2[89]|3\d|4\d)\b|(?:cuts?|lowers?|raises?|hikes?|trims?|boosts?|maintains?|reiterates?)\s+(?:[a-z0-9'.&-]+\s+){0,4}(?:price\s+)?targets?\b|options?\s+(?:pricing|imply|implied)\s+(?:a\s+)?\d+(?:\.\d+)?%\s+move|或将|据传|传闻|有望|预测|料将|可能还不够|可能不会|正计划|正在计划|发出警告信号|政策前景|(?:加息|降息)预期|(?:预计|料将|预计将|预计于).{0,16}(?:停止|暂停)(?:加息|降息|降准)|如果.{0,24}(?:下降|上升|放缓|恶化)|(?:著名|知名|资深)(?:卖空者|空头|策略师|经济学家|评论员)(?:表示|称|警告)|如果.{0,24}那?将(?:是|成为)(?:坏消息|好消息|利空|利好)|预计.{0,24}(?:将|会)?(?:上涨|下跌|涨幅|跌幅|飙升|暴跌|回调)\s*\d+(?:\.\d+)?[%％]|前瞻|目标价|值得关注|敦促|要求(?:降息|加息)|的理由|的支持|担心|希望|呼吁|寻求|提议|在财报(?:发布|公布)前|(?:将于|定于|拟于).{0,12}(?:盘后|盘前|今日|今晚|明晨|明日|本周).{0,10}(?:公布|发布)(?:财报|业绩)|(?:应|应该|应当)(?:下调|降低|上调|提高)(?:基准)?利率|应(?:降息|加息)|如果(?:美联储|央行|欧央行|日央行)|交易员(?:准备|押注|预期)(?:进一步)?(?:加息|降息)|(?:预计|预测|展望|预期).{0,10}到?\s*20(?:2[89]|3\d|4\d)\s*年|将.{1,20}(?:目标价?|评级)(?:下调|上调|削减|调降|调升)|(?:下调|上调|削减|调降|调升|维持|重申).{0,16}(?:目标价?|评级)|(?:期权价格|隐含波动).{0,16}(?:波动|幅度)|(?:暗示|支持|呼吁).{0,16}(?:加息|降息)|(?:加息|降息)将对|考虑出售|[?？]/iu;
 
-// Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
-const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
+// Direct leader/official trade/export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips, or concrete dated/% tariff threat)
+const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export|\b(?:trump|biden|white\s+house|treasury|ustr|commerce\s+department|president)\s+could\s+(?:hike|raise|impose|slap|cut|lift|ban|restrict)\s+(?:[\w-]+\s+){0,6}(?:tariffs?|duties|sanctions?|export\s+controls?)\b.{0,60}(?:\d+(?:\.\d+)?%|jan\.?|feb\.?|mar\.?|apr\.?|may|jun\.?|jul\.?|aug\.?|sep\.?|oct\.?|nov\.?|dec\.?|\b20\d{2}\b))/i;
 
 // ─── Source Authority Tiers ─────────────────────────────────────────────────────
 
@@ -329,7 +329,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
-  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
+  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|could\s+(?:hike|raise|impose|slap)\s+(?:[\w-]+\s+){0,4}(?:tariffs?|duties|sanctions?))\b|\d+(?:\.\d+)?%|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
   if (geoSubject.test(text) && geoAction.test(text)) {
     const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
@@ -386,9 +386,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
+  // Strip negated regulatory/delisting/investigation clauses, routine antitrust merger clearances,
+  // and judicial guiding-case roundups so non-adverse clearances or court bulletins never trigger false alerts.
   const corpEventText = text.replace(
-    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
+    /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|经营者集中反垄断审查不实施进一步审查(?:决定书)?|反垄断审查(?:不实施进一步审查|不予禁止|无条件批准|获通过)|(?:涉.{0,24})?(?:上市公司)?退市等.{0,12}(?:最高法|最高检|法院).{0,16}(?:发布|印发).{0,12}(?:指导性?案例|典型案例)|(?:最高法|最高检|法院).{0,16}(?:发布|印发).{0,12}(?:指导性?案例|典型案例).{0,24}(?:上市公司)?退市|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation|(?:clears?|receives?\s+unconditional|granted)\s+antitrust\s+(?:review|clearance|approval))\b/gi,
     '',
   );
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
