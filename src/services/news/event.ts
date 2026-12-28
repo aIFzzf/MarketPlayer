@@ -74,7 +74,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
 
   // Countries / Regions
   ['china', /\b(?:china|chinese|beijing|prc)\b|中国|北京(?!时间)|中方|中概/i],
-  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美方|华盛顿|白宫/i],
+  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house|pentagon|u\.?s\.?\s+(?:military|forces))\b|美国|美方|美军|美防长|五角大楼|华盛顿|白宫/i],
   ['eu', /\b(?:european\s+union|eurozone|eu\b)\b|欧盟|欧元区/i],
   ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
   ['iran', /\biran(?:ian)?\b|伊朗/i],
@@ -82,6 +82,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['russia', /\brussia(?:n)?\b|俄罗斯|俄方/i],
   ['ukraine', /\bukrain(?:e|ian)\b|乌克兰/i],
   ['taiwan', /\btaiwan(?:ese)?\b|台湾/i],
+  ['cuba', /\b(?:cuba(?:n)?|havana)\b|古巴|哈瓦那/i],
 
   // Central banks / Institutions
   ['fed', /\b(?:federal\s+reserve|fomc|fed)\b|美联储|联储|议息/i],
@@ -142,7 +143,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['inflow', /\binflows?\b|净流入|流入/i],
   ['hack', /\b(?:hack(?:ed|s)?|exploit(?:ed)?|stolen|breach)\b|黑客|被盗/i],
   ['output_cut', /\b(?:supply\s+cuts?|output\s+cuts?|production\s+cuts?)\b|减产/i],
-  ['war', /\b(?:air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|war\s+escalat)/i],
+  ['war', /\b(?:air\s*strikes?|missile\s+strikes?|precision\s+strikes?|military\s+(?:strikes?|attacks?|actions?|operations?)|strikes?\s+(?:on|against)|destroy(?:s|ed)?\s+(?:military|naval|missile|weapon)|invasion|ceasefire|truce|war\s+escalat)\b|空袭|精确打击|军事打击|军事行动|军事攻击|导弹袭击|武装冲突|停火|战争升级|冲突升级|(?:美军|美国|以军|以色列|俄军|俄罗斯|乌克兰).{0,10}(?:发动|下令|实施|对.{1,10}(?:发动|实施)?)?(?:打击|袭击|攻击)|(?:下令|指挥|发动|实施)(?:对.{1,10})?(?:军事)?(?:打击|袭击|攻击)|摧毁.{0,14}(?:军事设施|武器|导弹|基地|造船厂)|遭(?:美军|美国|以军|俄军)?(?:空袭|袭击|打击)/i],
 ];
 
 const STOP_WORDS = new Set([

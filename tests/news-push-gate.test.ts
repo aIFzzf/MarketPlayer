@@ -1570,3 +1570,126 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Geopolitical Diplomatic Reaction, Annual Delisting Tally, and Family Advice Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Foreign Ministry Q&A on military strike',
+      {
+        source: 'wallstreetcn',
+        title: '外交部发言人就美国对古巴发动打击答记者问',
+        market: 'macro',
+      },
+    ],
+    [
+      'Lawmaker criticism of air strike',
+      {
+        source: 'wallstreetcn',
+        title: '美议员批评特朗普对古巴发动空袭',
+        market: 'macro',
+      },
+    ],
+    [
+      'Diplomatic condemnation of air strike',
+      {
+        source: 'wallstreetcn',
+        title: '古巴驻多国大使及使团谴责美国空袭',
+        market: 'macro',
+      },
+    ],
+    [
+      'Foreign ministry statement condemning missile strike as unacceptable',
+      {
+        source: 'wallstreetcn',
+        title: '古巴外交部就美国导弹袭击发表声明：不可接受',
+        market: 'macro',
+      },
+    ],
+    [
+      'Third-party country urging halt to air strikes',
+      {
+        source: 'wallstreetcn',
+        title: '意大利敦促美国停止空袭',
+        market: 'macro',
+      },
+    ],
+    [
+      'Foreign politician calling for UN action against air strikes',
+      {
+        source: 'wallstreetcn',
+        title: '梅朗雄：法国应在联合国采取行动制止空袭',
+        market: 'macro',
+      },
+    ],
+    [
+      'English diplomatic condemnation of launched missile strikes',
+      {
+        source: 'reuters',
+        title: 'Cuba condemns US missile strikes launched on Havana as unacceptable',
+        market: 'macro',
+      },
+    ],
+    [
+      'Annual market-wide delisting statistics roundup',
+      {
+        source: 'eastmoney',
+        title: '年内29股退市！财务退占比近半 另有8股等待摘牌',
+        market: 'a',
+      },
+    ],
+    [
+      'MarketWatch Moneyist family dispute advice column',
+      {
+        source: 'marketwatch',
+        title: '我哥哥收留了我们的父亲——现在他要把我的姐妹们赶出我们家。我能做些什么？',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows concrete military strikes, retaliatory escalations, and single-company delisting decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美股股指期货短线跳水，纳指期货跌幅扩大至1%。特朗普表示，美国军方已对古巴发动空袭。',
+          market: 'us',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Iran condemns US sanctions and retaliates with Strait of Hormuz blockade',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '某公司：收到上交所关于公司股票终止上市的决定，公司股票将被强制退市并摘牌',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
