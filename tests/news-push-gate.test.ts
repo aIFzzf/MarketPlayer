@@ -10683,3 +10683,94 @@ describe('Sovereign Arms-Tally Approval, Pundit Reaction & Mid-Headline Why Expl
     }
   });
 });
+
+
+describe('Mega-cap cyber incidents', () => {
+  const confirmed: Partial<NewsItem>[] = [
+    { source: 'wallstreetcn', market: 'a', title: '谷歌称黑客在数据泄露事件中窃取两款 Gemini AI 模型代码' },
+    { source: 'reuters', market: 'us', title: 'Google says hackers stole code for two Gemini AI models in data breach' },
+    { source: 'reuters', market: 'us', title: 'Microsoft confirms ransomware attack disrupted cloud services' },
+    { source: 'wallstreetcn', market: 'hk', title: '腾讯确认遭受大规模网络攻击' },
+    { source: 'reuters', market: 'us', title: 'Apple discloses data breach affecting millions of customers' },
+    { source: 'reuters', market: 'us', title: 'Hackers stole Nvidia source code' },
+    { source: 'wallstreetcn', market: 'us', title: '微软确认其 AI 模型权重被盗' },
+  ];
+
+  it.each(confirmed)('promotes $title as a corporate catalyst', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(80);
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'catalyst' });
+  });
+
+  const blocked: Partial<NewsItem>[] = [
+    { source: 'wallstreetcn', market: 'macro', title: '谷歌：没有迹象表明攻击者访问了其他模型。' },
+    { source: 'reuters', market: 'us', title: 'Google says no evidence attackers accessed other AI models' },
+    { source: 'wallstreetcn', market: 'macro', title: '印度央行计划收紧网络安全监管' },
+    { source: 'wallstreetcn', market: 'macro', title: 'AI辅助网络攻击对银行业冲击有多大？有银行拟设专门部门，网安投入或增加' },
+    { source: 'reuters', market: 'us', title: 'Small regional retailer investigates possible data breach' },
+    { source: 'reuters', market: 'us', title: 'Small regional retailer confirms ransomware attack disrupted services' },
+    { source: 'wallstreetcn', market: 'us', title: '微软否认遭受网络攻击或发生数据泄露' },
+    { source: 'wallstreetcn', market: 'us', title: '谷歌称黑客并未窃取 AI 模型代码' },
+    { source: 'reuters', market: 'us', title: "Google says its source code wasn't stolen" },
+    { source: 'reuters', market: 'us', title: 'Google says no evidence hackers stole AI model code' },
+    { source: 'reuters', market: 'us', title: 'Microsoft investigates possible ransomware attack' },
+    { source: 'reuters', market: 'us', title: 'Google warns of ransomware attacks targeting banks' },
+    { source: 'reuters', market: 'us', title: 'Microsoft confirms it blocked a ransomware attack' },
+    { source: 'wallstreetcn', market: 'us', title: '谷歌披露数据泄露风险防范措施' },
+    { source: 'reuters', market: 'us', title: 'Google updates cloud services; regional retailer confirms data breach' },
+  ];
+
+  it.each(blocked)('blocks $title', item => {
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it('keeps reports of a possible attack behind the speculation gate', () => {
+    const item: Partial<NewsItem> = {
+      source: 'reuters', market: 'us', title: 'Reportedly hackers may have targeted Google cloud servers',
+    };
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'speculation' });
+  });
+});
+
+describe('Macro forecast revisions and actual data releases', () => {
+  it.each([
+    {
+      source: 'seekingalpha',
+      title: '美国第四季度GDP增长预期下滑至1.2%',
+      content: 'Q4 U.S. GDP growth expectations slide as forecast falls to 1.2%',
+    },
+    { source: 'reuters', title: 'Q4 U.S. GDP growth expectations slide as forecast falls to 1.2%' },
+    { source: 'bloomberg', title: 'Atlanta Fed GDPNow cuts Q4 U.S. GDP growth estimate to 1.2%' },
+    { source: 'wallstreetcn', title: '美国12月通胀预期下调至2.6%' },
+    { source: 'wsj', title: 'Economists lower U.S. Q4 GDP forecast to 1.2%' },
+    { source: 'reuters', title: 'U.S. core PCE nowcast rises to 2.9%' },
+    { source: 'reuters', title: 'Economists raised their U.S. CPI forecast to 3.2%' },
+    { source: 'bloomberg', title: 'Atlanta Fed GDPNow now sees Q4 U.S. GDP growth at 1.2%' },
+    { source: 'wallstreetcn', title: '经济学家上调美国第四季度GDP增速预期至3.1%' },
+    { source: 'wallstreetcn', title: '美国12月通胀预期由2.9%下调至2.6%' },
+  ])('blocks forecast revisions from push alerts: $title', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).toBeUndefined();
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each([
+    { source: 'wallstreetcn', title: '美国第三季度实际GDP年化季率终值2.8%，预期2.5%，前值2.8%' },
+    { source: 'wallstreetcn', title: '美国11月CPI同比2.7%，高于预期2.6%' },
+    { source: 'reuters', title: 'U.S. Q3 GDP grows 2.8%, beating expectations of 2.5%' },
+    { source: 'bloomberg', title: 'U.S. CPI rises 3.1% YoY, above estimates' },
+    { source: 'wallstreetcn', title: '美国11月非农就业人数增加22.7万人，预期20万人' },
+    { source: 'reuters', title: 'U.S. Q3 GDP grows 2.8% in advance estimate, below forecasts' },
+    { source: 'reuters', title: 'U.S. CPI comes in lower than estimates at 2.6%' },
+    { source: 'wallstreetcn', title: '美国11月CPI环比超预期下降0.2%' },
+  ])('keeps actual releases that mention expectations: $title', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('macro_data');
+    expect(priorityNews(item).pass).toBe(true);
+  });
+});

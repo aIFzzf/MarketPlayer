@@ -863,6 +863,31 @@ function hasCorporateAcquireCatalyst(text: string, dollarMillions: number): bool
     || PROPER_NOUN_ACQUIRE_TARGET_RE.test(text);
 }
 
+function isMegaCapCyberIncident(clause: string): boolean {
+  if (!MEGA_CAP_RE.test(clause)) return false;
+
+  const denial = /\b(?:no|not|never|denies|denied)\b|n['’]t\b|否认|没有|暂无|(?:未有|无)(?:证据|迹象)|未(?:发现|发生|出现|遭|被|确认|证实|窃取|盗取|能)/i;
+  const unconfirmed = /\b(?:unconfirmed|possible|potential|suspected|alleged|may have|attempted|prevented|blocked|thwarted)\b|疑似|可能|或遭|试图|企图|阻止|拦截/i;
+  if (denial.test(clause) || unconfirmed.test(clause)) return false;
+
+  const incident = /\b(?:cyber[- ]?attack|ransomware (?:attack|incident)|(?:data|security) breach|data leak|hack)\b(?! (?:risk|prevention|protection))|(?:网络攻击|黑客(?:攻击|入侵)|勒索软件攻击|数据泄[露漏])(?!风险|防护|趋势)/i;
+  const evidence = /\b(?:confirms?|confirmed|discloses?|disclosed|suffers?|suffered|hit by|disrupts?|disrupted|exposes?|exposed|compromised)\b|确认|证实|披露|遭|发生|中断|瘫痪/i;
+  const sensitiveAsset = /\b(?:source code|AI models?|model (?:code|weights?))\b|源代码|源码|(?:AI|人工智能)\s*模型|模型(?:代码|权重)/i;
+  const hasTheft = /\b(?:hackers? steals?|stole|stolen|exfiltrated|theft of)\b|窃取|盗取|被盗/i.test(clause);
+  return (incident.test(clause) && (evidence.test(clause) || hasTheft))
+    || (sensitiveAsset.test(clause) && hasTheft);
+}
+
+// Match a change in the forecast itself ("expectations slide", "cuts GDP forecast"),
+// leaving comparisons with a reported value ("above estimates", "预期2.5%") intact.
+function isMacroForecastRevision(text: string): boolean {
+  return /\bgdpnow\s+(?:now\s+)?(?:sees?|puts?|projects?|estimates?|forecasts?)\b/i.test(text)
+    || /\b(?:forecasts?|expectations?|estimates?|projections?|nowcasts?|gdpnow)\s+(?:(?:is|are|was|were|has|have|been)\s+){0,2}(?:slides?|slid|falls?|fell|drops?|rises?|rose|climbs?|jumps?|cut|lowered|raised|trimmed|revised|lifted|boosted|slashed|up|down)\b/i.test(text)
+    || /\b(?:cuts?|lower(?:s|ed)?|raise[sd]?|trim(?:s|med)?|revise[sd]?|lift(?:s|ed)?|boost(?:s|ed)?|slash(?:es|ed)?)\s+(?!than\b)[^,;|%]{0,60}\b(?:forecasts?|expectations?|estimates?|projections?|nowcasts?)\b/i.test(text)
+    || /(?<!超|超出|高于|低于|不及|好于|符合)(?:预期|预估|预测|估计)(?:值)?\s*(?:[由从]\s*[+-]?\d+(?:\.\d+)?\s*%?\s*)?(?:下滑|下跌|下降|回落|上升|上涨|升至|降至|下调|上调|调降|调升|下修|上修)/.test(text)
+    || /(?:下调|上调|调降|调升|下修|上修)[^,;|%]{0,24}(?:预期|预估|预测|估计)/.test(text);
+}
+
 interface CoreEventMatch {
   category: CoreEventCategory;
   baseScore: number;
@@ -1092,9 +1117,10 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
     `\\b(?:beats?|misses?|comes?\\s+in|higher\\s+than|lower\\s+than|above\\s+estimates?|below\\s+estimates?|unexpectedly|surprises?|record\\s+(?:low|high))\\b|同比|环比|高于预期|低于预期|超预期|不及预期|创历史新[高低]|创下新[高低]|\\d+(?:\\.\\d+)?\\s*(?:%|％|万|bps)|${multiYearExtreme.source}`,
     'i',
   );
-  if (!isMinorRegionalCbDecision
-    && (isYieldShock || (concreteMacroMetric.test(macroText) && macroEvidence.test(macroText))
-      || (genericInflationMetric.test(macroText) && genericInflationPrint.test(macroText)))) {
+  const hasMacroRelease = ((concreteMacroMetric.test(macroText) && macroEvidence.test(macroText))
+    || (genericInflationMetric.test(macroText) && genericInflationPrint.test(macroText)))
+    && !isMacroForecastRevision(macroText);
+  if (!isMinorRegionalCbDecision && (isYieldShock || hasMacroRelease)) {
     const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(macroText);
     const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
     const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand|uruguay)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国|乌拉圭/i.test(text);
@@ -1349,6 +1375,8 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
   const corpChargeScope = /\b(?:fraud|accounting|insider\s+trading|antitrust|export|sanctions?|securities|chips?|semiconductor|ai\s+chips?|bribery)\b|芯片|内幕交易|财务造假|欺诈|反垄断|出口管制|制裁|挪用资金|职务侵占/i;
   const corpCyberAction = /\b(?:cyber[- ]?attack|ransomware|data\s+breach|hack(?:ed|ers?)?)\b|黑客入侵|遭黑客|网络攻击|遭攻击|被攻击|勒索软件|数据外泄|数据泄露/i;
   const corpCyberTarget = /\b(?:payment|payments?\s+giant|payment\s+accounts?|bank(?:ing)?(?:\s+(?:accounts?|systems?))?|card\s+details|transaction\s+data|trading\s+systems?|customer\s+data|clearinghouse|exchange|broker(?:age)?)\b|支付巨头|支付账户|银企直联|支付系统|交易系统|银行卡|交易数据|客户数据|金融机构|清算|交易所|券商/i;
+  const corpCyberNonIncident = /\b(?:warns?\s+of|warning|risk|prevention|protection|denies|denied|no\s+evidence|unconfirmed|possible|attempted|blocked|prevented|thwarted)\b|否认|没有迹象|未发现|防范|防护|风险|冲击有多大|监管/i;
+  const cyberClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
   const hasTrackedEquityTarget = Boolean(item?.symbols?.length) || isPrimaryMegaCap;
   const trackedRegulatoryInvestigation = hasTrackedEquityTarget
     && !NON_MARKET_ENFORCEMENT_AGENCY_RE.test(text)
@@ -1357,7 +1385,8 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
   if (
     corpHardEvent.test(corpEventText)
     || (corpProsecutorCharge.test(corpEventText) && (isPrimaryMegaCap || corpChargeScope.test(corpEventText)))
-    || (corpCyberAction.test(text) && (corpCyberTarget.test(text) || isPrimaryMegaCap))
+    || (corpCyberAction.test(text) && corpCyberTarget.test(text) && !corpCyberNonIncident.test(text))
+    || cyberClauses.some(isMegaCapCyberIncident)
     || trackedRegulatoryInvestigation
     || isMaterialRecall(corpEventText, appleFutures)
     || materialAcquisition
