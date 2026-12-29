@@ -168,7 +168,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'class_action_promo',
-    /\bclaim\s+your\s+share\s+of\b|索取.{0,16}(?:的)?(?:份额|赔偿金|和解款)/i,
+    /\bclaim\s+your\s+share\s+of\b|\blaw\s+firm\b.{0,64}\b(?:reminds?|deadline|invites?)\b.{0,80}\b(?:claims?|settlement|class[- ]action)\b|索取.{0,16}(?:的)?(?:份额|赔偿金|和解款)|(?:提醒投资者|律所|律师事务所).{0,24}(?:领取|申领|申请).{0,24}和解[金款]/i,
   ],
   [
     'sports_match_wrap',
@@ -968,6 +968,26 @@ function corporateHardEvent(isMegaCap: boolean): CoreEventMatch {
   };
 }
 
+// Keep amounts with their own events, preserving thousands separators and decimal points.
+const CORPORATE_CLAUSE_BREAK_RE = /[。;!|]|(?<!\d),|,(?!\d{3}(?!\d))|(?<!\b[a-z])\.(?=\s|$)|\b(?:after|amid|while)\b/i;
+const CONTRACTUAL_DAMAGES_RE = /违约(?:金|赔付|赔偿)|\b(?:liquidated|contractual)\s+damages\b/i;
+
+function isMajorLegalOutcome(clause: string): boolean {
+  if (CONTRACTUAL_DAMAGES_RE.test(clause)) return false;
+  if (/尚未|未能|未达成|否认|寻求|等待|面临|\b(?:not(?!\s+liable)|denies|denied|awaits?|faces?|seeks?|seeking|pending|proposed)\b/i.test(clause)) return false;
+
+  const legalCase = /专利案|诉讼|侵权|法院|法庭|仲裁|陪审团|\b(?:patent\s+(?:trial|case|dispute|ruling)|litigation|lawsuit|infringement|court|judge|jury)\b/i.test(clause);
+  // Distinguish legal settlements from the settlement of financial trades.
+  const financialSettlement = /\b(?:bond|securities|fx|trade|cash)\s+settlement\b|\bsettlement\s+(?:date|price|volume)\b/i.test(clause);
+  const settlementAction = /达成|推进|批准|同意|签署|\b(?:reach(?:es|ed)?|advance[sd]?|approve[sd]?|agree[sd]?|finalize[sd]?|announce[sd]?)\b/i.test(clause);
+  const settlement = /和解(?!决|释|读)|\bsettlement\b/i.test(clause) && (legalCase || (settlementAction && !financialSettlement));
+  const judgment = /裁决|判决|判令|判赔|\b(?:verdict|judge?ment)\b/i.test(clause);
+  const damages = /赔付|赔偿|\bdamages\b/i.test(clause)
+    && (legalCase || /被判|被令|\b(?:ordered\s+to\s+pay|awards?|awarded|wins?|owes?)\b/i.test(clause));
+  const caseResult = legalCase && /胜诉|败诉|获赔|免赔|免责|避免.{0,24}损失|\b(?:ruling|wins?|loses?|avoids?|avoided|not\s+liable|order(?:s|ed)?\b.{0,40}\bto\s+pay)\b/i.test(clause);
+  return (settlement || judgment || damages || caseResult) && parseDollarSizeMillions(clause) >= 1000;
+}
+
 function hasMaritimeIncident(text: string): boolean {
   // A possible blockade or a denial of mine-laying is not a confirmed disruption.
   if (/分析[:：]|担忧|可能|传言|否认|并未|尚未|没有|不会|考虑|如果|一旦|或(?:将|会)?封锁|\b(?:may|would|if|possible|potential|fears?|risk\s+of|denies|denied|no|not)\b/i.test(text)) {
@@ -1384,6 +1404,7 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
   const controlChange = /(?:控制权|实际控制人|实控人)(?:拟|将|已)?(?:发生)?变更|\bchange\s+of\s+control\b/i;
   if (
     corpHardEvent.test(corpEventText)
+    || (dollarMillions >= 1000 && corpEventText.split(CORPORATE_CLAUSE_BREAK_RE).some(isMajorLegalOutcome))
     || (corpProsecutorCharge.test(corpEventText) && (isPrimaryMegaCap || corpChargeScope.test(corpEventText)))
     || (corpCyberAction.test(text) && corpCyberTarget.test(text) && !corpCyberNonIncident.test(text))
     || cyberClauses.some(isMegaCapCyberIncident)
@@ -1442,7 +1463,11 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
   const isStructuralDeal = structuralDealSubject.test(dealText);
   const isLicensingOnly = !isStructuralDeal && licensingDealSubject.test(dealText);
-  const isCommercialDealOnly = !isStructuralDeal && !isLicensingOnly && commercialDealSubject.test(dealText);
+  // A disclosed contract penalty alone is not a new commercial deal.
+  const isCommercialDealOnly = !isStructuralDeal && !isLicensingOnly
+    && dealText.split(CORPORATE_CLAUSE_BREAK_RE).some(clause =>
+      commercialDealSubject.test(clause) && !CONTRACTUAL_DAMAGES_RE.test(clause),
+    );
   const isSubBillionExplicit = dollarMillions > 0 && dollarMillions < 1000;
   const plannedBigMa = hasBigSize
     && !sovereignInvestmentPledge
