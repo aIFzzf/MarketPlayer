@@ -1476,6 +1476,46 @@ describe('Research Tracker, Newsletter Digest & Earnings Preview Push Guards', (
   });
 });
 
+describe('Corporate trading halts and resumptions', () => {
+  const routineHalts: Array<Partial<NewsItem>> = [
+    {
+      title: '*ST瑞和：因实施资本公积金转增股本 12月30日停牌一个交易日',
+      content: '公司股票将于2026年12月30日停牌一个交易日，并将于2026年12月31日开市起复牌。',
+    },
+    { title: '某股份：因实施资本公积金转增股本 股票停牌一天' },
+    { title: '某公司：因实施权益分派及除权除息 停牌1个交易日' },
+    { title: '某公司：因实施配股缴款 股票停牌一个交易日' },
+    { title: '某公司：因实施除权除息，股票暂停交易1天，次日复牌' },
+    { title: '某公司：因配股，股票停牌一日' },
+    { title: '某公司：配股缴款期间股票停牌，缴款结束后复牌' },
+  ];
+
+  it.each(routineHalts)('blocks routine processing notices like $title', async notice => {
+    const item = makeNews({ source: 'eastmoney', market: 'a', ...notice });
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).toBeUndefined();
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '佳禾食品：控股股东终止筹划控制权变更事项 股票复牌',
+    '某科技公司：筹划重大资产重组事项 股票明起停牌',
+    '某公司：因股价短期涨幅较大明起停牌核查',
+    'XYZ Corp shares trading halted pending regulatory investigation',
+    '某公司：权益分派完成后因筹划重大资产重组停牌一个交易日',
+    '某公司：因实施配股缴款停牌一天，公司被立案调查',
+    '某公司：因实施权益分派停牌一天，随后因筹划收购继续停牌',
+  ])('preserves genuine corporate catalysts in %s', title => {
+    const scored = scoreNewsImportance({ title, source: 'reuters' });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+});
+
 describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push Guard', () => {
   const falsePositives: Array<[string, Partial<NewsItem>]> = [
     [
