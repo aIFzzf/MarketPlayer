@@ -10140,6 +10140,41 @@ describe('Crypto Non-Price Network & Mining Metric Push Guard', () => {
   });
 });
 
+describe('Central bank meeting previews and released minutes', () => {
+  const original = "Fed Minutes Will Offer Clues on Possible January Rate Hike - Barron's";
+
+  it.each([
+    {
+      title: '美联储会议纪要将提供一月份可能加息的线索 - 《巴伦周刊》',
+      content: `原始标题: ${original}`,
+    },
+    { title: '美联储会议纪要将提供一月份可能加息的线索' },
+    { title: '美联储会议纪要料将给出3月可能降息的线索' },
+    { title: '欧洲央行议息会议将释放有关下月可能降息的信号' },
+    { title: original },
+    { title: 'FOMC minutes set to provide hints on potential March rate cut' },
+    { title: 'ECB meeting will give signals about a possible rate cut' },
+    { title: '美联储会议纪要与一月份加息', content: `原始标题: ${original}` },
+    { title: '日本央行委员支持进一步加息' },
+  ])('rejects speculation in $title', headline => {
+    const item = { source: 'google_news_macro', ...headline };
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'speculation' });
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each([
+    '美联储会议纪要显示官员讨论在通胀反弹时进一步加息',
+    'Fed meeting minutes show officials debated a 25 bps rate hike amid inflation risks',
+    'Fed minutes show officials debated a possible January rate hike',
+    '日本央行12月会议摘要显示部分委员支持进一步加息',
+    '美联储宣布加息25个基点',
+  ])('keeps released minutes and decisions eligible: %s', title => {
+    const item = { source: 'google_news_macro', title };
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: true, coreEventCategory: 'central_bank' });
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'macro' });
+  });
+});
+
 describe('Rate-Hike/Cut Bet Speculation Push Guard', () => {
   const rateBetWraps: Array<[string, Partial<NewsItem>]> = [
     [

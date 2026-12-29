@@ -279,6 +279,12 @@ const MACRO_COMMENTARY_SPECULATION_RE = /意味着.{0,24}(?:将|会)(?:逐步|�
 // Central-bank rate-move previews, conditional "may hike/cut" speculation, and editorial scenario forecasts
 const CB_FORECAST_SPECULATION_RE = /\bmay\s+(?:hike|cut|raise|lower|hold\s+steady|keep\s+rates?|pause)\b|\b(?:is\s+)?poised\s+(?:for|to)\s+(?:its\s+|a\s+|an\s+)?(?:first|next|another|\d+|rate|hike|cut|raise|lower)\b|\bin\s+(?:a\s+)?(?:central|base|upside|downside)\s+scenario\b|\bto\s+(?:raise|cut|hike|lower)\s+rates?\s+in\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)\b|\bto\s+stick\s+with\s+quarterly\s+rate\s+(?:rises?|hikes?|cuts?)\s+for\s+now\b|(?:美联储|欧洲央行|欧央行|日本央行|日央行|英国央行|英央行|英格兰银行|中国央行|人民银行|央行).{0,24}(?:准备|酝酿|可能(?:在|于)[^，。]{0,20}|将在[一二三四五六七八九十\d]+月份?|将于[一二三四五六七八九十\d]+月份?).{0,20}(?:加息|降息|降准|保持稳定|按兵不动|暂停)|(?:在)?(?:中央|基准|乐观|悲观)情景下|暂时维持季度(?:加息|降息)/iu;
 
+// Require a forward-looking cue on the meeting itself. Released minutes can discuss possible rate moves.
+const CB_MEETING_PREVIEW_RE = /(?:会议(?:纪要|摘要)?|议息纪要)\s*(?:将|料将|预计|可能|或)[^。；]{0,24}(?:加息|降息|升息)[^。；]{0,12}(?:线索|暗示|信号)|\b(?:minutes|meeting)\s+(?:will|may|(?:is\s+|are\s+)?set\s+to|to)\b[^.;]{0,32}\b(?:clues?|hints?|signals?)\b[^.;]{0,48}\brate[- ](?:hikes?|cuts?)\b/iu;
+
+// A record of members' support in published minutes would otherwise trigger the 支持…加息 advocacy rule.
+const CB_MINUTES_SUPPORT_RE = /(?<=(?:会议纪要|会议摘要|议息纪要)(?:显示|表明|披露)[^。；;]{0,8}(?:委员|官员)们?)支持(?=(?:进一步|继续|再次)?(?:加息|降息))/gu;
+
 const EDITORIAL_FORECAST_CONTENT_RE = /\b(?:monetary\s+policy\s+radar|read\s+the\s+[^.\n]{0,40}\bforecast\s+from)\b/i;
 
 // Generic long-horizon macro opinion / sector commentary without concrete data release or policy action
@@ -1583,7 +1589,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
   const speculationHeadlines = extractHeadlines(item).map(stripHeadlineDecorations);
   const isSpeculativeHeadline = (h: string): boolean =>
-    PUSH_SPECULATION_RE.test(h)
+    PUSH_SPECULATION_RE.test(h.replace(CB_MINUTES_SUPPORT_RE, ' '))
     || PRE_REPORT_PREVIEW_RE.test(h)
     || (mentionsOfficialList(h) && UNCONFIRMED_LIST_RE.test(h))
     || (TARIFF_OUTLOOK_RE.test(h) && isTariffChange(h))
@@ -1597,6 +1603,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     || FORMER_CB_OFFICIAL_COMMENTARY_RE.test(h)
     || BANK_MACRO_FORECAST_RE.test(h)
     || CB_FORECAST_SPECULATION_RE.test(h)
+    || (CB_MEETING_PREVIEW_RE.test(h) && (EXPLICIT_G5_CB_RE.test(h) || /央行|\bcentral\s+bank\b/i.test(h)))
     || UNDECIDED_POLICY_RE.test(h)
     || SELL_SIDE_ANALYST_UPSIDE_RE.test(h)
     || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h));
