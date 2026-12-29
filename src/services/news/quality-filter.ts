@@ -282,6 +282,23 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
+function hasStockDelisting(text: string): boolean {
+  if (!/退市|股票上市|摘牌/.test(text)) return false;
+  if (/投资避雷针|\d+\s*(?:只)?股(?:票)?(?:已)?退市/.test(text)) return false;
+
+  // Keep qualifiers local so a warning in another clause cannot mask a final decision.
+  return text.split(/[|,，。;；!！]/).some(clause => {
+    if (/事先告知|拟(?:决定|于|终止|退市)|(?:未|没有)收到|申请|可能|面临|风险|免于|不会/.test(clause)) return false;
+    if (/退市/.test(clause)) return true;
+
+    // IPO reviews and bond/fund removals can use similar termination language.
+    if (/发行|筹划|审核|转债|债券|基金/.test(clause)) return false;
+    return /(?:[上深北]交所|(?:上海|深圳|北京)证券交易所)(?:已)?决定终止公司(?:[AB]股)?股票上市/i.test(clause)
+      || /关于终止.{1,32}股票上市(?:交易)?的决定/.test(clause)
+      || /终止上市暨摘牌|(?:股票|[AB]股|[:：]|^)将于(?:\d{4}年)?\d{1,2}月\d{1,2}日(?:正式)?摘牌/i.test(clause);
+  });
+}
+
 function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const rawText = headlines.join(' | ');
   const text = headlines.map(stripHeadlineDecorations).join(' | ');
@@ -391,8 +408,8 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
-  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
-  if (corpHardEvent.test(corpEventText)) {
+  const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
+  if (corpHardEvent.test(corpEventText) || hasStockDelisting(corpEventText)) {
     return {
       category: 'corporate_catalyst',
       baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,

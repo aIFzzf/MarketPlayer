@@ -382,6 +382,64 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Exchange delisting decisions and removal dates', () => {
+  it.each([
+    '镇洋发展：上交所决定终止公司A股股票上市，1月6日摘牌',
+    '某某股份：深交所决定终止公司股票上市，公司股票将于1月8日摘牌',
+    '某某科技：北交所决定终止公司股票上市',
+    '某某股份：收到上交所关于终止公司股票上市的决定',
+    '某某股份：公司股票将于1月10日终止上市暨摘牌',
+    '某某股份：上交所决定终止公司B股股票上市',
+    '某某股份：收到上海证券交易所《关于终止某某股份有限公司股票上市的决定》',
+    '某某股份：公司股票将于1月8日摘牌',
+    '某某股份：公司股票已正式退市',
+  ])('passes a confirmed delisting: %s', title => {
+    const item: Partial<NewsItem> = { source: 'wallstreetcn', market: 'a', title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    '深交所决定终止鸿星科技创业板发行上市审核',
+    '三达膜：终止筹划H股上市',
+    '泽璟制药：终止发行H股股票并在香港联交所上市',
+    '某某科技：撤回科创板首次公开发行股票并在科创板上市申请',
+    '某某股份：公司可转债将于1月10日终止上市暨摘牌',
+
+    'ST华谊：股票收盘价0.97元/股，首次低于1元，存在被终止上市风险',
+    '中公教育：股票收盘价首次低于1元 存在被终止上市风险',
+    '*ST赛为：股票可能因股价低于面值及市值低于3亿元被终止上市',
+    '重庆钢铁：A股收盘价0.97元/股低于1元，存在因股价低于1元被终止上市风险',
+    '*ST启环：收到深交所终止上市事先告知书',
+    '*ST启环：收到终止上市事先告知书，深交所拟决定终止公司股票上市交易',
+    '某某股份：公司股票存在退市风险',
+    '某某股份：公司股票拟于1月10日终止上市暨摘牌',
+    '某某股份：尚未收到上交所关于终止公司股票上市的决定',
+
+    '镇洋发展：提出主动终止上市申请',
+    '镇洋发展：上交所受理公司股票主动终止上市申请',
+    '某某股份：向上交所申请主动退市',
+
+    '年内29股退市！财务退占比近半 另有8股等待摘牌',
+    '12月24日投资避雷针：科创板“遥感卫星第一股”面临终止上市风险',
+    '12月23日投资避雷针：连续20个交易日收盘价低于1元 这只股票被终止上市',
+    '12月23日投资避雷针：北交所决定终止公司股票上市',
+
+    '某某股份：上交所决定不终止公司股票上市',
+    '某某股份：公司股票不会被终止上市',
+    '某某股份：免于终止上市',
+  ])('blocks a non-decision or roundup: %s', title => {
+    const item: Partial<NewsItem> = { source: 'wallstreetcn', market: 'a', title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {
