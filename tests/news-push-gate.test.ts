@@ -10735,6 +10735,62 @@ describe('Mega-cap cyber incidents', () => {
   });
 });
 
+describe('Billion-dollar corporate settlements and litigation outcomes', () => {
+  const confirmed: Partial<NewsItem>[] = [
+    { source: 'wallstreetcn', market: 'macro', title: '强生推进55亿美元滑石粉和解' },
+    { source: 'wallstreetcn', market: 'macro', title: '莫德纳在新冠疫苗专利案中避免13亿美元损失' },
+    { source: 'reuters', market: 'us', title: 'Johnson & Johnson advances $5.5 billion talc settlement' },
+    { source: 'bloomberg', market: 'us', title: 'Moderna avoids $1.3 billion loss in Covid vaccine patent trial' },
+    { source: 'reuters', market: 'us', title: 'Company ordered to pay $1.2 billion in patent infringement verdict' },
+    { source: 'wallstreetcn', market: 'macro', title: '法院判决某公司在诉讼案中赔偿10亿美元' },
+    { source: 'reuters', market: 'us', title: 'Company reaches $1 billion settlement' },
+    { source: 'reuters', market: 'us', title: 'Jury awards $1,000 million in damages in patent litigation' },
+    { source: 'bloomberg', market: 'us', title: 'Court overturns $1.4 billion ruling against drugmaker' },
+    { source: 'reuters', market: 'us', title: 'Court orders company to pay $1.2 billion in patent litigation' },
+    { source: 'reuters', market: 'us', title: 'Jury finds company not liable for $1.3 billion in patent damages' },
+  ];
+
+  it.each(confirmed)('promotes $title as a corporate catalyst', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'catalyst' });
+  });
+
+  it.each([
+    '某公司达成5000万美元专利和解',
+    'Company reaches $50 million patent settlement',
+    'Company reaches $0.5 billion patent settlement',
+    '某公司就2亿元诉讼达成和解',
+    'Apple wins $999 million patent verdict',
+    '某公司在专利案中避免9.99亿美元损失',
+    'Company reaches patent settlement for undisclosed amount',
+    '某公司专利诉讼案将于下周开庭',
+    'Company seeks $2 billion in damages in patent litigation',
+    'Company has not reached a $2 billion patent settlement',
+    'Company faces $2 billion in damages in patent litigation',
+    '某公司按合同支付12亿美元违约金',
+    '某公司支付12亿美元合同违约赔付',
+    '某公司披露12亿美元合同违约金',
+    'Company ordered to pay $1.2 billion in liquidated damages',
+    'Company announces $1.2 billion in liquidated damages under contract',
+    'Law firm reminds investors to claim your share of $2 billion settlement',
+    'Law firm announces deadline for $1.2 billion class action settlement claims',
+    '律所提醒投资者索取10亿美元和解款',
+    '律所提醒投资者领取10亿美元集体诉讼和解金',
+    'US Treasury announces $20 billion bond settlement for Friday',
+    '洪水防控措施帮助当地避免15亿美元损失',
+    'Market wrap: Company reaches $2 billion patent settlement',
+    'Company valued at $3 billion, reaches $50 million patent settlement',
+    'Company reaches $50 million patent settlement after $2 billion valuation',
+  ])('keeps %s out of push alerts', title => {
+    const item = { source: 'reuters', title };
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+});
+
 describe('Macro forecast revisions and actual data releases', () => {
   it.each([
     {
