@@ -3,6 +3,15 @@ import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { parseRetryAfterMs } from '../utils/rss-feed-cache';
+import {
+  isGoogleNewsCoolingDown,
+  isGoogleNewsUrl,
+  recordGoogleNewsRateLimit,
+  recordGoogleNewsSuccess,
+  resetGoogleNewsThrottleForTests,
+  runWithGoogleNewsThrottle,
+} from '../utils/google-news-throttle';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -380,11 +389,17 @@ const feedInFlight = new Map<string, Promise<Partial<NewsItem>[]>>();
 export function resetGlobalMediaCache(): void {
   feedCache.clear();
   feedInFlight.clear();
+  resetGoogleNewsThrottleForTests();
 }
 
 async function fetchSingleFeed(feed: GlobalMediaFeedConfig): Promise<Partial<NewsItem>[]> {
   const now = Date.now();
   const cached = feedCache.get(feed.id);
+  const isGoogle = isGoogleNewsUrl(feed.url);
+
+  if (isGoogle && isGoogleNewsCoolingDown(now)) {
+    return cached?.items ?? [];
+  }
 
   if (cached) {
     if (cached.backoffUntil > now) {
@@ -400,26 +415,42 @@ async function fetchSingleFeed(feed: GlobalMediaFeedConfig): Promise<Partial<New
 
   const task = (async () => {
     try {
-      const response = await proxyAwareFetch(feed.url, {
-        headers: {
-          'User-Agent': USER_AGENT,
-          Accept:
-            feed.format === 'wscn_json'
-              ? 'application/json, */*'
-              : 'application/rss+xml, application/xml, text/xml, */*',
-        },
-        signal: AbortSignal.timeout(GLOBAL_MEDIA_CONFIG.fetchTimeoutMs),
-      });
+      const throttled = await runWithGoogleNewsThrottle(feed.url, () =>
+        proxyAwareFetch(feed.url, {
+          headers: {
+            'User-Agent': USER_AGENT,
+            Accept:
+              feed.format === 'wscn_json'
+                ? 'application/json, */*'
+                : 'application/rss+xml, application/xml, text/xml, */*',
+          },
+          signal: AbortSignal.timeout(GLOBAL_MEDIA_CONFIG.fetchTimeoutMs),
+        }),
+      );
+      if (throttled.skipped) {
+        return cached?.items ?? [];
+      }
+      const response = throttled.value;
 
       if (!response.ok) {
         const isRateLimit = response.status === 429 || response.status === 403;
-        const backoffMs = isRateLimit
+        const retryAfterHeader =
+          typeof response.headers?.get === 'function' ? response.headers.get('retry-after') : null;
+        const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+        const baseBackoffMs = isRateLimit
           ? GLOBAL_MEDIA_CONFIG.rateLimitBackoffMs
           : GLOBAL_MEDIA_CONFIG.errorBackoffMs;
+        let backoffUntil = Date.now() + Math.max(baseBackoffMs, retryAfterMs ?? 0);
+        if (isRateLimit && isGoogle) {
+          const sharedUntil = recordGoogleNewsRateLimit({ retryAfterMs: retryAfterMs ?? undefined });
+          if (sharedUntil > backoffUntil) {
+            backoffUntil = sharedUntil;
+          }
+        }
         feedCache.set(feed.id, {
           items: cached?.items ?? [],
           fetchedAt: cached?.fetchedAt ?? 0,
-          backoffUntil: Date.now() + backoffMs,
+          backoffUntil,
         });
         throw new Error(`HTTP ${response.status}`);
       }
@@ -429,6 +460,9 @@ async function fetchSingleFeed(feed: GlobalMediaFeedConfig): Promise<Partial<New
           ? parseWallstreetCNLiveItems(await response.json(), feed)
           : parseGlobalMediaRssItems(await response.text(), feed);
 
+      if (isGoogle) {
+        recordGoogleNewsSuccess();
+      }
       feedCache.set(feed.id, {
         items,
         fetchedAt: Date.now(),

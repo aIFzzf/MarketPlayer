@@ -1,4 +1,11 @@
 import { proxyAwareFetch } from '../../../utils/http';
+import {
+  isGoogleNewsCoolingDown,
+  isGoogleNewsUrl,
+  recordGoogleNewsRateLimit,
+  recordGoogleNewsSuccess,
+  runWithGoogleNewsThrottle,
+} from './google-news-throttle';
 import { parseRSSItems, type RSSItem } from './rss';
 
 export interface RssFeedFailureInfo {
@@ -82,6 +89,10 @@ export class RssFeedCache {
     const cached = this.entries.get(key);
     const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
 
+    if (isGoogleNewsUrl(url) && isGoogleNewsCoolingDown(now)) {
+      return cached?.items ?? [];
+    }
+
     if (cached) {
       if (cached.backoffUntil > now) {
         return cached.items;
@@ -118,10 +129,18 @@ export class RssFeedCache {
     const limit = options.limit ?? Infinity;
 
     try {
-      const response = await proxyAwareFetch(url, {
-        headers: options.headers,
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const throttled = await runWithGoogleNewsThrottle(
+        url,
+        () => proxyAwareFetch(url, {
+          headers: options.headers,
+          signal: AbortSignal.timeout(timeoutMs),
+        }),
+        this.nowFn,
+      );
+      if (throttled.skipped) {
+        return prev?.items ?? [];
+      }
+      const response = throttled.value;
 
       if (!response.ok) {
         const retryAfterHeader =
@@ -135,6 +154,9 @@ export class RssFeedCache {
 
       const xml = await response.text();
       const items = parseRSSItems(xml, limit);
+      if (isGoogleNewsUrl(url)) {
+        recordGoogleNewsSuccess();
+      }
       this.entries.set(key, {
         items,
         fetchedAt: this.nowFn(),
@@ -178,11 +200,21 @@ export class RssFeedCache {
     const cooldownMs = retryAfterMs !== null ? Math.min(Math.max(expMs, retryAfterMs), MAX_RETRY_AFTER_MS) : expMs;
 
     const nextFailures = priorFailures + 1;
+    let backoffUntil = now + cooldownMs;
+    if (isRateLimit && isGoogleNewsUrl(url)) {
+      const sharedUntil = recordGoogleNewsRateLimit({
+        retryAfterMs: retryAfterMs ?? undefined,
+        now,
+      });
+      if (sharedUntil > backoffUntil) {
+        backoffUntil = sharedUntil;
+      }
+    }
     const items = prev?.items ?? [];
     this.entries.set(key, {
       items,
       fetchedAt: prev?.fetchedAt ?? 0,
-      backoffUntil: now + cooldownMs,
+      backoffUntil,
       consecutiveFailures: nextFailures,
     });
 

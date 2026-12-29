@@ -3,6 +3,15 @@ import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { logger } from '../../../utils/logger';
 import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { parseRetryAfterMs } from '../utils/rss-feed-cache';
+import {
+  isGoogleNewsCoolingDown,
+  isGoogleNewsUrl,
+  recordGoogleNewsRateLimit,
+  recordGoogleNewsSuccess,
+  resetGoogleNewsThrottleForTests,
+  runWithGoogleNewsThrottle,
+} from '../utils/google-news-throttle';
 
 const FEEDS = [
   { section: 'markets', query: 'markets OR stocks' },
@@ -26,6 +35,7 @@ const feedInFlight = new Map<string, Promise<Partial<NewsItem>[]>>();
 export function resetBloombergFeedCache(): void {
   feedCache.clear();
   feedInFlight.clear();
+  resetGoogleNewsThrottleForTests();
 }
 
 export function canonicalizeBloombergUrl(rawUrl: string): string {
@@ -112,6 +122,10 @@ export function extractBloombergSymbols(title: string, content = ''): string[] {
 async function fetchFeed(url: string, section: string, isGoogleFallback: boolean): Promise<Partial<NewsItem>[]> {
   const now = Date.now();
   const cached = feedCache.get(url);
+  const isGoogle = isGoogleFallback || isGoogleNewsUrl(url);
+  if (isGoogle && isGoogleNewsCoolingDown(now)) {
+    return cached?.items ?? [];
+  }
   if (cached) {
     if (cached.backoffUntil > now) return cached.items;
     if (cached.fetchedAt > 0 && now - cached.fetchedAt < FEED_CACHE_TTL_MS) return cached.items;
@@ -122,19 +136,35 @@ async function fetchFeed(url: string, section: string, isGoogleFallback: boolean
 
   const task = (async () => {
     try {
-      const response = await proxyAwareFetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          'Accept': 'application/rss+xml, application/xml, text/xml, */*',
-        },
-        signal: AbortSignal.timeout(12000),
-      });
+      const throttled = await runWithGoogleNewsThrottle(url, () =>
+        proxyAwareFetch(url, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+          },
+          signal: AbortSignal.timeout(12000),
+        }),
+      );
+      if (throttled.skipped) {
+        return cached?.items ?? [];
+      }
+      const response = throttled.value;
       if (!response.ok) {
         const isRateLimit = response.status === 429 || response.status === 403;
+        const retryAfterHeader =
+          typeof response.headers?.get === 'function' ? response.headers.get('retry-after') : null;
+        const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+        let backoffUntil = Date.now() + Math.max(isRateLimit ? RATE_LIMIT_BACKOFF_MS : ERROR_BACKOFF_MS, retryAfterMs ?? 0);
+        if (isRateLimit && isGoogle) {
+          const sharedUntil = recordGoogleNewsRateLimit({ retryAfterMs: retryAfterMs ?? undefined });
+          if (sharedUntil > backoffUntil) {
+            backoffUntil = sharedUntil;
+          }
+        }
         feedCache.set(url, {
           items: cached?.items ?? [],
           fetchedAt: cached?.fetchedAt ?? 0,
-          backoffUntil: Date.now() + (isRateLimit ? RATE_LIMIT_BACKOFF_MS : ERROR_BACKOFF_MS),
+          backoffUntil,
         });
         throw new Error(`HTTP ${response.status}`);
       }
@@ -160,6 +190,9 @@ async function fetchFeed(url: string, section: string, isGoogleFallback: boolean
         };
       });
 
+      if (isGoogle) {
+        recordGoogleNewsSuccess();
+      }
       if (parsed.length === 0) {
         feedCache.set(url, {
           items: cached?.items ?? [],
