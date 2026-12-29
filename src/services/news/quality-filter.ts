@@ -352,7 +352,7 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|年初至今|今年以来|年内迄今|一周内|这周内?|本周内?|过去一周|本周(?:[，,]|\s*(?:累计)?(?:上涨|下跌|大涨|大跌|涨|跌|累涨|累跌))|累计(?:上涨|下跌|大涨|大跌)|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|20\d{2}\s*年(?:股价)?(?:累计)?(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌)|过去.{0,12}(?:跳跃|大涨|大跌)|(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌).{0,16}之前|(?:市场|股市).{0,8}(?:暴跌|大跌|下跌)\s*\d+(?:\.\d+)?[%％]\s*后|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+(?:a|one|the\s+past|the\s+last)\s+(?:week|month)|(?:this|for\s+the)\s+week|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year)|within\s+a\s+month|(?:up|down|gains?|losses?|falls?|drops?|rises?|surges?|soars?|plunges?)\s+\d+(?:\.\d+)?%\s+in\s+20\d{2}|(?:worst|best)\s+year\s+since|since\s+(?:its\s+)?ipo|cumulative(?:ly)?\s+(?:up|down|gains?|losses?|rose|fell)\s+(?:for|this)\s+the\s+week|after\s+\d+(?:\.\d+)?%\s+(?:market\s+)?(?:rout|selloff|drop|slump|crash|decline)|(?:preceded|before)\s+(?:a\s+|an\s+)?(?:\d+(?:\.\d+)?%\s+)?(?:[a-z]+\s+){0,2}(?:rally|surge|jump|drop|crash|selloff|rout|gain|decline))\b/i;
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|年初至今|今年以来|年内迄今|一周内|这周内?|本周内?|过去一周|本周(?:[，,]|\s*(?:累计)?(?:上涨|下跌|大涨|大跌|涨|跌|累涨|累跌))|累计(?:上涨|下跌|大涨|大跌)|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|20\d{2}\s*年(?:股价)?(?:累计)?(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌)|过去.{0,12}(?:跳跃|大涨|大跌)|(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌).{0,16}之前|(?:市场|股市).{0,8}(?:暴跌|大跌|下跌)\s*\d+(?:\.\d+)?[%％]\s*后|(?:较|从|自|距)(?:历史|阶段)?(?:峰值|高点|最高点)|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+(?:a|one|the\s+past|the\s+last)\s+(?:week|month)|(?:this|for\s+the)\s+week|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year)|within\s+a\s+month|(?:up|down|gains?|losses?|falls?|drops?|rises?|surges?|soars?|plunges?)\s+\d+(?:\.\d+)?%\s+in\s+20\d{2}|(?:worst|best)\s+year\s+since|since\s+(?:its\s+)?ipo|cumulative(?:ly)?\s+(?:up|down|gains?|losses?|rose|fell)\s+(?:for|this)\s+the\s+week|after\s+\d+(?:\.\d+)?%\s+(?:market\s+)?(?:rout|selloff|drop|slump|crash|decline)|(?:preceded|before)\s+(?:a\s+|an\s+)?(?:\d+(?:\.\d+)?%\s+)?(?:[a-z]+\s+){0,2}(?:rally|surge|jump|drop|crash|selloff|rout|gain|decline)|(?:from|off|below)\s+(?:(?:its|all[- ]time|record|52[- ]week|the)\s+)?(?:peaks?|highs?))\b/i;
 
 const FORWARD_MOVE_TARGET_RE = /(?:在.{0,12}(?:上涨|下跌|涨幅|跌幅)\s*\d+(?:\.\d+)?[%％]\s*之前|\bahead\s+of\s+(?:a\s+)?\d+(?:\.\d+)?%\s+(?:[a-z]+\s+){0,2}(?:rally|surge|jump|gain|drop|fall|crash)\b)/i;
 
@@ -611,6 +611,10 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
   const corpEarningsText = text
     .replace(
       /\b(?:pending\s+home|existing\s+home|new\s+home|home|retail|auto|vehicle)\s+sales\b|(?:待售房屋|成屋签约|成屋|新屋|房屋|零售|汽车)\s*销售|\brevenue\s+targets?\b|收入目标/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:s&p(?:\s*500)?|nasdaq(?:\s*100)?|dow(?:\s+jones)?|russell\s*2000|index|market)(?:['’]s)?\s+(?:earnings|profits?)(?:\s+growth)?\b|(?:标普|标准普尔)(?:\s*500)?(?:指数)?(?:的)?(?:盈利|利润|业绩)(?:增长)?|(?:纳指|道指|大盘|指数)(?:的)?(?:盈利|利润)(?:增长)?/gi,
       ' ',
     )
     .replace(
