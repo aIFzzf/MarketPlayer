@@ -1570,3 +1570,41 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Mega-cap store and service network expansion push guard', () => {
+  it.each([
+    '宁德时代：宁家服务24城同步开业，累计完成180城签约',
+    '小米宣布累计签约300家门店',
+    '比亚迪完成首批服务网点签约',
+    '华为体验店开业，启动新一轮城市签约',
+    '宁德时代宣布完成首批换电站签约',
+    '宁德时代：宁家服务累计完成180城签约',
+    '小米宣布累计签约50城',
+    '比亚迪启动百城签约活动',
+    '小米宣布签订首批门店加盟合同，金额1.24亿元',
+  ])('blocks routine expansion PR: %s', async title => {
+    const item = makeNews({ source: 'wallstreetcn', market: 'a', title });
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '宁德时代宣布签署100亿元动力电池供应合同',
+    '宁德时代与特斯拉签署长期供货合同',
+    '宁德时代完成50亿元股份回购',
+    '宁德时代获得换电站设备采购订单',
+    '宁德时代换电站开业，同日与特斯拉签署长期供货合同',
+    '比亚迪宣布收购海外服务网点',
+    '宁德时代宣布完成总额15亿美元的换电站项目签约',
+    '宁德时代宣布完成100亿元换电站项目签约',
+  ])('keeps material corporate events eligible: %s', title => {
+    const scored = scoreNewsImportance({ source: 'wallstreetcn', market: 'a', title });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+});

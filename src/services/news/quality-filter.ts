@@ -414,16 +414,21 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
+  // City and outlet sign-ups alone are PR. Keep independent orders, contracts and capital events in the same headline.
+  const networkExpansion = /开业|开店|门店|网点|服务站|服务网络|服务中心|体验店|直营店|加盟店|旗舰店|[充换]电站|[\d一二三四五六七八九十百千万两多]\s*(?:个\s*)?城|城市签约/;
+  // Preserve billion-yuan signings without changing the general deal or capex scoring thresholds.
+  const largeYuanAmount = /(?<![\d.])[1-9]\d+(?:\.\d+)?\s*亿(?:元|人民币)/;
+  const dealText = !hasBigSize && networkExpansion.test(text) && !largeYuanAmount.test(text)
+    ? text.replace(/签约|加盟合同/g, ' ')
+    : text;
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
-  if (dealSubject.test(text) && dealEvidence.test(text)) {
-    if (hasBigSize || MEGA_CAP_RE.test(text)) {
-      return {
-        category: 'corporate_catalyst',
-        baseScore: hasBigSize ? 82 : 77,
-        legacyCategory: 'catalyst',
-      };
-    }
+  if ((hasBigSize || isMegaCap) && dealSubject.test(dealText) && dealEvidence.test(text)) {
+    return {
+      category: 'corporate_catalyst',
+      baseScore: hasBigSize ? 82 : 77,
+      legacyCategory: 'catalyst',
+    };
   }
 
   // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
