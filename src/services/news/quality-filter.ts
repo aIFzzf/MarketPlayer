@@ -240,6 +240,9 @@ const RETAIL_PUNDIT_PUSH_BLOCK_RE = /\b(?:motley[\s.-]*fool|fool\.com|247wallst\
 // without requiring the final target year to appear immediately after the forecast verb.
 const FISCAL_PROJECTION_RE = /(?:财政部|政府|预算办公室|预算局)\s*(?:预计|预估|预测)[^。！？]{0,60}(?:赤字|盈余|债务)|\b(?:finance\s+ministry|ministry\s+of\s+finance|treasury|government|cbo|budget\s+(?:office|agency))\s+(?:projects?|forecasts?|expects?|sees?)\b.{0,80}\b(?:deficits?|surplus(?:es)?|debt)\b/i;
 
+// Third-party broker/analyst revenue & valuation projections and retail blog cheerleading commentary
+const ANALYST_SALES_PROJECTION_RE = /\bthat['’]?s\s+(?:great|good|bad|terrible|big|huge)\s+news\s+for\b|这对.{1,30}来说是(?:个)?(?:好消息|坏消息|重大利好|重大利空)|\b(?:sees?|projects?|estimates?|forecasts?|predicts?)\s+[A-Z][a-zA-Z0-9'.&-]+(?:['’]s)?\s+.{0,48}\b(?:sales|revenues?|profits?|earnings|shipments|deliveries|market\s+cap|valuation)\s+(?:going\s+to|reaching|hitting|climbing\s+to|growing\s+to|surpassing|topping)\b|\b(?:truist|goldman(?:\s+sachs)?|morgan\s+stanley|jpmorgan|jp\s+morgan|bank\s+of\s+america|bofa|citigroup|citi|barclays|ubs|deutsche\s+bank|jefferies|wedbush|bernstein|piper\s+sandler|evercore|needham|oppenheimer|stifel|mizuho|keybanc|td\s+cowen|wolfe|baird|raymond\s+james|loop\s+capital|rosenblatt|cantor|hsbc|nomura|macquarie|wells\s+fargo|rbc|analysts?|brokers?|research\s+firms?)\b.{0,24}\b(?:sees?|projects?|estimates?|forecasts?|expects?|predicts?|models?)\b.{0,48}\b(?:sales|revenues?|profits?|earnings|deliveries|shipments|market\s+cap|valuation|going\s+to|reaching|hitting)\b|(?:truist|高盛|摩根士丹利|大摩|小摩|摩根大通|美银|花旗|巴克莱|瑞银|德银|杰富瑞|韦德布什|投行|券商|分析师).{0,16}(?:预计|预期|预测|估计|看好|测算).{0,48}(?:销售额|营收|收入|销量|出货量|利润|净利|市值|估值|将达到|有望达到|增至)/iu;
+
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
 
@@ -820,6 +823,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     PUSH_SPECULATION_RE.test(h)
     || FISCAL_PROJECTION_RE.test(h)
     || SELL_SIDE_BANK_PUNDIT_RE.test(h)
+    || ANALYST_SALES_PROJECTION_RE.test(h)
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
     || POLITICAL_CB_JAWBONING_RE.test(h)
     || CB_FORECAST_SPECULATION_RE.test(h)
