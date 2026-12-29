@@ -382,6 +382,56 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Mega-cap cyber incidents', () => {
+  const confirmed: Partial<NewsItem>[] = [
+    { source: 'wallstreetcn', market: 'a', title: '谷歌称黑客在数据泄露事件中窃取两款 Gemini AI 模型代码' },
+    { source: 'reuters', market: 'us', title: 'Google says hackers stole code for two Gemini AI models in data breach' },
+    { source: 'reuters', market: 'us', title: 'Microsoft confirms ransomware attack disrupted cloud services' },
+    { source: 'wallstreetcn', market: 'hk', title: '腾讯确认遭受大规模网络攻击' },
+    { source: 'reuters', market: 'us', title: 'Apple discloses data breach affecting millions of customers' },
+    { source: 'reuters', market: 'us', title: 'Hackers stole Nvidia source code' },
+    { source: 'wallstreetcn', market: 'us', title: '微软确认其 AI 模型权重被盗' },
+  ];
+
+  it.each(confirmed)('promotes $title as a corporate catalyst', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(80);
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'catalyst' });
+  });
+
+  const blocked: Partial<NewsItem>[] = [
+    { source: 'wallstreetcn', market: 'macro', title: '谷歌：没有迹象表明攻击者访问了其他模型。' },
+    { source: 'reuters', market: 'us', title: 'Google says no evidence attackers accessed other AI models' },
+    { source: 'wallstreetcn', market: 'macro', title: '印度央行计划收紧网络安全监管' },
+    { source: 'wallstreetcn', market: 'macro', title: 'AI辅助网络攻击对银行业冲击有多大？有银行拟设专门部门，网安投入或增加' },
+    { source: 'reuters', market: 'us', title: 'Small regional retailer investigates possible data breach' },
+    { source: 'reuters', market: 'us', title: 'Small regional retailer confirms ransomware attack disrupted services' },
+    { source: 'wallstreetcn', market: 'us', title: '微软否认遭受网络攻击或发生数据泄露' },
+    { source: 'wallstreetcn', market: 'us', title: '谷歌称黑客并未窃取 AI 模型代码' },
+    { source: 'reuters', market: 'us', title: "Google says its source code wasn't stolen" },
+    { source: 'reuters', market: 'us', title: 'Google says no evidence hackers stole AI model code' },
+    { source: 'reuters', market: 'us', title: 'Microsoft investigates possible ransomware attack' },
+    { source: 'reuters', market: 'us', title: 'Google warns of ransomware attacks targeting banks' },
+    { source: 'reuters', market: 'us', title: 'Microsoft confirms it blocked a ransomware attack' },
+    { source: 'wallstreetcn', market: 'us', title: '谷歌披露数据泄露风险防范措施' },
+    { source: 'reuters', market: 'us', title: 'Google updates cloud services; regional retailer confirms data breach' },
+  ];
+
+  it.each(blocked)('blocks $title', item => {
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it('keeps reports of a possible attack behind the speculation gate', () => {
+    const item: Partial<NewsItem> = {
+      source: 'reuters', market: 'us', title: 'Reportedly hackers may have targeted Google cloud servers',
+    };
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'speculation' });
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {

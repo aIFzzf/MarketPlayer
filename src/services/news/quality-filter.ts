@@ -276,6 +276,21 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
 // ─── Core Event Category Matching & Deterministic Scoring ───────────────────────
 
+function isMegaCapCyberIncident(clause: string): boolean {
+  if (!MEGA_CAP_RE.test(clause)) return false;
+
+  const denial = /\b(?:no|not|never|denies|denied)\b|n['’]t\b|否认|没有|暂无|(?:未有|无)(?:证据|迹象)|未(?:发现|发生|出现|遭|被|确认|证实|窃取|盗取|能)/i;
+  const unconfirmed = /\b(?:unconfirmed|possible|potential|suspected|alleged|may have|attempted|prevented|blocked|thwarted)\b|疑似|可能|或遭|试图|企图|阻止|拦截/i;
+  if (denial.test(clause) || unconfirmed.test(clause)) return false;
+
+  const incident = /\b(?:cyber[- ]?attack|ransomware (?:attack|incident)|(?:data|security) breach|data leak|hack)\b(?! (?:risk|prevention|protection))|(?:网络攻击|黑客(?:攻击|入侵)|勒索软件攻击|数据泄[露漏])(?!风险|防护|趋势)/i;
+  const evidence = /\b(?:confirms?|confirmed|discloses?|disclosed|suffers?|suffered|hit by|disrupts?|disrupted|exposes?|exposed|compromised)\b|确认|证实|披露|遭|发生|中断|瘫痪/i;
+  const sensitiveAsset = /\b(?:source code|AI models?|model (?:code|weights?))\b|源代码|源码|(?:AI|人工智能)\s*模型|模型(?:代码|权重)/i;
+  const hasTheft = /\b(?:hackers? steals?|stole|stolen|exfiltrated|theft of)\b|窃取|盗取|被盗/i.test(clause);
+  return (incident.test(clause) && (evidence.test(clause) || hasTheft))
+    || (sensitiveAsset.test(clause) && hasTheft);
+}
+
 interface CoreEventMatch {
   category: CoreEventCategory;
   baseScore: number;
@@ -392,10 +407,11 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     '',
   );
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
-  if (corpHardEvent.test(corpEventText)) {
+  const clauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
+  if (corpHardEvent.test(corpEventText) || clauses.some(isMegaCapCyberIncident)) {
     return {
       category: 'corporate_catalyst',
-      baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
+      baseScore: isMegaCap ? 84 : 78,
       legacyCategory: 'catalyst',
     };
   }
@@ -428,8 +444,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
   // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
-  const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
-  const hasClauseMajorMove = priceMoveClauses.some(clause =>
+  const hasClauseMajorMove = clauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
     && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
       || MEGA_CAP_RE.test(clause)),
