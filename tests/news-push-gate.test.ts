@@ -1570,3 +1570,53 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
     }
   });
 });
+
+describe('Corporate control changes', () => {
+  it.each([
+    { source: 'wallstreetcn', title: '盟升电子：拟发行股份购买天箭惯性96.52%股份，实控人拟变更为四川省国资委' },
+    { source: 'wallstreetcn', title: '佳禾食品：控股股东、实际控制人终止筹划控制权变更事项' },
+    { source: 'eastmoney', title: '华测科技：控股股东签署股份转让协议，公司实际控制人将变更为地方国资委' },
+    { source: 'reuters', title: 'Acme Corp agrees to strategic stake sale resulting in change of control' },
+    { source: 'wallstreetcn', title: '某公司：签署股份转让协议，控制权拟发生变更' },
+    { source: 'wallstreetcn', title: '某公司：控股股东正在筹划控制权变更事项' },
+  ])('qualifies without a trading halt or resumption: $title', item => {
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'corporate_catalyst',
+    });
+  });
+
+  it.each([
+    { source: 'wallstreetcn', title: '顺博合金：拟向全资子公司增资2亿元，不涉及控制权变更' },
+    { source: 'wallstreetcn', title: '某公司：控股股东协议转让5%股份，不会导致公司控股股东及实际控制人发生变更' },
+    { source: 'wallstreetcn', title: '某公司：本次增资不会导致实际控制人变更' },
+    { source: 'wallstreetcn', title: '某公司：股份过户完成，未发生控制权变更' },
+    { source: 'wallstreetcn', title: '某公司：本次交易没有发生控制权变更，不涉及实控人变更' },
+    { source: 'wallstreetcn', title: '某公司：本次股权转让不构成控制权变更' },
+    { source: 'wallstreetcn', title: '某公司：股权结构调整，无实际控制人变更' },
+    { source: 'reuters', title: 'Acme Corp completes internal restructuring with no change of control' },
+    { source: 'reuters', title: 'Acme Corp transfers shares without a change of control' },
+    { source: 'reuters', title: 'Acme Corp says stake sale will not result in a change of control' },
+  ])('ignores a control-change disclaimer: $title', item => {
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: false,
+      rejectReason: 'no_core_catalyst',
+    });
+  });
+
+  it('keeps an independent catalyst in a headline with a disclaimer', () => {
+    const item = { source: 'wallstreetcn', title: '某公司：本次增资不涉及控制权变更，公司股票明日复牌' };
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'corporate_catalyst',
+    });
+  });
+
+  it('blocks speculation about a controller change', () => {
+    const item = { source: 'wallstreetcn', title: '据传某公司实控人或将变更？' };
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: false,
+      rejectReason: 'speculation',
+    });
+  });
+});
