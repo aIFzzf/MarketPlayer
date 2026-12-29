@@ -9,6 +9,7 @@ import {
   sanitizeRssContent,
   stripHtmlToText,
 } from '../utils/rss';
+import { extractBracketedLeadHeadline } from '../event';
 import { parseRetryAfterMs } from '../utils/rss-feed-cache';
 import {
   isGoogleNewsCoolingDown,
@@ -350,8 +351,11 @@ export function parseWallstreetCNLiveItems(
   for (const entry of list.slice(0, feed.limit)) {
     const rawContent = (entry.content_text || '').replace(/\s+/g, ' ').trim();
     const rawTitle = (entry.title || '').replace(/\s+/g, ' ').trim();
-    const title = rawTitle || rawContent.slice(0, 140);
+    const bracketedFromTitle = rawTitle ? extractBracketedLeadHeadline(rawTitle) : null;
+    const bracketedFromContent = !rawTitle && rawContent ? extractBracketedLeadHeadline(rawContent) : null;
+    const title = bracketedFromTitle || rawTitle || bracketedFromContent || rawContent.slice(0, 140);
     if (!title || OPINION_OR_SPAM_PATTERN.test(title)) continue;
+    const content = rawContent || (bracketedFromTitle ? rawTitle : undefined);
 
     const rawUrl = entry.uri?.trim() || `https://wallstreetcn.com/live/global/${entry.id ?? ''}`;
     const url = canonicalizeNewsUrl(rawUrl) || rawUrl;
@@ -360,16 +364,16 @@ export function parseWallstreetCNLiveItems(
       typeof entry.display_time === 'number' && entry.display_time > 0
         ? new Date(entry.display_time * 1000)
         : new Date();
-    const market = classifyGlobalMediaMarket(title, rawContent, feed.defaultMarket);
+    const market = classifyGlobalMediaMarket(title, content || '', feed.defaultMarket);
 
     results.push({
       source: feed.source,
       externalId,
       title,
-      content: rawContent || undefined,
+      content,
       url,
       market,
-      symbols: extractGlobalMediaSymbols(title, rawContent),
+      symbols: extractGlobalMediaSymbols(title, content || ''),
       triggerType: 'news',
       aiProcessed: false,
       publishedAt,
