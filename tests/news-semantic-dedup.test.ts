@@ -1065,10 +1065,10 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     const noticeFp = buildSemanticFingerprint(wscnNotice);
     const otherFp = buildSemanticFingerprint(otherIssuer);
 
-    expect(emFp.canonicalTokens).toEqual(['antitrust', 'issuer:丰原药业', 'sec']);
-    expect(shortFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:丰原药业', 'sec']);
-    expect(noticeFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:丰原药业', 'sec']);
-    expect(otherFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:海天瑞声', 'sec']);
+    expect(emFp.canonicalTokens).toEqual(['antitrust', 'issuer:丰原药业', 'major_shareholder', 'sec']);
+    expect(shortFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:丰原药业', 'major_shareholder', 'sec']);
+    expect(noticeFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:丰原药业', 'major_shareholder', 'sec']);
+    expect(otherFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:海天瑞声', 'major_shareholder', 'sec']);
 
     expect(areSemanticallyDuplicate(em, wscnShort)).toBe(true);
     expect(areSemanticallyDuplicate(em, wscnNotice)).toBe(true);

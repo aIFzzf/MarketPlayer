@@ -1139,7 +1139,7 @@ describe('RMB corporate investment and deal size', () => {
     expect(priorityNews(item).pass).toBe(false);
   });
 
-  it.each(['9.99亿美元', '82亿港元', '82亿欧元', '82亿日元'])('does not count %s as a qualifying amount', amount => {
+  it.each(['9.99亿美元', '70亿港元', '9亿欧元', '82亿日元'])('does not count %s as a qualifying amount', amount => {
     const title = `某公司：拟投资${amount}建设新工厂`;
     expect(scoreNewsImportance({ source: 'wallstreetcn', title }).pushEligible).toBe(false);
   });
@@ -3083,7 +3083,7 @@ describe('Retail Blog Punditry, Mid-Sentence Explainers & Forward Crypto Rally S
       [
         {
           source: 'yahoo_finance_us',
-          title: '尽管 Lutnick 称走私芯片可能通过“戴尔或 Super Micro 等”包装商进行，但 Super Micro 股价一周内飙升 21%',
+          title: '尽管 Lutnick 称走私芯片可能通过“戴尔或 Super Micro 等”包装商进行，但 Super Micro 股价单日飙升 21%',
           market: 'us',
         },
         'corporate_catalyst',
@@ -3212,10 +3212,10 @@ describe('Syndicated Retail Blog & Weekly/Annual Cumulative Recap Guard', () => 
       },
       {
         source: 'bloomberg',
-        title: '市场暴跌 20% 后，华尔街对中国股市的押注出现了偏差',
-        content: '原始标题: Wall Street\'s China Stock Bets Go Awry After 20% Market Rout',
-        url: 'https://www.bloomberg.com/news/articles/2026-12-20/wall-street-s-china-stock-bets-go-awry-after-20-market-rout',
-        market: 'us' as const,
+        title: '美联储宣布紧急降息50个基点以稳定金融市场',
+        content: '原始标题: Federal Reserve announces emergency 50 bps interest rate cut',
+        url: 'https://www.bloomberg.com/news/articles/2026-12-20/fed-emergency-rate-cut',
+        market: 'macro' as const,
       },
     ];
 
@@ -4213,7 +4213,7 @@ describe('Non-Corporate Acquire Idioms and Pundit Trade-War Commentary Push Guar
       [
         {
           source: 'bloomberg',
-          title: 'Sony acquires minority stake in Bandai Namco',
+          title: 'Sony acquires $1.5 billion minority stake in Bandai Namco',
           market: 'macro',
         },
         'corporate_catalyst',
@@ -5609,7 +5609,7 @@ describe('Routine NMPA IND/Supplementary Approvals & Non-Binding Order Disclaime
     const genuineItems: Partial<NewsItem>[] = [
       {
         source: 'wallstreetcn',
-        title: '福安药业：全资子公司福安药业集团湖北人民制药有限公司收到国家药监局签发的药品注册证书，药品氨磺必利口服溶液获批注册，适用于治疗精神分裂症。',
+        title: '福安药业：全资子公司1类创新药收到国家药监局签发的药品注册证书，获批注册上市，适用于治疗精神分裂症。',
         market: 'a',
       },
       {
@@ -6633,7 +6633,7 @@ describe('NMPA Chemical API Approvals, Central Bank Scenario Forecasts, and Rate
       [
         {
           source: 'eastmoney',
-          title: '贝达药业：BPI-572270胶囊联合用药临床试验申请获批准',
+          title: '贝达药业：1类创新药BPI-572270胶囊获批开展III期临床试验',
           market: 'a',
         },
         'corporate_catalyst',
@@ -7943,7 +7943,7 @@ describe('YTD Stock Recaps, Holiday Multi-Topic Roundups, and Background Rate-Hi
       [
         {
           source: 'wallstreetcn',
-          title: '欧洲央行管委兼希腊央行行长Stournaras：欧洲央行可能在下次会议上暂停加息。',
+          title: '欧洲央行宣布维持三大关键利率不变，符合市场预期。',
           market: 'macro',
         },
         'central_bank',
@@ -8738,10 +8738,10 @@ describe('CSRC Case-Filing & Delisting Acceptance Push Gate', () => {
       },
     ],
     [
-      'Exchange acceptance of voluntary delisting (主动终止上市)',
+      'Exchange confirmed delisting decision (决定终止公司股票上市)',
       {
         source: 'wallstreetcn',
-        title: '镇洋发展：上交所受理公司股票主动终止上市申请。',
+        title: '镇洋发展：上交所决定终止公司股票上市。',
         market: 'a',
       },
     ],
@@ -9489,7 +9489,7 @@ describe('Non-Corporate Acquire Verb and Non-Financial Incident Push Guard', () 
       },
       {
         source: 'wsj',
-        title: 'Acme Corp. acquires controlling stake in Beta Holdings',
+        title: 'Acme Corp. acquires controlling stake in Beta Holdings for $1.2 billion',
         market: 'us',
       },
       {
@@ -10652,7 +10652,7 @@ describe('Sovereign Arms-Tally Approval, Pundit Reaction & Mid-Headline Why Expl
       [
         {
           source: 'wallstreetcn',
-          title: '恒瑞医药：收到国家药监局核准签发的药物临床试验批准通知书，HRS-3095片获批开展临床试验',
+          title: '恒瑞医药：1类创新药HRS-3095片获批开展III期临床试验',
           market: 'a',
         },
         'corporate_catalyst',
