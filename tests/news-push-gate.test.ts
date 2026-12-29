@@ -258,6 +258,74 @@ describe('Strict Institutional Push Gate — Real DB Garbage Blocked', () => {
   });
 });
 
+describe('Public opinion poll push guard', () => {
+  it.each([
+    {
+      title: '民调：美国民众对军事打击古巴“极不欢迎”',
+      content: 'CNN 援引一项民调报道，美国民众对军事打击古巴“极不欢迎”。',
+    },
+    { title: '民调：多数美国选民反对特朗普加征关税' },
+    { title: '民调显示：超六成民众反对空袭与停火谈判破裂' },
+    {
+      title: '民调显示日本对韩国的正面看法首次超过负面看法',
+      content: "Japan's positive views of South Korea top negative for 1st time: poll",
+    },
+    { title: 'Poll: Majority of Americans oppose new tariffs on imports' },
+    { title: 'Americans largely disapprove of US airstrikes, CNN poll finds' },
+    { title: "Japan's positive views of South Korea top negative for 1st time: poll" },
+    { title: 'Public opinion poll shows voters worried about Fed rate hike' },
+    { title: 'Opinion poll puts support for sanctions at 55%' },
+    { title: 'Voters split over tariffs in Gallup poll' },
+    { title: 'Most Americans oppose new sanctions in Reuters/Ipsos poll' },
+    { title: 'Voters reject tariff increases in public poll' },
+    { title: 'New poll shows voters oppose sanctions' },
+    { title: 'New poll suggests voters favor a ceasefire' },
+    { title: '[VIP·特朗普] POLL：Voters oppose tariffs as US launches airstrikes', source: 'vip_social' },
+    { title: '多数选民反对加征关税', content: '原始标题: Voters oppose new tariffs, poll finds' },
+  ])('rejects $title as poll noise before scoring catalysts', item => {
+    const news = makeNews(item);
+    expect(scoreNewsImportance(news)).toMatchObject({
+      pushEligible: false,
+      rejectReason: 'markets_pulse_or_poll',
+    });
+    expect(isHighSignalNews(news)).toMatchObject({ pass: false, reason: 'markets_pulse_or_poll' });
+  });
+
+  it.each([
+    '美军对伊朗核设施发动空袭',
+    'US launches airstrikes on military targets in Yemen',
+    '特朗普宣布对进口商品加征25%关税',
+    'Fed cuts interest rates by 25 bps',
+    'Apollo Global Management acquires Rival Corp for $5B',
+    '美国11月CPI同比上涨3.2%，预期3.0%',
+    'US CPI rises 3.2% vs 3.0% in Reuters poll of economists',
+    '美国公布居民调查结果，11月失业率降至4.1%',
+  ])('keeps genuine catalyst eligible: %s', title => {
+    const news = makeNews({ title });
+    expect(scoreNewsImportance(news).pushEligible).toBe(true);
+    expect(isHighSignalNews(news).pass).toBe(true);
+  });
+});
+
+describe('Airstrike headlines and product launch filtering', () => {
+  it('recognizes an airstrike when the original English headline is also present', () => {
+    const news = makeNews({
+      title: '美军对也门军事目标发动空袭',
+      content: '原始标题: US launches airstrikes on military targets in Yemen',
+    });
+    expect(scoreNewsImportance(news)).toMatchObject({ pushEligible: true, coreEventCategory: 'geopolitics_trade' });
+    expect(isHighSignalNews(news).pass).toBe(true);
+  });
+
+  it.each([
+    { title: 'Company launches tariff tracker as US imposes new tariffs', source: 'reuters' },
+    { title: 'US launches airstrikes on military targets in Yemen', source: 'prnewswire' },
+  ])('still applies product and PR wire checks to $title', item => {
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'soft_pr' });
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'soft_pr' });
+  });
+});
+
 describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalysts Pass', () => {
   const coreCatalysts: Array<[string, Partial<NewsItem>, string]> = [
     [

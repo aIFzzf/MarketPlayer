@@ -46,6 +46,11 @@ export function headlineKey(item: Partial<NewsItem>): string {
 // ─── Hard Noise & Low-Value Rejection Patterns (applies to ALL sources incl. VIP) ───
 
 const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
+  // "Opinion poll" precedes generic "Opinion". Avoid matching 居民调查 or a bare poll of economists.
+  [
+    'markets_pulse_or_poll',
+    /\bmarkets?\s+pulse\b|市场脉搏|问卷调查|民意调查|民调(?![查整])|\b(?:opinion|cnn|gallup|ipsos|public)\s+polls?\b|^polls?\s*[:：]|[:：]\s*polls?$|\bpolls?\s+(?:shows?|finds?|suggests?)\b/i,
+  ],
   [
     'commentary_or_explainer',
     /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:editorial|opinion|column|commentary|analysis|podcast|watch|video|transcript|q&a|why|how|what|here['’]?s\s+(?:why|what)|(?:take\s+)?a\s+look\s+at)\b/iu,
@@ -65,10 +70,6 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   [
     'retail_stock_listicle',
     /(?:概念股|潜力股|龙头股|受益股|核心标的)\s*(?:出炉|一览|梳理|汇总|名单|来了|曝光)|业绩(?:高增长|暴增|预增).{0,6}(?:概念股|名单|股出炉)/u,
-  ],
-  [
-    'markets_pulse_or_poll',
-    /\bmarkets?\s+pulse\b|市场脉搏|问卷调查|民意调查/i,
   ],
   [
     'retail_tutorial_or_idea',
@@ -189,6 +190,19 @@ function extractPriorityHeadlines(item: Partial<NewsItem>): string[] {
   const title = (item.title || '').trim();
   const original = item.content?.match(/(?:^|\n)原始标题:\s*([^\n]+)/)?.[1]?.trim();
   return [title, original].filter((v): v is string => Boolean(v));
+}
+
+function checkBaselineQuality(item: Partial<NewsItem>): NewsQualityResult {
+  const result = qualityFilter.isHighSignalNews(item);
+  if (result.reason !== 'soft_pr') return result;
+
+  // The browser filter treats "launches" as product PR. Omit only the airstrike verb
+  // from its probe so other PR checks still apply and scoring sees the original action.
+  const airstrikeVerb = /\blaunches\s+(?=air\s*strikes?\b)/gi;
+  const title = item.title?.replace(airstrikeVerb, '');
+  const content = item.content?.replace(airstrikeVerb, '');
+  if (title === item.title && content === item.content) return result;
+  return qualityFilter.isHighSignalNews({ ...item, title, content });
 }
 
 function parseDollarSizeMillions(text: string): number {
@@ -329,7 +343,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
 
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
-  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
+  const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|发动空袭|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
   if (geoSubject.test(text) && geoAction.test(text)) {
     const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
@@ -491,7 +505,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     source: item.source === 'vip_social' ? 'wire' : item.source,
     title: stripHeadlineDecorations(item.title || ''),
   };
-  const baseCheck = qualityFilter.isHighSignalNews(nonVipProbe);
+  const baseCheck = checkBaselineQuality(nonVipProbe);
   if (!baseCheck.pass) {
     return {
       score: 15,
@@ -573,7 +587,7 @@ export function isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult {
   const probe: Partial<NewsItem> = isVip
     ? { ...item, source: 'wire', title: stripHeadlineDecorations(item.title || '') }
     : item;
-  const result = qualityFilter.isHighSignalNews(probe);
+  const result = checkBaselineQuality(probe);
   if (!result.pass) return result;
   if (isVip) {
     const scored = scoreNewsImportance(item);
