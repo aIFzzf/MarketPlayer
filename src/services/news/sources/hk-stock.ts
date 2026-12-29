@@ -1,5 +1,6 @@
 import { proxyAwareFetch } from '../../../utils/http';
 import { canonicalizeNewsUrl } from '../utils/rss';
+import { extractMentionedMonitoredSymbols } from '../utils/symbol-attribution';
 import { RssFeedCache } from '../utils/rss-feed-cache';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
@@ -23,7 +24,7 @@ async function fetchSymbolRSS(symbol: string): Promise<Partial<NewsItem>[]> {
     },
   });
 
-  const normalizedSymbol = symbol.replace('.HK', '');
+  const monitoredSymbols = config.NEWS_SYMBOLS_HK ?? [];
   return rssItems.map(({ title, link, description, publishedAt }) => {
     const canonicalUrl = canonicalizeNewsUrl(link) || link;
     return {
@@ -33,7 +34,7 @@ async function fetchSymbolRSS(symbol: string): Promise<Partial<NewsItem>[]> {
       content: description || undefined,
       url: canonicalUrl,
       market: 'hk',
-      symbols: [normalizedSymbol],
+      symbols: extractMentionedMonitoredSymbols(title, description, monitoredSymbols, 'hk'),
       triggerType: 'news',
       aiProcessed: false,
       publishedAt,
@@ -61,6 +62,12 @@ export async function fetchHKStockNews(): Promise<Partial<NewsItem>[]> {
       }
     }
   }
+
+  all.sort((a, b) => {
+    const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : 0;
+    const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : 0;
+    return tb - ta;
+  });
 
   logger.info(`Fetched ${all.length} HK news items`);
   return all.slice(0, 30);

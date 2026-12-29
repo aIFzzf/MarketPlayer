@@ -1,5 +1,6 @@
 import { proxyAwareFetch } from '../../../utils/http';
 import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { extractMentionedMonitoredSymbols } from '../utils/symbol-attribution';
 import { SourceCooldownStore, TtlSingleFlightCache } from '../utils/cooldown';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
@@ -76,8 +77,7 @@ async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
 
   return yahooUsCache.getOrLoad(async () => {
     const symbols = config.NEWS_SYMBOLS_US;
-    const results: Partial<NewsItem>[] = [];
-    const seen = new Set<string>();
+    const byUrl = new Map<string, Partial<NewsItem>>();
     let sawRateLimit = false;
     let sawOk = false;
 
@@ -97,16 +97,15 @@ async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
         const xml = await res.text();
         for (const { title, link, description, publishedAt } of parseRSSItems(xml)) {
           const canonicalUrl = canonicalizeNewsUrl(link) || link;
-          if (seen.has(canonicalUrl)) continue;
-          seen.add(canonicalUrl);
-          results.push({
+          if (byUrl.has(canonicalUrl)) continue;
+          byUrl.set(canonicalUrl, {
             source: 'yahoo_finance_us',
             externalId: canonicalUrl,
             title,
             content: description || undefined,
             url: canonicalUrl,
             market: 'us',
-            symbols: [symbol],
+            symbols: extractMentionedMonitoredSymbols(title, description, symbols, 'us'),
             triggerType: 'news',
             aiProcessed: false,
             publishedAt,
@@ -114,6 +113,12 @@ async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
         }
       } catch { /* 单个 symbol 失败不影响其他 */ }
     }));
+
+    const results = [...byUrl.values()].sort((a, b) => {
+      const ta = a.publishedAt ? new Date(a.publishedAt).getTime() : 0;
+      const tb = b.publishedAt ? new Date(b.publishedAt).getTime() : 0;
+      return tb - ta;
+    });
 
     if (sawRateLimit && !sawOk && results.length === 0) {
       const { cooldownMs, newlyEntered } = cooldowns.markFailure('yahoo_us_rss', {
