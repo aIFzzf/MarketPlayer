@@ -34,6 +34,13 @@
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
   const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
   const directory = /\bprofile and biography\b|简介和传记|个人简历|^Bloomberg (?:Talks|TV|Radio|Podcasts?)\b/i;
+  const quotePage = /^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|股票价格[、,，]\s*报价/iu;
+  const sectionIndexPage = /^(?:latest\s+news|politics\s*(?:&|and)\s*policy|analysis|markets?\s+news|business\s+news|world\s+news|tech\s+news)$|^[a-z]+\s+news\s*:\s*(?:[a-z]+\s*,\s*){2,}[a-z]+(?:\s*(?:&|and)\s*[a-z]+)?$|^(?:最新消息|政治与政策|[\u4e00-\u9fff]{2,6}新闻\s*[:：]\s*[\u4e00-\u9fff]{2,8}(?:[、,，][\u4e00-\u9fff]{2,8}){2,})$/iu;
+  const isQuoteOrSectionStub = item => {
+    if (!item) return false;
+    if (/\/quotes?\//i.test(item.url || '')) return true;
+    return getHeadlines(item).some(title => quotePage.test(title) || sectionIndexPage.test(title));
+  };
   const routineDividendMaterial = /\b(?:special|extraordinary|supplemental|raises?|raised|raising|boosts?|boosted|hikes?|hiked|increases?|increased|cuts?|cut|cutting|slashes?|slashed|reduces?|reduced|suspends?|suspended|omits?|omitted|eliminates?|eliminated|initiates?|initiated|resumes?|resumed|reinstates?|reinstated|billion|million)\b|(?:\b(?:by|up|down|rise|rose|risen|fall|fell|fallen|jump(?:ed|s)?|drop(?:ped|s)?|yield(?:ing)?|of)\s+\d+(?:\.\d+)?\s*%|\d+(?:\.\d+)?\s*%\s*(?:higher|lower|more|less|dividend|distribution|payout|yield|hike|cut|boost|increase|decrease|reduction)\b)|(?:(?:股息率|分红率|派息率|收益率|同比|环比|幅度|提高|上调|下调|增派|削减|上涨|下跌|增长|下降)\s*(?:为|至|达|了)?\s*\d+(?:\.\d+)?\s*[%％]|\d+(?:\.\d+)?\s*[%％]\s*(?:的)?(?:股息|派息|分红|股息率|涨幅|跌幅))|特别|额外|上调|提高|增派|增加|下调|削减|减少|暂停|中止|取消|首次|恢复|亿元|亿美元|万美元/i;
   const routineDividend = /\b(?:declares?|announces?)\s+(?:(?:a|an|its)\s+)?(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?\s+(?:(?:regular|quarterly|monthly|semi-annual|annual|interim|weekly|cash)\s+)*(?:dividends?|distributions?)|(?:dividends?|distributions?)\s+(?:of\s+)?(?:[$€£¥]|usd|cad|hkd|eur|gbp)\s*\d[\d,.]*(?:\s*(?:per\s+share|\/\s*share))?)|宣布(?:派发|发放)?(?:季度|月度|年度|半年度|中期|常规|现金)?(?:股息|派息|分红|分配)(?:为)?\s*(?:每股|每份)?\s*\d+(?:\.\d+)?\s*(?:美元|港元|港币|元|欧元|英镑|加元)|宣布(?:派发|发放)?(?:每股|每份)?\s*\d+(?:\.\d+)?\s*(?:美元|港元|港币|元|欧元|英镑|加元)(?:的)?(?:季度|月度|年度|半年度|中期|常规|现金)?(?:股息|派息|分红|分配)/iu;
   const isRoutineDividendNotice = headlines =>
@@ -95,6 +102,9 @@
     if (headlines.some(title => directory.test(title)) || /\/news\/(?:videos|podcasts)\//i.test(item.url || '')) {
       return { pass: false, reason: 'profile_or_show' };
     }
+    if (isQuoteOrSectionStub(item)) {
+      return { pass: false, reason: 'quote_or_section_stub' };
+    }
     if (isRoutineDividendNotice(headlines)) {
       return { pass: false, reason: 'routine_dividend_notice', category: 'pr' };
     }
@@ -136,5 +146,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub };
 });
