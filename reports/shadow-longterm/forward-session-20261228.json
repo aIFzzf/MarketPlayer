@@ -1,0 +1,541 @@
+{
+  "schemaVersion": 1,
+  "mode": "shadow_forward_session",
+  "session": "2026-12-28",
+  "anchorCutoff": "2026-12-24",
+  "trialsSpent": 0,
+  "cronEnabled": false,
+  "liveOrdersEnabled": false,
+  "inputSha256": {
+    "reports/weekly-momentum/m03h-20261227-235718/forward-first.json": "80e610e065b58bff9a6fa307037c2ac92fd0550e23c06012a3435b6cce9dfd4a",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-start.json": "e7cd5e71407fbfd36962223f82b08a6261da37082eb029562f491cf7d091dd9b",
+    "reports/long-term-track-a/forward-ledger.json": "94c48eac5f2d06ca451384897ad91debc39f16a6c234cb5ea0ef44e5ef635691",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-quotes/SHY-1mo.json.gz": "1984e6fad7606af265967166d4d67cc73a884f63bdb9dd1b9f7bc2ba6a982d23",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-quotes/SHY-3mo.json.gz": "f4217400d59d082558ba1023a3657b471d7f5fb4ab1de99e173d5a7965018bb8",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-quotes/SPY-1mo.json.gz": "e5f77d781f425942fa5b22c557d250696d79b4d8f0ac33de81ef7cfa11e3e50e",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-quotes/SPY-3mo.json.gz": "885b4966c7b79118397a3c8dba619fb52cc57d45169c9502f1989074ca6df4fb",
+    "reports/weekly-momentum/m03h-20261227-235718/benchmark-daily.csv": "aaf9887a7388951a6bb3c5072dafe56722977605a192faf496b27026550093ae",
+    "reports/weekly-momentum/m03h-20261227-235718/extension.json": "ac2d261676085ffd25f075a956dc6da352a276adf4af932b34a5285d515b6ae6",
+    "public/data/m03f-income-20261218.json": "4d3b9f2eaed8146343d1ad120b115f680a704b3e4872628c5ab5912c8bd02e04",
+    "public/data/h15-3m-20261217.csv": "cd8d02b1bf3fd5287a209470197deb16f3e6b84f5bea0356b953b7c2c87f6158",
+    "reports/backtests/weekly-momentum-htv/20261227-235719.json": "9cbd1c81f1847b9c7c9a483596a12f13a0d4685bbed49cdba14e51acb7e6a0ac",
+    "reports/backtests/weekly-momentum-htv/20261227-235831.json": "af3fb80481bd23c0c1bb25a812559eae5f3a9c44109d20adfcde2a4d44257a20"
+  },
+  "quoteAudit": {
+    "verifiedHashes": 4,
+    "quotes": [
+      {
+        "symbol": "SHY",
+        "window": "1mo",
+        "regularMarketTime": "2026-12-28T21:00:00.000Z",
+        "regularEnd": "2026-12-28T21:00:00.000Z",
+        "timezone": "EST",
+        "prevClose": 81.12999725341797,
+        "bar": {
+          "open": 81.12999725341797,
+          "high": 81.15989685058594,
+          "low": 81.0999984741211,
+          "close": 81.12000274658203,
+          "volume": 3766161
+        },
+        "dividendDates": [
+          "2026-12-01",
+          "2026-12-18"
+        ],
+        "splitDates": []
+      },
+      {
+        "symbol": "SHY",
+        "window": "3mo",
+        "regularMarketTime": "2026-12-28T21:00:00.000Z",
+        "regularEnd": "2026-12-28T21:00:00.000Z",
+        "timezone": "EST",
+        "prevClose": 81.12999725341797,
+        "bar": {
+          "open": 81.12999725341797,
+          "high": 81.15989685058594,
+          "low": 81.0999984741211,
+          "close": 81.12000274658203,
+          "volume": 3766161
+        },
+        "dividendDates": [
+          "2026-10-01",
+          "2026-11-02",
+          "2026-12-01",
+          "2026-12-18"
+        ],
+        "splitDates": []
+      },
+      {
+        "symbol": "SPY",
+        "window": "1mo",
+        "regularMarketTime": "2026-12-28T21:00:00.000Z",
+        "regularEnd": "2026-12-28T21:00:00.000Z",
+        "timezone": "EST",
+        "prevClose": 740.22998046875,
+        "bar": {
+          "open": 736.5499877929688,
+          "high": 739.1199951171875,
+          "low": 734.780029296875,
+          "close": 738.5800170898438,
+          "volume": 37379774
+        },
+        "dividendDates": [
+          "2026-12-18"
+        ],
+        "splitDates": []
+      },
+      {
+        "symbol": "SPY",
+        "window": "3mo",
+        "regularMarketTime": "2026-12-28T21:00:00.000Z",
+        "regularEnd": "2026-12-28T21:00:00.000Z",
+        "timezone": "EST",
+        "prevClose": 740.22998046875,
+        "bar": {
+          "open": 736.5499877929688,
+          "high": 739.1199951171875,
+          "low": 734.780029296875,
+          "close": 738.5800170898438,
+          "volume": 37379774
+        },
+        "dividendDates": [
+          "2026-12-18"
+        ],
+        "splitDates": []
+      }
+    ],
+    "crossCheck": {
+      "check": {
+        "primarySource": "yahoo_1mo",
+        "secondarySource": "yahoo_3mo",
+        "symbolsChecked": [
+          "SHY",
+          "SPY"
+        ],
+        "maxAbsDiffPct": 0,
+        "status": "pending_secondary",
+        "checkedAt": "2026-12-28T21:00:00.000Z",
+        "notes": "Same-provider family cannot satisfy independent dual-source verification."
+      },
+      "details": {
+        "independentProvider": false,
+        "maxOhlcDiffPct": 0,
+        "maxVolumeDiffPct": 0,
+        "failOnVolumeMismatch": false,
+        "comparedSymbols": 2,
+        "missingPrimarySymbols": [],
+        "missingSecondarySymbols": [],
+        "invalidPrimarySymbols": [],
+        "invalidSecondarySymbols": [],
+        "maxAbsOhlcDiffPct": 0,
+        "ohlcDifferences": [],
+        "ohlcMismatches": [],
+        "volumeDifferences": [],
+        "volumeMismatches": [],
+        "volumeAnyDiffSymbols": []
+      }
+    },
+    "maxAbsVolumeDiffPct": 0,
+    "corporateActions": {
+      "afterExclusive": "2026-12-24",
+      "throughInclusive": "2026-12-28",
+      "exDividends": 0,
+      "splits": 0
+    },
+    "spyBenchmark": {
+      "column": "SPY · 含息指数",
+      "previousDate": "2026-12-23",
+      "previousIndex": 743467.6907027673,
+      "anchorIndex": 749290.1079090501,
+      "previousClose": 734.4400024414062,
+      "outstanding": [
+        [
+          "2026-12-18",
+          "SPY.US",
+          "2027-01-29",
+          2.337
+        ]
+      ],
+      "receivablePerShare": 2.337,
+      "impliedClose": 740.2100219726561,
+      "frozenClose": 740.2100219726562,
+      "forwardPrevClose": 740.22998046875,
+      "matchesFrozenClose": false,
+      "revisionUsd": 0.01995849609375,
+      "revisionBps": 0.2696328812268807,
+      "status": "pending_review",
+      "conventionBPriceSource": "forward-quotes SPY 2026-12-24 close"
+    }
+  },
+  "cashSweep": {
+    "spreadBps": 35,
+    "netYieldPct": 4.04,
+    "formula": "(baseCash + priorAccrued) * netYieldPct * intervalDays / 36500",
+    "priorAccrued": 0,
+    "maxLagDays": 10,
+    "expiry": {
+      "lastObservationDate": "2026-12-17",
+      "secondToLastObservationDate": "2026-12-16",
+      "checks": [
+        {
+          "date": "2026-12-28",
+          "startDate": "2026-12-24",
+          "status": "pass",
+          "quoteAsOf": "2026-12-16",
+          "yieldPct": 4.39,
+          "lagDays": 8,
+          "intervalDays": 4,
+          "error": null
+        },
+        {
+          "date": "2026-12-29",
+          "startDate": "2026-12-28",
+          "status": "throw",
+          "quoteAsOf": "2026-12-16",
+          "yieldPct": 4.39,
+          "lagDays": 12,
+          "intervalDays": 1,
+          "error": "Stale or missing Treasury input 2026-12-29"
+        }
+      ],
+      "firstFailureDate": "2026-12-29",
+      "minAdditionalObsRequiredForFirstFailure": 2,
+      "requiredWindowForFirstFailure": {
+        "afterExclusive": "2026-12-17",
+        "beforeExclusive": "2026-12-28"
+      }
+    }
+  },
+  "accounts": {
+    "HG": {
+      "openingNav": 563407.5766706518,
+      "change": 0,
+      "returnPct": 0,
+      "reference": {
+        "change": 0,
+        "nav": 563407.5766706518,
+        "returnPct": 0
+      },
+      "absDiff": {
+        "pureNav": 0,
+        "change": 0,
+        "returnPct": 0
+      },
+      "snapshot": {
+        "cash": 563407.5766706518,
+        "positions": {},
+        "receivables": 0,
+        "pureNav": 563407.5766706518,
+        "sweepCumulativeInterest": 249.44291613692417,
+        "sweptNav": 563657.0195867887
+      },
+      "accrual": {
+        "accountId": "HG",
+        "baseCash": 563407.5766706518,
+        "asOfRateDate": "2026-12-16",
+        "yieldPct": 4.39,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 249.44291613692417,
+        "cumulativeInterest": 249.44291613692417
+      }
+    },
+    "H1": {
+      "openingNav": 539925.3304772064,
+      "change": -10.404281616210938,
+      "returnPct": -0.0019269852753556202,
+      "reference": {
+        "change": -10.404281616210938,
+        "nav": 539914.9261955902,
+        "returnPct": -0.0019269852753556202
+      },
+      "absDiff": {
+        "pureNav": 0,
+        "change": 0,
+        "returnPct": 0
+      },
+      "snapshot": {
+        "cash": 455469.0033363983,
+        "positions": {
+          "SHY": {
+            "quantity": 1041,
+            "close": 81.12000274658203
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539914.9261955902,
+        "sweepCumulativeInterest": 201.65422175112866,
+        "sweptNav": 540116.5804173413
+      },
+      "accrual": {
+        "accountId": "H1",
+        "baseCash": 455469.0033363983,
+        "asOfRateDate": "2026-12-16",
+        "yieldPct": 4.39,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 201.65422175112866,
+        "cumulativeInterest": 201.65422175112866
+      }
+    }
+  },
+  "balanced": {
+    "accountId": "balanced-20spy-80h1",
+    "opening": {
+      "cash": 472360.26876455994,
+      "positions": {
+        "SPY.US": {
+          "quantity": 0,
+          "close": 0
+        },
+        "SHY": {
+          "quantity": 832.8000000000001,
+          "close": 81.12999725341797
+        }
+      },
+      "receivables": 0,
+      "pureNav": 539925.3304772065,
+      "sweepCumulativeInterest": 0,
+      "sweptNav": 539925.3304772065
+    },
+    "spyBudget": 107985.06609544129,
+    "spyWeight": 0.2,
+    "h1Weight": 0.8,
+    "budgetBasis": "20% of frozen H1 NAV, fractional SPY, fee charged to cash on the same notional",
+    "anchor_literal_close_entry": {
+      "passive": {
+        "entryPrice": 738.5800170898438,
+        "feeBps": 0,
+        "feeUsd": 0,
+        "accrual": {
+          "accountId": "balanced-20spy-80h1",
+          "baseCash": 472360.26876455994,
+          "asOfRateDate": "2026-12-16",
+          "yieldPct": 4.39,
+          "spreadBps": 35,
+          "days": 4,
+          "amount": 209.132655979049,
+          "cumulativeInterest": 209.132655979049
+        },
+        "cash": 364375.20266911865,
+        "positions": {
+          "SPY.US": {
+            "quantity": 146.20631969021383,
+            "close": 738.5800170898438
+          },
+          "SHY": {
+            "quantity": 832.8000000000001,
+            "close": 81.12000274658203
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539917.0070519134,
+        "sweepCumulativeInterest": 209.132655979049,
+        "sweptNav": 540126.1397078924,
+        "returnPct": -0.001541588220306057,
+        "sweptReturnPct": 0.037192037370880476
+      },
+      "feeSensitivity": {
+        "entryPrice": 738.5800170898438,
+        "feeBps": 5,
+        "feeUsd": 53.99253304772065,
+        "accrual": {
+          "accountId": "balanced-20spy-80h1",
+          "baseCash": 472360.26876455994,
+          "asOfRateDate": "2026-12-16",
+          "yieldPct": 4.39,
+          "spreadBps": 35,
+          "days": 4,
+          "amount": 209.132655979049,
+          "cumulativeInterest": 209.132655979049
+        },
+        "cash": 364321.2101360709,
+        "positions": {
+          "SPY.US": {
+            "quantity": 146.20631969021383,
+            "close": 738.5800170898438
+          },
+          "SHY": {
+            "quantity": 832.8000000000001,
+            "close": 81.12000274658203
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539863.0145188657,
+        "sweepCumulativeInterest": 209.132655979049,
+        "sweptNav": 540072.1471748448,
+        "returnPct": -0.011541588220299184,
+        "sweptReturnPct": 0.02719203737088735
+      }
+    },
+    "track_a_balanced_tr_anchor": {
+      "entryPrice": 740.22998046875,
+      "feeBps": 0,
+      "feeUsd": 0,
+      "accrual": {
+        "accountId": "balanced-20spy-80h1",
+        "baseCash": 364375.20266911865,
+        "asOfRateDate": "2026-12-16",
+        "yieldPct": 4.39,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 161.32337740090296,
+        "cumulativeInterest": 161.32337740090296
+      },
+      "cash": 364375.20266911865,
+      "positions": {
+        "SPY.US": {
+          "quantity": 145.88042763015332,
+          "close": 738.5800170898438
+        },
+        "SHY": {
+          "quantity": 832.8000000000001,
+          "close": 81.12000274658203
+        }
+      },
+      "receivables": 0,
+      "pureNav": 539676.3096886246,
+      "sweepCumulativeInterest": 161.32337740090296,
+      "sweptNav": 539837.6330660254,
+      "returnPct": -0.04612133836392366,
+      "sweptReturnPct": -0.01624250729328547,
+      "curve": {
+        "pureNav": 539676.3096886246,
+        "sweptNav": 539837.6330660254
+      }
+    },
+    "aMinusB": {
+      "denominatorUsd": 539925.3304772065,
+      "passive": {
+        "spyMoveAvoidedUsd": 240.69736328893646,
+        "interestUsd": 47.809278578146035,
+        "feeUsd": 0,
+        "pureUsd": 240.69736328884028,
+        "pureBps": 4.45797501436176,
+        "sweptUsd": 288.5066418669885,
+        "sweptBps": 5.3434544664165955
+      },
+      "feeSensitivity": {
+        "spyMoveAvoidedUsd": 240.69736328893646,
+        "interestUsd": 47.809278578146035,
+        "feeUsd": 53.99253304772065,
+        "pureUsd": 186.70483024115674,
+        "pureBps": 3.4579750143624475,
+        "sweptUsd": 234.51410881930497,
+        "sweptBps": 4.343454466417282
+      }
+    }
+  },
+  "entry": {
+    "date": "2026-12-28",
+    "recordedAt": "2026-12-28T21:00:00.000Z",
+    "isMonthEnd": false,
+    "rebalanceTriggeredStrict": false,
+    "rebalanceTriggeredDriftBand": false,
+    "signals": [],
+    "fills": [],
+    "dividends": [],
+    "cashSweepAccruals": [
+      {
+        "accountId": "HG",
+        "baseCash": 563407.5766706518,
+        "asOfRateDate": "2026-12-16",
+        "yieldPct": 4.39,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 249.44291613692417,
+        "cumulativeInterest": 249.44291613692417
+      },
+      {
+        "accountId": "H1",
+        "baseCash": 455469.0033363983,
+        "asOfRateDate": "2026-12-16",
+        "yieldPct": 4.39,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 201.65422175112866,
+        "cumulativeInterest": 201.65422175112866
+      },
+      {
+        "accountId": "balanced-20spy-80h1",
+        "baseCash": 472360.26876455994,
+        "asOfRateDate": "2026-12-16",
+        "yieldPct": 4.39,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 209.132655979049,
+        "cumulativeInterest": 209.132655979049
+      }
+    ],
+    "dualSourceCheck": {
+      "primarySource": "yahoo_1mo",
+      "secondarySource": "yahoo_3mo",
+      "symbolsChecked": [
+        "SHY",
+        "SPY"
+      ],
+      "maxAbsDiffPct": 0,
+      "status": "pending_secondary",
+      "checkedAt": "2026-12-28T21:00:00.000Z",
+      "notes": "Same-provider family cannot satisfy independent dual-source verification."
+    },
+    "snapshots": {
+      "HG": {
+        "cash": 563407.5766706518,
+        "positions": {},
+        "receivables": 0,
+        "pureNav": 563407.5766706518,
+        "sweepCumulativeInterest": 249.44291613692417,
+        "sweptNav": 563657.0195867887
+      },
+      "H1": {
+        "cash": 455469.0033363983,
+        "positions": {
+          "SHY": {
+            "quantity": 1041,
+            "close": 81.12000274658203
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539914.9261955902,
+        "sweepCumulativeInterest": 201.65422175112866,
+        "sweptNav": 540116.5804173413
+      },
+      "balanced-20spy-80h1": {
+        "cash": 364375.20266911865,
+        "positions": {
+          "SPY.US": {
+            "quantity": 146.20631969021383,
+            "close": 738.5800170898438
+          },
+          "SHY": {
+            "quantity": 832.8000000000001,
+            "close": 81.12000274658203
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539917.0070519134,
+        "sweepCumulativeInterest": 209.132655979049,
+        "sweptNav": 540126.1397078924
+      }
+    },
+    "anomalies": [
+      "Quotes remain pending_secondary because both Yahoo windows share a provider.",
+      "Using anchor_literal_close_entry with a zero-fee passive SPY seed at first close. Track A comparison only.",
+      "SPY prior close differs from the frozen TR benchmark tape. Review the revision before use.",
+      "2026-12-29 blocked by stale H.15 rates."
+    ]
+  },
+  "dryRun": {
+    "action": "would_append",
+    "mutated": false,
+    "dryRun": true,
+    "date": "2026-12-28",
+    "entryCount": 1,
+    "safety": {
+      "cronEnabled": false,
+      "liveOrdersEnabled": false
+    }
+  }
+}
