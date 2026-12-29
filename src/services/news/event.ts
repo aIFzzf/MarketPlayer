@@ -160,6 +160,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['bytedance', /\bbytedance\b|字节跳动|字節跳動/i],
   ['samsung', /\bsamsung\b|三星/i],
   ['sk_hynix', /\bsk\s*hynix\b|sk海力士|海力士/i],
+  ['catl', /\bcatl\b|宁德时代/i],
   ['btc', /\b(?:bitcoin|btc)\b|比特币/i],
   ['eth', /\b(?:ethereum|eth)\b|以太坊/i],
   ['gold', /\b(?:gold|bullion|xau(?:usd)?)\b|黄金/i],
@@ -211,6 +212,10 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['detention', /留置|监视居住|\bdetained\b/i],
   ['major_shareholder', /第一大股东|控股股东|实控人|实际控制人|\bcontrolling\s+shareholder\b/i],
   ['capital_conversion', /转增股本/i],
+  ['contract_win', /\b(?:wins?\s+(?:a\s+)?(?:bid|contract|tender)|awarded\s+(?:a\s+)?contract|supply\s+agreement|procurement\s+agreement|framework\s+agreement)\b|中标|采购(?:合作)?协议|战略合作协议|框架(?:性)?协议|签署.{0,12}(?:协议|合同|备忘录)/i],
+  ['capex_invest', /\b(?:expansion\s+project|to\s+build)\b|投建|投资建设|扩建项目|采选.{0,6}工程|施工总承包/i],
+  ['price_hike', /\b(?:price\s+(?:hikes?|increases?|raises?)|raises?\s+prices?|hiking\s+prices?)\b|涨价|提价|上调报价/i],
+  ['pharma_approval', /\b(?:clinical\s+trial|drug\s+registration)\b|药品注册证书|临床试验|获批注册/i],
   ['etf', /\b(?:spot\s+)?etf\b|现货\s*etf/i],
   ['outflow', /\boutflows?\b|净流出|流出/i],
   ['inflow', /\binflows?\b|净流入|流入/i],
@@ -235,32 +240,7 @@ const SIGNED_LAW_RE =
 
 const CORPORATE_ENTITY_TOKENS = new Set([
   'nvda', 'aapl', 'tsla', 'msft', 'googl', 'meta', 'amzn', 'tsmc', 'amd',
-  'intel', 'asml', 'tencent', 'baba', 'bytedance', 'samsung', 'sk_hynix',
-]);
-
-const NON_ISSUER_PREFIX_RE = /^(?:提醒|预告|快讯|突发|独家|更新|整点回顾|点评|分析|观点|解读|观察|报道|市场|今天|今日|最新|重磅|消息|通知|研究显示|数据|机构|媒体|外媒|专家|业内|分析师|商务部|证监会|央行|美联储|欧洲央行|日本央行|中国央行|英国央行|国务院|发改委|财政部|工信部|两部门|美国参议院|参议院|众议院)$/;
-
-function extractCorporateIssuerPrefix(cleaned: string): string | null {
-  const m = cleaned.match(/^([*＊]?(?:ST)?[\u4e00-\u9fff]{2,8})\s*[:：]/u);
-  if (!m) return null;
-  const candidate = m[1].trim();
-  if (NON_ISSUER_PREFIX_RE.test(candidate)) return null;
-  if (/(?:社|报|台|网|局|委|部|院|所|厅|署|会|行)$/.test(candidate)) return null;
-  return candidate.toLowerCase();
-}
-
-export interface MacroReleaseSignature {
-  /** Economy + optional sub-scope + indicator family (e.g. "japan:tokyo|cpi", "uk|gdp") */
-  releaseKey: string;
-  /** Reference month/quarter when present (e.g. "m12", "q3"), or null when omitted in prose follow-ups */
-  period: string | null;
-  /** Sub-series qualifier combining scope and frequency (e.g. "supercore:yoy", "core:yoy", "headline:qoq") */
-  subseries: string;
-}
-
-const CORPORATE_ENTITY_TOKENS = new Set([
-  'nvda', 'aapl', 'tsla', 'msft', 'googl', 'meta', 'amzn', 'tsmc', 'amd',
-  'intel', 'asml', 'tencent', 'baba', 'bytedance', 'samsung', 'sk_hynix',
+  'intel', 'asml', 'tencent', 'baba', 'bytedance', 'samsung', 'sk_hynix', 'catl',
 ]);
 
 const NON_ISSUER_PREFIX_RE = /^(?:提醒|预告|快讯|突发|独家|更新|整点回顾|点评|分析|观点|解读|观察|报道|市场|今天|今日|最新|重磅|消息|通知|研究显示|数据|机构|媒体|外媒|专家|业内|分析师|商务部|证监会|央行|美联储|欧洲央行|日本央行|中国央行|英国央行|国务院|发改委|财政部|工信部|两部门|美国参议院|参议院|众议院)$/;
@@ -279,6 +259,25 @@ function extractCorporateIssuerPrefix(cleaned: string): string | null {
   return candidate.toLowerCase();
 }
 
+export interface MacroReleaseSignature {
+  /** Economy + optional sub-scope + indicator family (e.g. "japan:tokyo|cpi", "uk|gdp") */
+  releaseKey: string;
+  /** Reference month/quarter when present (e.g. "m12", "q3"), or null when omitted in prose follow-ups */
+  period: string | null;
+  /** Sub-series qualifier combining scope and frequency (e.g. "supercore:yoy", "core:yoy", "headline:qoq") */
+  subseries: string;
+}
+
+function extractAlphanumericCodes(text: string): string[] {
+  const matches = text.toLowerCase().match(/\b[a-z]{1,6}[-_]?\d{2,6}\b/g) || [];
+  const codes = new Set<string>();
+  for (const m of matches) {
+    if (/^(?:20\d{2}|q[1-4])$/i.test(m)) continue;
+    codes.add(m);
+  }
+  return [...codes].sort();
+}
+
 export interface SemanticFingerprint {
   normalizedTitle: string;
   leadSubject?: string | null;
@@ -288,6 +287,7 @@ export interface SemanticFingerprint {
   unmappedLatinTokens?: string[];
   numericSignatures: string[];
   macroRelease?: MacroReleaseSignature | null;
+  alphanumericCodes?: string[];
   isPreview?: boolean;
   fingerprintKey: string | null;
 }
@@ -529,6 +529,15 @@ export function extractNumericSignatures(text: string): string[] {
     const millions = Number(m[1]) / 100;
     sigs.add(`¥${Number(millions.toFixed(4))}m`);
   }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿元/g)) {
+    sigs.add(`¥${Math.round(Number(m[1]) * 10000)}w`);
+  }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万元/g)) {
+    sigs.add(`¥${Math.round(Number(m[1]))}w`);
+  }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万吨/g)) {
+    sigs.add(`${Number(m[1])}wt`);
+  }
   return [...sigs].sort();
 }
 
@@ -584,9 +593,16 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
   const unmappedLatinTokens = [...unmappedLatinSet].sort();
   const numericSignatures = extractNumericSignatures(cleaned);
   const macroRelease = extractMacroReleaseSignature(cleaned);
+  const alphanumericCodes = extractAlphanumericCodes(cleaned);
+  const nonEntityNonRegionCanonical = canonicalTokens.filter(
+    t => !t.startsWith('issuer:') && !CORPORATE_ENTITY_TOKENS.has(t) && t !== 'china' && t !== 'us',
+  );
+  const hasCorpEntity = canonicalTokens.some(
+    t => t.startsWith('issuer:') || CORPORATE_ENTITY_TOKENS.has(t),
+  );
 
   let fingerprintKey: string | null = null;
-  if (canonicalTokens.length >= 3) {
+  if (canonicalTokens.length >= 3 && (!hasCorpEntity || nonEntityNonRegionCanonical.length >= 2)) {
     fingerprintKey = isPreview
       ? digest(['sem:v1', canonicalTokens, numericSignatures, 'preview'])
       : digest(['sem:v1', canonicalTokens, numericSignatures]);
@@ -605,6 +621,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
     unmappedLatinTokens,
     numericSignatures,
     macroRelease,
+    alphanumericCodes,
     isPreview,
     fingerprintKey,
   };
@@ -647,7 +664,7 @@ function countSharedTokens(a: string[], b: string[]): number {
   return shared;
 }
 
-type FigureUnitFamily = '%' | 'bps' | '$' | '¥' | 'mo' | 'd';
+type FigureUnitFamily = '%' | 'bps' | '$' | '¥' | 'mo' | 'd' | 'wt';
 
 function figureUnitFamily(sig: string): FigureUnitFamily {
   if (sig.endsWith('%')) return '%';
@@ -655,6 +672,8 @@ function figureUnitFamily(sig: string): FigureUnitFamily {
   if (sig.startsWith('¥')) return '¥';
   if (sig.endsWith('mo')) return 'mo';
   if (sig.endsWith('d')) return 'd';
+  if (sig.endsWith('wt')) return 'wt';
+  if (sig.startsWith('¥')) return '¥';
   return '$';
 }
 
@@ -672,7 +691,7 @@ function isSubset(smaller: Set<string>, larger: Set<string>): boolean {
  */
 export function areFigureSetsConflicting(sigsA: readonly string[], sigsB: readonly string[]): boolean {
   if (!sigsA.length || !sigsB.length) return false;
-  const families: FigureUnitFamily[] = ['%', 'bps', '$', '¥', 'mo', 'd'];
+  const families: FigureUnitFamily[] = ['%', 'bps', '$', '¥', 'mo', 'd', 'wt'];
   for (const family of families) {
     const setA = new Set(sigsA.filter(sig => figureUnitFamily(sig) === family));
     const setB = new Set(sigsB.filter(sig => figureUnitFamily(sig) === family));
@@ -688,26 +707,6 @@ function hasConflictingFigures(a: SemanticFingerprint, b: SemanticFingerprint): 
   return areFigureSetsConflicting(a.numericSignatures, b.numericSignatures);
 }
 
-function extractCorporateEntities(fp: SemanticFingerprint): Set<string> {
-  const entities = new Set<string>();
-  for (const token of fp.canonicalTokens) {
-    if (CORPORATE_ENTITY_TOKENS.has(token) || token.startsWith('issuer:')) {
-      entities.add(token);
-    }
-  }
-  return entities;
-}
-
-function hasDisjointCorporateEntities(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
-  const entitiesA = extractCorporateEntities(a);
-  const entitiesB = extractCorporateEntities(b);
-  if (!entitiesA.size || !entitiesB.size) return false;
-  for (const entity of entitiesA) {
-    if (entitiesB.has(entity)) return false;
-  }
-  return true;
-}
-
 function areMacroPeriodsCompatible(aPeriod: string | null, bPeriod: string | null): boolean {
   return !aPeriod || !bPeriod || aPeriod === bPeriod;
 }
@@ -720,26 +719,6 @@ function areMacroReleasesDuplicate(a: SemanticFingerprint, b: SemanticFingerprin
   if (!areMacroPeriodsCompatible(ma.period, mb.period)) return false;
   if (ma.subseries !== mb.subseries) return true;
   return !hasConflictingFigures(a, b);
-}
-
-function extractCorporateEntities(fp: SemanticFingerprint): Set<string> {
-  const entities = new Set<string>();
-  for (const token of fp.canonicalTokens) {
-    if (CORPORATE_ENTITY_TOKENS.has(token) || token.startsWith('issuer:')) {
-      entities.add(token);
-    }
-  }
-  return entities;
-}
-
-function hasDisjointCorporateEntities(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
-  const entitiesA = extractCorporateEntities(a);
-  const entitiesB = extractCorporateEntities(b);
-  if (!entitiesA.size || !entitiesB.size) return false;
-  for (const entity of entitiesA) {
-    if (entitiesB.has(entity)) return false;
-  }
-  return true;
 }
 
 const POLICY_ONLY_TOKENS = new Set(['restriction', 'export', 'tariff', 'sanction']);
@@ -763,11 +742,54 @@ function hasConflictingLegislativeOutcome(a: SemanticFingerprint, b: SemanticFin
   return (aWontSign && bSigned) || (bWontSign && aSigned);
 }
 
+function extractCorporateEntities(fp: SemanticFingerprint): Set<string> {
+  const entities = new Set<string>();
+  for (const token of fp.canonicalTokens) {
+    if (CORPORATE_ENTITY_TOKENS.has(token) || token.startsWith('issuer:')) {
+      entities.add(token);
+    }
+  }
+  return entities;
+}
+
+function hasSharedCorporateEntity(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const entitiesA = extractCorporateEntities(a);
+  const entitiesB = extractCorporateEntities(b);
+  for (const entity of entitiesA) {
+    if (entitiesB.has(entity)) return true;
+  }
+  return false;
+}
+
+function hasDisjointCorporateEntities(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const entitiesA = extractCorporateEntities(a);
+  const entitiesB = extractCorporateEntities(b);
+  if (!entitiesA.size || !entitiesB.size) return false;
+  return !hasSharedCorporateEntity(a, b);
+}
+
+function hasDisjointAlphanumericCodes(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const codesA = a.alphanumericCodes ?? [];
+  const codesB = b.alphanumericCodes ?? [];
+  if (!codesA.length || !codesB.length) return false;
+  const setB = new Set(codesB);
+  return !codesA.some(code => setB.has(code));
+}
+
+function hasCjkText(fp: SemanticFingerprint): boolean {
+  return /[\u4e00-\u9fff]/u.test(fp.normalizedTitle);
+}
+
+function isSameScriptCorporatePair(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  return hasSharedCorporateEntity(a, b) && hasCjkText(a) === hasCjkText(b);
+}
+
 export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFingerprint): number {
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return 0;
   if (areMacroReleasesDuplicate(a, b)) return 1;
   if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return 0;
   if (hasDisjointCorporateEntities(a, b)) return 0;
+  if (hasDisjointAlphanumericCodes(a, b)) return 0;
   if (hasConflictingEventFraming(a, b)) return 0;
   if (hasEnforcementEntityConflict(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
@@ -787,6 +809,7 @@ export function areSemanticallyDuplicate(
   if (areMacroReleasesDuplicate(a, b)) return true;
   if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return false;
   if (hasDisjointCorporateEntities(a, b)) return false;
+  if (hasDisjointAlphanumericCodes(a, b)) return false;
   if (hasConflictingEventFraming(a, b)) return false;
   if (hasEnforcementEntityConflict(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
@@ -795,6 +818,35 @@ export function areSemanticallyDuplicate(
   const leadB = b.bracketedLeadTitle ?? (b.normalizedTitle.length >= 6 ? b.normalizedTitle : null);
   if (leadA && leadB && leadA === leadB && (a.bracketedLeadTitle || b.bracketedLeadTitle)) {
     return true;
+  }
+
+  // For same-script corporate flashes (e.g., two distinct A-share project wins by the same issuer),
+  // require lexical overlap rather than collapsing solely on [issuer, region, action].
+  if (isSameScriptCorporatePair(a, b)) {
+    if (a.lexicalTokens.length >= 4 && b.lexicalTokens.length >= 4) {
+      const setB = new Set(b.lexicalTokens);
+      const sharedLexicalCount = a.lexicalTokens.filter(t => setB.has(t)).length;
+      const lexicalOverlap = overlapCoefficient(a.lexicalTokens, b.lexicalTokens);
+      const sharedCanonical = a.canonicalTokens.filter(t => b.canonicalTokens.includes(t));
+      const sharedCanonicalCount = sharedCanonical.length;
+      const sharedNonEntityCanonicalCount = sharedCanonical.filter(
+        t => !t.startsWith('issuer:') && !CORPORATE_ENTITY_TOKENS.has(t) && t !== 'china' && t !== 'us',
+      ).length;
+      const canonicalOverlap = overlapCoefficient(a.canonicalTokens, b.canonicalTokens);
+      if (sharedLexicalCount >= 4 && (
+        lexicalOverlap >= 0.65
+        || (sharedCanonicalCount >= 2 && lexicalOverlap >= 0.55)
+        || (sharedNonEntityCanonicalCount >= 2 && canonicalOverlap >= 0.75)
+      )) {
+        return true;
+      }
+      if (jaccardSimilarity(a.lexicalTokens, b.lexicalTokens) >= 0.72) return true;
+      if (a.leadSubject && b.leadSubject && a.leadSubject === b.leadSubject) {
+        const sharesSpecificFigure = a.numericSignatures.some(sig => b.numericSignatures.includes(sig));
+        if (sharesSpecificFigure && sharedLexicalCount >= 5 && lexicalOverlap >= 0.3) return true;
+      }
+    }
+    return false;
   }
 
   if (a.canonicalTokens.length >= 3 && b.canonicalTokens.length >= 3) {
@@ -890,10 +942,15 @@ async function withScopeLock<T>(scope: string, work: () => Promise<T>): Promise<
 
 function toCompactFingerprint(fp: SemanticFingerprint): SemanticFingerprint {
   return {
-    normalizedTitle: '',
+    normalizedTitle: fp.normalizedTitle,
+    leadSubject: fp.leadSubject ?? null,
+    bracketedLeadTitle: fp.bracketedLeadTitle ?? null,
     canonicalTokens: fp.canonicalTokens,
     lexicalTokens: fp.lexicalTokens,
+    unmappedLatinTokens: fp.unmappedLatinTokens,
     numericSignatures: fp.numericSignatures,
+    macroRelease: fp.macroRelease ?? null,
+    alphanumericCodes: fp.alphanumericCodes,
     isPreview: fp.isPreview,
     fingerprintKey: fp.fingerprintKey,
   };
@@ -922,9 +979,18 @@ function parseRecentRedisRecords(raw: string | null, now: number): SemanticRecor
       active.push({
         fingerprint: {
           normalizedTitle: typeof fp.normalizedTitle === 'string' ? fp.normalizedTitle : '',
+          leadSubject: typeof fp.leadSubject === 'string' ? fp.leadSubject : null,
+          bracketedLeadTitle: typeof fp.bracketedLeadTitle === 'string' ? fp.bracketedLeadTitle : null,
           canonicalTokens: fp.canonicalTokens.filter((t): t is string => typeof t === 'string'),
           lexicalTokens: fp.lexicalTokens.filter((t): t is string => typeof t === 'string'),
+          unmappedLatinTokens: Array.isArray(fp.unmappedLatinTokens)
+            ? fp.unmappedLatinTokens.filter((t): t is string => typeof t === 'string')
+            : undefined,
           numericSignatures: fp.numericSignatures.filter((t): t is string => typeof t === 'string'),
+          macroRelease: fp.macroRelease && typeof fp.macroRelease === 'object' ? fp.macroRelease : null,
+          alphanumericCodes: Array.isArray(fp.alphanumericCodes)
+            ? fp.alphanumericCodes.filter((t): t is string => typeof t === 'string')
+            : undefined,
           isPreview: Boolean(fp.isPreview),
           fingerprintKey: typeof fp.fingerprintKey === 'string' ? fp.fingerprintKey : null,
         },
@@ -1035,7 +1101,13 @@ export async function claimSemanticEvent(
 
         let canonRedisKey: string | null = null;
         let seenCanonEntries: Array<{ sigs: string[]; entities: string[] }> = [];
-        if (fp.canonicalTokens.length >= 3) {
+        const corporateEntities = [...extractCorporateEntities(fp)];
+        const nonEntityNonRegionCanonical = fp.canonicalTokens.filter(
+          t => !t.startsWith('issuer:') && !CORPORATE_ENTITY_TOKENS.has(t) && t !== 'china' && t !== 'us',
+        );
+        const canUseRedisCanonBucket = fp.canonicalTokens.length >= 3
+          && (corporateEntities.length === 0 || nonEntityNonRegionCanonical.length >= 2);
+        if (canUseRedisCanonBucket) {
           const canonHash = digest(['sem-canon:v1', fp.canonicalTokens, Boolean(fp.isPreview)]);
           canonRedisKey = `news:sem:${scope}:c:${canonHash}`;
           const rawCanon = await redisClient.get(canonRedisKey);
@@ -1115,6 +1187,31 @@ export async function claimSemanticEvent(
           }
         }
 
+        const entityBucketUpdates: Array<{ key: string; nextRecords: SemanticFingerprint[] }> = [];
+        for (const entity of corporateEntities) {
+          const entKey = `news:sem:${scope}:ent:${digest([entity, Boolean(fp.isPreview)])}`;
+          let prevRecords: SemanticFingerprint[] = [];
+          const rawEnt = await redisClient.get(entKey);
+          if (rawEnt) {
+            try {
+              const parsed = JSON.parse(rawEnt) as unknown;
+              if (Array.isArray(parsed)) {
+                prevRecords = parsed.filter((entry): entry is SemanticFingerprint =>
+                  Boolean(entry) && typeof entry === 'object'
+                  && Array.isArray((entry as SemanticFingerprint).canonicalTokens)
+                  && Array.isArray((entry as SemanticFingerprint).lexicalTokens)
+                  && Array.isArray((entry as SemanticFingerprint).numericSignatures));
+                if (prevRecords.some(prev => areSemanticallyDuplicate(fp, prev))) {
+                  return false;
+                }
+              }
+            } catch {
+              // Ignore malformed Redis entry and overwrite cleanly below.
+            }
+          }
+          entityBucketUpdates.push({ key: entKey, nextRecords: [...prevRecords, fp].slice(-10) });
+        }
+
         for (const key of redisKeys) {
           await redisClient.setEx(key, ttlSeconds, '1');
         }
@@ -1138,6 +1235,9 @@ export async function claimSemanticEvent(
             },
           ].slice(-10);
           await redisClient.setEx(macroRedisKey, ttlSeconds, JSON.stringify(nextMacroEntries));
+        }
+        for (const { key, nextRecords } of entityBucketUpdates) {
+          await redisClient.setEx(key, ttlSeconds, JSON.stringify(nextRecords));
         }
         const nextRedisRecent = [
           ...redisRecent,
