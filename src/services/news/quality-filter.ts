@@ -282,6 +282,20 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
+function hasMaritimeIncident(text: string): boolean {
+  // A possible blockade or a denial of mine-laying is not a confirmed disruption.
+  if (/分析[:：]|担忧|可能|传言|否认|并未|尚未|没有|不会|考虑|如果|一旦|或(?:将|会)?封锁|\b(?:may|would|if|possible|potential|fears?|risk\s+of|denies|denied|no|not)\b/i.test(text)) {
+    return false;
+  }
+  const vessel = /油轮|油船|船舶|商船|货轮|货船|船只|\b(?:tankers?|ships?|vessels?|freighters?)\b/i;
+  const seizure = /扣押|劫持|\b(?:seiz(?:e[sd]?|ing)|detain(?:s|ed|ing)?|hijack(?:s|ed|ing)?)\b/i;
+  return (vessel.test(text) && seizure.test(text))
+    || /封锁|封航|禁航|管制|关闭海峡|关闭霍尔木兹|袭击|打击|触雷|布雷|(?:撞上|布设|投放|发现|引爆).{0,6}水雷|水雷爆炸/u.test(text)
+    || /\b(?:blockad(?:e[sd]?|ing)|attack(?:s|ed)?|(?:mines|mined|mining|closes?|blocks?)\s+(?:the\s+)?strait|restricts?\s+(?:shipping|passage|transit))\b/i.test(text)
+    || /\b(?:hits?|strikes?|struck|lays?|laid|laying|deploys?|deployed|plants?|planted)\s+(?:by\s+)?(?:a\s+)?(?:(?:sea|naval)\s+)?mines?\b/i.test(text)
+    || /\b(?:sea|naval)\s+mines?\s+(?:found|detected|laid|explode[sd]?)\b/i.test(text);
+}
+
 function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const rawText = headlines.join(' | ');
   const text = headlines.map(stripHeadlineDecorations).join(' | ');
@@ -328,10 +342,13 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
-  const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
+  const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
   const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
-    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
+  // Hormuz alone is a location. Generic actions like "expand routes" also occur in routine shipping news.
+  const isHormuz = /\bhormuz\b|霍尔木兹/i.test(text);
+  const hormuzIncident = isHormuz && text.split(/[,，;；。|]/).some(hasMaritimeIncident);
+  if ((geoSubject.test(text) && geoAction.test(text)) || hormuzIncident) {
+    const isCriticalGeo = isHormuz || /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
       category: 'geopolitics_trade',
       baseScore: isCriticalGeo ? 84 : 78,

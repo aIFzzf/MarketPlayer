@@ -382,6 +382,47 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Strait of Hormuz maritime incidents', () => {
+  it.each([
+    ['wallstreetcn', '伊朗称三艘油轮在霍尔木兹海峡附近触雷。'],
+    ['reuters', '伊朗革命卫队在霍尔木兹海峡扣押一艘油轮'],
+    ['bloomberg', '伊朗宣布封锁霍尔木兹海峡'],
+    ['reuters', 'Three oil tankers hit sea mines near Strait of Hormuz, Iran says'],
+    ['bloomberg', 'Iran seizes oil tanker in Strait of Hormuz'],
+    ['wsj', 'Iran blockades Strait of Hormuz amid regional escalation'],
+    ['wallstreetcn', '伊朗在霍尔木兹海峡布设水雷'],
+    ['reuters', 'Iran lays naval mines in the Strait of Hormuz'],
+    ['reuters', 'Tanker struck by a mine near the Strait of Hormuz, no injuries reported'],
+    ['bloomberg', '一艘商船在霍尔木兹海峡遭劫持'],
+    ['reuters', 'Oil tanker hijacked near the Strait of Hormuz'],
+    ['wallstreetcn', '霍尔木兹海峡附近一艘油轮遭袭击'],
+    ['reuters', 'Iran restricts shipping through the Strait of Hormuz'],
+  ])('treats %s report as critical: %s', (source, title) => {
+    const scored = scoreNewsImportance({ source, title, market: 'macro' });
+    expect(scored.sourceTier).toBe('tier1');
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score - scored.authorityBonus).toBe(84);
+    expect(scored.tier).toBe('critical');
+  });
+
+  it.each([
+    ['bloomberg', '分析：霍尔木兹海峡局势紧张可能推高原油风险溢价'],
+    ['wallstreetcn', '市场担忧伊朗或将封锁霍尔木兹海峡'],
+    ['reuters', 'Analysts warn Iran could blockade Strait of Hormuz'],
+    ['wallstreetcn', '霍尔木兹海峡油轮通行量保持平稳'],
+    ['wallstreetcn', '分析：伊朗封锁霍尔木兹海峡的可能性有多大'],
+    ['reuters', 'Iran may seize oil tankers in the Strait of Hormuz'],
+    ['bloomberg', 'Oil tankers transit Strait of Hormuz despite fears of sea mines'],
+    ['reuters', 'Iran denies laying mines in the Strait of Hormuz'],
+    ['reuters', 'Shipping firms seize opportunity to expand routes through Strait of Hormuz'],
+    ['wallstreetcn', '航运公司宣布霍尔木兹海峡油轮通行量保持平稳'],
+    ['wallstreetcn', '海关扣押涉嫌违反制裁规定的货船'],
+  ])('blocks speculation, commentary and routine traffic from %s: %s', (source, title) => {
+    expect(scoreNewsImportance({ source, title, market: 'macro' }).pushEligible).toBe(false);
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {
