@@ -382,6 +382,41 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Chinese executive departures in the news push gate', () => {
+  it.each([
+    '齐鲁银行：董事长郑祖刚因工作调整辞去董事长、执行董事、董事会战略委员会主任及委员职务，离任时间为2026年12月28日，辞任不会导致董事会成员低于法定人数。',
+    '某科技公司：首席执行官因个人原因辞任',
+    '某上市公司：财务总监因工作变动辞去财务总监职务',
+    '某公司：CFO因个人原因离职',
+    '某公司：首席财务官辞职不会影响公司经营',
+    '某公司：董事长并未辞职，CEO已卸任',
+  ])('promotes a confirmed departure as a corporate catalyst: %s', title => {
+    const scored = scoreNewsImportance({ source: 'wallstreetcn', title });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+
+  it.each([
+    '某公司：副董事长李明因工作调整辞去副董事长职务',
+    '某公司：独立董事王五辞去独立董事职务',
+    '某公司：副总经理张某因个人原因辞去副总经理职务',
+    '某公司回应传闻：董事长并未辞职，目前正常履职',
+    '某公司：董事长出席行业论坛，公司某子公司财务经理辞去职务',
+    '某公司：董事长并未辞职',
+    '某公司：CEO不会辞职',
+    '某公司：财务总监否认辞任',
+    '某公司否认董事长辞任',
+    '某公司：董事长辞职消息不实',
+  ])('rejects unrelated or denied departures: %s', title => {
+    expect(scoreNewsImportance({ source: 'wallstreetcn', title }).pushEligible).toBe(false);
+  });
+
+  it.each(['，', '。', '；', ';', '\n'])('keeps the role and verb in one clause across %j', separator => {
+    const title = `某公司：董事长参会${separator}财务经理辞职`;
+    expect(scoreNewsImportance({ source: 'wallstreetcn', title }).pushEligible).toBe(false);
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {
