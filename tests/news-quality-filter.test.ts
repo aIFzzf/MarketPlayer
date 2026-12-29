@@ -469,4 +469,60 @@ describe('material news alerts', () => {
   ])('preserves disasters with supply/corporate impact and Avalanche crypto coverage: $title', item => {
     expect(isHighSignalNews(item).pass).toBe(true);
   });
+
+  it.each([
+    {
+      item: {
+        title: '热带气旋正在澳大利亚昆士兰州酝酿',
+        content: "Tropical cyclone brewing off Australia's Queensland state   Reuters",
+        source: 'reuters',
+      },
+      reason: 'non_financial_weather',
+    },
+    {
+      item: {
+        title: '瑞士表示，欧安组织同意未来主席的四年计划',
+        content: 'Switzerland says OSCE agrees four-year plan for future chairs   Reuters',
+        source: 'reuters',
+      },
+      reason: 'non_financial_diplomacy',
+    },
+    {
+      item: {
+        title: '美国在电动汽车技术方面落后了',
+        content: 'America got left behind on EV tech',
+        url: 'https://thehustle.videonest.co/videos/1786838/america-got-left-behind-on-ev-tech-EUo7UiIXHr',
+        source: 'yahoo_finance_us',
+      },
+      reason: 'profile_or_show',
+    },
+    {
+      item: {
+        title: '最新消息',
+        content: 'Latest News &nbsp;&nbsp; CNBC',
+        source: 'cnbc',
+      },
+      reason: 'section_or_topic_stub',
+    },
+  ])('filters non-financial weather, routine diplomacy, video promos, and section stubs ($reason)', ({ item, reason }) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: reason });
+  });
+
+  it.each([
+    {
+      title: 'Tropical cyclone halts Queensland coal exports and shuts port',
+      source: 'reuters',
+    },
+    {
+      title: 'Hurricane shuts in 40% of Gulf of Mexico crude oil production',
+      source: 'reuters',
+    },
+    {
+      title: 'OSCE warns new sanctions and energy export curbs could hit regional trade',
+      source: 'reuters',
+    },
+  ])('preserves weather and diplomatic headlines with concrete commodity or trade impact: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
 });

@@ -98,6 +98,31 @@ describe('news filtering', () => {
       content: 'Can AI topple live-action? China leads trend as microdramas captivate global audiences',
     })).toEqual({ pass: false, reason: 'entertainment_feature' });
   });
+
+  it('rejects non-financial weather, routine diplomacy, video promos, and section stubs in preFilter', async () => {
+    expect(await preFilter({
+      market: 'macro',
+      source: 'reuters',
+      title: "Tropical cyclone brewing off Australia's Queensland state",
+    })).toEqual({ pass: false, reason: 'non_financial_weather' });
+    expect(await preFilter({
+      market: 'macro',
+      source: 'reuters',
+      title: 'Switzerland says OSCE agrees four-year plan for future chairs',
+    })).toEqual({ pass: false, reason: 'non_financial_diplomacy' });
+    expect(await preFilter({
+      market: 'us',
+      source: 'yahoo_finance_us',
+      title: 'America got left behind on EV tech',
+      url: 'https://thehustle.videonest.co/videos/1786838/america-got-left-behind-on-ev-tech-EUo7UiIXHr',
+    })).toEqual({ pass: false, reason: 'profile_or_show' });
+    expect(await preFilter({
+      market: 'us',
+      source: 'cnbc',
+      title: '最新消息',
+      content: 'Latest News &nbsp;&nbsp; CNBC',
+    })).toEqual({ pass: false, reason: 'section_or_topic_stub' });
+  });
 });
 
 describe('news fetcher', () => {
