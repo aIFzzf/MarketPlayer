@@ -230,3 +230,50 @@ describe('same-source market-board reposts', () => {
     expect(prefixed.lock).not.toBe(bare.lock);
   });
 });
+
+it('deduplicates identical canonical URLs across distinct sources while preserving cross-source distinct-URL timelines', async () => {
+  await createNewsItem({
+    source: 'yahoo_finance_btc',
+    externalId: 'https://finance.yahoo.com/markets/article/example-1.html?guccounter=1',
+    title: 'Example cross-feed story',
+    url: 'https://finance.yahoo.com/markets/article/example-1.html?guccounter=1',
+    market: 'btc',
+    symbols: ['BTC'],
+    triggerType: 'news',
+    publishedAt: new Date('2026-12-27T14:03:00Z'),
+  });
+  await createNewsItem({
+    source: 'yahoo_finance_us',
+    externalId: 'https://finance.yahoo.com/markets/article/example-1.html',
+    title: 'Example cross-feed story',
+    url: 'https://finance.yahoo.com/markets/article/example-1.html',
+    market: 'us',
+    symbols: ['AAPL'],
+    triggerType: 'news',
+    publishedAt: new Date('2026-12-27T14:04:00Z'),
+  });
+
+  const [sql, firstParams] = jest.mocked(queryOne).mock.calls[0];
+  const secondParams = jest.mocked(queryOne).mock.calls[1][1];
+  expect(firstParams?.[4]).toBe('https://finance.yahoo.com/markets/article/example-1.html');
+  expect(secondParams?.[4]).toBe('https://finance.yahoo.com/markets/article/example-1.html');
+  expect(sql).toContain('pg_advisory_xact_lock(1, hashtext($5::text))');
+  expect(sql).toMatch(
+    /\(\s*\(\$5::text IS NOT NULL AND existing\.url = \$5::text\)\s*OR\s*\(\s*existing\.source = \$1::varchar/,
+  );
+});
+
+it('normalizes whitespace-only url and externalId to undefined so blank values never cross-deduplicate', async () => {
+  await createNewsItem({
+    source: 'eastmoney',
+    externalId: '   ',
+    title: 'Empty URL item',
+    url: '   ',
+    market: 'a',
+    triggerType: 'news',
+  });
+
+  const params = jest.mocked(queryOne).mock.calls[0][1];
+  expect(params?.[1]).toBeUndefined();
+  expect(params?.[4]).toBeUndefined();
+});
