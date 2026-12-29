@@ -282,9 +282,49 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
+const INDUSTRIAL_SITE_RE = /工厂|厂区|产线|车间|仓库|炼油厂|晶圆厂|矿山|矿井|(?<!军事|空军|海军|训练|旅游|养老)基地|\b(?:factor(?:y|ies)|plants?|fabs?|refiner(?:y|ies)|production lines?|warehouses?|mines?|(?<!residential |living |care |medical |military )facilit(?:y|ies))\b/i;
+const INDUSTRIAL_ACCIDENT_RE = /(?:(?<!森林|山林|草原)火灾|起火|失火|爆炸|燃爆|重大(?:安全|生产安全|安全生产)事故)(?!演练|隐患|风险)|\b(?:(?<!forest |wild )fire|explosion|blast|major (?:safety|industrial) accident)\b(?! (?:drill|risk|safety|prevention)\b)/gi;
+const PRODUCTION_STOP_RE = /停产(?!风险|品|能|量|值)|暂停生产|关闭(?:部分)?(?:生产线|产线|工厂)|\b(?:(?:halt|suspend)(?:s|ed)? (?:production|operations)|shuts? down (?:[\w-]+ ){0,2}(?:plant|factory|production|operations)|(?:production|operations) (?:is |are |was |were )?(?:halted|suspended))\b/gi;
+
+// Scope negation to the relevant claim. A large loss still qualifies even if production was not halted.
+const UNCONFIRMED_RE = /(?:未|没有|无[须需]?|不(?:会|必|用|需|涉及)?|否认|避免|可能|或将?)(?:导致|造成|引发|发生|出现|需要|被迫|临时|全面|部分|任何|公司|工厂|生产线|产线){0,4}\s*$|\b(?:no|not|never|without|denies|avoids?|may|might|\w+n['’]t)(?:\s+(?!(?:but|and|as|after)\b)\w+){0,3}\s*$/i;
+
+// Match the loss amount itself, not a separate insurance limit or investment in the same headline.
+const INCIDENT_AMOUNT_RE = /(?:US\$|\$|\bUSD)\s*\d+(?:,\d{3})*(?:\.\d+)?\s*(?:million|mn|m|billion|bn|b)\b|(\d+(?:,\d{3})*(?:\.\d+)?)\s*(万|亿)\s*(美元|元|人民币)/gi;
+const LOSS_BEFORE_AMOUNT_RE = /(?:直接)?(?:财产|经济)?损失\s*(?:(?:金额|初步|预计|估计|评估|约[为合]?|为|达到?|高达|不?超过?|逾|人民币)\s*){0,4}$|\b(?:loss(?:es)?|damages?)(?:\s+(?:of|at|estimated|totaling|up to|over|about|more than)){0,3}\s*$/i;
+const LOSS_AFTER_AMOUNT_RE = /^\s*(?:的?(?:直接)?(?:财产|经济)?损失|(?:in )?(?:direct )?(?:property |economic |financial )?(?:loss(?:es)?|damages?)\b)/i;
+
+function hasMaterialIncidentLoss(headline: string): boolean {
+  for (const amount of headline.matchAll(INCIDENT_AMOUNT_RE)) {
+    const [raw, value, unit, currency] = amount;
+    const before = headline.slice(0, amount.index);
+    const after = headline.slice(amount.index + raw.length);
+    const loss = before.match(LOSS_BEFORE_AMOUNT_RE);
+    if (!loss && !LOSS_AFTER_AMOUNT_RE.test(after)) continue;
+    if (UNCONFIRMED_RE.test(loss ? before.slice(0, loss.index) : before)) continue;
+
+    if (currency === '元' || currency === '人民币') {
+      const yuan = Number(value.replace(/,/g, '')) * (unit === '亿' ? 100_000_000 : 10_000);
+      if (yuan >= 50_000_000) return true;
+    } else if (parseDollarSizeMillions(raw.replace(/[,\s]/g, '')) >= 10) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isMaterialIndustrialAccident(headline: string): boolean {
+  if (!INDUSTRIAL_SITE_RE.test(headline)) return false;
+  const confirmed = (pattern: RegExp) => Array.from(headline.matchAll(pattern))
+    .some(match => !UNCONFIRMED_RE.test(headline.slice(0, match.index)));
+  return confirmed(INDUSTRIAL_ACCIDENT_RE)
+    && (confirmed(PRODUCTION_STOP_RE) || hasMaterialIncidentLoss(headline));
+}
+
 function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const rawText = headlines.join(' | ');
-  const text = headlines.map(stripHeadlineDecorations).join(' | ');
+  const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
+  const text = cleanedHeadlines.join(' | ');
   const dollarMillions = parseDollarSizeMillions(text);
 
   // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
@@ -359,6 +399,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 5. Mega-Cap / Major Corporate Catalysts (earnings, guidance, M&A, buyback, antitrust/SEC/FDA, bankruptcy, >=5% move)
+  if (cleanedHeadlines.some(isMaterialIndustrialAccident)) {
+    return { category: 'corporate_catalyst', baseScore: 78, legacyCategory: 'catalyst' };
+  }
+
   // Exclude macro aggregate sales releases (home/retail/auto sales), aspirational revenue-target PR, routine contract-impact disclaimers, and third-party industry shipment trackers.
   const isIndustryResearchTracker = /^(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|dell['’]?oro|rho\s*motion|sne\s*research|wood\s*mackenzie|statista)\s*[:：]|^(?:据|根据)\s*(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower)/i.test(text);
   const isIndustryAggregateShipments = /(?:全球|中国|国内|欧洲|北美|亚太|全行业|行业)\s*(?:[a-z0-9\u4e00-\u9fff-]{1,20})?(?:出货量|销量|销售额|装机量)\s*(?:同比|环比|增长|下滑|下降)|\bglobal\s+(?:[a-z0-9-]+\s+){1,4}(?:shipments?|deliveries|sales)\b/i.test(text);

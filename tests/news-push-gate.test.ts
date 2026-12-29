@@ -382,6 +382,77 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Industrial accidents with material losses or production shutdowns', () => {
+  it.each([
+    ['wallstreetcn', '京东方A：墨西哥二期整机工厂发生火灾，初步评估直接财产损失不超过6500万美元'],
+    ['wallstreetcn', '某公司：晶圆厂起火，直接经济损失约1000万美元，未导致停产'],
+    ['wallstreetcn', '某公司：厂区发生爆炸，初步估计财产损失0.1亿美元'],
+    ['cls', '某公司：化工厂发生燃爆事故，直接经济损失达5000万元'],
+    ['cls', '某公司：矿井发生重大安全事故，预计造成0.5亿元直接经济损失'],
+    ['cls', '某公司：矿山发生重大生产安全事故，直接经济损失初步估计为人民币5,000万元'],
+    ['reuters', 'Company X reports $10M in property damage after refinery blast'],
+    ['reuters', 'Fire at semiconductor fab causes estimated losses of $12 million'],
+    ['wallstreetcn', '某公司：车间失火，损失约200万元，部分产线临时停产'],
+    ['cls', '某公司：生产基地发生火灾，已暂停生产'],
+    ['cls', '某公司：车间发生爆炸，紧急关闭生产线'],
+    ['reuters', 'Company X halts production after fire at its Mexico factory'],
+    ['reuters', 'Company X suspends operations after explosion at manufacturing facility'],
+    ['reuters', 'Fire shuts down plant in Mexico'],
+    ['reuters', 'Company X shuts down its Mexico factory after fire'],
+    ['reuters', 'Factory fire causes no injuries but halts production'],
+  ])('allows %s to push %s', async (source, title) => {
+    const item = makeNews({ source, title });
+    const scored = scoreNewsImportance(item);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(scored.score - scored.authorityBonus).toBeGreaterThanOrEqual(78);
+    expect(scored.pushEligible).toBe(true);
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'catalyst' });
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    '美国另一场风暴逼近，东北风暴导致 65 万人断电',
+    '加州山火烧毁数百栋房屋，初步估计损失超1亿美元',
+    '某市居民楼发生火灾，无人员伤亡',
+    '某市居民楼发生火灾，直接财产损失1亿元',
+    'Fire at assisted living facility causes $15M in damage',
+    '某地森林火灾逼近工厂，当地经济损失超1亿元',
+    '某公司：仓库发生轻微火情已扑灭，未造成重大财产损失，未影响正常生产',
+    '某公司：车间起火预计直接损失约200万元，对经营无重大影响',
+    'Company X says minor warehouse fire had no material impact on operations',
+    '某公司：工厂火灾造成经济损失999万美元，生产线未停产',
+    '某公司：仓库失火，直接财产损失0.4999亿元，未导致停产',
+    '某公司：厂区爆炸，损失约4999万元，无需暂停生产',
+    '某公司：工厂起火，未造成生产线停产',
+    '某公司：工厂起火，未造成5000万元直接经济损失',
+    '某公司：工厂火灾造成直接损失0.099亿美元',
+    '某公司：工厂火灾损失约200万元，保险金额1亿元',
+    'Company X reports $9.99M in losses after factory fire',
+    'Company X says fire at plant did not halt production',
+    'Company X says factory fire hasn’t halted production',
+    'Company X halts production for a factory fire drill',
+    'Company X factory shuts down for scheduled maintenance',
+    '某公司：工厂未发生爆炸，因例行检修停产',
+  ])('blocks %s', async title => {
+    const item = makeNews({ source: 'wallstreetcn', title });
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('does not combine accident and loss evidence from different headlines', () => {
+    const item = makeNews({ title: '某公司：仓库起火已扑灭', content: '原始标题: Company X reports $50M in losses' });
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {
