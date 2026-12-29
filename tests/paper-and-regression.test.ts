@@ -360,21 +360,61 @@ it('runs authenticated regression and validates bounded requests without persist
   }
 });
 
-it('fetches public historical candles without app/provider initialization and falls back on network failure', async () => {
+it('fetches public historical candles without app/provider initialization and falls back across Yahoo hosts on failure', async () => {
   const bars = syntheticCandlesticks('700.HK', 140);
+  const chartPayload = (sourceBars: Candlestick[], meta?: Record<string, unknown>, omitLastClose = false) => ({
+    chart: {
+      result: [{
+        ...(meta ? { meta } : {}),
+        timestamp: sourceBars.map(bar => bar.timestamp),
+        indicators: {
+          quote: [{
+            open: sourceBars.map(bar => bar.open),
+            high: sourceBars.map(bar => bar.high),
+            low: sourceBars.map(bar => bar.low),
+            close: sourceBars.map((bar, idx) => (omitLastClose && idx === sourceBars.length - 1 ? null : bar.close)),
+            volume: sourceBars.map(bar => bar.volume),
+          }],
+        },
+      }],
+    },
+  });
   const fetchMock = jest.spyOn(globalThis, 'fetch');
   try {
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ chart: { result: [{
-      timestamp: bars.map(bar => bar.timestamp), indicators: { quote: [{
-        open: bars.map(bar => bar.open), high: bars.map(bar => bar.high), low: bars.map(bar => bar.low),
-        close: bars.map(bar => bar.close), volume: bars.map(bar => bar.volume),
-      }] },
-    }] } }) } as Response);
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => chartPayload(bars) } as Response);
     const options = { rounds: 2, strategies: ['ema_cross' as const], symbols: [{ symbol: '700.HK', market: 'hk' as const }], fetchMarketData: true };
     const report = await runQuantAutoRegression(options);
     expect(report.results.every(row => row.dataSource === 'fetched')).toBe(true);
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/0700.HK?interval=1d&range=2y'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('https://query1.finance.yahoo.com/v8/finance/chart/0700.HK?interval=1d&range=2y'),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        headers: expect.objectContaining({ 'User-Agent': expect.stringContaining('Chrome/') }),
+      }),
+    );
+
+    // When query1 returns HTTP 403, rotate to query2 and recover a null latest close from regularMarketPrice.
+    const latest = bars[bars.length - 1];
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 403 } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => chartPayload(
+          bars,
+          { regularMarketPrice: latest.close, regularMarketTime: latest.timestamp + 60 },
+          true,
+        ),
+      } as Response);
+    const rotated = await runQuantAutoRegression(options);
+    expect(rotated.results.every(row => row.dataSource === 'fetched')).toBe(true);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining('https://query2.finance.yahoo.com/v8/finance/chart/0700.HK?interval=1d&range=2y'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    fetchMock
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'));
     const fallback = await runQuantAutoRegression(options);
     expect(fallback.results.every(row => row.dataSource === 'synthetic')).toBe(true);
     expect(fallback.warnings).toEqual([expect.stringContaining('historical data unavailable'), expect.stringContaining('No eligible research samples')]);
