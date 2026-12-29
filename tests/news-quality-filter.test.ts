@@ -1,5 +1,5 @@
 import type { NewsItem } from '../src/models/signal';
-import { isHighSignalNews, filterHighSignalNews, priorityNews, scoreNewsImportance, workbenchNews } from '../src/services/news/quality-filter';
+import { isHighSignalNews, isQuoteOrSectionStub, isTickerOrQuoteStub, filterHighSignalNews, priorityNews, scoreNewsImportance, workbenchNews } from '../src/services/news/quality-filter';
 import { config } from '../src/config';
 import { createNewsItem } from '../src/db/queries';
 import { enqueueNewsItem } from '../src/queues/news-queue';
@@ -314,6 +314,28 @@ describe('material news alerts', () => {
     expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'quote_or_section_stub' });
     expect(priorityNews(item).pass).toBe(false);
     expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'quote_or_section_stub' });
+  });
+
+  it.each([
+    '俄罗斯铝业联合公司（0486.HK）股票价格、新闻、报价和历史 - 雅虎财经',
+    'United Company RUSAL (0486.HK) Stock Price, News, Quote & History - Yahoo Finance',
+    'AAPL Stock Price, News, Quote and History',
+    '腾讯控股（0700.HK）股价、新闻、报价与历史 - 雅虎财经',
+  ])('rejects Yahoo Finance quote pages syndicated by Google News: %s', title => {
+    const item = { title, source: 'google_news' };
+    expect(isQuoteOrSectionStub(item)).toBe(true);
+    expect(isTickerOrQuoteStub(item)).toBe(true);
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'quote_or_section_stub' });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'quote_or_section_stub' });
+  });
+
+  it.each([
+    '俄罗斯铝业联合公司股票价格因制裁传闻大跌8%',
+    'Apple stock price surges 6% after quarterly earnings news beats estimates',
+  ])('does not mistake market moves for quote pages: %s', title => {
+    const item = { title, source: 'google_news' };
+    expect(isQuoteOrSectionStub(item)).toBe(false);
+    expect(isTickerOrQuoteStub(item)).toBe(false);
   });
 
   it('rejects bare section index stub "Analysis" across ingestion and push gates', () => {
