@@ -239,65 +239,6 @@ describe('Yahoo chart adapter', () => {
     expect(await publicFallback.quote('AAPL', 'us')).toBeNull();
     expect(await publicFallback.candlesticks('AAPL', 'us', '1d')).toEqual([]);
   });
-
-  it('cools down Yahoo after HTTP 403/429 and falls back to Eastmoney K-lines across US, HK, A, commodity, and index', async () => {
-    const eastmoneyRows = [
-      '2026-12-17,326.05,328.73,329.90,324.96,62634391',
-      '2026-12-18,331.72,337.76,338.80,326.33,146212118',
-    ];
-    jest.mocked(axios.get).mockImplementation(async (url, cfg) => {
-      if (String(url).includes('query1.finance.yahoo.com')) {
-        throw Object.assign(new Error('Request failed with status code 403'), { response: { status: 403 } });
-      }
-      const secid = (cfg as { params?: { secid?: string } })?.params?.secid;
-      if (secid === '105.KO') return { data: { data: null } };
-      if (secid === '105.AAPL' && (cfg as { params?: { klt?: number } })?.params?.klt === 5) {
-        return { data: { data: { klines: ['2026-12-19 04:55,337.415,337.970,338.320,335.170,2477197'] } } };
-      }
-      return { data: { data: { klines: eastmoneyRows } } };
-    });
-
-    // First call hits Yahoo 403, enters cooldown, probes Eastmoney 105.KO (miss) -> 106.KO (hit)
-    const koBars = await publicFallback.candlesticks('KO.US', 'us', '1d');
-    expect(koBars).toEqual([
-      { timestamp: Date.parse('2026-12-17T00:00:00Z') / 1000, open: 326.05, high: 329.9, low: 324.96, close: 328.73, volume: 62634391 },
-      { timestamp: Date.parse('2026-12-18T00:00:00Z') / 1000, open: 331.72, high: 338.8, low: 326.33, close: 337.76, volume: 146212118 },
-    ]);
-    expect(axios.get).toHaveBeenCalledWith(expect.stringContaining('query1.finance.yahoo.com'), expect.any(Object));
-    expect(axios.get).toHaveBeenCalledWith(expect.stringContaining('push2his.eastmoney.com'),
-      expect.objectContaining({ params: expect.objectContaining({ secid: '106.KO', klt: 101 }) }));
-
-    // Subsequent calls during Yahoo cooldown must skip Yahoo and reuse cached US secid 106.KO
-    jest.mocked(axios.get).mockClear();
-    const koQuote = await publicFallback.quote('KO.US', 'us');
-    expect(koQuote).toEqual({
-      symbol: 'KO.US',
-      market: 'us',
-      price: 337.76,
-      prevClose: 328.73,
-      timestamp: Date.parse('2026-12-18T00:00:00Z') / 1000,
-      open: 331.72,
-      high: 338.8,
-      low: 326.33,
-      volume: 146212118,
-    });
-    expect(axios.get).toHaveBeenCalledTimes(1);
-    expect(axios.get).not.toHaveBeenCalledWith(expect.stringContaining('query1.finance.yahoo.com'), expect.any(Object));
-
-    // Verify HK, A-share, commodity, index, and 5m intraday timestamp parsing during cooldown
-    await publicFallback.candlesticks('700.HK', 'hk', '1w');
-    await publicFallback.candlesticks('600519.SH', 'a', '1m');
-    await publicFallback.candlesticks('GC=F', 'commodity', '1d');
-    await publicFallback.candlesticks('^HSTECH', 'index', '1d');
-    const intraday = await publicFallback.fiveMinuteBars('AAPL.US', 'us');
-    expect(intraday).toEqual([
-      { timestamp: Date.parse('2026-12-19T04:55:00+08:00') / 1000, open: 337.415, high: 338.32, low: 335.17, close: 337.97, volume: 2477197 },
-    ]);
-    const calledSecids = jest.mocked(axios.get).mock.calls.map(
-      ([, cfg]) => (cfg as { params?: { secid?: string } })?.params?.secid,
-    );
-    expect(calledSecids).toEqual(['106.KO', '116.00700', '1.600519', '101.GC00Y', '124.HSTECH', '105.AAPL']);
-  });
 });
 
 describe('provider routing and Redis caching', () => {
@@ -638,5 +579,179 @@ describe('authenticated market API', () => {
       expect(response.status).toBe(400);
     }
     expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe('secondary public fallbacks (Tencent / Sina / Coinbase)', () => {
+  const realFetch = global.fetch;
+
+  beforeEach(() => {
+    publicFallback.resetPublicFallbackCooldownsForTests();
+    publicFallback.setSecondaryFallbackEnabledForTests(true);
+    jest.mocked(axios.get).mockRejectedValue(Object.assign(new Error('HTTP 403'), { response: { status: 403 } }));
+  });
+
+  afterEach(() => {
+    global.fetch = realFetch;
+    publicFallback.resetPublicFallbackCooldownsForTests();
+  });
+
+  it('resolves US exchange suffix via Tencent qt, fetches fqkline bars, and caches Yahoo 403 cooldown', async () => {
+    const fetchMock = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('https://qt.gtimg.cn/q=usSPY')) {
+        const fields = Array(40).fill('');
+        fields[1] = '标普500ETF';
+        fields[2] = 'SPY.AM';
+        fields[3] = '736.00';
+        fields[4] = '740.23';
+        fields[5] = '736.55';
+        fields[30] = '2026-12-28 11:11:40';
+        fields[33] = '737.69';
+        fields[34] = '734.78';
+        fields[36] = '8562627';
+        const body = `v_usSPY="${fields.join('~')}";`;
+        return new Response(Buffer.from(body, 'utf8'), { status: 200 });
+      }
+      if (url.includes('web.ifzq.gtimg.cn') && url.includes('usSPY.AM')) {
+        return Response.json({
+          code: 0,
+          data: {
+            'usSPY.AM': {
+              day: [
+                ['2026-12-24', '730.0', '735.0', '736.0', '729.0', '5000000'],
+                ['2026-12-28', '736.55', '736.00', '737.69', '734.78', '8562627'],
+              ],
+            },
+          },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    });
+    global.fetch = fetchMock as typeof fetch;
+
+    const bars = await publicFallback.candlesticks('SPY.US', 'us', '1d');
+    expect(bars).toEqual([
+      { timestamp: Date.UTC(2026, 11, 24) / 1000, open: 730, high: 736, low: 729, close: 735, volume: 5000000 },
+      { timestamp: Date.UTC(2026, 11, 28) / 1000, open: 736.55, high: 737.69, low: 734.78, close: 736, volume: 8562627 },
+    ]);
+
+    // Second call during Yahoo 403 cooldown skips axios.get completely and hits Tencent directly.
+    const spyQuote = await publicFallback.quote('SPY.US', 'us');
+    expect(spyQuote).toMatchObject({
+      symbol: 'SPY.US',
+      market: 'us',
+      price: 736,
+      prevClose: 740.23,
+      open: 736.55,
+      high: 737.69,
+      low: 734.78,
+      volume: 8562627,
+    });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to Sina US daily klines when Tencent US fqkline is incomplete and handles HK/HSTECH proxy', async () => {
+    global.fetch = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.startsWith('https://qt.gtimg.cn/q=usSGOV')) {
+        return new Response('v_usSGOV="200~SGOV~SGOV.N~100.37~100.37~100.38~~~~~~~~~~~~~~~~~~~~~~~~~2026-12-28 11:00:00~~~100.38~100.37~~1000";', { status: 200 });
+      }
+      if (url.includes('web.ifzq.gtimg.cn') && url.includes('usSGOV.N')) {
+        return Response.json({ code: 0, data: { 'usSGOV.N': { day: [] } } });
+      }
+      if (url.includes('US_MinKService.getDailyK?symbol=sgov')) {
+        return Response.json([
+          { d: '2026-12-23', o: '100.35', h: '100.36', l: '100.34', c: '100.36', v: '10000' },
+          { d: '2026-12-24', o: '100.36', h: '100.37', l: '100.35', c: '100.37', v: '12000' },
+        ]);
+      }
+      if (url.includes('web.ifzq.gtimg.cn') && url.includes('hk03033')) {
+        return Response.json({
+          code: 0,
+          data: {
+            hk03033: {
+              day: [
+                ['2026-12-24', '3.50', '3.54', '3.56', '3.49', '1000000'],
+                ['2026-12-28', '3.52', '3.42', '3.54', '3.41', '2000000'],
+              ],
+            },
+          },
+        });
+      }
+      if (url.startsWith('https://qt.gtimg.cn/q=hk03033')) {
+        const fields = Array(40).fill('');
+        fields[2] = '03033';
+        fields[3] = '3.424';
+        fields[4] = '3.546';
+        fields[5] = '3.522';
+        fields[30] = '2026/12/28 16:08:08';
+        fields[33] = '3.536';
+        fields[34] = '3.410';
+        fields[36] = '2430710758';
+        return new Response(`v_hk03033="${fields.join('~')}";`, { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    const sgovBars = await publicFallback.candlesticks('SGOV.US', 'us', '1d');
+    expect(sgovBars).toHaveLength(2);
+    expect(sgovBars[1]).toMatchObject({ close: 100.37, volume: 12000 });
+
+    const hstechBars = await publicFallback.candlesticks('^HSTECH', 'index', '1d');
+    expect(hstechBars).toHaveLength(2);
+    expect(hstechBars[1].close).toBe(3.42);
+
+    const hstechQuote = await publicFallback.quote('^HSTECH', 'index');
+    expect(hstechQuote).toMatchObject({
+      symbol: '^HSTECH',
+      market: 'index',
+      sourceSymbol: '3033.HK',
+      price: 3.424,
+      prevClose: 3.546,
+    });
+  });
+
+  it('fetches Sina global futures with HG cents scaling and Coinbase crypto bars/quotes', async () => {
+    global.fetch = jest.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('GlobalFuturesService.getGlobalFuturesDailyKLine?symbol=GC')) {
+        return new Response('var _MP_KLINE=([{"date":"2026-12-24","open":"3600","high":"3620","low":"3590","close":"3610","volume":"10"},{"date":"2026-12-28","open":"3659.7","high":"3659.9","low":"3594.1","close":"3610.1","volume":"20"}]);', { status: 200 });
+      }
+      if (url.includes('hq.sinajs.cn/list=hf_HG')) {
+        return new Response('var hq_str_hf_HG="546.310,,546.500,546.600,559.250,544.150,00:13:20,551.350,558.000,0,5,1,2026-12-29,美铜,0";', { status: 200 });
+      }
+      if (url.includes('/products/BTC-USD/candles')) {
+        return Response.json([
+          [1798416000, 47646.46, 49403.66, 49249.08, 48490.96, 7805.7],
+          [1798329600, 48890.00, 50352.34, 49303.85, 49249.08, 7417.3],
+        ]);
+      }
+      if (url.includes('/products/BTC-USD/ticker')) {
+        return Response.json({ price: '48474.07', volume: '10368.5', time: '2026-12-28T16:13:34.000Z' });
+      }
+      if (url.includes('/products/BTC-USD/stats')) {
+        return Response.json({ open: '49864.16', high: '50352.34', low: '47646.46', last: '48484.02', volume: '10368.5' });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    const gcBars = await publicFallback.candlesticks('GC=F', 'commodity', '1d');
+    expect(gcBars).toHaveLength(2);
+    expect(gcBars[1]).toMatchObject({ open: 3659.7, high: 3659.9, low: 3594.1, close: 3610.1 });
+
+    const hgQuote = await publicFallback.quote('HG=F', 'commodity');
+    expect(hgQuote).toMatchObject({ symbol: 'HG=F', market: 'commodity' });
+    expect(hgQuote!.price).toBeCloseTo(5.4631, 4);
+    expect(hgQuote!.prevClose).toBeCloseTo(5.5135, 4);
+
+    const btcBars = await publicFallback.candlesticks('BTC', 'btc', '1d');
+    expect(btcBars).toEqual([
+      { timestamp: 1798329600, open: 49303.85, high: 50352.34, low: 48890, close: 49249.08, volume: 7417.3 },
+      { timestamp: 1798416000, open: 49249.08, high: 49403.66, low: 47646.46, close: 48490.96, volume: 7805.7 },
+    ]);
+
+    const btcQuote = await publicFallback.quote('BTC', 'btc');
+    expect(btcQuote).toMatchObject({ symbol: 'BTC-USD', market: 'btc', price: 48474.07, prevClose: 49864.16 });
   });
 });
