@@ -160,6 +160,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     'historical_anecdote_or_column',
     /\b(?:warren\s+buffett|charlie\s+munger|benjamin\s+graham|peter\s+lynch|ray\s+dalio)\b.{0,48}\b(?:compared\s+.{1,40}\s+to|likened\s+.{1,40}\s+to|once\s+said|famously\s+said|investment\s+(?:lesson|wisdom|philosophy))\b|(?:(?:沃伦[·•・]?)?巴菲特|(?:查理[·•・]?)?芒格|彼得[·•・]?林奇|本杰明[·•・]?格雷厄姆|瑞[·•・]?达利欧).{0,32}(?:将.{1,20}(?:比作|与.{1,20}进行比较)|曾说|名言|投资智慧|投资启示)|\b(?:still\s+(?:rose|gained|climbed|rallied|outperformed|beat)|rose|gained|fell|dropped|surged|outperformed)\s+in\s+20(?:1\d|2[0-4])\b|\b20(?:1\d|2[0-4])\s*年(?:仍|依然|依旧|全年)?(?:上涨|大涨|下跌|大跌|走高|走低|跑赢)/iu,
   ],
+  [
+    'valuation_comparison_commentary',
+    /\b(?:is\s+now\s+)?worth\s+(?:more|less)\s+than\b.{0,80}\b(?:with|at|on|despite)\s+(?:just\s+|only\s+)?\d+(?:\.\d+)?%\s+of\s+(?:its\s+|their\s+)?(?:revenues?|sales|earnings|profits?|market\s+cap)\b|\b(?:off\s+(?:its\s+)?high|from\s+a\s+record)\b.{0,30}\bat\s+\d+(?:\.\d+)?\s*(?:x|times)\s+(?:forward\s+|trailing\s+)?(?:\d{4}\s+)?(?:earnings|revenues?|sales|ebitda)\b|(?:市值|估值)(?:已|如今)?(?:超过|超越|高于|贵于).{0,30}(?:但|却|而)?(?:营收|收入|利润|净利润)(?:仅|只有|不足|占|仅为后者的).{0,16}\d+(?:\.\d+)?[%％]|(?:较历史新[高低]|较高位|逢低买入).{0,40}(?:市盈率|市销率)\s*\d+(?:\.\d+)?\s*倍/iu,
+  ],
 ];
 
 // Syndicated retail stock-picker story URLs (e.g., Barchart commentary republished via Yahoo Finance RSS)
@@ -606,6 +610,10 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
     )
     .replace(
       /(?:尽管|虽然)[^，,。|]{0,40}(?:销售额|营收|收入)[^，,。|]{0,24}(?:达|高达|超过|为)[^，,。|]{0,24}(?:[，,]|$)|\b(?:despite|amid)\s+(?:[$€£¥]?\d[\d,.]*\s*(?:trillion|billion|million|tn|bn|m|b)?\s+(?:in\s+)?)?(?:[a-z]+\s+){0,3}(?:sales|revenue|revenues)\b/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:with|on)\s+(?:just\s+|only\s+)?\d+(?:\.\d+)?\s*%\s+of\s+(?:its\s+|their\s+)?(?:revenues?|sales|earnings|profits?)\b|\bat\s+\d+(?:\.\d+)?\s*(?:x|times)\s+(?:forward\s+|trailing\s+)?(?:\d{4}\s+)?(?:earnings|revenues?|sales|ebitda)\b|(?:营收|收入|利润|净利润)(?:仅|只有|不足|占|仅为后者的).{0,12}\d+(?:\.\d+)?\s*[%％]|(?:市盈率|市销率)\s*\d+(?:\.\d+)?\s*倍/gi,
       ' ',
     );
   const isRoutineTaxFiling = (/\bpays?\s+(?:[$€£¥]?\d[\d,.]*\s*(?:million|billion|mn|bn|m|b)?\s+)?(?:[a-z]+\s+){0,2}tax(?:es)?\b|缴纳[^，,。|]{0,24}税/i.test(corpEarningsText))
