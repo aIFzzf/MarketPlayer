@@ -282,6 +282,24 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
+// Keep generic change verbs tied to tariffs within one clause, in either Chinese word order.
+function isTariffChange(text: string): boolean {
+  return /\b(?:cuts?|lower(?:s|ed)?|reduce[sd]?|ease[sd]?|adjust(?:s|ed)?)\s+(?:import\s+)?tariffs?\b/i.test(text)
+    || /(?:降低|下调|调降|削减|减免|豁免|调整)[\p{Script=Han}\d\s]{0,20}关税/u.test(text)
+    || /关税(?:税率|税目)?(?:[和及、]税目)?(?:将|被)?(?:[自从于][\d今明后年月日]{1,12}起?)?(?:进行|予以|作出|大幅)?(?:调整|下调|降低|调降|削减|减免|豁免)/u.test(text);
+}
+
+// Limit additional forecast cues to tariff policy. "May 1" can be an effective date.
+const TARIFF_OUTLOOK_RE = /\b(?:may|should|would)\s+(?:cut|lower|reduce|ease|adjust)\b|(?:预计|预期|可能|或)[\p{Script=Han}\d\s]{0,24}关税/iu;
+
+function isSpeculativeHeadline(headline: string): boolean {
+  return PUSH_SPECULATION_RE.test(headline)
+    || MACRO_COMMENTARY_SPECULATION_RE.test(headline)
+    || POLITICAL_CB_JAWBONING_RE.test(headline)
+    || (TARIFF_OUTLOOK_RE.test(headline) && isTariffChange(headline))
+    || (/\bcould\b/i.test(headline) && !DIRECT_LEADER_COULD_POLICY_RE.test(headline));
+}
+
 function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const rawText = headlines.join(' | ');
   const text = headlines.map(stripHeadlineDecorations).join(' | ');
@@ -330,8 +348,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
   const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
-    const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
+  const tariffChange = isTariffChange(text);
+  if (tariffChange || (geoSubject.test(text) && geoAction.test(text))) {
+    const isCriticalGeo = tariffChange || /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
       category: 'geopolitics_trade',
       baseScore: isCriticalGeo ? 84 : 78,
@@ -486,6 +505,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   }
 
   // Run baseline browser filter (with VIP bypass stripped so VIP must also pass noise checks)
+  const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
   const nonVipProbe: Partial<NewsItem> = {
     ...item,
     source: item.source === 'vip_social' ? 'wire' : item.source,
@@ -493,25 +513,21 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   };
   const baseCheck = qualityFilter.isHighSignalNews(nonVipProbe);
   if (!baseCheck.pass) {
+    // The baseline labels "Analysts say ..." as commentary even for explicit tariff forecasts.
+    const tariffForecast = baseCheck.reason === 'commentary_or_explainer'
+      && cleanedHeadlines.some(h => isTariffChange(h) && isSpeculativeHeadline(h));
     return {
       score: 15,
       tier: 'low',
       pushEligible: false,
-      rejectReason: baseCheck.reason || 'low_signal',
+      rejectReason: tariffForecast ? 'speculation' : baseCheck.reason || 'low_signal',
       sourceTier,
       authorityBonus,
     };
   }
 
   // Reject speculative headlines unless it's a direct leader/official export-policy quote using "could"
-  const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
-  const hasSpeculation = cleanedHeadlines.some(h =>
-    PUSH_SPECULATION_RE.test(h)
-    || MACRO_COMMENTARY_SPECULATION_RE.test(h)
-    || POLITICAL_CB_JAWBONING_RE.test(h)
-    || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),
-  );
-  if (hasSpeculation) {
+  if (cleanedHeadlines.some(isSpeculativeHeadline)) {
     return {
       score: 30,
       tier: 'low',

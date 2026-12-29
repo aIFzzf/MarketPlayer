@@ -382,6 +382,81 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Sovereign tariff cuts and tariff schedule adjustments', () => {
+  it.each([
+    '中国将于2027年1月1日起降低936项商品进口关税',
+    'China to cut import tariffs on 936 goods starting Jan. 1, 2027',
+    '中国下调部分商品进口关税',
+    '中国调降汽车进口关税',
+    '欧盟削减部分商品关税',
+    '中国减免部分设备进口关税',
+    '美国豁免部分商品进口关税',
+    '中国调整进口关税税目',
+    '中国部分商品进口关税下调',
+    '中国部分商品进口关税将自明年1月1日起降低',
+    'China reduces import tariffs on cars',
+    'US eases tariffs on steel',
+    'China adjusts import tariffs on machinery starting May 1',
+  ])('gives tariff policy full weight without a source bonus: %s', title => {
+    const scored = scoreNewsImportance({ source: 'seekingalpha', title });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score).toBeGreaterThanOrEqual(84);
+  });
+
+  it('treats the official tariff rate and schedule adjustment as critical', () => {
+    const scored = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '国务院关税税则委员会：自2027年1月1日起，对部分商品的进口关税税率和税目进行调整。',
+    });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score).toBeGreaterThanOrEqual(90);
+    expect(scored.tier).toBe('critical');
+  });
+
+  it('recognizes a US import tariff reduction', () => {
+    const scored = scoreNewsImportance({
+      source: 'reuters',
+      title: 'US lowers import tariffs on semiconductor equipment',
+    });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+  });
+
+  it.each([
+    '市场预计中国或将下调部分进口关税',
+    'Analysts say China could cut import tariffs next year',
+    '市场预计中国将下调部分进口关税',
+    '中国可能降低进口关税',
+    'China may cut import tariffs next year',
+  ])('rejects tariff speculation: %s', title => {
+    const scored = scoreNewsImportance({ source: 'reuters', title });
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.rejectReason).toBe('speculation');
+  });
+
+  it.each([
+    "Why tariff cuts won't save exporters",
+    '解读：进口关税调整背后的逻辑',
+  ])('rejects tariff commentary: %s', title => {
+    expect(scoreNewsImportance({ source: 'reuters', title }).pushEligible).toBe(false);
+  });
+
+  it.each([
+    '韩国拟调整个税最低两个税率档次的应税收入门槛',
+    '美国调整对俄制裁名单',
+    '中东空袭风险降低',
+    'US eases sanctions on oil producers',
+    '美国调整对俄制裁名单，进口关税维持不变',
+    '进口关税维持不变，企业下调商品价格',
+  ])('does not treat unrelated changes as tariff actions: %s', title => {
+    const scored = scoreNewsImportance({ source: 'wallstreetcn', title });
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.rejectReason).toBe('no_core_catalyst');
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {
