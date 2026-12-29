@@ -92,7 +92,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing|mag\s*7\s+voices|voices\s+this\s+week|charting\s+the\s+global\s+economy|world\s+economy\s+latest)\b|\bkept\s+(?:[a-z]+\s+){0,3}investors?\s+(?:glued|hooked|busy|guessing|watching|on\s+edge)\b|\bin\s+(?:christmas|thanksgiving|holiday)\s+week\b|\(\s*live\s+coverage\s*\)|(?:今年|20\d{2}\s*年)是.{0,24}(?:最糟糕|最好|表现最佳|表现最差)的一年|\b(?:worst|best)\s+year\s+since\b|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|绘制全球经济图[:：\s]?|世界经济最新动态[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|让.{0,12}投资者(?:在.{0,16}期间)?保持关注|(?:圣诞节|感恩节|假期)(?:期间|这一周).{0,12}(?:保持关注|热点盘点|一周回顾)/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing|mag\s*7\s+voices|voices\s+this\s+week|charting\s+the\s+global\s+economy|world\s+economy\s+latest)\b|\bkept\s+(?:[a-z]+\s+){0,3}investors?\s+(?:glued|hooked|busy|guessing|watching|on\s+edge)\b|\bin\s+(?:christmas|thanksgiving|holiday)\s+week\b|\(\s*live\s+coverage\s*\)|(?:今年|20\d{2}\s*年)是.{0,24}(?:最糟糕|最好|表现最佳|表现最差)的一年|\b(?:worst|best)\s+year\s+since\b|午评|早评|收评|(?:整点|半点)回顾[:：\s]?|盘前必读|早报|晚报|今日股市[:：\s]?|绘制全球经济图[:：\s]?|世界经济最新动态[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|让.{0,12}投资者(?:在.{0,16}期间)?保持关注|(?:圣诞节|感恩节|假期)(?:期间|这一周).{0,12}(?:保持关注|热点盘点|一周回顾)/i,
   ],
   [
     'routine_market_wrap',
@@ -118,7 +118,11 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'personal_finance_advice',
-    /(?:我的(?:妻子|丈夫|老公|老婆|父母|孩子)|我压力很大|谁是对的|该怎么办[？?]?$)|\b(?:my\s+(?:wife|husband|partner|fianc[eé]e?|kids)\s+wants?\s+to\s+buy|who['’]?s\s+right\??|dear\s+(?:penny|moneyist)|the\s+moneyist)\b/iu,
+    /(?:我的(?:妻子|丈夫|老公|老婆|父母|孩子)|我压力很大|谁是对的|该怎么办[？?]?$|改变你的(?:支付|赚钱|理财|借贷|存款|房贷)方式|影响你的(?:钱包|存款|房贷|信用卡))|\b(?:my\s+(?:wife|husband|partner|fianc[eé]e?|kids)\s+wants?\s+to\s+buy|who['’]?s\s+right\??|dear\s+(?:penny|moneyist)|the\s+moneyist|changes?\s+what\s+you\s+pay\s+and\s+earn(?:\s+on\s+money)?|what\s+(?:it|the\s+(?:fed|rate\s+hike|rate\s+cut))\s+means?\s+for\s+your\s+(?:wallet|savings|mortgage|money))\b/iu,
+  ],
+  [
+    'valuation_pundit_commentary',
+    /\b(?:still\s+)?looks?\s+(?:expensive|cheap|overvalued|undervalued|pricey|(?:above|below)\s+fair\s+value)\b|\bnot\s+even\s+the\s+(?:worst|best)\b.{0,30}\bstocks?\b|看起来(?:仍然|依然)?(?:昂贵|便宜|高估|低估|偏贵|偏高|偏低|(?:高于|低于)公允价值)|(?:甚至)?不是最(?:糟糕|差|好)的.{0,12}股/i,
   ],
   [
     'unnamed_listicle_clickbait',
@@ -288,13 +292,18 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|一周内|这周内?|本周内?|过去一周|本周(?:[，,]|\s*(?:累计)?(?:上涨|下跌|大涨|大跌|涨|跌|累涨|累跌))|累计(?:上涨|下跌|大涨|大跌)|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|20\d{2}\s*年(?:股价)?(?:累计)?(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌)|过去.{0,12}(?:跳跃|大涨|大跌)|(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌).{0,16}之前|(?:市场|股市).{0,8}(?:暴跌|大跌|下跌)\s*\d+(?:\.\d+)?[%％]\s*后|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+(?:a|one|the\s+past|the\s+last)\s+(?:week|month)|(?:this|for\s+the)\s+week|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year)|within\s+a\s+month|(?:up|down|gains?|losses?|falls?|drops?|rises?|surges?|soars?|plunges?)\s+\d+(?:\.\d+)?%\s+in\s+20\d{2}|(?:worst|best)\s+year\s+since|since\s+(?:its\s+)?ipo|cumulative(?:ly)?\s+(?:up|down|gains?|losses?|rose|fell)\s+(?:for|this)\s+the\s+week|after\s+\d+(?:\.\d+)?%\s+(?:market\s+)?(?:rout|selloff|drop|slump|crash|decline)|(?:preceded|before)\s+(?:a\s+|an\s+)?(?:\d+(?:\.\d+)?%\s+)?(?:[a-z]+\s+){0,2}(?:rally|surge|jump|drop|crash|selloff|rout|gain|decline))\b/i;
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|年初至今|今年以来|年内迄今|一周内|这周内?|本周内?|过去一周|本周(?:[，,]|\s*(?:累计)?(?:上涨|下跌|大涨|大跌|涨|跌|累涨|累跌))|累计(?:上涨|下跌|大涨|大跌)|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|20\d{2}\s*年(?:股价)?(?:累计)?(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌)|过去.{0,12}(?:跳跃|大涨|大跌)|(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌).{0,16}之前|(?:市场|股市).{0,8}(?:暴跌|大跌|下跌)\s*\d+(?:\.\d+)?[%％]\s*后|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+(?:a|one|the\s+past|the\s+last)\s+(?:week|month)|(?:this|for\s+the)\s+week|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year)|within\s+a\s+month|(?:up|down|gains?|losses?|falls?|drops?|rises?|surges?|soars?|plunges?)\s+\d+(?:\.\d+)?%\s+in\s+20\d{2}|(?:worst|best)\s+year\s+since|since\s+(?:its\s+)?ipo|cumulative(?:ly)?\s+(?:up|down|gains?|losses?|rose|fell)\s+(?:for|this)\s+the\s+week|after\s+\d+(?:\.\d+)?%\s+(?:market\s+)?(?:rout|selloff|drop|slump|crash|decline)|(?:preceded|before)\s+(?:a\s+|an\s+)?(?:\d+(?:\.\d+)?%\s+)?(?:[a-z]+\s+){0,2}(?:rally|surge|jump|drop|crash|selloff|rout|gain|decline))\b/i;
 
 const FORWARD_MOVE_TARGET_RE = /(?:在.{0,12}(?:上涨|下跌|涨幅|跌幅)\s*\d+(?:\.\d+)?[%％]\s*之前|\bahead\s+of\s+(?:a\s+)?\d+(?:\.\d+)?%\s+(?:[a-z]+\s+){0,2}(?:rally|surge|jump|gain|drop|fall|crash)\b)/i;
 
+// Strip trailing full-year/YTD move clauses before scanning for >=5% moves so secondary YTD context
+// does not mask a genuine intraday catalyst (while pure YTD recaps are stripped to zero moves).
+const TRAILING_MOVE_PHRASE_RE = /(?:今年(?:以来|内|已|累计)?|年初至今(?:已|累计)?)(?:上涨|下跌|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌)\s*(?:逾|超|近|超过)?\s*\d+(?:\.\d+)?[%％]|\b(?:is\s+|are\s+|has\s+)?(?:down|up|sinks?|plunged|surged|jumped|dropped|fell|rose|gained|lifted(?:\s+the\s+stock)?|slumped|tumbled|climbed|rallied)\s+(?:over\s+|more\s+than\s+|nearly\s+)?\d+(?:\.\d+)?%\s+(?:this\s+year|\bytd\b|year[- ]to[- ]date|so\s+far\s+this\s+year)\b|\bfollowing\s+(?:its|a)\s+\d+(?:\.\d+)?%\s+(?:run|rally|surge|slump|drop|gain)\b/gi;
+
 function hasMajorPriceMove5Pct(text: string): boolean {
   if (TRAILING_WINDOW_MOVE_RE.test(text) || FORWARD_MOVE_TARGET_RE.test(text)) return false;
-  return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
+  const stripped = text.replace(TRAILING_MOVE_PHRASE_RE, ' ');
+  return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(stripped);
 }
 
 const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
