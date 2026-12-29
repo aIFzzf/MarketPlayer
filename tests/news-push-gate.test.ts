@@ -382,6 +382,51 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('GDP releases and sovereign fiscal ratios', () => {
+  it.each([
+    ['wallstreetcn', '巴西财政部预计，2026年中央政府基本赤字将占GDP的0.6%，到2036年将转为占GDP 1.5%的盈余。 2026年公共债务总额将占国内生产总值的83.8%。'],
+    ['reuters', 'Brazil Finance Ministry projects 2026 primary deficit at 0.6% of GDP, swinging to 1.5% surplus by 2036'],
+    ['reuters', 'CBO projects US federal budget deficit at 6.2% of GDP in 2026'],
+    ['nikkei', '日本政府预计2026财年债务将占GDP的240%'],
+  ])('blocks fiscal projections from %s: %s', async (source, title) => {
+    const item = makeNews({ source, title, market: 'macro' });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'speculation' });
+    expect(priorityNews(item).pass).toBe(false);
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '基本赤字占GDP的0.6%，盈余占GDP 1.5%，公共债务占国内生产总值的83.8%',
+    'US budget deficit narrowed to 6.2% of GDP',
+    'Brazil debt-to-GDP ratio rises to 83.8%',
+    'US deficit-to-GDP ratio falls to 4.5%',
+    'Government spending as a share of GDP rises to 38%',
+  ])('ignores GDP used only as a denominator: %s', title => {
+    const scored = scoreNewsImportance({ source: 'reuters', title, market: 'macro' });
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).toBeUndefined();
+  });
+
+  it('does not promote a minor-economy release to top tier because it mentions a GDP ratio', () => {
+    const scored = scoreNewsImportance({
+      source: 'reuters', market: 'macro', title: 'Brazil retail sales rise 1.2%, debt stands at 83.8% of GDP',
+    });
+    expect(scored).toMatchObject({ pushEligible: false, coreEventCategory: 'macro_data' });
+  });
+
+  it.each([
+    ['wallstreetcn', '美国三季度实际GDP年化季环比初值增长2.8%，高于预期2.6%'],
+    ['reuters', 'US Q3 GDP grows 2.8% annualized, beating 2.6% estimate'],
+    ['wallstreetcn', '中国2026年GDP同比增长5.0%，高于市场预期'],
+    ['bloomberg', 'Eurozone Q4 GDP unexpectedly contracts 0.2% QoQ'],
+    ['reuters', 'US Q3 GDP grows 2.8%, budget deficit at 6.2% of GDP'],
+  ])('keeps GDP releases from %s: %s', (source, title) => {
+    const scored = scoreNewsImportance({ source, title, market: 'macro' });
+    expect(scored).toMatchObject({ pushEligible: true, coreEventCategory: 'macro_data', tier: 'critical' });
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {
