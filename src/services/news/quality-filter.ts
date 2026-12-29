@@ -306,15 +306,22 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 2. Major Macro Data Releases / Surprises
+  // Strip GDP shares and growth contributions locally so a separate GDP release can still match.
+  const macroMetricText = text
+    .replace(/占\s*(?:\p{Script=Han}{1,6}\s*)?(?:gdp\b|国内生产总值)\s*(?:增长\s*的|的?\s*(?:约|近|超)?\s*\d+(?:\.\d+)?\s*%)/giu, ' ')
+    .replace(/(?:\bgdp\b|国内生产总值)\s*(?:之比|的?(?:占比|比重|比例|比率|份额))(?:\s*(?:为|达|升至|降至)?\s*\d+(?:\.\d+)?\s*%)?/gi, ' ')
+    .replace(/\b(?:\d+(?:\.\d+)?\s*(?:%|percent)|share|percentage|proportion)\s+of\s+(?:(?:u\.?s\.?|[a-z]+['’]s)\s+)?gdp\b/gi, ' ')
+    .replace(/\b(?:debt|deficit)(?:[-\s]+to[-\s]+|\s*\/\s*)gdp\b(?:\s+ratio)?(?:\s+(?:(?:climbs?|rises?|falls?|drops?)\s+to|at|of|reaches?)\s+\d+(?:\.\d+)?\s*%)?/gi, ' ');
+
   // Keep ASCII macro acronyms strictly word-bounded (\b...\b also matches CJK-adjacent tokens like 美国CPI同比)
   // so substrings such as "dropping" or "snapping" never match "PPI".
   const concreteMacroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction)\b|非农|失业率|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
   const genericInflationMetric = /\binflation\b|通胀/i;
   const macroEvidence = /\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
   const concreteDataPrint = /\b(?:beats?|misses?|comes?\s+in|higher\s+than|lower\s+than|above\s+estimates?|below\s+estimates?|unexpectedly|surprises?|record\s+(?:low|high))\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\d+(?:\.\d+)?\s*(?:%|％|万|bps)/i;
-  if ((concreteMacroMetric.test(text) && macroEvidence.test(text))
-    || (genericInflationMetric.test(text) && concreteDataPrint.test(text))) {
-    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(text);
+  if ((concreteMacroMetric.test(macroMetricText) && macroEvidence.test(macroMetricText))
+    || (genericInflationMetric.test(macroMetricText) && concreteDataPrint.test(macroMetricText))) {
+    const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(macroMetricText);
     const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
     const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(text);
     const baseScore = isMinorEconomy && !isMajorEconomy && !isTopTierData

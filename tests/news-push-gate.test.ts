@@ -1072,6 +1072,37 @@ describe('Macro Acronym Boundary, Market Research PR & Pundit Noise Push Guard',
   });
 });
 
+describe('GDP releases and shares of GDP', () => {
+  it.each([
+    ['wallstreetcn', '国家统计局：2025年全国数字经济核心产业增加值占GDP比重为11.0%'],
+    ['wallstreetcn', '巴西财政部预计，2026年中央政府基本赤字将占GDP的0.6%，到2036年将转为占GDP 1.5%的盈余。 2026年公共债务总额将占国内生产总值的83.8%。'],
+    ['yahoo_finance_us', '人工智能投资占美国 GDP 增长的“接近一个百分点”。放慢速度会损害英伟达和经济'],
+    ['reuters', 'U.S. defense spending reaches 3.5% of GDP in 2026'],
+    ['bloomberg', 'Japan debt-to-GDP ratio climbs to 260%'],
+    ['reuters', 'China digital economy accounts for 11% of GDP in 2025'],
+    ['reuters', 'Defense spending rises as a share of GDP'],
+    ['wallstreetcn', '日本政府债务与GDP之比升至260%'],
+    ['reuters', 'Officials weigh inflation risks as defense spending reaches 3.5% of U.S. GDP'],
+    ['bloomberg', 'Japan weighs inflation risks as debt-to-GDP ratio climbs to 260%'],
+  ])('blocks GDP shares and ratios from %s: %s', (source, title) => {
+    const item = { source, title };
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).coreEventCategory).not.toBe('macro_data');
+  });
+
+  it.each([
+    ['wallstreetcn', '美国第三季度实际GDP年化季率初值录得2.8%，高于预期'],
+    ['wallstreetcn', '中国2026年三季度GDP同比增长4.8%'],
+    ['reuters', 'US Q3 GDP grows 2.8%, beating estimates'],
+    ['reuters', 'US Q3 GDP rises 3.1% even as AI investment accounts for 1% of GDP'],
+    ['wallstreetcn', '数字经济占GDP比重为11.0%，中国三季度GDP同比增长4.8%'],
+  ])('keeps GDP releases from %s: %s', (source, title) => {
+    const item = { source, title };
+    expect(priorityNews(item)).toMatchObject({ pass: true, category: 'macro' });
+    expect(scoreNewsImportance(item).coreEventCategory).toBe('macro_data');
+  });
+});
+
 describe('Push Gate Noise Leaks Guard (Regional CB Suffix, Jawboning, Listicles, Routine Index Open)', () => {
   const realLeakCases: Array<[string, Partial<NewsItem>]> = [
     [
