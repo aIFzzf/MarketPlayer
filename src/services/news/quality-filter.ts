@@ -373,6 +373,17 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
+// "invests in a $2B startup" and "投资20亿美元初创公司" describe the target.
+// An intervening action such as 入股 or 建设 instead signals how the money will be spent.
+const EN_TARGET_VALUATION_RE = /\b(?:in|into)\s+(?:(?:an?|the)\s+)?(?:us\$|\$|usd\s*)?\d+(?:\.\d+)?\s*(?:billion|bn|b)\b(?:\s+(?!(?:investment|in|into)\b)[a-z-]+){0,4}\s+(?:start[- ]?up|unicorn|company|firm)\b/gi;
+const ZH_TARGET_VALUATION_RE = /投资\s*\d+(?:\.\d+)?\s*亿美元\s*(?:估值|(?!(?:在|向|用于|投向|入股|收购|建设|建厂|设立|成立|支持))[\p{Script=Han}a-z]{0,10}\s*(?:初创公司|初创企业|独角兽|公司|企业))/giu;
+
+function hasOnlyTargetValuation(text: string): boolean {
+  // Preserve a separate large commitment, e.g. "invests $1B in a $2B startup".
+  const remaining = text.replace(EN_TARGET_VALUATION_RE, ' ').replace(ZH_TARGET_VALUATION_RE, ' ');
+  return remaining !== text && parseDollarSizeMillions(remaining) < 1000;
+}
+
 const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|年初至今|今年以来|年内迄今|一周内|这周内?|本周内?|过去一周|本周(?:[，,]|\s*(?:累计)?(?:上涨|下跌|大涨|大跌|涨|跌|累涨|累跌))|累计(?:上涨|下跌|大涨|大跌)|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|20\d{2}\s*年(?:股价)?(?:累计)?(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌)|过去.{0,12}(?:跳跃|大涨|大跌)|(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌).{0,16}之前|(?:市场|股市).{0,8}(?:暴跌|大跌|下跌)\s*\d+(?:\.\d+)?[%％]\s*后|(?:较|从|自|距)(?:历史|阶段)?(?:峰值|高点|最高点)|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+(?:a|one|the\s+past|the\s+last)\s+(?:week|month)|(?:this|for\s+the)\s+week|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year)|within\s+a\s+month|(?:up|down|gains?|losses?|falls?|drops?|rises?|surges?|soars?|plunges?)\s+\d+(?:\.\d+)?%\s+in\s+20\d{2}|(?:worst|best)\s+year\s+since|since\s+(?:its\s+)?ipo|cumulative(?:ly)?\s+(?:up|down|gains?|losses?|rose|fell)\s+(?:for|this)\s+the\s+week|after\s+\d+(?:\.\d+)?%\s+(?:market\s+)?(?:rout|selloff|drop|slump|crash|decline)|(?:preceded|before)\s+(?:a\s+|an\s+)?(?:\d+(?:\.\d+)?%\s+)?(?:[a-z]+\s+){0,2}(?:rally|surge|jump|drop|crash|selloff|rout|gain|decline)|(?:from|off|below)\s+(?:(?:its|all[- ]time|record|52[- ]week|the)\s+)?(?:peaks?|highs?))\b/i;
 
 const FORWARD_MOVE_TARGET_RE = /(?:在.{0,12}(?:上涨|下跌|涨幅|跌幅)\s*\d+(?:\.\d+)?[%％]\s*之前|\bahead\s+of\s+(?:a\s+)?\d+(?:\.\d+)?%\s+(?:[a-z]+\s+){0,2}(?:rally|surge|jump|gain|drop|fall|crash)\b)/i;
@@ -709,7 +720,8 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge
     && (/\binvest(?:s|ed|ing|ment)?\b|投资|建厂/i.test(text))
-    && (/\b(?:to\s+invest|invests?|announces?|commits?|plans?\s+to\s+build)\b|向.{0,24}投资|宣布.{0,12}投资|投资\s*\d/i.test(text));
+    && (/\b(?:to\s+invest|invests?|announces?|commits?|plans?\s+to\s+build)\b|向.{0,24}投资|宣布.{0,12}投资|投资\s*\d/i.test(text))
+    && !hasOnlyTargetValuation(text);
   if (majorCapexInvestment) {
     return {
       category: 'corporate_catalyst',
