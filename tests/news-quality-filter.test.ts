@@ -66,10 +66,58 @@ describe('high-signal news quality', () => {
       expect(isHighSignalNews({ title: 'Why company revenue could rise', source }).pass).toBe(false);
     });
 
-  it.each(['fool.com', 'seekingalpha.com', 'investorplace.com', 'tipranks.com', 'zacks.com', '247wallst.com'])(
+  it.each(['fool.com', 'seekingalpha.com', 'investorplace.com', 'tipranks.com', 'zacks.com', '247wallst.com', 'tikr.com'])(
     'recognizes retail opinion URL %s', domain => {
       expect(isHighSignalNews({ title: 'A compelling long-term investment', url: `https://${domain}/article` }).pass).toBe(false);
     });
+
+  it.each([
+    {
+      title: '如果我 50 多岁，这 3 个股息之王将成为我投资组合的核心',
+      content: 'If I Were in My 50s, These 3 Dividend Kings Would Be the Core of My Portfolio',
+      url: 'https://www.fool.com/investing/2026/12/26/if-i-were-in-my-50s-these-3-dividend-kings-would-be-the-core-of-my-portfolio/',
+    },
+    {
+      title: '迈克尔·伯里 (Michael Burry) 在一周内出售了他的 Nvidia 股份，转而在这支 AI 芯片股票中建立新的头寸',
+      content: "Michael Burry Sold His Nvidia Stake Within a Week, and He's Building a New Position in This AI Chip Stock Instead",
+      url: 'https://www.fool.com/investing/2026/12/26/michael-burry-sold-his-nvidia-stake-within-a-week/',
+    },
+    {
+      title: '博通的股息持续增长。它是最好的人工智能收益股吗？',
+      content: "Broadcom's Dividend Keeps Growing. Is It the Best AI Income Stock?",
+      url: 'https://www.fool.com/investing/2026/12/26/broadcoms-dividend-keeps-growing-is-it-the-best-ai-income-stock/',
+    },
+    {
+      title: '你应该像沃伦·巴菲特那样出售苹果股票吗？',
+      content: 'Should You Sell Apple Stock Like Warren Buffett Did?',
+      url: 'https://www.fool.com/investing/2026/12/26/should-you-sell-apple-stock-like-warren-buffett-did/',
+    },
+    {
+      title: '预测：这将是 2027 年表现最好的“七雄”股票（提示：不是 Nvidia）',
+      content: 'Prediction: This Will Be the Best-Performing "Magnificent Seven" Stock in 2027',
+      url: 'https://www.fool.com/investing/2026/12/25/prediction-this-will-be-the-best-performing-stock/',
+    },
+    {
+      title: 'UPS 支付 54 亿美元股息并刚刚订购 20 架波音 777。它的现金可以同时满足两者吗？',
+      content: 'UPS Pays $5.4 Billion in Dividends and Just Ordered 20 Boeing 777s. Can Its Cash Cover Both?',
+      url: 'https://www.tikr.com/blog/ups-pays-5-4-billion-in-dividends-and-just-ordered-20-boeing-777s',
+    },
+    {
+      title: 'Big Tech’s Buybacks Have Collapsed This Year. That Cash Is “Flowing Into the Microns,” per Josh Brown',
+      url: 'https://www.tikr.com/blog/big-techs-buybacks-have-collapsed',
+    },
+    {
+      title: 'Meta 的 Muse 网络正在 AI 代理上“运行其 FB 护城河剧本”。这对 Meta 的广告业务来说是个好消息',
+      url: 'https://www.tikr.com/blog/metas-muse-network-is-running-its-fb-moat-playbook',
+    },
+    {
+      title: '随着人工智能推动数据存储需求，希捷可能面临重大机遇',
+      content: 'Seagate Could Be Sitting on a Major Opportunity as AI Drives Demand for Data Storage',
+      url: 'https://247wallst.com/investing/2026/12/26/seagate-could-be-sitting-on-a-major-opportunity/',
+    },
+  ])('blocks retail blog clickbait and stock-picker commentary even when catalyst keywords appear: %j', item => {
+    expect(isHighSignalNews({ source: 'yahoo_finance_us', ...item }).pass).toBe(false);
+  });
 
   it.each(['MarketWatch', '市场观察'])(
     'rejects analyst sentiment from %s without blocking straight reporting', source => {
