@@ -6,6 +6,7 @@ import {
 } from '../src/db/queries';
 
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn() }));
+jest.mock('../src/utils/logger', () => ({ logger: {} }));
 
 beforeEach(() => {
   jest.resetAllMocks();
@@ -110,6 +111,13 @@ it('guards createNewsItem against same-source duplicate event revisions while ke
   expect(sql).toContain('r.revision = $11::text');
   expect(sql).toContain('existing.url = $5::text');
   expect(sql).toContain("INTERVAL '24 hours'");
+  const titleMatch = '(existing.title = $3::text OR existing.title = ANY($13::text[]))';
+  const compactSql = sql.replace(/\s+/g, ' ');
+  expect(compactSql).toContain(`${titleMatch} AND existing.created_at >= NOW() - INTERVAL '24 hours'`);
+  expect(compactSql).toContain(
+    `${titleMatch} AND existing.published_at >= $9::timestamptz - INTERVAL '24 hours' ` +
+    "AND existing.published_at <= $9::timestamptz + INTERVAL '24 hours'",
+  );
   expect(sql).toContain('ON CONFLICT (source, external_id) DO NOTHING');
   expect(params?.[0]).toBe('wsj');
   expect(params?.[9]).toMatch(/^[a-f0-9]{64}$/);
@@ -165,4 +173,60 @@ it('canonicalizes tracking params and still guards same-source URL/title duplica
   expect(sql).toContain('WHERE NOT EXISTS');
   expect(sql).toContain('existing.url = $5::text');
   expect(sql).toContain("existing.created_at >= NOW() - INTERVAL '24 hours'");
+});
+
+describe('same-source market-board reposts', () => {
+  const rareEarth = '稀土永磁概念震荡拉升，大地熊涨超10%，国机通用、英洛华、银河磁体、中科三环、中科磁业等跟涨。';
+  const zhipu = '智谱午后跌幅扩大至10%。';
+
+  async function insert(title: string, market: 'a' | 'hk', externalId: string) {
+    await createNewsItem({
+      source: 'wallstreetcn', title, market, externalId,
+      url: `https://wallstreetcn.com/livenews/${externalId}`,
+      publishedAt: new Date('2026-12-18T06:00:00Z'),
+    });
+    const [, params] = jest.mocked(queryOne).mock.calls.at(-1)!;
+    return { key: params![9], lock: params![11], variants: params![12] };
+  }
+
+  it.each([
+    { first: rareEarth, firstMarket: 'a', second: 'A股' + rareEarth, secondMarket: 'a' },
+    { first: 'A股' + rareEarth, firstMarket: 'a', second: rareEarth, secondMarket: 'a' },
+    { first: zhipu, firstMarket: 'a', second: '港股' + zhipu, secondMarket: 'hk' },
+    { first: '港股' + zhipu, firstMarket: 'hk', second: zhipu, secondMarket: 'a' },
+  ] as const)('locks and matches a repost of $first', async ({ first, firstMarket, second, secondMarket }) => {
+    const original = await insert(first, firstMarket, '101');
+    const repost = await insert(second, secondMarket, '102');
+    expect(repost.variants).toContain(first);
+    expect(repost.lock).toBe(original.lock);
+    if (firstMarket !== secondMarket) {
+      expect(repost.lock).toBe('wallstreetcn|智谱午后跌幅扩大至10%');
+      expect(repost.key).not.toBe(original.key);
+    }
+  });
+
+  it('shares the lock but keeps distinct event keys when the prefix disagrees with the market', async () => {
+    const bare = await insert(zhipu, 'a', '101');
+    const prefixed = await insert('美股' + zhipu, 'a', '102');
+    expect(prefixed.variants).toContain(zhipu);
+    expect(prefixed.lock).toBe(bare.lock);
+    expect(prefixed.key).not.toBe(bare.key);
+  });
+
+  it('does not match one explicit board against another', async () => {
+    const title = '三大指数集体高开涨超1%';
+    const a = await insert('A股' + title, 'a', '101');
+    const hk = await insert('港股' + title, 'hk', '102');
+    expect(a.variants).toEqual(['A股' + title, title]);
+    expect(hk.variants).toEqual(['港股' + title, title]);
+    expect(a.key).not.toBe(hk.key);
+  });
+
+  it('keeps short headlines separate in both the title checks and the lock', async () => {
+    const bare = await insert('午后大涨', 'a', '101');
+    const prefixed = await insert('A股午后大涨', 'a', '102');
+    expect(bare.variants).toEqual(['午后大涨']);
+    expect(prefixed.variants).toEqual(['A股午后大涨']);
+    expect(prefixed.lock).not.toBe(bare.lock);
+  });
 });
