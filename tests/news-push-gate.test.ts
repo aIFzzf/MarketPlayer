@@ -382,6 +382,50 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('RMB corporate investment and deal size', () => {
+  it.each([
+    ['wallstreetcn', 'TCL中环：控股子公司拟投资约82亿元建设集成电路用半导体大硅片及其配套合肥项目'],
+    ['eastmoney', 'TCL中环：子公司拟82亿元投建合肥集成电路用半导体大硅片项目'],
+    ['wallstreetcn', 'TCL中环：子公司拟82亿元投建合肥大硅片项目并设31亿元合资公司'],
+    ['wallstreetcn', '东威科技：签订设备采购合同，金额72亿元'],
+  ])('promotes [%s] %s as a corporate catalyst', (source, title) => {
+    const item = { source, title };
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'corporate_catalyst',
+    });
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it.each(['72亿元', '约 72.5 亿元', '不超过82亿元', '不超82亿元', '超82亿元', '逾82亿元', '近82亿元', '10亿美元'])(
+    'recognizes 投资%s at or above the $1B threshold', amount => {
+      const title = `某公司：拟投资${amount}建设新工厂`;
+      expect(scoreNewsImportance({ source: 'wallstreetcn', title })).toMatchObject({
+        pushEligible: true,
+        coreEventCategory: 'corporate_catalyst',
+      });
+    },
+  );
+
+  it.each([
+    ['wallstreetcn', '生益科技：全资子公司拟投资约68.8亿元建设苏州生益第二工厂项目'],
+    ['wallstreetcn', '粤电力A：拟定增募资不超过50亿元，用于汕尾电厂二期扩建工程及补充流动资金'],
+    ['eastmoney', '欧派家居：2027年拟使用不超过160亿元闲置自有资金进行现金管理'],
+    ['wallstreetcn', '北京今年涉宅用地出让收官：全年土地出让金1095.5亿元'],
+    ['wallstreetcn', '某公司：拟投资71.99亿元建设新工厂'],
+    ['eastmoney', '某公司：拟50亿元投建新工厂并设31亿元合资公司'],
+  ])('keeps small or non-catalyst announcements out of pushes: [%s] %s', (source, title) => {
+    const item = { source, title };
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each(['9.99亿美元', '82亿港元', '82亿欧元', '82亿日元'])('does not count %s as a qualifying amount', amount => {
+    const title = `某公司：拟投资${amount}建设新工厂`;
+    expect(scoreNewsImportance({ source: 'wallstreetcn', title }).pushEligible).toBe(false);
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {

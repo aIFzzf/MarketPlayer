@@ -191,6 +191,8 @@ function extractPriorityHeadlines(item: Partial<NewsItem>): string[] {
   return [title, original].filter((v): v is string => Boolean(v));
 }
 
+const RMB_PER_USD = 7.2; // Fixed estimate for the push gate: 72亿元 = $1B.
+
 function parseDollarSizeMillions(text: string): number {
   let maxMillions = 0;
   const normalized = (text || '').normalize('NFKC');
@@ -212,6 +214,10 @@ function parseDollarSizeMillions(text: string): number {
   }
   for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万美元/g)) {
     const millions = Number(m[1]) / 100;
+    if (millions > maxMillions) maxMillions = millions;
+  }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿元/g)) {
+    const millions = Number(m[1]) * 100 / RMB_PER_USD;
     if (millions > maxMillions) maxMillions = millions;
   }
   return maxMillions;
@@ -404,8 +410,11 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const sovereignInvestmentPledge = /(?:部长|总理|总统|minister|goyal).{0,24}(?:表示|称|says)|(?:加拿大|印度|沙特|阿联酋|卡塔尔|韩国|日本|中国|美国|欧盟|英国).{0,12}(?:承诺|宣布).{0,16}投资/i.test(text);
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge
-    && (/\binvest(?:s|ed|ing|ment)?\b|投资|建厂/i.test(text))
-    && (/\b(?:to\s+invest|invests?|announces?|commits?|plans?\s+to\s+build)\b|向.{0,24}投资|宣布.{0,12}投资|投资\s*\d/i.test(text));
+    && (
+      /投建|向.{0,24}投资|宣布.{0,12}投资|投资(?:\s*(?:约|不超过?|超过?|逾|近))?\s*\d/.test(text)
+      || (/\binvest(?:s|ed|ing|ment)?\b|投资|建厂/i.test(text)
+        && /\b(?:to\s+invest|invests?|announces?|commits?|plans?\s+to\s+build)\b/i.test(text))
+    );
   if (majorCapexInvestment) {
     return {
       category: 'corporate_catalyst',
