@@ -26,9 +26,9 @@ export function extractBracketedLeadHeadline(rawText: string): string | null {
 }
 
 // Trailing outlet/publisher suffixes common in Google News, Yahoo, and syndicated RSS feeds.
-const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo\s+finance|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|wral|fx\s*news\s*group|路透社?|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|密苏里州)\s*$/iu;
+const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo\s+finance|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|wral|fx\s*news\s*group|路透社?|路透中文网|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|密苏里州|《?南华早报》?|《?联合早报》?|《?日经亚洲》?)\s*$/iu;
 const PIPE_COMMENT_TAIL_RE = /\s*[|｜]\s*(?:通过\s+ANC\s*24\/7.*|links?\s+to\s+full\s+story.*|[^|｜]{2,60})$/iu;
-const GENERIC_PUBLISHER_DASH_RE = /\s+[-–—]\s+([A-Za-z0-9\u4e00-\u9fff.'&/ ]{2,42})$/u;
+const GENERIC_PUBLISHER_DASH_RE = /\s+[-–—]\s+(《?[A-Za-z0-9\u4e00-\u9fff.'&/ ]{2,42}》?)$/u;
 const BY_AUTHOR_TAIL_RE = /\s+by\s+[A-Za-z0-9_.-]{2,32}\s*$/i;
 
 export function stripHeadlineDecorations(rawTitle: string): string {
@@ -59,9 +59,11 @@ export function stripHeadlineDecorations(rawTitle: string): string {
       if (m) {
         const tail = m[1].trim();
         const prefix = next.slice(0, m.index).trim();
-        // Only strip trailing " - Outlet" when prefix is a full headline and tail doesn't look like financial data
+        // Only strip trailing " - Outlet" when prefix is a full headline and tail doesn't look like financial data or a cited bill/report
         const tailLooksLikeData = /[%％$€£¥]|billion|million|trillion|bps|基点|亿|万|\d+\.\d+/i.test(tail);
-        if (prefix.length >= 10 && !tailLooksLikeData && tail.split(/\s+/).length <= 5) {
+        const hasBalancedGuillemets = (!tail.includes('《') && !tail.includes('》')) || /^《[^《》]+》$/u.test(tail);
+        const looksLikeDocumentTitle = /^《.*(?:法案|报告|白皮书|条约|协议|条例|指南|纲要|20\d{2}).*》$/u.test(tail);
+        if (prefix.length >= 10 && !tailLooksLikeData && hasBalancedGuillemets && !looksLikeDocumentTitle && tail.split(/\s+/).length <= 5) {
           next = prefix;
         }
       }
@@ -126,6 +128,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['russia', /\brussia(?:n)?\b|俄罗斯|俄方/i],
   ['ukraine', /\bukrain(?:e|ian)\b|乌克兰/i],
   ['taiwan', /\btaiwan(?:ese)?\b|台湾/i],
+  ['singapore', /\bsingapore(?:an)?\b|新加坡/i],
 
   // Central banks / Institutions
   ['fed', /\b(?:federal\s+reserve|fomc|fed)\b|美联储|联储|议息/i],
@@ -162,6 +165,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['gold', /\b(?:gold|bullion|xau(?:usd)?)\b|黄金/i],
   ['oil', /\b(?:crude|oil|brent|wti)\b|原油|石油/i],
   ['sp500', /\b(?:s&p\s*500|sp500|spy)\b|标普\s*500|标准普尔\s*500/i],
+  ['hk_stocks', /\b(?:hong\s+kong\s+(?:stocks?|shares?|equities|market)|hang\s+seng|\bhsi\b)\b|香港股市|港股|恒生指数|恒指/i],
 
   // Core Catalysts / Actions
   ['ai', /\b(?:artificial\s+intelligence|ai)\b|人工智能/i],
@@ -198,6 +202,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['buyback', /\b(?:buybacks?|share\s+repurchases?)\b|回购/i],
   ['dividend', /\bdividends?\b|分红|派息/i],
   ['antitrust', /\b(?:antitrust|doj|ftc)\b|反垄断|立案调查|(?:被|遭)(?:中国)?证监会立案|(?:中国)?证监会决定对.{0,24}立案|收到(?:中国)?证监会.{0,16}《?立案告知书》?/i],
+  ['criminal_charges', /\b(?:criminal\s+charges?|charg(?:e[sd]?|ing)|indict(?:s|ed|ing|ment)?|prosecut(?:e[sd]?|ing|ors?))\b|刑事指控|指控|起诉/i],
+  ['financial_crime', /\b(?:financial\s+crimes?|criminal\s+proceeds?|money\s+laundering|illicit\s+proceeds?)\b|金融犯罪|犯罪所得|洗钱/i],
   ['delisting', /\bdelist(?:ed|ing)?\b|退市|终止上市(?!辅导)/i],
   ['control_change', /控制权变更|实际控制人(?:发生|拟)?变更|\bchange\s+of\s+control\b/i],
   ['trading_halt', /停牌(?!提示)|暂停交易|\btrading\s+halt(?:ed)?\b|\bhalted\s+trading\b/i],
@@ -279,6 +285,7 @@ export interface SemanticFingerprint {
   bracketedLeadTitle?: string | null;
   canonicalTokens: string[];
   lexicalTokens: string[];
+  unmappedLatinTokens?: string[];
   numericSignatures: string[];
   macroRelease?: MacroReleaseSignature | null;
   isPreview?: boolean;
@@ -444,6 +451,36 @@ export function extractMacroReleaseSignature(cleaned: string): MacroReleaseSigna
   };
 }
 
+const MAPPED_SUBJECT_TOKENS = new Set([
+  'trump', 'xi', 'powell', 'warsh', 'musk', 'bessent', 'lagarde', 'ueda',
+  'fed', 'ecb', 'boj', 'pboc', 'boe', 'opec', 'sec', 'fda',
+  'nvda', 'aapl', 'tsla', 'msft', 'googl', 'meta', 'amzn', 'tsmc', 'amd', 'asml', 'tencent', 'baba',
+  'btc', 'eth', 'gold', 'oil', 'sp500', 'hk_stocks',
+]);
+
+function isEnforcementOnlyFingerprint(canonicalTokens: readonly string[]): boolean {
+  return canonicalTokens.includes('criminal_charges') || canonicalTokens.includes('financial_crime');
+}
+
+function hasSharedMappedSubject(tokensA: readonly string[], tokensB: readonly string[]): boolean {
+  const setB = new Set(tokensB);
+  return tokensA.some(token => MAPPED_SUBJECT_TOKENS.has(token) && setB.has(token));
+}
+
+function hasUnmappedEntityConflict(entitiesA: readonly string[], entitiesB: readonly string[]): boolean {
+  if (!entitiesA.length || !entitiesB.length) return false;
+  const setB = new Set(entitiesB);
+  return !entitiesA.some(entity => setB.has(entity));
+}
+
+function hasEnforcementEntityConflict(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  if (!isEnforcementOnlyFingerprint(a.canonicalTokens) || !isEnforcementOnlyFingerprint(b.canonicalTokens)) {
+    return false;
+  }
+  if (hasSharedMappedSubject(a.canonicalTokens, b.canonicalTokens)) return false;
+  return hasUnmappedEntityConflict(a.unmappedLatinTokens ?? [], b.unmappedLatinTokens ?? []);
+}
+
 export function extractNumericSignatures(text: string): string[] {
   const normalized = (text || '').normalize('NFKC').toLowerCase();
   const sigs = new Set<string>();
@@ -525,9 +562,15 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
 
   // Extract lexical tokens (English words >= 3 chars + CJK 2-grams) for fallback similarity
   const lexicalSet = new Set<string>();
+  const unmappedLatinSet = new Set<string>();
   const enWords = normalizedTitle.match(/[a-z][a-z0-9]{2,}/g) || [];
   for (const w of enWords) {
-    if (!STOP_WORDS.has(w)) lexicalSet.add(w);
+    if (!STOP_WORDS.has(w)) {
+      lexicalSet.add(w);
+      if (!BILINGUAL_CONCEPT_RULES.some(([, pattern]) => pattern.test(w))) {
+        unmappedLatinSet.add(w);
+      }
+    }
   }
   const cjkChunks = cleaned.match(/[\u4e00-\u9fff]{2,}/g) || [];
   for (const chunk of cjkChunks) {
@@ -538,6 +581,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
 
   const canonicalTokens = [...canonicalSet].sort();
   const lexicalTokens = [...lexicalSet].sort();
+  const unmappedLatinTokens = [...unmappedLatinSet].sort();
   const numericSignatures = extractNumericSignatures(cleaned);
   const macroRelease = extractMacroReleaseSignature(cleaned);
 
@@ -558,6 +602,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
     bracketedLeadTitle,
     canonicalTokens,
     lexicalTokens,
+    unmappedLatinTokens,
     numericSignatures,
     macroRelease,
     isPreview,
@@ -724,6 +769,7 @@ export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFin
   if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return 0;
   if (hasDisjointCorporateEntities(a, b)) return 0;
   if (hasConflictingEventFraming(a, b)) return 0;
+  if (hasEnforcementEntityConflict(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
   const canonicalJaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
   const lexicalJaccard = jaccardSimilarity(a.lexicalTokens, b.lexicalTokens);
@@ -742,6 +788,7 @@ export function areSemanticallyDuplicate(
   if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return false;
   if (hasDisjointCorporateEntities(a, b)) return false;
   if (hasConflictingEventFraming(a, b)) return false;
+  if (hasEnforcementEntityConflict(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
 
   const leadA = a.bracketedLeadTitle ?? (a.normalizedTitle.length >= 6 ? a.normalizedTitle : null);
@@ -965,8 +1012,13 @@ export async function claimSemanticEvent(
     // 2. Check Redis exact keys + persisted fuzzy semantic window (survives restarts and multi-worker deployments)
     if (hasRedisSemanticClient()) {
       try {
+        const skipExactFpInRedis =
+          fp.canonicalTokens.length >= 3
+          && isEnforcementOnlyFingerprint(fp.canonicalTokens)
+          && !fp.canonicalTokens.some(token => MAPPED_SUBJECT_TOKENS.has(token));
+
         const redisKeys: string[] = [];
-        if (fp.fingerprintKey) redisKeys.push(`news:sem:${scope}:${fp.fingerprintKey}`);
+        if (fp.fingerprintKey && !skipExactFpInRedis) redisKeys.push(`news:sem:${scope}:${fp.fingerprintKey}`);
         if (eventKey) redisKeys.push(`news:evkey:${scope}:${eventKey}`);
 
         for (const key of redisKeys) {
@@ -981,15 +1033,49 @@ export async function claimSemanticEvent(
           return false;
         }
 
-        const bucketWrites: Array<[string, string]> = [];
+        let canonRedisKey: string | null = null;
+        let seenCanonEntries: Array<{ sigs: string[]; entities: string[] }> = [];
         if (fp.canonicalTokens.length >= 3) {
           const canonHash = digest(['sem-canon:v1', fp.canonicalTokens, Boolean(fp.isPreview)]);
-          const canonKey = `news:sem:${scope}:c:${canonHash}`;
-          const canonCheck = await checkFigureBucket(canonKey, fp.numericSignatures);
-          if (canonCheck.duplicate) return false;
-          bucketWrites.push([canonKey, canonCheck.nextPayload]);
+          canonRedisKey = `news:sem:${scope}:c:${canonHash}`;
+          const rawCanon = await redisClient.get(canonRedisKey);
+          if (rawCanon) {
+            try {
+              const parsed = JSON.parse(rawCanon) as unknown;
+              if (Array.isArray(parsed)) {
+                seenCanonEntries = parsed.flatMap(entry => {
+                  if (Array.isArray(entry) && entry.every(item => typeof item === 'string')) {
+                    return [{ sigs: entry, entities: [] }];
+                  }
+                  if (
+                    entry
+                    && typeof entry === 'object'
+                    && Array.isArray((entry as { sigs?: unknown }).sigs)
+                    && (entry as { sigs: unknown[] }).sigs.every(item => typeof item === 'string')
+                  ) {
+                    const entities = Array.isArray((entry as { entities?: unknown }).entities)
+                      ? (entry as { entities: unknown[] }).entities.filter((item): item is string => typeof item === 'string')
+                      : [];
+                    return [{ sigs: (entry as { sigs: string[] }).sigs, entities }];
+                  }
+                  return [];
+                });
+                const entities = fp.unmappedLatinTokens ?? [];
+                const enforceEntityMatch = isEnforcementOnlyFingerprint(fp.canonicalTokens)
+                  && !fp.canonicalTokens.some(token => MAPPED_SUBJECT_TOKENS.has(token));
+                if (seenCanonEntries.some(prev =>
+                  !areFigureSetsConflicting(fp.numericSignatures, prev.sigs)
+                  && (!enforceEntityMatch || !hasUnmappedEntityConflict(entities, prev.entities)))) {
+                  return false;
+                }
+              }
+            } catch {
+              // Ignore malformed Redis entry and overwrite cleanly below.
+            }
+          }
         }
 
+        const bucketWrites: Array<[string, string]> = [];
         const leadKey = fp.bracketedLeadTitle ?? (fp.normalizedTitle.length >= 6 ? fp.normalizedTitle : null);
         if (leadKey) {
           const leadHash = digest(['sem-lead:v1', leadKey, Boolean(fp.isPreview)]);
@@ -1031,6 +1117,13 @@ export async function claimSemanticEvent(
 
         for (const key of redisKeys) {
           await redisClient.setEx(key, ttlSeconds, '1');
+        }
+        if (canonRedisKey) {
+          const nextCanonEntries = [
+            ...seenCanonEntries,
+            { sigs: fp.numericSignatures, entities: fp.unmappedLatinTokens ?? [] },
+          ].slice(-10);
+          await redisClient.setEx(canonRedisKey, ttlSeconds, JSON.stringify(nextCanonEntries));
         }
         for (const [bucketKey, payload] of bucketWrites) {
           await redisClient.setEx(bucketKey, ttlSeconds, payload);

@@ -55,3 +55,19 @@ describe('market-board headline prefixes', () => {
     expect(stripLeadingMarketPrefix(prefixed, 'a')).toBe(prefixed);
   });
 });
+it('strips guillemet-wrapped Chinese publisher tails in newsIdentity', () => {
+  const base = newsIdentity({
+    market: 'hk',
+    symbols: [],
+    title: '美国对北京芯片的限制令香港股市下跌',
+    publishedAt: new Date('2026-12-28T05:00:07Z'),
+  });
+  const withTail = newsIdentity({
+    market: 'hk',
+    symbols: [],
+    title: '美国对北京芯片的限制令香港股市下跌 - 《南华早报》',
+    publishedAt: new Date('2026-12-28T05:00:07Z'),
+  });
+  expect(base).not.toBeNull();
+  expect(withTail).toEqual(base);
+});

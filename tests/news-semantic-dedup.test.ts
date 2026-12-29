@@ -16,6 +16,7 @@ import {
   buildSemanticFingerprint,
   claimSemanticEvent,
   resetSemanticDedupCacheForTests,
+  stripHeadlineDecorations,
 } from '../src/services/news/event';
 
 describe('Semantic event deduplication and figure conflict detection', () => {
@@ -667,5 +668,69 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     };
     expect(areSemanticallyDuplicate(variants[0], signedBill)).toBe(false);
     expect(areSemanticallyDuplicate(variants[0], unrelatedBill)).toBe(false);
+  });
+
+  it('strips guillemet-wrapped Chinese publisher tails without stripping cited bill titles, and deduplicates SCMP vs Google News variants', () => {
+    expect(stripHeadlineDecorations('美国对北京的芯片管制令香港股市下跌并颠覆中国市场的反弹 - 《南华早报》'))
+      .toBe('美国对北京的芯片管制令香港股市下跌并颠覆中国市场的反弹');
+    expect(stripHeadlineDecorations('美元坚挺、美联储加息押注打压金价下滑 - 路透中文网'))
+      .toBe('美元坚挺、美联储加息押注打压金价下滑');
+    expect(stripHeadlineDecorations('美国总统拒绝签署 - 《2026年出口管制现代化法案》'))
+      .toBe('美国总统拒绝签署 - 《2026年出口管制现代化法案》');
+
+    const scmp = {
+      source: 'scmp',
+      title: '美国对北京芯片的限制令港股下跌并颠覆中国市场的反弹',
+    };
+    const googleNewsScmp = {
+      source: 'google_news',
+      title: '美国对北京的芯片管制令香港股市下跌并颠覆中国市场的反弹 - 《南华早报》',
+    };
+    expect(buildSemanticFingerprint(scmp).canonicalTokens).toEqual(
+      expect.arrayContaining(['china', 'chip', 'hk_stocks', 'restriction', 'us']),
+    );
+    expect(areSemanticallyDuplicate(scmp, googleNewsScmp)).toBe(true);
+  });
+
+  it('deduplicates cross-source bilingual enforcement charges for the same entity while separating distinct entities in Redis and memory', async () => {
+    const yahooProceeds = {
+      source: 'yahoo_finance_us',
+      title: '新加坡指控 Megaspeed 涉嫌处理犯罪所得',
+    };
+    const cnbcNvidiaCustomer = {
+      source: 'cnbc',
+      title: '新加坡指控 Nvidia 前客户 Megaspeed 涉嫌犯罪所得逾 1.62 亿美元',
+    };
+    const yahooFinancialCrimes = {
+      source: 'yahoo_finance_us',
+      title: '新加坡指控Megaspeed犯有金融犯罪',
+    };
+    const englishVariant = {
+      source: 'reuters',
+      title: 'Singapore charges Megaspeed over alleged handling of criminal proceeds - Reuters',
+    };
+    const distinctCompanyCn = {
+      source: 'yahoo_finance_us',
+      title: '新加坡指控 Wirecard 涉嫌金融犯罪',
+    };
+    const distinctCompanyEn = {
+      source: 'reuters',
+      title: 'Singapore charges Wirecard with financial crimes',
+    };
+
+    expect(areSemanticallyDuplicate(yahooProceeds, cnbcNvidiaCustomer)).toBe(true);
+    expect(areSemanticallyDuplicate(yahooProceeds, yahooFinancialCrimes)).toBe(true);
+    expect(areSemanticallyDuplicate(yahooProceeds, englishVariant)).toBe(true);
+    expect(areSemanticallyDuplicate(yahooProceeds, distinctCompanyCn)).toBe(false);
+    expect(areSemanticallyDuplicate(englishVariant, distinctCompanyEn)).toBe(false);
+
+    expect(await claimSemanticEvent('queue', yahooProceeds)).toBe(true);
+    expect(await claimSemanticEvent('queue', cnbcNvidiaCustomer)).toBe(false);
+
+    // After process restart (Redis-only state), same-entity variants must stay blocked while a distinct entity passes.
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('queue', yahooFinancialCrimes)).toBe(false);
+    expect(await claimSemanticEvent('queue', englishVariant)).toBe(false);
+    expect(await claimSemanticEvent('queue', distinctCompanyCn)).toBe(true);
   });
 });
