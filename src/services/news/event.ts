@@ -170,6 +170,9 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
   ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?|curb(?:s|ed|ing)?|limit(?:s|ed|ing)?)\b|禁令|管制|限制|遏制|叫停|勒令停止|停止.{0,8}销售/i],
+  ['legislation', /\b(?:bills?|legislations?|statutes?)\b|法案|立法/i],
+  ['wont_sign', /\b(?:won['’]?t|will\s+not|refuses?\s+to|declines?\s+to)\s+sign\b|\bwithout\s+(?:his|her|the\s+president['’]?s)?\s*signature\b|不会签署|不签署|拒绝签署|无需(?:他|总统)?签署|没有(?:他)?签字|不签字/i],
+  ['become_law', /\bbecome\s+law\b|\blet\s+(?:it|.{0,30}\bbill)\s+(?:become\s+law|advance)\b|(?:即可|让它|将)?成为法律|允许.{0,16}立法继续推进/i],
   ['court', /\b(?:court|judge|ruling|ordered)\b|法院|裁定|勒令/i],
   ['order_cut', /\b(?:cut(?:s|ting)?|slash(?:es|ing)?|reduc(?:e[sd]?|ing)|cancel(?:s|led|ing)?)\s+(?:[\w-]+\s+){0,3}orders?\b|(?:砍|削减|削減|缩减|縮減|取消).{0,16}(?:订单|訂單|长单|長單)/i],
   ['trading_halt', /\b(?:trading\s+halt(?:ed)?|halt(?:s|ed)?\s+trading|suspend(?:s|ed|ing)?\s+trading)\b|停牌|复牌|復牌/i],
@@ -221,6 +224,8 @@ const STOP_WORDS = new Set([
 
 const PREVIEW_OR_REMINDER_RE =
   /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
+const SIGNED_LAW_RE =
+  /\b(?:signs?|signed|signing)\b.{0,40}\b(?:bills?|legislations?|acts?|into\s+law)\b|签署.{0,20}(?:法案|立法|成为法律)/i;
 
 const CORPORATE_ENTITY_TOKENS = new Set([
   'nvda', 'aapl', 'tsla', 'msft', 'googl', 'meta', 'amzn', 'tsmc', 'amd',
@@ -514,6 +519,9 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
   if (issuerPrefix) {
     canonicalSet.add(`issuer:${issuerPrefix}`);
   }
+  if (!canonicalSet.has('wont_sign') && SIGNED_LAW_RE.test(cleaned)) {
+    canonicalSet.add('signed_law');
+  }
 
   // Extract lexical tokens (English words >= 3 chars + CJK 2-grams) for fallback similarity
   const lexicalSet = new Set<string>();
@@ -702,11 +710,18 @@ function hasConflictingEventFraming(a: SemanticFingerprint, b: SemanticFingerpri
   return [...POLICY_ONLY_TOKENS].some(token => nonMergerSet.has(token));
 }
 
+function hasConflictingLegislativeOutcome(a: SemanticFingerprint, b: SemanticFingerprint): boolean {
+  const aWontSign = a.canonicalTokens.includes('wont_sign');
+  const bWontSign = b.canonicalTokens.includes('wont_sign');
+  const aSigned = a.canonicalTokens.includes('signed_law');
+  const bSigned = b.canonicalTokens.includes('signed_law');
+  return (aWontSign && bSigned) || (bWontSign && aSigned);
+}
+
 export function computeSemanticSimilarity(a: SemanticFingerprint, b: SemanticFingerprint): number {
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return 0;
   if (areMacroReleasesDuplicate(a, b)) return 1;
-  if (hasConflictingFigures(a, b)) return 0;
-  if (hasDisjointCorporateEntities(a, b)) return 0;
+  if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return 0;
   if (hasDisjointCorporateEntities(a, b)) return 0;
   if (hasConflictingEventFraming(a, b)) return 0;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return 1;
@@ -724,8 +739,7 @@ export function areSemanticallyDuplicate(
 
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
   if (areMacroReleasesDuplicate(a, b)) return true;
-  if (hasConflictingFigures(a, b)) return false;
-  if (hasDisjointCorporateEntities(a, b)) return false;
+  if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return false;
   if (hasDisjointCorporateEntities(a, b)) return false;
   if (hasConflictingEventFraming(a, b)) return false;
   if (a.fingerprintKey && b.fingerprintKey && a.fingerprintKey === b.fingerprintKey) return true;
@@ -740,8 +754,17 @@ export function areSemanticallyDuplicate(
     const jaccard = jaccardSimilarity(a.canonicalTokens, b.canonicalTokens);
     if (jaccard >= 0.65) return true;
     const overlap = overlapCoefficient(a.canonicalTokens, b.canonicalTokens);
-    const sharedCount = a.canonicalTokens.filter(t => b.canonicalTokens.includes(t)).length;
-    if (sharedCount >= 3 && overlap >= 0.75) return true;
+    const shared = a.canonicalTokens.filter(t => b.canonicalTokens.includes(t));
+    if (shared.length >= 3 && overlap >= 0.75) return true;
+    if (shared.length >= 5 && overlap >= 0.7) return true;
+    if (
+      shared.length >= 4
+      && shared.includes('legislation')
+      && shared.includes('wont_sign')
+      && (shared.includes('become_law') || shared.includes('export') || shared.includes('chip'))
+    ) {
+      return true;
+    }
   }
 
   if (a.lexicalTokens.length >= 4 && b.lexicalTokens.length >= 4) {
