@@ -17,7 +17,13 @@ it('Q06 refuses missing services before starting the build', () => {
   expect(() => requireEnvironment({ MP_TEST_POSTGRES_URL: 'db' })).toThrow('MP_TEST_REDIS_SOCKET');
   expect(() => requireEnvironment({ MP_TEST_REDIS_SOCKET: 'socket' })).toThrow('MP_TEST_POSTGRES_URL');
   expect(() => execFileSync(process.execPath, ['scripts/verify-phase1.cjs'], {
-    cwd: project, env: { ...process.env, MP_TEST_REDIS_SOCKET: '' }, stdio: 'pipe',
+    cwd: project,
+    env: {
+      ...process.env,
+      MP_TEST_POSTGRES_URL: process.env.MP_TEST_POSTGRES_URL || 'postgres://test',
+      MP_TEST_REDIS_SOCKET: '',
+    },
+    stdio: 'pipe',
   })).toThrow('MP_TEST_REDIS_SOCKET');
 });
 

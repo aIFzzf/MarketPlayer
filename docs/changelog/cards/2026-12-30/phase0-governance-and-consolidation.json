@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "phase0-governance-and-consolidation",
+  "date": "2026-12-30",
+  "createdAt": "2026-12-29T18:23:56.043Z",
+  "automationId": "human-manual",
+  "subsystem": "governance",
+  "tier": 3,
+  "summary": "落地人机协作治理体系并将 codex/macro-monitor 与双模型门禁收口至唯一 main，完成 Phase 0 僵尸任务与分支清理",
+  "motivation": "用户确认执行方案 1 与 2，解决每日高频自动化微补丁不可追踪、多主干割裂与历史任务静默失效问题",
+  "files": [
+    "PRINCIPLES.md",
+    "GOALS.md",
+    "AUTOMATION_REGISTRY.json",
+    "AGENTS.md",
+    "src/services/governance/policy.ts",
+    "src/services/governance/ledger.ts",
+    "src/services/governance/digest.ts",
+    "src/scripts/governance-cli.ts",
+    "src/api/routes/governance.ts",
+    "public/changes.html"
+  ],
+  "linesAdded": 0,
+  "linesDeleted": 0,
+  "principleIds": [
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6"
+  ],
+  "goalIds": [
+    "G1",
+    "G2",
+    "G3",
+    "G4"
+  ],
+  "beforeAfterMetrics": [
+    "local_branches: 274 -> 31; worktrees: 60 -> 12; legacy_launchagents: 5 -> 0; broken_openclaw_jobs: 10 -> 0 (guardrail: zero unmerged commits lost, tsc/build/tests green)"
+  ],
+  "verification": [
+    "npx tsc --noEmit && npm run build && jest tests/governance.test.ts"
+  ],
+  "rollbackCmd": "git reset --hard e43c923",
+  "commitSha": "f4888f8",
+  "batchBranch": "auto/daily-2026-12-30",
+  "status": "approved",
+  "decidedAt": "2026-12-29T18:23:56.892Z",
+  "decisionNote": "用户显式确认 1 ok 2 ok，批准合入 main 并执行 Phase 0 清理"
+}

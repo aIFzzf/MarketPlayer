@@ -172,33 +172,33 @@
     },
     {
       "id": "launchd-legacy-marketplayer-suite",
-      "name": "旧版 macOS LaunchAgents（5 个 plist）",
+      "name": "旧版 macOS LaunchAgents（5 个 plist，已下线）",
       "scheduler": "launchd-legacy",
       "schedule": "Mon-Fri 07:30/08:00/21:00 + hourly",
       "subsystem": "legacy",
       "tierCap": 0,
-      "status": "needs_retire",
+      "status": "paused",
       "allowedPaths": [],
       "dailyChangeBudget": 0,
       "consecutiveFailureLimit": 3,
       "owner": "ops-agent",
-      "entryPoint": "~/Library/LaunchAgents/com.marketplayer.{daily-trigger-a,daily-trigger-hk,daily-trigger-us,scan-events,scan-portfolio}.plist",
-      "auditNotes": "仍指向旧路径 ~/.openclaw/workspace/MarketPlayer/agents/harness/trigger-engine/，建议在 Phase 0 经确认后统一 unload 并归档。"
+      "entryPoint": "~/Library/LaunchAgents/com.marketplayer.{daily-trigger-a,daily-trigger-hk,daily-trigger-us,scan-events,scan-portfolio}.plist.retired",
+      "auditNotes": "2026-12-30 Phase 0 清理已完成：全部 5 个指向旧目录 ~/.openclaw/workspace/MarketPlayer 的 plist 已 launchctl unload 并归档为 .retired。"
     },
     {
-      "id": "openclaw-cron-legacy-jobs",
-      "name": "OpenClaw Cron 定时任务组（11 个任务，10 个连错）",
+      "id": "openclaw-cron-ensemble",
+      "name": "OpenClaw Cron（仅保留 Ensemble 信号聚合）",
       "scheduler": "openclaw-cron",
-      "schedule": "daily 07:00/09:00/15:00/20:00 + 30m/hourly",
-      "subsystem": "legacy",
+      "schedule": "0 9-17 * * 1-5",
+      "subsystem": "signals",
       "tierCap": 0,
-      "status": "broken",
+      "status": "active",
       "allowedPaths": [],
       "dailyChangeBudget": 0,
       "consecutiveFailureLimit": 3,
       "owner": "ops-agent",
       "entryPoint": "~/.openclaw/cron/jobs.json",
-      "auditNotes": "2026-12-30 审计发现 11 个任务中 10 个连续失败（consecutiveErrors 达 3～93 次，含竞品分析、强势股、持仓复盘、策略学习闭环、模拟盘执行），仅 Ensemble 信号聚合正常。建议按清单逐项停用或迁入受管调度。"
+      "auditNotes": "2026-12-30 Phase 0 清理已完成：已备份至 jobs.json.bak.20261230 并停用全部 10 个连续失败任务，仅保留健康的 Ensemble信号聚合（consecutiveErrors=0）。"
     }
   ]
 }
