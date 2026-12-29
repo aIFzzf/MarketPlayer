@@ -4079,3 +4079,68 @@ describe('Non-Financial Disaster and Entertainment Feature Push Guard', () => {
     expect(megaCapFabHalt.score).toBeGreaterThanOrEqual(75);
   });
 });
+
+describe('Major Price-Move Subject Guard (Non-Equity Plunge/Surge Leaks)', () => {
+  const nonEquityMoves: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Consumer lab-grown diamond price plunge report',
+      {
+        source: 'wallstreetcn',
+        title: '报告：培育钻石价格暴跌30%，准新娘们盯上5000美元以内的五克拉钻戒',
+        content: '随着三克拉培育钻石（实验室合成钻石）的价格在过去一年里暴跌30%，准新娘们正把目光投向如今5000美元以内就能拿下的五克拉大钻戒。',
+        market: 'macro',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'Analyst component/PC price surge commentary',
+      {
+        source: 'wallstreetcn',
+        title: '高盛：今年存储芯片价格暴涨300%，明年电脑价格再涨10%',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor altcoin bridge token plunge without $20M hack threshold',
+      {
+        source: 'cointelegraph',
+        title: 'TAC 桥遭遇 2026 年第三次安全漏洞，代币暴跌 88%',
+        market: 'btc',
+      },
+    ],
+    [
+      'Mixed-clause sub-1% index move paired with small-cap CN surge verb',
+      {
+        source: 'google_news',
+        title: '资金转向人工智能硬件和大型模型，恒生指数收跌0.38%；智浦单日暴涨7.7% - BigGo Finance',
+        market: 'hk',
+      },
+    ],
+  ];
+
+  it.each(nonEquityMoves)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine equity, index, and Bitcoin >=5% moves', () => {
+    const genuineMoves: Array<[Partial<NewsItem>, string]> = [
+      [{ source: 'wallstreetcn', title: '英伟达股价暴涨7.2%，市值突破新高', market: 'us', symbols: ['NVDA.US'] }, 'corporate_catalyst'],
+      [{ source: 'wallstreetcn', title: '恒生科技指数暴涨5.4%', market: 'hk' }, 'corporate_catalyst'],
+      [{ source: 'reuters', title: '比特币暴跌 8%，跌破关键支撑位', market: 'btc', symbols: ['BTC'] }, 'crypto_shock'],
+    ];
+
+    for (const [item, expectedCategory] of genuineMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(priorityNews(item).pass).toBe(true);
+    }
+  });
+});
