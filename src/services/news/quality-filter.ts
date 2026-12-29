@@ -54,6 +54,15 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     'commentary_or_explainer',
     /^(?:\[VIP[·•・][^\]]+\]\s*)?(?:社论|评论|观点|专栏|解读|科普|盘点|深度|视频|直播|为什么|为何|如何|查看|一览|一图看懂|图解)[:：\s]?/u,
   ],
+  // Require a column separator or a numbered installment, leaving phrases like "FX daily trading volume" intact.
+  [
+    'commentary_or_explainer',
+    /^(?:fx|macro|rates|markets|bond|crypto)\s+daily\s*(?:[:：|｜–—]|-\s)/iu,
+  ],
+  [
+    'commentary_or_explainer',
+    /(?:\bpart\s+\d+|第\s*\d+\s*部分)\s*[:：)）]/iu,
+  ],
   [
     'commentary_or_explainer',
     /(?:^|[.?!:;]\s+)(?:here['’]?s\s+(?:why|what(?:\s+to\s+expect)?)|why\s+wall\s+street\s+isn['’]?t|what\s+to\s+expect)\b|[:：]\s*[“"'](?:why|how|what)\b|(?:[。？！：；]\s*|^)(?:这就是.{0,24}(?:原因|理由|为什么)|这是值得期待的)|[:：]\s*[“"'](?:如何|为什么|为何)|(?:背后的\s*\d+\s*个?(?:原因|理由)|(?:原因|理由)如下)|\b\d+\s+reasons?\s+why\b|\bin\s+charts\s*:|^[^\n:：]{1,40}图表\s*[:：]/iu,

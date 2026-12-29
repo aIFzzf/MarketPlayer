@@ -258,6 +258,66 @@ describe('Strict Institutional Push Gate — Real DB Garbage Blocked', () => {
   });
 });
 
+describe('Daily Market Columns and Serialized Commentary Push Guard', () => {
+  const originalTitle = 'FX Daily — Part 1: The BOJ Is Hiking, but the Yen Has Yet to Read the Memo - The Dark Side Of The Boom';
+  const columns: Array<Partial<NewsItem>> = [
+    {
+      title: 'FX Daily — 第 1 部分：日本央行正在加息，但日元尚未阅读备忘录 - 繁荣的黑暗面',
+      content: `原始标题: ${originalTitle}`,
+      url: 'https://news.google.com/rss/articles/CBMi123',
+    },
+    {
+      // Only the original headline retains the column markers.
+      title: '日本央行正在加息，但日元尚未阅读备忘录',
+      content: `原始标题: ${originalTitle}`,
+    },
+    { title: originalTitle },
+    { title: 'FX Daily: Fed Rate Path Leaves Dollar Rangebound' },
+    { title: 'Macro Daily — Part 2: ECB Rate Hike Risks in 2027' },
+    { title: 'Macro Daily: ECB Rate Hike Risks in 2027' },
+    { title: 'Rates Daily: Fed Rate Cut Ripples Through Bonds' },
+    { title: 'Markets Daily — What the BOJ Rate Hike Means for Stocks' },
+    { title: 'Bond Daily - ECB Rate Cut Reshapes Yield Curve' },
+    { title: 'Crypto Daily: Bitcoin plunges 8% after Fed rate hike' },
+    { title: 'The Yen Puzzle — Part 1: BOJ Rate Hike Fails to Lift the Yen' },
+    { title: 'Part 2: ECB Rate Hike Risks in 2027' },
+    { title: '宏观观察 — 第 1 部分：美联储加息周期的滞后效应' },
+    { title: '系列评论（第2部分）：欧洲央行降息后的债券配置' },
+  ];
+
+  it.each(columns)('blocks commentary at all gates for "$title"', async column => {
+    const item = makeNews({ source: 'google_news_macro', ...column });
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Bank of Japan raises benchmark interest rate by 25 bps to 0.75%', 'central_bank'],
+    ['日本央行宣布加息25个基点，将基准利率上调至0.75%', 'central_bank'],
+    ['FOMC cuts interest rates by 25 bps to 4.25%-4.50%', 'central_bank'],
+    ['Fed announces emergency daily repo operations', 'central_bank'],
+    ['Fed cuts rates by 25 bps as part of emergency measures', 'central_bank'],
+    ['FX daily trading volume surges as Fed cuts rates by 25 bps', 'central_bank'],
+    ['FX daily-average turnover jumps as Fed cuts rates by 25 bps', 'central_bank'],
+    ['US and China sign Phase 1 trade deal cutting tariffs by 15%', 'geopolitics_trade'],
+    ['Bitcoin spot ETF sees $780 million single-day outflow', 'crypto_shock'],
+  ])('keeps genuine catalysts eligible: %s', (title, coreEventCategory) => {
+    const item = { source: 'google_news_macro', title };
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: true, coreEventCategory });
+    expect(isHighSignalNews(item).pass).toBe(true);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it('does not flag a single-day ETF flow as commentary when the amount is missing', () => {
+    const item = { source: 'google_news_macro', title: 'Bitcoin spot ETF sees  million single-day outflow' };
+    expect(isHighSignalNews(item).pass).toBe(true);
+    expect(scoreNewsImportance(item).rejectReason).toBe('no_core_catalyst');
+  });
+});
+
 describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalysts Pass', () => {
   const coreCatalysts: Array<[string, Partial<NewsItem>, string]> = [
     [
