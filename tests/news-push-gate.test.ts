@@ -907,6 +907,47 @@ describe('Syndicated PR-Wire Market Research, Clickbait Listicle & False Mega-Ca
   });
 });
 
+describe('Chinese apple futures vs. Apple Inc. push gate', () => {
+  it.each([
+    '商品期货收盘，沪锡主力合约跌超5%，集运欧线跌近4%，红枣、多晶硅、苹果跌超3%。铂涨超2%。',
+    '商品期货收盘，苹果主力合约跌超5%。',
+    '郑商所苹果期货涨停，涨幅超6%',
+    '国内商品期货夜盘收盘，苹果期货跌超5%，红枣跌逾3%。',
+    '苹果2605合约盘中大涨超6%，创阶段新高',
+    '苹果605合约暴跌超6%',
+    '国内商品期货午盘收盘，黑色系普跌；苹果涨超5%。',
+    '红枣、多晶硅、苹果跌超5%。',
+    '苹果主力盘中涨超5%',
+    '郑商所宣布苹果期货新合约上市',
+  ])('blocks commodity news: %s', async title => {
+    const item = makeNews({ source: 'wallstreetcn', title });
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).toBeUndefined();
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['wallstreetcn', '苹果股价大跌超6%，市值蒸发逾2000亿美元'],
+    ['wallstreetcn', '苹果公司发布季度财报，营收同比下滑5%不及预期'],
+    ['wallstreetcn', '苹果宣布1100亿美元股票回购计划'],
+    ['reuters', 'Apple shares plunge 6% after guidance cut'],
+    ['wallstreetcn', '苹果盘后涨超6%'],
+    ['wallstreetcn', '苹果主力机型销量不及预期，盘后跌超6%'],
+    ['wallstreetcn', '苹果期货收跌1%；英伟达涨超6%'],
+    ['wallstreetcn', '苹果期货收跌1%；苹果公司发布季度财报，营收同比增长3%'],
+  ])('keeps genuine corporate catalysts from %s: %s', (source, title) => {
+    const item = { source, title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(priorityNews(item).pass).toBe(true);
+  });
+});
+
 describe('Macro Acronym Boundary, Market Research PR & Pundit Noise Push Guard', () => {
   const leakedProductionNoise: Array<[string, Partial<NewsItem>]> = [
     [

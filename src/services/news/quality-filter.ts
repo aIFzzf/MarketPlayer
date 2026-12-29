@@ -224,7 +224,19 @@ function hasMajorPriceMove5Pct(text: string): boolean {
   return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(text);
 }
 
-const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|苹果|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
+const MEGA_CAP_RE = /\b(?:nvidia|nvda|apple(?!\s+(?:hospitality|reit|bank)\b)|aapl|microsoft|msft|tesla|tsla|google|alphabet|googl|amazon|amzn|meta|tsmc|tsm|amd|asml|broadcom|avgo|intel|intc|berkshire|jpmorgan|goldman|tencent|alibaba|baba|byd|meituan|xiaomi|huawei|gamestop|coinbase|microstrategy|mstr|openai|anthropic)\b|英伟达|辉达|微软|特斯拉|谷歌|亚马逊|台积电|博通|阿斯麦|腾讯|阿里巴巴|阿里|比亚迪|美团|小米|华为|茅台|宁德时代/i;
+
+// Commodity wraps often name the market only once, before a list of price moves.
+function hasAppleFuturesContext(text: string): boolean {
+  if (!text.includes('苹果')) return false;
+  return /郑商所|郑州商品交易所|(?:^|商品|国内)期货|主力合约|苹果\s*(?:期货|主力\s*(?:盘中|[上下大暴收领]?[涨跌])|(?:AP\s*)?\d{3,4}\s*合约)/i.test(text)
+    || /(?:红枣|沪锡|多晶硅|集运欧线)(?:\s*[、，,]|.{0,4}[涨跌])/.test(text);
+}
+
+function hasMegaCap(text: string, appleFutures = hasAppleFuturesContext(text)): boolean {
+  return MEGA_CAP_RE.test(text)
+    || (appleFutures ? /苹果(?:公司|股价|股票|市值|财报|宣布|发布)/.test(text) : text.includes('苹果'));
+}
 
 function matchHardNoise(item: Partial<NewsItem>): string | null {
   const headlines = extractHeadlines(item);
@@ -251,7 +263,7 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
     return 'minor_regional_news';
   }
 
-  if (ROUTINE_BANK_SUPERVISION_RE.test(cleanedCombined) && !MEGA_CAP_RE.test(cleanedCombined) && parseDollarSizeMillions(cleanedCombined) < 1000) {
+  if (ROUTINE_BANK_SUPERVISION_RE.test(cleanedCombined) && !hasMegaCap(cleanedCombined) && parseDollarSizeMillions(cleanedCombined) < 1000) {
     return 'routine_bank_supervision';
   }
 
@@ -259,7 +271,7 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
     return 'generic_macro_opinion';
   }
 
-  if (MINOR_PRIVATE_DEAL_RE.test(cleanedCombined) && !MEGA_CAP_RE.test(cleanedCombined) && parseDollarSizeMillions(cleanedCombined) < 1000) {
+  if (MINOR_PRIVATE_DEAL_RE.test(cleanedCombined) && !hasMegaCap(cleanedCombined) && parseDollarSizeMillions(cleanedCombined) < 1000) {
     return 'minor_private_deal';
   }
 
@@ -373,7 +385,8 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
-  const isMegaCap = MEGA_CAP_RE.test(text);
+  const appleFutures = hasAppleFuturesContext(text);
+  const isMegaCap = hasMegaCap(text, appleFutures);
   if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
     && earningsSubject.test(corpEarningsText)
     && earningsEvidence.test(corpEarningsText)) {
@@ -395,7 +408,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   if (corpHardEvent.test(corpEventText)) {
     return {
       category: 'corporate_catalyst',
-      baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
+      baseScore: isMegaCap ? 84 : 78,
       legacyCategory: 'catalyst',
     };
   }
@@ -417,7 +430,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const dealSubject = /\b(?:acquisition|merger|buyout|buyback|repurchase|dividend|offering|shares?|contract|deal|layoffs?|recall|\bipo\b)\b|收购|并购|合并|回购|分红|派息|增发|发行|新股|融资|中标|签约|订单|合同|上市|裁员|召回/i;
   const dealEvidence = /\b(?:announces?|approves?|authorizes?|agrees?|completes?|closes?|files?|declares?|launches?|wins?|signs?|cancels?)\b|宣布|完成|批准|授权|通过|签署|签订|获得|达成|启动|终止|取消|披露|申请/i;
   if (dealSubject.test(text) && dealEvidence.test(text)) {
-    if (hasBigSize || MEGA_CAP_RE.test(text)) {
+    if (hasBigSize || isMegaCap) {
       return {
         category: 'corporate_catalyst',
         baseScore: hasBigSize ? 82 : 77,
@@ -431,13 +444,14 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
   const hasClauseMajorMove = priceMoveClauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
-    && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
-      || MEGA_CAP_RE.test(clause)),
+    && (/(?:股价|股票|指数|股指|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
+      || hasMegaCap(clause, appleFutures)
+      || (!appleFutures && /暴跌|暴涨/.test(clause))),
   );
   if (hasClauseMajorMove) {
     return {
       category: 'corporate_catalyst',
-      baseScore: MEGA_CAP_RE.test(text) ? 80 : 76,
+      baseScore: isMegaCap ? 80 : 76,
       legacyCategory: 'market',
     };
   }
