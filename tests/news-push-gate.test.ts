@@ -4144,3 +4144,111 @@ describe('Major Price-Move Subject Guard (Non-Equity Plunge/Surge Leaks)', () =>
     }
   });
 });
+
+describe('Anonymous Research Trackers, Session Bulletins, and Delisting Boilerplate Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Anonymous agency industry foundry revenue tracker',
+      {
+        source: 'wallstreetcn',
+        title: '机构：2026年第三季度晶圆代工2.0营收达1090亿美元',
+        market: 'macro',
+      },
+    ],
+    [
+      'Industry aggregate semiconductor revenue report without company subject',
+      {
+        source: 'reuters',
+        title: 'Global semiconductor revenue reached $180 billion in Q3',
+        market: 'us',
+      },
+    ],
+    [
+      'Traditional Chinese full-session HK market wrap bulletin',
+      {
+        source: 'yahoo_finance_hk',
+        title: '《全日速報》恆指跌313點; 恆生科技指數跌126點 小米集團跌逾5% 阿里巴巴跌逾3% 中遠海運港口、江蘇寧滬高速、招商局港口、中遠海控創新高 成交暢旺',
+        market: 'hk',
+      },
+    ],
+    [
+      'Supreme Court guiding-case judicial release mentioning listed-company delisting',
+      {
+        source: 'wallstreetcn',
+        title: '涉非法经营犯罪、上市公司退市等，最高法发布指导性案例',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine A-share delisting alert boilerplate (再度拉响退市警报)',
+      {
+        source: 'eastmoney',
+        title: '601005，再度拉响退市警报',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine A-share face-value delisting risk warning interval',
+      {
+        source: 'eastmoney',
+        title: 'ST合力泰股价首次跌破1元 踏入面值退市风险预警区间',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine A-share company delisting risk reminder (公司提示退市风险)',
+      {
+        source: 'eastmoney',
+        title: '“公考第一股”中公教育已三连跌停 公司提示退市风险',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine *ST trading-class delisting warning',
+      {
+        source: 'eastmoney',
+        title: '多重退市风险高悬 *ST赛为拉响双重交易类退市“警报”',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine mega-cap foundry earnings and actual exchange delisting decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '台积电第三季度营收达331亿美元，同比增长39%超预期',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '某公司：收到上交所关于公司股票终止上市的决定，公司股票将被强制退市并摘牌',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(priorityNews(item).pass).toBe(true);
+    }
+  });
+});

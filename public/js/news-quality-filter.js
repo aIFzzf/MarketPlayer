@@ -11,7 +11,7 @@
   const opinion = /\b(analysts? say|could be good news|might be good|should you (?:buy|sell|hold|invest)|stocks? to watch|best stocks|top \d+ stocks|is it time to buy|is it (?:the )?best\b.{0,24}\bstock|dividend kings?|core of my portfolio|if i were in my \d+s|in this .{0,24}\bstock instead)\b|^\s*prediction\s*:|\b\d+\s+(?:[a-z-]+\s+){0,3}(?:stocks?|shares|etfs?|picks?|names?)\s+(?:(?:retail\s+)?investors?|traders?|wall\s+street|analysts?|you)\s+(?:are|is|should\s+be)\s+(?:watching|buying|selling|eyeing|loading\s+up\s+on|following)\b|\b(?:stocks?|shares|etfs?)\s+(?:retail\s+)?investors?\s+are\s+(?:watching|buying|eyeing)\b|分析师表示|可能是好事|值得买吗|该买吗|该卖吗|应该(?:买入|卖出|出售)|怎么看|这几只股票|十大|是时候(?:买入|购买|卖出)了吗|最好的.{0,12}(?:股票|收益股)|股息之王|投资组合的核心|如果我\s*\d+\s*多岁|在这支.{0,16}股票中|^\s*预测\s*[:：]|(?:散户(?:投资者)?|投资者|华尔街|交易员|市场)(?:正|正在)?(?:关注|看好|买入|抢购|紧盯)(?:这|的)?\s*\d+\s*只.{0,12}(?:股票|股|概念股|标的|ETF)|(?:值得关注|重点关注)的\s*\d+\s*只.{0,12}(?:股票|股|标的)/i;
   const fluff = /\b(commits? to|committed to|wins? awards?|named to|honored)\b|致力于|荣膺|荣获/i;
   const socialFluff = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
-  const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;
+  const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|[《【\[]?(?:全日|半日|午市|早市|收市|開市|开市)速[报報][》】\]]?|整[点點]回[顾顧]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;
   const chineseDigestOrCalendar = /(?:^|[\s|｜])(?:华尔街见闻|财联社|东方财富|新浪|证券时报|每日|今日)?(?:财经)?早餐(?:\s*[|｜:：\d]|$)|(?:四大|三大)?证券报纸.{0,12}(?:头版头条|精华摘要)|头版头条内容精华摘要|^(?:提醒|预告)\s*[:：]\s*(?:日内|今日|本周|下周)?请重点关注/i;
   const chineseEditorialOrClickbait = /(?:经济日报金观平|人民日报钟声|新华社新华时评|北京商报侃股|证券时报评论)\s*[:：]|^(?:北京商报|经济日报|证券日报|中国证券报|上海证券报)\s*[:：]\s*[^0-9\n]{4,30}(?:不可取|莫把|值得深思|不容忽视|事关重大|莫让|警惕)|(?:^|[，,\s])(?:大手笔|巨额|高额)分红.{0,6}(?:即将|马上|快要)到账/i;
   const bareStatFragmentPattern = /^\s*[\u4e00-\u9fffA-Za-z·•_-]{1,8}\s+\d+(?:\.\d+)?\s*[%％][。.]?\s*$/;
@@ -125,6 +125,11 @@
     return (item.title || '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
+  const industryTrackerPrefix = /^(?:(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|dell['’]?oro|rho\s*motion|sne\s*research|wood\s*mackenzie|statista|(?:研究|调研|咨询|分析|行业|市场(?:研究|调研)?|数据)?机构|research\s+firm|industry\s+tracker)\s*[:：]|(?:据|根据)\s*(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|(?:研究|调研|咨询|分析|行业|市场(?:研究|调研)?|数据)?机构))/iu;
+  const industryAggregateMetric = /(?:全球|中国|国内|欧洲|北美|亚太|全行业|行业)\s*(?:[a-z0-9\u4e00-\u9fff-]{1,20})?(?:出货量|销量|销售额|装机量)\s*(?:同比|环比|增长|下滑|下降)|(?:晶圆代工(?:\d+(?:\.\d+)?)?|半导体|芯片|存储|内存|面板|光伏|锂电|动力电池|行业|全行业)\s*(?:总)?(?:营收|收入|产值|销售额|市场规模)\s*(?:达|达到|突破|同比|环比|增长|下滑|下降|为)|\b(?:global|worldwide|industry|foundry)\s+(?:[a-z0-9.-]+\s+){0,4}(?:shipments?|deliveries|sales|revenues?|market\s+size)\b/iu;
+  const judicialGuidingCases = /(?:最高法|最高人民法院|最高检|最高人民检察院|司法部).{0,24}(?:发布|公布|印发).{0,16}(?:指导性案例|典型案例)/u;
+  const routineDelistingWarning = /^(?!.*(?:终止上市|决定.{0,8}退市|强制退市(?:决定|生效)|进入退市整理期|将被摘牌|正式摘牌|已退市)).*(?:拉响.{0,12}退市.{0,6}[“"']?警报[”"']?|踏入.{0,8}退市风险预警|退市风险(?:提示|警示|预警)|提示退市风险)/u;
+
   function priorityNews(item) {
     if (isDemoNews(item)) return { pass: false, reason: 'demo' };
     const combinedHeadlines = getHeadlines(item).join('\n');
@@ -144,8 +149,14 @@
     const original = item.content?.match(/(?:^|\n)原始标题:\s*([^\n]+)/)?.[1];
     const headlines = [item.title, original].filter(Boolean);
     if (headlines.some(title => speculation.test(title))) return { pass: false, reason: 'speculation' };
+    if (headlines.some(title => judicialGuidingCases.test(title))) return { pass: false, reason: 'judicial_guiding_cases' };
+    if (headlines.some(title => routineDelistingWarning.test(title))) return { pass: false, reason: 'routine_delisting_risk_warning' };
     for (const [category, subject, evidence] of priorityRules) {
-      if (headlines.some(title => subject.test(title) && (!evidence || evidence.test(title)))) return { pass: true, category };
+      if (headlines.some(title => {
+        if (!subject.test(title) || (evidence && !evidence.test(title))) return false;
+        if (category === 'earnings' && (industryTrackerPrefix.test(title) || industryAggregateMetric.test(title))) return false;
+        return true;
+      })) return { pass: true, category };
     }
     return { pass: false, reason: 'no_material_event' };
   }
