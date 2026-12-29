@@ -382,6 +382,39 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Franchisee and corporate bankruptcy push gate', () => {
+  it.each([
+    {
+      source: 'bloomberg',
+      title: 'Subway、Wendy’s 和 Outback Steakhouse 特许经营商将于 2026 年申请破产',
+      content: '原始标题: Subway, Wendy’s, Outback Steakhouse Franchisees File for Bankruptcy in 2026',
+    },
+    { source: 'reuters', title: "Wendy's and Subway Franchisee Files for Bankruptcy" },
+    { source: 'bloomberg', title: 'Major Burger King Franchise Operator Files for Bankruptcy' },
+    { source: 'reuters', title: 'Restaurant Franchise Owners File for Bankruptcy' },
+    { source: 'wallstreetcn', title: '某连锁快餐品牌加盟商申请破产保护' },
+  ])('blocks a franchisee filing: $title', async item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).not.toBe('corporate_catalyst');
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { source: 'reuters', title: 'Spirit Airlines Files for Bankruptcy Protection' },
+    { source: 'wallstreetcn', title: '某上市公司正式向法院申请破产重整' },
+    { source: 'reuters', title: 'Franchisees Close Stores, Parent Company Files for Bankruptcy' },
+    { source: 'wallstreetcn', title: '某品牌加盟商申请破产，上市公司股票停牌' },
+  ])('preserves an independent corporate catalyst: $title', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {

@@ -386,8 +386,13 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
+  // A franchisee's filing isn't the brand's bankruptcy. Keep other catalysts in either headline.
+  const textWithoutFranchiseeFilings = text
+    .replace(/\b(?:franchisees?|franchise\s+(?:operators?|owners?))\s+(?:(?:will|to|formally|officially)\s+)*files?\s+for\s+bankruptcy\b/gi, ' ')
+    .replace(/(?:特许经营商|加盟商)\s*(?:(?:已|将|拟|宣布|正式|向法院|于|在|\d+\s*[年月日])\s*)*申请破产/g, ' ');
+
   // Strip negated regulatory/delisting/investigation clauses so "未获批准", "不会...退市", or "尚未收到立案调查最终结论" never trigger false alerts.
-  const corpEventText = text.replace(
+  const corpEventText = textWithoutFranchiseeFilings.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
   );
