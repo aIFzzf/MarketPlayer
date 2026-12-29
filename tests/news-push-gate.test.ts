@@ -10793,6 +10793,27 @@ describe('Billion-dollar corporate settlements and litigation outcomes', () => {
 
 describe('Macro forecast revisions and actual data releases', () => {
   it.each([
+    { source: 'wallstreetcn', title: '阿联酋预计明年产量增加将推动油气GDP增长19%。' },
+    {
+      source: 'wallstreetcn',
+      title: '尼日利亚总统Bola Tinubu告诉立法者们：计划在2027年实施69.4万亿奈拉（折合500.7亿美元）预算开支，假设油价为74美元/桶。 预计2027年预算赤字占GDP比重为4.95%。 预计2027年GDP将增长4.81%，通胀目标为12.64%。',
+    },
+    { source: 'reuters', title: 'UAE expects higher output to boost oil and gas GDP by 19% next year' },
+    { source: 'reuters', title: 'Nigeria president projects 2027 GDP growth of 4.81% and 12.64% inflation target' },
+    { source: 'wallstreetcn', title: '德国政府预计2027年GDP将增长1.3%，通胀回落至2.0%' },
+    { source: 'bloomberg', title: 'IMF projects global GDP to grow 3.2% in 2027' },
+    { source: 'wallstreetcn', title: '中国将2027年GDP增长目标定为5%左右' },
+    { source: 'reuters', title: 'Government sets 2027 inflation target at 2%' },
+    { source: 'wallstreetcn', title: '财政部预计，明年通胀回落至2.0%' },
+    { source: 'reuters', title: 'Global GDP growth is projected at 3.2% in 2027' },
+  ])('blocks annual macro projections and targets from push alerts: $title', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).toBeUndefined();
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each([
     {
       source: 'seekingalpha',
       title: '美国第四季度GDP增长预期下滑至1.2%',
@@ -10815,6 +10836,10 @@ describe('Macro forecast revisions and actual data releases', () => {
   });
 
   it.each([
+    { source: 'wallstreetcn', title: '中国第三季度GDP同比增长4.8%，高于市场预期' },
+    { source: 'wallstreetcn', title: '德国2026年GDP增长1.3%，低于预期1.5%' },
+    { source: 'reuters', title: 'US GDP grew 2.8% in 2026, below forecasts' },
+    { source: 'wallstreetcn', title: '德国政府预计2027年GDP增长1.3%。德国第三季度GDP同比增长0.5%，高于预期' },
     { source: 'wallstreetcn', title: '美国第三季度实际GDP年化季率终值2.8%，预期2.5%，前值2.8%' },
     { source: 'wallstreetcn', title: '美国11月CPI同比2.7%，高于预期2.6%' },
     { source: 'reuters', title: 'U.S. Q3 GDP grows 2.8%, beating expectations of 2.5%' },

@@ -878,6 +878,23 @@ function isMegaCapCyberIncident(clause: string): boolean {
     || (sensitiveAsset.test(clause) && hasTheft);
 }
 
+// Keep ASCII macro acronyms word-bounded so 美国CPI同比 matches but "dropping" does not match PPI.
+const CONCRETE_MACRO_METRIC_RE = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction)\b|非农|失业率|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
+const GENERIC_INFLATION_METRIC_RE = /\binflation\b|通胀/i;
+const MACRO_METRIC_RE = new RegExp(CONCRETE_MACRO_METRIC_RE.source + '|' + GENERIC_INFLATION_METRIC_RE.source, 'i');
+
+function isAnnualMacroProjection(sentence: string): boolean {
+  if (!/明年|明后年|后年|来年|下年|今年|全年|\b(?:20\d{2}|(?:next|this)[- ](?:fiscal )?year|full[- ]year)\b/i.test(sentence)) return false;
+
+  // A projection introduces the metric or immediately qualifies it. Comparisons such as
+  // "GDP grew 2.8%, below forecasts" and "GDP增长4.8%,高于市场预期" follow the print.
+  const [before, after] = sentence.split(MACRO_METRIC_RE, 2);
+  if (after === undefined) return false;
+  return /(?:(?:预计|预估|料将),?|\b(?:expects?|projects?|forecasts?|predicts?|sees?|targets?)\b)[^,]{0,80}$/i.test(before)
+    || /^\s*(?:增长率?|增速|涨幅|率)?\s*(?:目标|预计|料将|将(?:增长|升至|降至|回落))/.test(after)
+    || /^\s*(?:growth\s+)?(?:rate\s+)?(?:targets?|projection|will|(?:is\s+)?(?:forecast|projected|seen))\b/i.test(after);
+}
+
 // Match a change in the forecast itself ("expectations slide", "cuts GDP forecast"),
 // leaving comparisons with a reported value ("above estimates", "预期2.5%") intact.
 function isMacroForecastRevision(text: string): boolean {
@@ -1122,12 +1139,12 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
     .replace(/(?:在|自)?(?:(?:美联储|欧央行|日央行|央行)(?:最)?(?:青睐|首选|偏爱|关注)的\s*)?(?:美国|中国|欧元区|欧洲|英国|日本)?(?:核心)?(?:\b(?:cpi|pce|ppi|gdp|pmi|nfp|nonfarm\s+payrolls?|payrolls?)\b|非农|失业率|零售销售|通胀)(?:(?:通胀|物价|消费支出)?(?:指数|数据|指标|报告))?(?:即将)?(?:公布|发布|出炉|揭晓)(?:之?[前后]|时|之后|以后)/gi, ' ')
     .replace(/(?:在\s*)?[^\n，,。；;|]{0,28}(?:公布|发布|出炉|揭晓)(?:之)?前|即将(?:公布|发布|出炉|揭晓)|\b(?:data|cpi|pce|ppi|gdp|pmi|inflation)\s+(?:ahead|upcoming)\b/gi, ' ')
     .replace(/\b(?:ahead\s+of|before|prior\s+to|after|following|upon|since)\s+(?:the\s+)?(?:release\s+of\s+)?(?:(?:key\s+)?(?:u\.?s\.?\s+|us\s+)?|(?:(?:the\s+)?(?:fed|ecb|boj|central\s+bank)(?:'s|’s|-)?\s+(?:preferred|favorite|favored)\s+))?(?:core\s+)?(?:cpi|pce|ppi|gdp|pmi|nfp|nonfarm\s+payrolls?|payrolls?|inflation|jobs)\b(?:\s+(?:inflation\s+)?(?:data|report|gauge|measure|metric|release|print))*\b(?!\s+(?:beats?|misses?|rises?|rose|falls?|fell|jumps?|surges?|cools?|accelerates?|slows?|comes?\s+in|unexpectedly|surprises?|at\s+\d))/gi, ' ')
-    .replace(/\b(?:kb\s+home|lennar|pulte(?:group)?|toll\s+brothers|d\.?r\.?\s*horton|nvr)\s+(?:home\s+)?sales\b|(?:kb|莱纳|普尔特|霍顿)\s*房屋销售/gi, ' ');
+    .replace(/\b(?:kb\s+home|lennar|pulte(?:group)?|toll\s+brothers|d\.?r\.?\s*horton|nvr)\s+(?:home\s+)?sales\b|(?:kb|莱纳|普尔特|霍顿)\s*房屋销售/gi, ' ')
+    // A projection can cover several figures, but a separate sentence may report actual data.
+    .split(/[。;!|]|(?<!\b[a-z])\.(?=\s|$)/i)
+    .filter(sentence => !isAnnualMacroProjection(sentence))
+    .join(' | ');
 
-  // Keep ASCII macro acronyms strictly word-bounded (\b...\b also matches CJK-adjacent tokens like 美国CPI同比)
-  // so substrings such as "dropping" or "snapping" never match "PPI".
-  const concreteMacroMetric = /\b(?:cpi|core\s+cpi|pce|core\s+pce|ppi|nonfarm\s+payrolls?|non-farm\s+payrolls?|payrolls?|\bnfp\b|gdp|pmi|unemployment\s+rate?|retail\s+sales|(?:pending|existing|new)\s+home\s+sales|home\s+sales|housing\s+starts|treasury\s+auction)\b|非农|失业率|零售销售|待售房屋销售|成屋签约销售|成屋销售|新屋销售|美债拍卖|国债拍卖/i;
-  const genericInflationMetric = /\binflation\b|通胀/i;
   const multiYearExtreme = /\b(?:multi|\d+|two|three|four|five|six|seven|eight|nine|ten)[- ]year\s+(?:high|low)\b|(?:创|升至|跌至|达|触及)[一两二三四五六七八九十百千多\d]+个?(?:月|年)(?:来|的)?(?:最高|最低|新高|新低|高位|低位)/i;
   const macroEvidence = new RegExp(
     `\\b(?:rises?|rose|falls?|fell|drops?|beats?|misses?|jumps?|surges?|cools?|accelerates?|slows?|comes?\\s+in|higher\\s+than|lower\\s+than|above\\s+estimates?|below\\s+estimates?|unexpectedly|surprises?|record\\s+(?:low|high))\\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|上升|下降|增长|回落|创历史新低|创历史新高|创下新低|创下新高|\\d+(?:\\.\\d+)?\\s*(?:%|％|万|bps)|${multiYearExtreme.source}`,
@@ -1137,8 +1154,8 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
     `\\b(?:beats?|misses?|comes?\\s+in|higher\\s+than|lower\\s+than|above\\s+estimates?|below\\s+estimates?|unexpectedly|surprises?|record\\s+(?:low|high))\\b|同比|环比|高于预期|低于预期|超预期|不及预期|创历史新[高低]|创下新[高低]|\\d+(?:\\.\\d+)?\\s*(?:%|％|万|bps)|${multiYearExtreme.source}`,
     'i',
   );
-  const hasMacroRelease = ((concreteMacroMetric.test(macroText) && macroEvidence.test(macroText))
-    || (genericInflationMetric.test(macroText) && genericInflationPrint.test(macroText)))
+  const hasMacroRelease = ((CONCRETE_MACRO_METRIC_RE.test(macroText) && macroEvidence.test(macroText))
+    || (GENERIC_INFLATION_METRIC_RE.test(macroText) && genericInflationPrint.test(macroText)))
     && !isMacroForecastRevision(macroText);
   if (!isMinorRegionalCbDecision && (isYieldShock || hasMacroRelease)) {
     const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(macroText);
