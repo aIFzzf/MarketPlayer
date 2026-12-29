@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { canonicalizeNewsUrl } from '../utils/rss';
+import { canonicalizeNewsUrl, sanitizeRssContent } from '../utils/rss';
 import { extractMentionedMonitoredSymbols } from '../utils/symbol-attribution';
 import { RssFeedCache } from '../utils/rss-feed-cache';
 import { logger } from '../../../utils/logger';
@@ -31,7 +31,7 @@ async function fetchSymbolRSS(symbol: string): Promise<Partial<NewsItem>[]> {
       source: 'yahoo_finance_hk',
       externalId: canonicalUrl,
       title,
-      content: description || undefined,
+      content: sanitizeRssContent(description, title),
       url: canonicalUrl,
       market: 'hk',
       symbols: extractMentionedMonitoredSymbols(title, description, monitoredSymbols, 'hk'),

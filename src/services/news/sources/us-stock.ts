@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems, sanitizeRssContent } from '../utils/rss';
 import { extractMentionedMonitoredSymbols } from '../utils/symbol-attribution';
 import { SourceCooldownStore, TtlSingleFlightCache } from '../utils/cooldown';
 import { config } from '../../../config';
@@ -102,7 +102,7 @@ async function fetchUSStockNewsViaYahoo(): Promise<Partial<NewsItem>[]> {
             source: 'yahoo_finance_us',
             externalId: canonicalUrl,
             title,
-            content: description || undefined,
+            content: sanitizeRssContent(description, title),
             url: canonicalUrl,
             market: 'us',
             symbols: extractMentionedMonitoredSymbols(title, description, symbols, 'us'),

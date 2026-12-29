@@ -2,7 +2,7 @@ import { DateTime } from 'luxon';
 import { redisClient } from '../src/db/redis';
 import { markAsProcessed, preFilter, RawNewsItem } from '../src/services/news/filter';
 import { getMarketSession, getPreMarketWarning, isMarketOpen } from '../src/utils/market-hours';
-import { parseRSSItems } from '../src/services/news/utils/rss';
+import { parseRSSItems, sanitizeRssContent, stripHtmlToText } from '../src/services/news/utils/rss';
 import { newsService } from '../src/services/news/adapters/service';
 import {
   fetchUSStockNewsRaw, fetchHKStockNewsRaw, fetchAStockNewsRaw, fetchMacroNewsRaw,
@@ -171,5 +171,22 @@ describe('shared RSS parser', () => {
     expect(parseRSSItems(xml)[0].publishedAt.toISOString()).toBe('2026-01-05T10:00:00.000Z');
     expect(parseRSSItems(xml, 1, false)[0].title).toBe('No link');
     expect(parseRSSItems(xml, 0)).toEqual([]);
+  });
+
+  it('strips HTML tags and double-encoded entities while dropping redundant Google News stubs', () => {
+    const cointelegraphHtml = '<p style="float:right; margin:0 0 10px 15px; width:240px;"><img src="https://example.com/img.jpg" alt="cover"></p><p>AIP-137 proposes quantum-safe signatures &amp;amp; keys.</p>';
+    expect(sanitizeRssContent(cointelegraphHtml, 'Aptos approves post-quantum signatures')).toBe(
+      'AIP-137 proposes quantum-safe signatures & keys.',
+    );
+
+    const googleDoubleEncoded = '&lt;a href=&quot;https://news.google.com/rss/articles/CBMi123&quot; target=&quot;_blank&quot;&gt;Anthropic joins Nasdaq-100&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#6f6f6f&quot;&gt;CNBC&lt;/font&gt;';
+    expect(stripHtmlToText(googleDoubleEncoded)).toBe('Anthropic joins Nasdaq-100 CNBC');
+    expect(sanitizeRssContent(googleDoubleEncoded, 'Anthropic joins Nasdaq-100')).toBeUndefined();
+    expect(sanitizeRssContent(googleDoubleEncoded, 'Anthropic joins Nasdaq-100 - CNBC')).toBeUndefined();
+
+    const googleMultiStory = '<ol><li><a href="https://news.google.com/rss/articles/CBMi1">Fed holds rates</a>&nbsp;&nbsp;<font>Reuters</font></li><li><a href="https://news.google.com/rss/articles/CBMi2">Dollar falls after CPI</a>&nbsp;&nbsp;<font>Bloomberg</font></li></ol>';
+    expect(sanitizeRssContent(googleMultiStory, 'Fed holds rates')).toBe(
+      'Fed holds rates Reuters Dollar falls after CPI Bloomberg',
+    );
   });
 });
