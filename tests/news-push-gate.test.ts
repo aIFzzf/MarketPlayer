@@ -505,6 +505,90 @@ describe('CSRC filing announcements in the A-share push gate', () => {
   });
 });
 
+describe('Intraday G4 sovereign yield shocks', () => {
+  it.each([
+    '美国国债价格延续跌势，10年期美债收益率上升6个基点至5.08%。',
+    '日本20年期国债收益率上行6.5个基点至3.725%。',
+    '日本10年期国债收益率上升5个基点至2.770%。',
+    '美国两年期国债收益率下跌10个基点至4.20%。',
+    '10-year Treasury yield jumps 8 bps to 4.25%',
+    'US 2-year Treasury yield falls 10 basis points',
+    'German 10-year Bund yield climbs 6 bps to 2.55%',
+    'UK 10-year gilt yield drops 7 bps to 4.12%',
+    'U.S. Treasury yields surge by 8 bps',
+    '5-year Treasury yield spikes 5.1 bps',
+    '30-year Treasury yield plunges 10 basis points',
+    '20-year JGB yield rises 6.5 bps',
+    'Japan’s 10-year government bond yield jumps 5 bps',
+    'German 10-year bond yield slides 6 bps',
+    'UK government bond yields tumble 7 bps',
+    '日债收益率盘中飙升逾6个基点',
+    '德国10年期国债收益率下行5个基点',
+    '德债收益率涨超5个基点，法债收益率涨2个基点',
+    '英国30年期国债收益率跌7个基点',
+    '英债收益率大跌7个基点',
+    '10年期美债收益率日内上行6个基点，本周累计上行9个基点',
+    'US Treasury yield jumps 8 bps to highest since May',
+    'US Treasury yield climbs 6 bps as jobs data beats forecasts',
+    '本周二，日本10年期国债收益率上升5个基点至年内新高',
+    '10-year Treasury yield rises 5 bps after Fed remarks',
+  ])('promotes a benchmark move of at least 5 bps: %s', title => {
+    const item = { source: 'wallstreetcn', title };
+    const scored = scoreNewsImportance(item);
+    expect(scored).toMatchObject({ pushEligible: true, coreEventCategory: 'macro_data' });
+    expect(scored.score).toBeGreaterThanOrEqual(76 + scored.authorityBonus + 4); // numeric clarity bonus
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'macro' });
+  });
+
+  it.each([
+    '周二（12月22日）纽约尾盘，美国10年期国债收益率跌0.20个基点，报5.0115%。',
+    '周三（8月6日）欧市尾盘，英国10年期国债收益率涨0.7个基点，报5.034%。',
+    '美国两年期国债收益率涨幅重新扩大至1.1个基点，10年期美债收益率涨超1个基点，重返5.025%上方',
+    '10-year Treasury yield edges up 2 bps to 4.15%',
+    'U.S. Treasury yield jumps 4.99 bps to 5.08%',
+    '10-year Treasury yield rises 2 bps ahead of Fed meeting',
+    '日本10年期国债收益率上行0.65个基点至2.770%',
+    '10-year Treasury yield rises to 5.08%',
+    '10年期美债收益率报5.08%，较高点相差6个基点',
+    '中长期美债收益率本周涨超5个基点',
+    '10-year Treasury yield rises 6 bps this week',
+    'US Treasury yields climb 9 basis points over a week',
+    '本月，10年期美债收益率上涨12个基点',
+    '日本10年期国债收益率近三个交易日上升7个基点',
+    '今年以来，德债收益率涨20个基点',
+    'Bund yield climbs 8 bps over the past two days',
+    '10-year Treasury yield jumps 8 bps over the past seven sessions',
+    '年初以来，10年期美债收益率上行30个基点',
+    'Gilt yields jump 12 bps this month',
+    'JGB yield rises 20 basis points YTD',
+    '法德10年期国债收益率利差扩大5个基点，至142个基点。',
+    '2/10-year Treasury yield spread widens 6 bps',
+    'Spread to the 10-year Treasury yield jumps 8 bps',
+    '德债收益率普遍涨超2个基点，10年期法债收益率涨约5个基点',
+    '10年期的债收益率涨超3个基点，法债、意债、希债收益率至多涨超9个基点',
+    '10年期美债收益率涨2个基点而法债收益率涨8个基点',
+    '10-year Treasury yield rises 2 bps, Italian bond yield jumps 8 bps',
+    '法国10年期国债收益率上升8个基点',
+    'German corporate bond yield rises 8 bps',
+    'Italian 10-year Treasury yield jumps 8 bps',
+    '如果10年期美国国债收益率跌破4%，贸易目标将达到7亿美元',
+    '三菱日联金融集团预计，由于美联储降息，2027 年美国两年期国债收益率将为 3.75%',
+    'Yardeni：美联储预计1月后停止加息，5%美债收益率是常态',
+    '机构预计，10年期美债收益率上行8个基点',
+    'If the 10-year Treasury yield rises 6 bps, stocks may fall',
+    '国债期货收盘，30年期主力合约涨0.13%，10年期主力合约涨0.06%。',
+  ])('rejects small, unrelated, cumulative or speculative moves: %s', title => {
+    const item = { source: 'wallstreetcn', title };
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each(['，', '、', ',', '。', '；', ';', '!', '\n', '|'])('does not join a yield and a move across %j', separator => {
+    const title = `10年期美债收益率${separator}上升6个基点`;
+    expect(scoreNewsImportance({ source: 'wallstreetcn', title }).pushEligible).toBe(false);
+  });
+});
+
 describe('GDP releases and sovereign fiscal ratios', () => {
   it.each([
     ['wallstreetcn', '巴西财政部预计，2026年中央政府基本赤字将占GDP的0.6%，到2036年将转为占GDP 1.5%的盈余。 2026年公共债务总额将占国内生产总值的83.8%。'],

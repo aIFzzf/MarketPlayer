@@ -476,6 +476,50 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
   return null;
 }
 
+const G4_YIELD_SUBJECT_RE = new RegExp([
+  /(?:[美日德英]债|(?:美国|日本|德国|英国)\s*(?:基准)?(?:(?:\d+|[一二两三四五六七八九十]+)\s*年期\s*)?国债)\s*收益率/.source,
+  /\b(?:u\.?s\.?\s+treasury|jgb|bund|gilt)\s+yields?\b/.source,
+  // Only infer US from an unqualified benchmark tenor, not e.g. "Italian 10-year Treasury".
+  /\b(?:(?:u\.?s\.?|the|benchmark|as|and)\s+|(?<![a-z]\s))(?:2|5|10|30)[- ]year\s+treasury\s+yields?\b/.source,
+  /\bjapan(?:ese|['’]s)?(?:\s+\d+[- ]year)?\s+government\s+bond\s+yields?\b/.source,
+  /\b(?:german|u\.?k\.?)(?:\s+\d+[- ]year)?\s+(?:government\s+)?bond\s+yields?\b/.source,
+].join('|'), 'i');
+const YIELD_FORECAST_RE = /(?:预计|预估|如果|假如|假设|若).{0,80}收益率|收益率\s*(?:将|或|可能)|\b(?:if|unless)\b|\b(?:expects?|forecasts?|predicts?|projects?)\b.{0,80}\byields?\b|\byields?\s+(?:would|will|might|may)\b/i;
+const YIELD_RECAP_RE = new RegExp([
+  /(?:本|上|全|这)(?:周(?![一二三四五六日天])|月|季度)|[周月年](?:初(?:以来|至今)|内(?!新[高低]))/.source,
+  /(?:过去|近|连续)\s*(?:\d+|[一二两三四五六七八九十多]+)\s*个?(?:交易)?[天日周月年]/.source,
+  /\b(?:(?:this|last|past|for the|on the|over a|in a)\s+(?:week|month|quarter|year)|(?:week|month|quarter)[- ]to[- ]date|[wmq]td|weekly|monthly|quarterly)\b/.source,
+  /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|several|few)\s+(?:trading\s+)?(?:days|sessions|weeks|months)\b/.source,
+].join('|'), 'i');
+
+// Bind the amount directly to the yield's own move, even when several bonds share a clause.
+const G4_YIELD_MOVE_RE = new RegExp([
+  '(?:' + G4_YIELD_SUBJECT_RE.source + ')',
+  /(?:\s*(?:盘中|日内|今日|一度|普遍))?\s*/.source,
+  /(?:上升|上行|上涨|飙升|大涨|跃升|攀升|下跌|下行|暴跌|大跌|重挫|跳水|跌|涨|jumps?|surges?|spikes?|rises?|climbs?|drops?|falls?|plunges?|slides?|tumbles?)/.source,
+  /(?:\s*(?:超过|超|逾|约|by|over|more\s+than))?\s*(\d+(?:\.\d+)?)\s*(?:个?\s*基点|bps?\b|basis\s+points?\b)/.source,
+].join(''), 'gi');
+
+function isYieldRecap(text: string): boolean {
+  return TRAILING_WINDOW_MOVE_RE.test(text) || YIELD_RECAP_RE.test(text);
+}
+
+function hasIntradayYieldShock(headline: string): boolean {
+  // Split before headline cleanup collapses newlines. Preserve decimals and U.S./U.K.
+  const text = headline.normalize('NFKC');
+  if (!G4_YIELD_SUBJECT_RE.test(text)) return false;
+  const clauses = text.split(/[,、。;!\r\n|]|(?<!\b[a-z])\.(?=\s|$)/i);
+  // A standalone lead-in ("This week, ...") scopes the following figures.
+  if (isYieldRecap(clauses[0]) && !G4_YIELD_SUBJECT_RE.test(clauses[0])) return false;
+  return clauses.some(clause => {
+    if (isYieldRecap(clause) || /利差|\bspreads?\b/i.test(clause)) return false;
+    for (const move of clause.matchAll(G4_YIELD_MOVE_RE)) {
+      if (Number(move[1]) >= 5) return true;
+    }
+    return false;
+  });
+}
+
 // ─── Core Event Category Matching & Deterministic Scoring ───────────────────────
 
 const NON_CORPORATE_ACQUIRE_RE = /\b(?:democrats?|republicans?|voters?|politicians?|consumers?|retirees?|students?|fans?)\s+(?:to\s+)?acquires?\b|\bacquir(?:e[sd]?|ing)\s+(?:a\s+|the\s+)?(?:['"‘“][^'"’”]+['"’”]|secret\s+sauce|taste\s+for|habit\b|skills?\b|reputation\b|knowledge\b|status\b|momentum\b|voters?\b|fans?\b|followers?\b)/i;
@@ -531,6 +575,8 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
 
   // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks / Liquidity Stress
   const cbText = text
+    // Yield moves don't supply the bps evidence for a central-bank decision.
+    .replace(G4_YIELD_MOVE_RE, ' ')
     .replace(MINOR_REGIONAL_CB_RE, ' ')
     .replace(HISTORICAL_CB_CYCLE_RE, ' ')
     .replace(/(?:加息|降息)(?:预期|鹰派|鸽派)|停止加息|\b(?:expected\s+(?:interest\s+)?rate\s+(?:hike|cut)|rate[- ]hike\s+hawks?|rate[- ]cut\s+doves?)\b/gi, ' ');
@@ -557,7 +603,9 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
     };
   }
 
-  // 2. Major Macro Data Releases / Surprises
+  // 2. Major Macro Data Releases / Surprises / Benchmark Yield Shocks
+  const isYieldShock = headlines.some(hasIntradayYieldShock);
+
   // Remove denominator references locally so a separate GDP print in the same headline still counts.
   const macroText = text
     .replace(/占\s*(?:名义|实际)?(?:gdp\b|国内生产总值)(?:\s*的)?(?:\s*\d+(?:\.\d+)?\s*%)?/gi, ' ')
@@ -577,12 +625,12 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
     `\\b(?:beats?|misses?|comes?\\s+in|higher\\s+than|lower\\s+than|above\\s+estimates?|below\\s+estimates?|unexpectedly|surprises?|record\\s+(?:low|high))\\b|同比|环比|高于预期|低于预期|超预期|不及预期|公布|发布|创历史新[高低]|创下新[高低]|\\d+(?:\\.\\d+)?\\s*(?:%|％|万|bps)|${multiYearExtreme.source}`,
     'i',
   );
-  if ((concreteMacroMetric.test(macroText) && macroEvidence.test(macroText))
+  if (isYieldShock || (concreteMacroMetric.test(macroText) && macroEvidence.test(macroText))
     || (genericInflationMetric.test(macroText) && concreteDataPrint.test(macroText))) {
     const isTopTierData = /\b(?:cpi|pce|nonfarm|payrolls?|nfp|gdp|treasury\s+auction)\b|非农|美债拍卖/i.test(macroText);
     const isMajorEconomy = /\b(?:u\.?s\.?|united\s+states|america|china|chinese|eurozone|euro\s*area|european\s+union|japan|japanese|u\.?k\.?|britain|british|germany|german)\b|美国|美债|中国|欧元区|欧盟|日本|英国|德国/i.test(text);
     const isMinorEconomy = /\b(?:canada|canadian|australia|australian|new\s+zealand|switzerland|swiss|sweden|swedish|norway|norwegian|brazil|mexico|india|turkey|poland|korea|south\s+korea|indonesia|thailand)\b|加拿大|澳大利亚|澳洲|新西兰|瑞士|瑞典|挪威|巴西|墨西哥|印度|土耳其|波兰|韩国|印尼|泰国/i.test(text);
-    const baseScore = isMinorEconomy && !isMajorEconomy
+    const baseScore = !isYieldShock && isMinorEconomy && !isMajorEconomy
       ? 58
       : isTopTierData ? 82 : 76;
     return {
@@ -856,6 +904,8 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   const speculationHeadlines = extractHeadlines(item).map(stripHeadlineDecorations);
   const hasSpeculation = speculationHeadlines.some(h =>
     PUSH_SPECULATION_RE.test(h)
+    // A yield forecast can cite a rate cut and otherwise pass as a central-bank decision.
+    || (G4_YIELD_SUBJECT_RE.test(h) && YIELD_FORECAST_RE.test(h))
     || FISCAL_PROJECTION_RE.test(h)
     || SELL_SIDE_BANK_PUNDIT_RE.test(h)
     || ANALYST_SALES_PROJECTION_RE.test(h)
