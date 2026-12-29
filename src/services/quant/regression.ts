@@ -114,6 +114,32 @@ interface YahooChartPayload {
   };
 }
 
+const EASTMONEY_KLINE_URL = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
+const EASTMONEY_BAR_LIMIT = 520;
+const EASTMONEY_US_PREFIXES = ['105', '106', '107'] as const;
+const EASTMONEY_COMMODITY_SECIDS: Record<string, string> = {
+  'GC=F': '101.GC00Y',
+  'SI=F': '101.SI00Y',
+  'HG=F': '101.HG00Y',
+  'CL=F': '102.CL00Y',
+  'NG=F': '102.NG00Y',
+};
+const EASTMONEY_INDEX_SECIDS: Record<string, string> = {
+  '^GSPC': '100.SPX',
+  '^DJI': '100.DJIA',
+  '^NDX': '100.NDX',
+  '^HSI': '100.HSI',
+  '^HSTECH': '124.HSTECH',
+  '000001.SS': '1.000001',
+};
+
+const eastmoneyUsSecidCache = new Map<string, string>();
+
+/** Clear in-memory Eastmoney secid cache for deterministic tests. */
+export function resetPublicHistoryCacheForTests(): void {
+  eastmoneyUsSecidCache.clear();
+}
+
 function toYahooHistorySymbol(symbol: string, market: ChartMarket): string {
   if (market === 'us') return symbol.replace(/\.US$/, '').replace(/\./g, '-');
   if (market === 'hk') return `${symbol.slice(0, -3).padStart(4, '0')}.HK`;
@@ -130,7 +156,6 @@ function parseYahooChartBars(payload: YahooChartPayload): Candlestick[] {
   const chart = payload.chart?.result?.[0];
   const values = chart?.indicators?.quote?.[0];
   if (!Array.isArray(chart?.timestamp) || !values) throw new Error('Malformed historical quotes');
-
   const latestTimestamp = chart.timestamp.reduce<number>(
     (max, ts) => (typeof ts === 'number' && Number.isFinite(ts) && ts > max ? ts : max),
     0,
@@ -173,16 +198,55 @@ function parseYahooChartBars(payload: YahooChartPayload): Candlestick[] {
   return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
 
-/** Public history only, independent of app configuration, Redis and broker SDKs. */
-export async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
-  if (process.env.NODE_ENV !== 'test') {
-    try {
-      const viaAxios = await fetchYahooCandlesticks(symbol, market, '1d');
-      if (viaAxios.length >= 2) return viaAxios;
-    } catch {
-      // Fall through to native fetch fallback below.
-    }
+function eastmoneyCandidateSecids(symbol: string, market: ChartMarket): string[] {
+  const normalized = normalizeSymbol(symbol, market);
+  if (market === 'hk') return [`116.${normalized.slice(0, -3).padStart(5, '0')}`];
+  if (market === 'a') return [`${normalized.endsWith('.SH') ? '1' : '0'}.${normalized.slice(0, 6)}`];
+  if (market === 'commodity') return EASTMONEY_COMMODITY_SECIDS[normalized] ? [EASTMONEY_COMMODITY_SECIDS[normalized]] : [];
+  if (market === 'index') return EASTMONEY_INDEX_SECIDS[normalized] ? [EASTMONEY_INDEX_SECIDS[normalized]] : [];
+  if (market === 'us') {
+    const ticker = normalized.replace(/\.US$/, '').replace(/\./g, '_');
+    const all = EASTMONEY_US_PREFIXES.map(prefix => `${prefix}.${ticker}`);
+    const cached = eastmoneyUsSecidCache.get(normalized);
+    return cached ? [cached, ...all.filter(secid => secid !== cached)] : all;
   }
+  return [];
+}
+
+function parseEastmoneyTimestamp(rawDate: string): number {
+  const trimmed = rawDate.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return Math.floor(Date.parse(`${trimmed}T00:00:00Z`) / 1000);
+  }
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(trimmed)) {
+    return Math.floor(Date.parse(`${trimmed.replace(/\s+/, 'T')}:00+08:00`) / 1000);
+  }
+  return Number.NaN;
+}
+
+function parseEastmoneyKlines(rawKlines: unknown): Candlestick[] {
+  if (!Array.isArray(rawKlines)) return [];
+  const bars = new Map<number, Candlestick>();
+  for (const entry of rawKlines) {
+    if (typeof entry !== 'string') continue;
+    const parts = entry.split(',');
+    if (parts.length < 6) continue;
+    const timestamp = parseEastmoneyTimestamp(parts[0]);
+    const open = Number(parts[1]);
+    const close = Number(parts[2]);
+    const high = Number(parts[3]);
+    const low = Number(parts[4]);
+    const volume = Number(parts[5]);
+    const parsed = candleSchema.safeParse({ timestamp, open, high, low, close, volume });
+    if (!parsed.success) continue;
+    const bar = parsed.data;
+    if (bar.low > Math.min(bar.open, bar.close) || bar.high < Math.max(bar.open, bar.close)) continue;
+    bars.set(bar.timestamp, bar);
+  }
+  return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
+async function fetchYahooHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
   const yahooSymbol = toYahooHistorySymbol(symbol, market);
   let lastError: unknown;
   for (const host of YAHOO_CHART_HOSTS) {
@@ -210,6 +274,49 @@ export async function fetchPublicHistory(symbol: string, market: ChartMarket): P
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Historical quotes unavailable');
+}
+
+async function fetchEastmoneyHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
+  const normalized = normalizeSymbol(symbol, market);
+  const candidates = eastmoneyCandidateSecids(normalized, market);
+  for (const secid of candidates) {
+    try {
+      const url = `${EASTMONEY_KLINE_URL}?secid=${encodeURIComponent(secid)}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56&klt=101&fqt=1&end=20500101&lmt=${EASTMONEY_BAR_LIMIT}`;
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(8000),
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) continue;
+      const payload = await response.json() as { data?: { klines?: unknown } | null };
+      const bars = parseEastmoneyKlines(payload?.data?.klines);
+      if (bars.length >= 2) {
+        if (market === 'us') eastmoneyUsSecidCache.set(normalized, secid);
+        return bars;
+      }
+    } catch {
+      // Try next Eastmoney market prefix when applicable.
+    }
+  }
+  throw new Error('Historical quotes unavailable');
+}
+
+/** Public history only, independent of app configuration, Redis and broker SDKs. */
+export async function fetchPublicHistory(symbol: string, market: ChartMarket): Promise<Candlestick[]> {
+  if (process.env.NODE_ENV !== 'test') {
+    try {
+      const viaAxios = await fetchYahooCandlesticks(symbol, market, '1d');
+      if (viaAxios.length >= 2) return viaAxios;
+    } catch {
+      // Fall through to native fetch fallback below.
+    }
+  }
+  try {
+    const yahooBars = await fetchYahooHistory(symbol, market);
+    if (yahooBars.length >= 2) return yahooBars;
+  } catch {
+    // Fall through to Eastmoney public K-line fallback when Yahoo is blocked or unreachable.
+  }
+  return fetchEastmoneyHistory(symbol, market);
 }
 
 function average(values: number[]): number { return values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0; }
