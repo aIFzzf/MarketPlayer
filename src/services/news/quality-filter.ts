@@ -35,9 +35,11 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult;
   isRoutineDividendNotice(headlines: string[]): boolean;
   isQuoteOrSectionStub(item: Partial<NewsItem>): boolean;
+  isBareStatFragment(text: string): boolean;
+  matchNoiseStubReason(headlines: string[]): string | null;
 };
 
-export const { isDemoNews, isQuoteOrSectionStub } = qualityFilter;
+export const { isDemoNews, isQuoteOrSectionStub, isBareStatFragment } = qualityFilter;
 
 export function headlineKey(item: Partial<NewsItem>): string {
   const cleaned = stripHeadlineDecorations(item.title || '');
@@ -326,6 +328,11 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
   if (MULTI_TICKER_CLOSE_WRAP_RE.test(cleanedCombined)) {
     return 'routine_market_wrap';
+  }
+
+  const stubReason = qualityFilter.matchNoiseStubReason(cleanedHeadlines);
+  if (stubReason) {
+    return stubReason;
   }
 
   if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {

@@ -20,6 +20,7 @@ import {
   runWithGoogleNewsThrottle,
 } from '../utils/google-news-throttle';
 import { isQuoteOrSectionStub } from '../quality-filter';
+import { isBareStatFragment } from '../quality-filter';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -380,7 +381,18 @@ export function parseWallstreetCNLiveItems(
     const bracketedFromTitle = rawTitle ? extractBracketedLeadHeadline(rawTitle) : null;
     const bracketedFromContent = !rawTitle && rawContent ? extractBracketedLeadHeadline(rawContent) : null;
     const title = bracketedFromTitle || rawTitle || bracketedFromContent || rawContent.slice(0, 140);
-    if (!title || OPINION_OR_SPAM_PATTERN.test(title)) continue;
+    if (!title || OPINION_OR_SPAM_PATTERN.test(title) || isBareStatFragment(title)) continue;
+    // WallstreetCN Live emits untitled image/chart captions (e.g. "中国即将发行或正在发行的地方政府债")
+    // without a colon, numeric figure, or sentence punctuation.
+    if (
+      !rawTitle
+      && !/[:：]/.test(rawContent)
+      && !/\d/.test(rawContent)
+      && !/[。；;!?！？]/.test(rawContent)
+      && rawContent.length < 24
+    ) {
+      continue;
+    }
     const content = rawContent || (bracketedFromTitle ? rawTitle : undefined);
 
     const rawUrl = entry.uri?.trim() || `https://wallstreetcn.com/live/global/${entry.id ?? ''}`;
