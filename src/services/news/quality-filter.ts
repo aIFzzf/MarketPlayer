@@ -494,9 +494,12 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     };
   }
 
-  // Require the >=5% move and the index/equity/mega-cap subject to appear in the same clause so
-  // routine <1% index open flashes aren't promoted just because a single small-cap stock moved >=5%.
-  const priceMoveClauses = text.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)/);
+  // Keep the subject and >=5% move in the same clause. Mark Chinese commas before NFKC
+  // turns them into ASCII commas, which can also separate thousands (e.g. 3,600).
+  const priceMoveClauses = headlines.flatMap(headline =>
+    stripHeadlineDecorations(headline.replace(/，/g, ';'))
+      .split(/[。；;!\n|]|(?<!\d),|,(?!\d{3}(?!\d))|(?<=[^0-9])\.(?=\s|$)/),
+  );
   const hasClauseMajorMove = priceMoveClauses.some(clause =>
     hasMajorPriceMove5Pct(clause)
     && (/(?:股价|股票|指数|股指|暴跌|暴涨|shares?|stocks?|nasdaq|s&p|dow|半导体指数|纳指|标普|道指|恒指)/i.test(clause)
