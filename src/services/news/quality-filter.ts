@@ -541,6 +541,14 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
+function stripRoutineShareActionHalts(clause: string): string {
+  const shareAction = /资本公积金?转增股本|权益分派|除权除息|配股/;
+  if (!shareAction.test(clause) || /控制权变更|重组|重大事项|核查|调查/.test(clause)) return clause;
+
+  // Strip a scheduled halt/resumption pair or a one-day halt. Keep any intervening catalyst.
+  return clause.replace(/(?:停牌|暂停交易)(?:(.{0,32}?)复牌|\s*[一1]\s*个?\s*(?:交易日|天|日))/g, ' $1 ');
+}
+
 // Historical multi-hike/cut cycle recaps ("Fed Hiked 7 Times", "美联储加息 7 次") are summaries, not single rate decisions
 const HISTORICAL_CB_CYCLE_RE = /\b(?:fed|fomc|ecb|boj|pboc|boe|central\s+bank)\s+(?:has\s+)?(?:hiked|raised|cut|lowered)\s+(?:interest\s+)?(?:rates?\s+)?(?:\d+|two|three|four|five|six|seven|eight|nine|ten)\s+times\b|(?:美联储|欧洲央行|欧央行|日本央行|日央行|英国央行|英央行|中国央行|人民银行|央行)(?:已|累计|连续)?(?:加息|降息)\s*(?:\d+|[两二三四五六七八九十]+)\s*次/gi;
 
@@ -746,7 +754,7 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
   let corpEventText = text.replace(
     /(?:未|尚未|暂未|未能|没有|不予|拒绝|驳回)\s*获批(?:准)?|获批(?:担任|出任|任).{0,20}(?:总裁|副总裁|董事长|副董事长|行长|副行长|总经理|副总经理|董事|监事|首席执行官|CEO|CFO|董秘)|(?:未|尚未|暂未|未能|没有)\s*(?:收到|取得|形成|出具|获得).{0,16}(?:立案调查|调查|核查|监管).{0,12}(?:最终)?(?:结论|结果|通知|决定)|(?:不会|免于|避免|无需|不至于|暂不|拟不).{0,16}(?:退市|破产|停牌|违约)|\b(?:not\s+approved|approved\s+(?:to\s+serve\s+as|as)\s+(?:president|ceo|cfo|chair(?:man)?|director|general\s+manager)|will\s+not\s+be\s+delisted|avoids?\s+(?:delisting|bankruptcy)|has\s+not\s+(?:yet\s+)?received\s+(?:the\s+)?(?:final\s+)?(?:conclusion|outcome|result)\s+(?:of|from)\s+(?:the\s+)?investigation)\b/gi,
     '',
-  );
+  ).replace(/[^。；;|\n]+/g, stripRoutineShareActionHalts);
   if (
     dollarMillions < 1000
     && !MEGA_CAP_RE.test(text)
