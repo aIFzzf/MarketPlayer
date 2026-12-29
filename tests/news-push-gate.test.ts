@@ -1357,6 +1357,67 @@ describe('Analyst Upside Targets, Live-Coverage Wraps, and Year-Ahead Outlook Gu
   });
 });
 
+describe('Live-blog recaps and rolling coverage', () => {
+  const cuba = '特朗普不排除对古巴进行进一步军事打击，哈瓦那谴责美国的袭击';
+  const fed = 'Fed cuts interest rates by 25 bps';
+  const coverage: Array<Partial<NewsItem>> = [
+    { title: `${cuba}——正如所发生的那样`, source: 'reuters', market: 'macro' },
+    {
+      title: 'Trump does not rule out further military strikes on Cuba as Havana condemns US attack — as it happened',
+      source: 'reuters', market: 'macro',
+    },
+    { title: 'Fed holds rates steady as Powell signals patience: Live updates', source: 'cnbc', market: 'us' },
+    { title: '2026 年最后交易周之前，股票期货几乎没有变化：实时更新', source: 'cnbc', market: 'us' },
+    { title: 'FTSE 100 Live Blog: UK stocks extend gains after BoE rate cut', source: 'bloomberg', market: 'macro' },
+    { title: '富时 100 指数实时更新：英国股市延续上涨并规避科技股疲软', source: 'bloomberg', market: 'macro' },
+    { title: '芯片股、贸易协议延长提振年底涨势，股指期货走高：实时更新 - CNBC', source: 'google_news', market: 'us' },
+    { title: `${fed} - as it happened` },
+    { title: `${fed} (as it happened)` },
+    { title: `Live updates: ${fed}` },
+    { title: `${fed} — live updates` },
+    { title: `${fed} (live updates)` },
+    { title: `Live blog: ${fed}` },
+    { title: `${fed} — live blog` },
+    { title: `${fed} (live blog)` },
+    { title: `${cuba}— 正如所发生的那样` },
+    { title: `${cuba}（正如所发生的那样）` },
+    { title: '实时更新：美联储降息25个基点' },
+    { title: '美联储降息25个基点 — 实时更新' },
+    { title: '美联储降息25个基点（实时更新）' },
+    { title: '美联储利率决议实时更新 - CNBC', source: 'google_news', market: 'us' },
+    { title: '滚动直播：美联储降息25个基点' },
+    { title: '美联储降息25个基点（现场直播）' },
+    { title: '美联储降息25个基点', content: `原始标题: ${fed} — live updates` },
+  ];
+
+  it.each(coverage)('rejects "$title" as a routine market wrap', async item => {
+    const news = makeNews(item);
+    expect(scoreNewsImportance(news)).toMatchObject({ pushEligible: false, rejectReason: 'routine_market_wrap' });
+    expect(priorityNews(news)).toMatchObject({ pass: false, reason: 'routine_market_wrap' });
+    expect(isHighSignalNews(news)).toMatchObject({ pass: false, reason: 'routine_market_wrap' });
+    await pushRawNewsToSubscribers(news);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    cuba,
+    fed,
+    '苹果宣布收购地图公司：实时更新路况将成为核心功能',
+    '微软宣布收购软件公司，新平台支持实时更新交易数据',
+    '苹果宣布收购地图公司，导航数据支持实时更新',
+    'Apple acquires mapping startup that provides live updates on traffic',
+  ])('keeps breaking news without a coverage tag eligible: %s', title => {
+    const news = makeNews({ title, source: 'reuters', market: 'macro' });
+    expect(scoreNewsImportance(news).pushEligible).toBe(true);
+    expect(priorityNews(news).pass).toBe(true);
+  });
+
+  it('does not promote a possible military strike alone to a reported attack', () => {
+    const news = makeNews({ title: '特朗普不排除对古巴进行进一步军事打击' });
+    expect(scoreNewsImportance(news).pushEligible).toBe(false);
+  });
+});
+
 describe('Small-Cap Earnings, Pundit Hypotheticals, Pending Investigations, and Exploratory Capex Guard', () => {
   const noisyItems: Array<[string, Partial<NewsItem>]> = [
     [

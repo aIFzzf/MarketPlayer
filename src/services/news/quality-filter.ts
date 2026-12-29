@@ -92,6 +92,16 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
     /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻/i,
   ],
   [
+    'routine_market_wrap',
+    /(?:\bas\s+it\s+happened\b|正如所发生的那样)\s*(?:$|[)）|｜–—-])|滚动直播|现场直播/iu,
+  ],
+  // A label may follow the topic directly before a separator ("指数实时更新：").
+  // Require a leading delimiter for trailing tags so product features remain eligible.
+  [
+    'routine_market_wrap',
+    /(?:\blive\s+(?:updates|blog)\b|实时更新)\s*(?:[:：|｜–—]|-\s)|(?:^|[:：(（|｜–—-])\s*(?:live\s+(?:updates|blog)|实时更新)\s*(?:$|[)）])/iu,
+  ],
+  [
     'newsletter_or_digest',
     /\/(?:newsletters?|magazine)\//i,
   ],
@@ -349,7 +359,9 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
   const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
+  // "军事打击" contains the action word "打击" itself. Require a separate reference to an attack.
+  const reportedMilitaryStrike = /军事打击/.test(text) && /袭击/.test(text);
+  if ((geoSubject.test(text) && geoAction.test(text)) || reportedMilitaryStrike) {
     const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
       category: 'geopolitics_trade',
