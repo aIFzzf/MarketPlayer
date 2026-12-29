@@ -696,6 +696,71 @@ describe('Per-User Push Rate Limiter & Structured Formatting', () => {
   });
 });
 
+describe('Central bank overnight liquidity and discount window stress', () => {
+  it.each([
+    {
+      source: 'bloomberg',
+      title: '金管局银行隔夜贷款在贷款机构中断后创下纪录',
+      content: 'The Hong Kong Monetary Authority lent a record amount of money to banks through its overnight liquidity facility on Monday, after a local lender’s payment operation delays affected interbank fund flows.\n\n原始标题: HKMA Overnight Lending to Banks Hits Record After Lender Outage',
+    },
+    {
+      source: 'wallstreetcn',
+      title: '香港金管局隔夜向银行放贷量创历史新高',
+      content: '香港金融管理局通过贴现窗口借出353亿港元，创1998年有数据记录以来的最高水平。 周一，基准隔夜港元银行同业拆息（HIBOR）上涨10个基点，至4.42571%。',
+    },
+    {
+      source: 'bloomberg',
+      title: 'HKMA Overnight Lending to Banks Hits Record After Lender Outage',
+      content: 'The Hong Kong Monetary Authority lent a record amount of money to banks through its overnight liquidity facility.',
+    },
+    {
+      source: 'reuters',
+      title: 'Fed discount window borrowing hits record high amid bank liquidity stress',
+      content: 'U.S. banks tapped the Federal Reserve discount window at a record pace.',
+    },
+    { source: 'bloomberg', title: '金管局银行隔夜贷款创纪录' },
+    { source: 'wallstreetcn', title: '香港金融管理局通过贴现窗向银行放贷缓解流动性紧张' },
+    { source: 'reuters', title: 'Hong Kong Monetary Authority opens overnight liquidity facility after Singapore payment outage' },
+    { source: 'reuters', title: 'HKMA provides emergency discount window lending to banks' },
+    { source: 'reuters', title: 'Fed discount window lending surges amid bank funding stress' },
+  ])('allows $title', item => {
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: true, coreEventCategory: 'central_bank' });
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    {
+      source: 'wallstreetcn',
+      title: '香港金管局通过贴现窗口向银行投放15.3亿港元流动性。',
+      content: '香港金管局通过贴现窗口向银行投放15.3亿港元流动性。',
+    },
+    {
+      source: 'wallstreetcn',
+      title: '香港金管局：正与业界制订全新“网络韧性测试框架”，为银行提供系统性测试方法',
+      content: '香港金管局发言人回应称，金管局正筹备更多措施，为银行提供一套系统性的测试方法。',
+    },
+    {
+      source: 'yahoo_finance_hk',
+      title: '港交所(00388)與金管局推衍生品收市後交易數碼支付方案',
+      content: '港交所与金管局宣布推出新的数码支付方案。',
+    },
+    {
+      source: 'bloomberg',
+      title: '新加坡金管局鸽派观点导致新加坡元跌至一年低点',
+      content: 'Singapore Dollar Falls to One-Year Low on Dovish MAS Views',
+    },
+    { source: 'bloomberg', title: '新加坡金管局隔夜向银行放贷量创历史新高' },
+    { source: 'bloomberg', title: '金管局隔夜贷款创纪录', content: '原始标题: MAS overnight lending to banks hits record' },
+    { source: 'wallstreetcn', title: '香港金管局宣布推出新的数码支付方案' },
+    { source: 'reuters', title: 'Fed discount window borrowing holds steady' },
+    { source: 'reuters', title: 'HKMA reports record volume of digital payments' },
+    { source: 'reuters', title: 'HKMA discount window lending steady; digital payments hit record' },
+  ])('blocks $title', item => {
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+});
+
 describe('Central Bank Supervision & Minor Regional Central Bank Push Guard', () => {
   const falsePositiveCentralBankItems: Array<[string, Partial<NewsItem>]> = [
     [

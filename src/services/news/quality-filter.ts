@@ -141,9 +141,13 @@ const ROUTINE_BANK_SUPERVISION_RE = /\b(?:enforcement\s+actions?|cease\s+and\s+d
 const MINOR_REGIONAL_CB_RE = /(?:台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)(?:联邦|储备|国家)?央行|\b(?:rbnz|rba|riksbank|norges\s+bank|danmarks\s+nationalbank|czech\s+national\s+bank|bank\s+of\s+(?:korea|canada|mexico|israel|thailand|poland|russia|taiwan)|central\s+bank\s+of\s+(?:the\s+republic\s+of\s+)?china\s*\(taiwan\)|bangko\s+sentral)\b/gi;
 
 // Regional economies / non-G5 central banks whose generic "央行/central bank" rate moves must not masquerade as G5 policy
-const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)|\b(?:taiwan|focus\s+taiwan|philippines?|bangko\s+sentral|thailand|indonesia|malaysia|vietnam|south\s+korea|singapore|new\s+zealand|australia|canada|switzerland|sweden|norway|denmark|iceland|poland|czech|hungary|romania|ukraine|russia|turkey|israel|south\s+africa|nigeria|kenya|egypt|brazil|mexico|chile|argentina|colombia|peru|pakistan|sri\s+lanka|rbnz|rba|riksbank|norges\s+bank|banxico|bok|boc|bsp|cbc)\b/i;
+const MINOR_REGION_CB_CONTEXT_RE = /(?:台湾|聚焦台湾|新西兰|澳大利亚|澳洲|加拿大|瑞士|瑞典|挪威|丹麦|冰岛|波兰|捷克|匈牙利|罗马尼亚|乌克兰|俄罗斯|土耳其|以色列|南非|尼日利亚|肯尼亚|埃及|巴西|墨西哥|智利|阿根廷|哥伦比亚|秘鲁|韩国|新加坡|印度|印尼|印度尼西亚|泰国|菲律宾|马来西亚|越南|巴基斯坦|斯里兰卡)|\b(?:taiwan|focus\s+taiwan|philippines?|bangko\s+sentral|thailand|indonesia|malaysia|vietnam|south\s+korea|singapore|mas|new\s+zealand|australia|canada|switzerland|sweden|norway|denmark|iceland|poland|czech|hungary|romania|ukraine|russia|turkey|israel|south\s+africa|nigeria|kenya|egypt|brazil|mexico|chile|argentina|colombia|peru|pakistan|sri\s+lanka|rbnz|rba|riksbank|norges\s+bank|banxico|bok|boc|bsp|cbc)\b/i;
 
 const EXPLICIT_G5_CB_RE = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|英国央行|英央行|鲍威尔|拉加德|植田和男/i;
+// Bare 金管局 can also mean Singapore's MAS, so only explicit HKMA names override regional context.
+const EXPLICIT_HKMA_RE = /\b(?:hkma|hong\s+kong\s+monetary\s+authority)\b|香港(?:金管局|金融管理局)/i;
+const CB_LIQUIDITY_FACILITY_RE = /\b(?:overnight\s+(?:liquidity\s+facilit(?:y|ies)|(?:lending|loans?)\s+to\s+banks?)|discount[-\s]window)\b|贴现窗|隔夜(?:贷款|向银行放贷|流动性(?:工具|便利))/i;
+const CB_LIQUIDITY_STRESS_RE = /\b(?:record|emergency|outages?|(?:bank(?:ing)?|funding|liquidity)\s+stress|liquidity\s+(?:crisis|crunch|squeeze))\b|创(?:下)?(?:历史)?(?:新高|纪录)|紧急|中断|流动性(?:危机|紧张|压力)/i;
 
 // Political jawboning / criticism of central bank chairs over interest rates (commentary, not policy decision)
 const POLITICAL_CB_JAWBONING_RE = /(?:抨击|批评|炮轰|指责|施压|怒批).{0,24}(?:美联储|央行|鲍威尔|沃什).{0,24}(?:降息|加息|利率)|对(?:美联储|鲍威尔|沃什).{0,20}(?:感到)?失望|称降息(?:可能|或)?有助于|\b(?:slams?|attacks?|criticizes?|blasts?|pressures?|disappointed\s+(?:with|in|by))\b.{0,40}\b(?:fed|federal\s+reserve|powell|warsh|central\s+bank)\b.{0,40}\b(?:rates?|cuts?|hikes?)\b/iu;
@@ -300,16 +304,25 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const text = headlines.map(stripHeadlineDecorations).join(' | ');
   const dollarMillions = parseDollarSizeMillions(text);
 
-  // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
+  // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks / Liquidity Stress
   const cbText = text
     .replace(MINOR_REGIONAL_CB_RE, ' ')
     .replace(/(?:加息|降息)预期|停止加息|\bexpected\s+(?:interest\s+)?rate\s+(?:hike|cut)\b/gi, ' ');
-  const isMinorRegionalCbOnly = MINOR_REGION_CB_CONTEXT_RE.test(rawText) && !EXPLICIT_G5_CB_RE.test(rawText);
+  const isMinorRegionalCbOnly = MINOR_REGION_CB_CONTEXT_RE.test(rawText)
+    && !EXPLICIT_G5_CB_RE.test(rawText) && !EXPLICIT_HKMA_RE.test(rawText);
   const isCryptoPriceWrap = (/\b(?:bitcoin|btc|ethereum|eth|crypto)\b|比特币|以太坊/i.test(cbText))
     && /(?:维持在|守住|稳居|涨破|跌破|报于|\bholds?\s+(?:above|near|steady)\b|\btrades?\s+(?:above|near)\b)/i.test(cbText);
-  const majorCB = /\b(?:fed|fomc|federal\s+reserve|ecb|european\s+central\s+bank|boj|bank\s+of\s+japan|pboc|boe|bank\s+of\s+england|powell|lagarde|ueda)\b|美联储|议息|点阵图|欧洲央行|欧央行|日本央行|日央行|中国央行|人民银行|央行|鲍威尔|拉加德|植田和男/i;
-  const cbAction = /\b(?:cuts?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?|hikes?\s+(?:interest\s+)?rates?|holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged|rate\s+cut|rate\s+hike|rate\s+decision|emergency|quantitative\s+(?:tightening|easing)|\bqt\b|\bqe\b|signals?\s+(?:fed\s+)?rate|announces?\s+rate|basis\s+points?|\bbps\b)\b|加息|降息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|按兵不动|利率决议|紧急|缩表|扩表|量化宽松|量化紧缩|宣布|基点/i;
-  if (!isMinorRegionalCbOnly && !isCryptoPriceWrap && !ROUTINE_BANK_SUPERVISION_RE.test(text) && majorCB.test(cbText) && cbAction.test(cbText)) {
+  const g5OrGenericCB = EXPLICIT_G5_CB_RE.test(cbText) || cbText.includes('央行');
+  const majorCB = g5OrGenericCB || EXPLICIT_HKMA_RE.test(cbText) || cbText.includes('金管局');
+  const cbAction = /\b(?:cuts?\s+(?:interest\s+)?rates?|raises?\s+(?:interest\s+)?rates?|hikes?\s+(?:interest\s+)?rates?|holds?\s+rates?|keeps?\s+rates?\s+(?:steady|unchanged)|leaves?\s+rates?\s+unchanged|rate\s+cut|rate\s+hike|rate\s+decision|quantitative\s+(?:tightening|easing)|qt|qe|signals?\s+(?:fed\s+)?rate|announces?\s+rate)\b|加息|降息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|按兵不动|利率决议|缩表|扩表|量化宽松|量化紧缩/i;
+  // Keep broad policy cues for existing central banks without promoting routine HKMA announcements.
+  const hasPolicyAction = cbAction.test(cbText)
+    || (g5OrGenericCB && /\b(?:emergency|basis\s+points?|bps)\b|紧急|宣布|基点/i.test(cbText));
+  const hasLiquidityStress = majorCB && cbText.split(/[|;。]/).some(clause =>
+    CB_LIQUIDITY_FACILITY_RE.test(clause) && CB_LIQUIDITY_STRESS_RE.test(clause),
+  );
+  if (majorCB && !isMinorRegionalCbOnly && !isCryptoPriceWrap && !ROUTINE_BANK_SUPERVISION_RE.test(text)
+    && (hasPolicyAction || hasLiquidityStress)) {
     const isDecision = /\b(?:cuts?|raises?|hikes?|holds?|keeps?|rate\s+decision|emergency|\d+\s*(?:bps|basis\s+points?))\b|宣布|降息|加息|降准|(?:将)?利率(?:上调|下调)|(?:上调|下调)(?:基准)?利率|维持利率|利率决议|基点/i.test(cbText);
     return {
       category: 'central_bank',
