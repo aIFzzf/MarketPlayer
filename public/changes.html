@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>变更中心 · MarketPlayer</title>
+  <link rel="stylesheet" href="/dashboard/topbar.css">
+  <link rel="stylesheet" href="/dashboard/changes.css">
+  <script defer src="/js/auth.js"></script>
+  <script defer src="/js/changes.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="brand" href="/dashboard/dashboard.html">MarketPlayer</a>
+      <nav class="top-nav" aria-label="主导航">
+        <a href="/dashboard/trade.html">交易工作台</a>
+        <a href="/dashboard/decisions.html">建议溯源</a>
+        <a href="/dashboard/committee.html">研究委员会</a>
+        <a href="/dashboard/quant.html">🧪 量化回测</a>
+        <a href="/dashboard/macro.html">🌍 宏观看板</a>
+        <a href="/dashboard/insights.html">📈 投资复盘</a>
+        <a class="active" href="/dashboard/changes.html" aria-current="page">🛡️ 变更中心</a>
+        <a href="/dashboard/dashboard.html">🖥️ 后台监控</a>
+      </nav>
+    </div>
+    <div class="topbar-actions">
+      <input id="digest-date" type="date" aria-label="选择日期">
+      <button id="refresh-btn" type="button">刷新</button>
+    </div>
+  </header>
+
+  <main class="gov-main">
+    <section class="gov-hero">
+      <div>
+        <h1>🛡️ 人机协作变更中心</h1>
+        <p class="muted">每天 3 分钟掌握全部自动化迭代：待拍板事项、按子系统聚合的人话摘要、一键回滚与可维护性护栏。</p>
+      </div>
+      <p id="status" class="status-pill" role="status">正在加载…</p>
+    </section>
+
+    <section id="kpi-strip" class="kpi-strip" aria-label="可维护性护栏快照"></section>
+
+    <div class="gov-grid">
+      <section class="panel panel-decisions">
+        <div class="panel-head">
+          <h2>🔴 需要你拍板的事项</h2>
+          <span id="decision-count" class="badge">0</span>
+        </div>
+        <div id="decision-list" class="card-stack"></div>
+      </section>
+
+      <section class="panel panel-changes">
+        <div class="panel-head">
+          <h2>🟡 自动化变更卡片（Change Cards）</h2>
+          <span id="card-count" class="badge">0</span>
+        </div>
+        <div id="change-list" class="card-stack"></div>
+        <div id="uncarded-section" class="uncarded-box" hidden>
+          <h3>⚠️ 未绑定 Change Card 的近期提交</h3>
+          <ul id="uncarded-list"></ul>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel panel-registry">
+      <div class="panel-head">
+        <h2>📋 自动化唯一总表（AUTOMATION_REGISTRY.json）</h2>
+        <span id="automation-summary" class="muted"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="gov-table">
+          <thead>
+            <tr>
+              <th>ID / 名称</th>
+              <th>调度源</th>
+              <th>级别上限</th>
+              <th>状态</th>
+              <th>日配额</th>
+              <th>审计备注</th>
+            </tr>
+          </thead>
+          <tbody id="automation-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

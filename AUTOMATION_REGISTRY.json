@@ -1,0 +1,204 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-30",
+  "defaults": {
+    "dailyBatchBranchPattern": "auto/daily-YYYY-MM-DD",
+    "branchMaxAgeHours": 48,
+    "consecutiveFailureLimit": 3,
+    "hotspot7dCommitThreshold": 5,
+    "fileLineWarnThreshold": 800,
+    "fileLineBlockThreshold": 1200,
+    "tier1MaxFiles": 12,
+    "tier1MaxNetLines": 400,
+    "maxLocalBranches": 15,
+    "maxWorktrees": 5
+  },
+  "automations": [
+    {
+      "id": "gov-daily-digest",
+      "name": "MarketPlayer 每日系统进化早报",
+      "scheduler": "governance-cli",
+      "schedule": "30 8 * * *",
+      "subsystem": "governance",
+      "tierCap": 0,
+      "status": "active",
+      "allowedPaths": [
+        "docs/changelog/**"
+      ],
+      "dailyChangeBudget": 1,
+      "consecutiveFailureLimit": 3,
+      "owner": "commander",
+      "entryPoint": "npm run gov:digest -- --write --send-feishu",
+      "auditNotes": "每日 08:30 汇总过去 24h 自动化变更卡片、热区熔断与任务健康状态。"
+    },
+    {
+      "id": "inapp-news-fetcher",
+      "name": "应用内新闻与宏观采集调度",
+      "scheduler": "in-app-cron",
+      "schedule": "config.NEWS_POLL_CRON / config.MACRO_POLL_CRON",
+      "subsystem": "news",
+      "tierCap": 0,
+      "status": "active",
+      "allowedPaths": [],
+      "dailyChangeBudget": 0,
+      "consecutiveFailureLimit": 3,
+      "owner": "fin-commander",
+      "entryPoint": "src/services/scheduler/news-fetcher.ts",
+      "auditNotes": "只读运行期任务，不修改仓库代码。"
+    },
+    {
+      "id": "inapp-order-recovery",
+      "name": "订单恢复与过期检查",
+      "scheduler": "in-app-cron",
+      "schedule": "*/20 * * * * * & * * * * *",
+      "subsystem": "trading",
+      "tierCap": 0,
+      "status": "active",
+      "allowedPaths": [],
+      "dailyChangeBudget": 0,
+      "consecutiveFailureLimit": 3,
+      "owner": "fin-commander",
+      "entryPoint": "src/services/scheduler/order-recovery.ts",
+      "auditNotes": "关键生产运行任务，禁止静默停用。"
+    },
+    {
+      "id": "inapp-quant-trainer",
+      "name": "每小时量化回归训练与巡检",
+      "scheduler": "in-app-cron",
+      "schedule": "0 * * * *",
+      "subsystem": "quant",
+      "tierCap": 0,
+      "status": "active",
+      "allowedPaths": [
+        "docs/proposals/**"
+      ],
+      "dailyChangeBudget": 1,
+      "consecutiveFailureLimit": 3,
+      "owner": "fin-commander",
+      "entryPoint": "src/services/scheduler/quant-trainer-scheduler.ts",
+      "auditNotes": "仅允许生成去重提案（Tier 0/Proposal），严禁直接修改策略代码。"
+    },
+    {
+      "id": "inapp-pre-market-and-review",
+      "name": "盘前简报、每日复盘、净值与周度事件",
+      "scheduler": "in-app-cron",
+      "schedule": "daily/weekly via src/index.ts",
+      "subsystem": "reporting",
+      "tierCap": 0,
+      "status": "active",
+      "allowedPaths": [],
+      "dailyChangeBudget": 0,
+      "consecutiveFailureLimit": 3,
+      "owner": "fin-commander",
+      "entryPoint": "src/index.ts",
+      "auditNotes": "包含 pre-market-scheduler, daily-review-scheduler, daily-equity, weekly-events, signal-tracking。"
+    },
+    {
+      "id": "inapp-dev-team-scheduler",
+      "name": "开发团队定时扫描（依赖审计/代码质量/技术资讯）",
+      "scheduler": "in-app-cron",
+      "schedule": "0 6,8,12,15,18,20,22,23 * * *",
+      "subsystem": "dev-learning",
+      "tierCap": 0,
+      "status": "paused",
+      "allowedPaths": [
+        "data/dependency-reports/**",
+        "reports/**"
+      ],
+      "dailyChangeBudget": 0,
+      "consecutiveFailureLimit": 3,
+      "owner": "dev-commander",
+      "entryPoint": "src/services/scheduler/dev-team-scheduler.ts",
+      "auditNotes": "当前未挂载在 src/index.ts 启动链路中；建议并入每日治理巡检而非高频空跑。"
+    },
+    {
+      "id": "auto-news-push-gate-tuning",
+      "name": "新闻推送门禁自动化调优",
+      "scheduler": "agent-loop",
+      "schedule": "on-demand / daily-batch",
+      "subsystem": "news",
+      "tierCap": 1,
+      "status": "paused",
+      "allowedPaths": [
+        "src/services/news/**",
+        "public/js/news-quality-filter.js",
+        "tests/news-*.test.ts",
+        "docs/proposals/**",
+        "docs/research/**"
+      ],
+      "dailyChangeBudget": 1,
+      "consecutiveFailureLimit": 3,
+      "owner": "dev-commander",
+      "entryPoint": "auto/daily-YYYY-MM-DD (requires Change Card + gov:check)",
+      "auditNotes": "【热区熔断触发】近 10 天对 quality-filter.ts 提交 112 次（涨至 1,693 行）。已暂停散装 PR，必须改走每日批次且先完成规则数据化 Tier 2 提案。"
+    },
+    {
+      "id": "codex-dual-loop-review",
+      "name": "Gemini ↔ Codex 双模型审核闭环",
+      "scheduler": "codex-automation",
+      "schedule": "on-demand",
+      "subsystem": "quant",
+      "tierCap": 2,
+      "status": "active",
+      "allowedPaths": [
+        "experiments/**",
+        "reports/**",
+        "docs/research/**",
+        "src/services/quant/**",
+        "tests/**"
+      ],
+      "dailyChangeBudget": 2,
+      "consecutiveFailureLimit": 2,
+      "owner": "commander",
+      "entryPoint": "scripts/dual-loop/cli.mjs",
+      "auditNotes": "已有 SHA-256 指纹与审核门禁；探索阶段只写 experiments/ 与 reports/，晋升 src/ 须附 Change Card。"
+    },
+    {
+      "id": "codex-hg-h1-forward-check",
+      "name": "HG/H1 长线模拟持仓收盘复核（一次性/按需）",
+      "scheduler": "codex-automation",
+      "schedule": "FREQ=WEEKLY;BYDAY=WE;BYHOUR=7;BYMINUTE=30;COUNT=1",
+      "subsystem": "quant",
+      "tierCap": 0,
+      "status": "active",
+      "allowedPaths": [
+        "reports/**"
+      ],
+      "dailyChangeBudget": 0,
+      "consecutiveFailureLimit": 1,
+      "owner": "commander",
+      "entryPoint": "~/.codex/automations/7dceca5e-49a6-4c9d-b9f5-55d52fe428fd/automation.toml",
+      "auditNotes": "严格只读持仓盯市与 NAS 增量备份，不提交代码、不改冻结账本。"
+    },
+    {
+      "id": "launchd-legacy-marketplayer-suite",
+      "name": "旧版 macOS LaunchAgents（5 个 plist）",
+      "scheduler": "launchd-legacy",
+      "schedule": "Mon-Fri 07:30/08:00/21:00 + hourly",
+      "subsystem": "legacy",
+      "tierCap": 0,
+      "status": "needs_retire",
+      "allowedPaths": [],
+      "dailyChangeBudget": 0,
+      "consecutiveFailureLimit": 3,
+      "owner": "ops-agent",
+      "entryPoint": "~/Library/LaunchAgents/com.marketplayer.{daily-trigger-a,daily-trigger-hk,daily-trigger-us,scan-events,scan-portfolio}.plist",
+      "auditNotes": "仍指向旧路径 ~/.openclaw/workspace/MarketPlayer/agents/harness/trigger-engine/，建议在 Phase 0 经确认后统一 unload 并归档。"
+    },
+    {
+      "id": "openclaw-cron-legacy-jobs",
+      "name": "OpenClaw Cron 定时任务组（11 个任务，10 个连错）",
+      "scheduler": "openclaw-cron",
+      "schedule": "daily 07:00/09:00/15:00/20:00 + 30m/hourly",
+      "subsystem": "legacy",
+      "tierCap": 0,
+      "status": "broken",
+      "allowedPaths": [],
+      "dailyChangeBudget": 0,
+      "consecutiveFailureLimit": 3,
+      "owner": "ops-agent",
+      "entryPoint": "~/.openclaw/cron/jobs.json",
+      "auditNotes": "2026-12-30 审计发现 11 个任务中 10 个连续失败（consecutiveErrors 达 3～93 次，含竞品分析、强势股、持仓复盘、策略学习闭环、模拟盘执行），仅 Ensemble 信号聚合正常。建议按清单逐项停用或迁入受管调度。"
+    }
+  ]
+}

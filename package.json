@@ -21,7 +21,12 @@
     "test-e2e": "ts-node scripts/test-news-to-discord.ts",
     "test-real": "ts-node scripts/test-real-news.ts",
     "test:openclaw": "ts-node scripts/test-openclaw-integration.ts",
-    "short-term-monitor": "ts-node scripts/short-term-monitor.ts"
+    "short-term-monitor": "ts-node scripts/short-term-monitor.ts",
+    "gov:health": "ts-node src/scripts/governance-cli.ts health",
+    "gov:check": "ts-node src/scripts/governance-cli.ts check",
+    "gov:card": "ts-node src/scripts/governance-cli.ts card",
+    "gov:digest": "ts-node src/scripts/governance-cli.ts digest",
+    "gov:cleanup-plan": "ts-node src/scripts/governance-cli.ts cleanup-plan"
   },
   "build": {
     "appId": "com.marketplayer.app",
