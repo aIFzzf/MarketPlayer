@@ -120,7 +120,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
 
   // Countries / Regions
   ['china', /\b(?:china|chinese|beijing|prc|sino)\b|中国|中國|北京(?!时间|時間)|中方|中概|中美(?!洲|元)|美中(?!不足)/i],
-  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美國|美方|华盛顿|華盛頓|白宫|白宮|中美(?!洲|元)|美中(?!不足)/i],
+  ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house|pentagon|u\.?s\.?\s+(?:military|forces))\b|美国|美國|美方|美军|美防长|五角大楼|华盛顿|華盛頓|白宫|白宮|中美(?!洲|元)|美中(?!不足)/i],
   ['eu', /\b(?:european\s+union|eurozone|eu\b)\b|欧盟|欧元区/i],
   ['netherlands', /\b(?:netherlands|dutch|amsterdam)\b|荷兰/i],
   ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
@@ -129,6 +129,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['russia', /\brussia(?:n)?\b|俄罗斯|俄方/i],
   ['ukraine', /\bukrain(?:e|ian)\b|\bkyiv\b|\bkiev\b|乌克兰|基辅/i],
   ['taiwan', /\btaiwan(?:ese)?\b|台湾/i],
+  ['cuba', /\b(?:cuba(?:n)?|havana)\b|古巴|哈瓦那/i],
   ['singapore', /\bsingapore(?:an)?\b|新加坡/i],
 
   // Central banks / Institutions
@@ -164,7 +165,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['catl', /\bcatl\b|宁德时代/i],
   ['btc', /\b(?:bitcoin|btc)\b|比特币/i],
   ['eth', /\b(?:ethereum|eth)\b|以太坊/i],
-  ['gold', /\b(?:gold|bullion|xau(?:usd)?)\b|黄金/i],
+  ['gold', /\b(?:gold|bullion|xau(?:usd)?)\b|黄金|金价/i],
   ['oil', /\b(?:crude|oil|brent|wti)\b|原油|石油/i],
   ['sp500', /\b(?:s&p\s*500|sp500|spy)\b|标普\s*500|标准普尔\s*500/i],
   ['hk_stocks', /\b(?:hong\s+kong\s+(?:stocks?|shares?|equities|market)|hang\s+seng|\bhsi\b)\b|香港股市|港股|恒生指数|恒指/i],
@@ -233,7 +234,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['trade_truce', /\btrade\s+(?:truce|d[eé]tente|pause)\b|贸易休战|关税休战/i],
   ['extend', /\bextend(?:s|ed|ing|sion)?\b|延长|延期|展期/i],
   ['ceasefire', /\b(?:ceasefire|truce)\b|停火|休战/i],
-  ['war', /\b(?:air\s*strikes?|missile\s+(?:strikes?|attacks?)|ballistic\s+missiles?|hit\s+by\s+missiles?|invasion|war\s+escalat(?:ion|(?<!trade\s+)es?)|conflict\s+escalat(?:ion|es?)|空袭|导弹袭击|入侵|停火|战争升级)\b|空袭|弹道导弹|导弹(?:袭击|打击)|遭(?:到|受)?(?:[\u4e00-\u9fff]{0,6})?导弹|军事打击|入侵|战争升级|冲突升级/i],
+  ['war', /\b(?:air\s*strikes?|missile\s+(?:strikes?|attacks?)|precision\s+strikes?|military\s+(?:strikes?|attacks?|actions?|operations?)|strikes?\s+(?:on|against)|destroy(?:s|ed)?\s+(?:military|naval|missile|weapon)|ballistic\s+missiles?|hit\s+by\s+missiles?|invasion|war\s+escalat(?:ion|(?<!trade\s+)es?)|conflict\s+escalat(?:ion|es?)|空袭|导弹袭击|入侵|停火|战争升级)\b|空袭|精确打击|军事打击|军事行动|军事攻击|弹道导弹|导弹(?:袭击|打击)|武装冲突|遭(?:到|受|美军|美国|以军|俄军)?(?:[\u4e00-\u9fff]{0,6})?(?:导弹|空袭|袭击|打击)|(?:美军|美国|以军|以色列|俄军|俄罗斯|乌克兰).{0,10}(?:发动|下令|实施|对.{1,10}(?:发动|实施)?)?(?:打击|袭击|攻击)|(?:下令|指挥|发动|实施)(?:对.{1,10})?(?:军事)?(?:打击|袭击|攻击)|摧毁.{0,14}(?:军事设施|武器|导弹|基地|造船厂)|入侵|战争升级|冲突升级/i],
 ];
 
 const STOP_WORDS = new Set([

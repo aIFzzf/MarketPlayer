@@ -1156,4 +1156,88 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     expect(await claimSemanticEvent('push:u4', smPenaltyVariant)).toBe(false);
     expect(await claimSemanticEvent('push:u4', otherPenalty)).toBe(true);
   });
+
+  it('aligns bilingual gold and Fed rate-hike headlines via canonical gold token', () => {
+    const cnGold = buildSemanticFingerprint({
+      source: 'reuters',
+      title: '美联储加息押注金价下跌 1%，美元坚挺承压',
+    });
+    const enGold = buildSemanticFingerprint({
+      source: 'cnbc',
+      title: 'Gold dips 1% on Fed rate hike bets, firm dollar',
+    });
+    expect(cnGold.canonicalTokens).toEqual(expect.arrayContaining(['fed', 'gold', 'rate', 'rate_hike']));
+    expect(enGold.canonicalTokens).toEqual(expect.arrayContaining(['fed', 'gold', 'rate', 'rate_hike']));
+    expect(areSemanticallyDuplicate(cnGold, enGold)).toBe(true);
+  });
+
+  it('deduplicates bilingual military-strike variants on Cuba across sources while preserving distinct conflicts', async () => {
+    const first = {
+      source: 'wallstreetcn',
+      market: 'macro' as const,
+      title: '特朗普称美军袭击古巴',
+    };
+    const variants = [
+      {
+        source: 'cnbc',
+        market: 'us' as const,
+        title: '特朗普称美国对古巴发动“精确打击”',
+      },
+      {
+        source: 'wallstreetcn',
+        market: 'macro' as const,
+        title: '特朗普在海湖庄园下令打击古巴。（央视新闻）',
+      },
+      {
+        source: 'wallstreetcn',
+        market: 'macro' as const,
+        title: '美媒称特朗普在海湖庄园指挥对古巴军事打击',
+      },
+      {
+        source: 'wallstreetcn',
+        market: 'macro' as const,
+        title: '特朗普称已摧毁哈瓦那港的军事设施和海军造船厂。（新华社）',
+      },
+      {
+        source: 'ft',
+        market: 'macro' as const,
+        title: 'Trump launches precision strikes on Cuba',
+      },
+      {
+        source: 'reuters',
+        market: 'macro' as const,
+        title: 'US military strikes Cuban naval facilities in Havana',
+      },
+      {
+        source: 'wsj',
+        market: 'us' as const,
+        title: '特朗普对古巴的军事攻击',
+      },
+    ];
+
+    const fp = buildSemanticFingerprint(first);
+    expect(fp.canonicalTokens).toEqual(expect.arrayContaining(['cuba', 'trump', 'us', 'war']));
+
+    expect(await claimSemanticEvent('push:u-geo', first)).toBe(true);
+    for (const variant of variants) {
+      expect(areSemanticallyDuplicate(first, variant)).toBe(true);
+      expect(await claimSemanticEvent('push:u-geo', variant)).toBe(false);
+    }
+
+    // Distinct geopolitical theater or trade tariff event must not be suppressed.
+    const distinctConflict = {
+      source: 'reuters',
+      market: 'macro' as const,
+      title: 'Israel launches air strikes against Iran military targets',
+    };
+    const distinctTariff = {
+      source: 'bloomberg',
+      market: 'macro' as const,
+      title: '特朗普宣布对中国进口商品加征60%关税',
+    };
+    expect(areSemanticallyDuplicate(first, distinctConflict)).toBe(false);
+    expect(areSemanticallyDuplicate(first, distinctTariff)).toBe(false);
+    expect(await claimSemanticEvent('push:u-geo', distinctConflict)).toBe(true);
+    expect(await claimSemanticEvent('push:u-geo', distinctTariff)).toBe(true);
+  });
 });

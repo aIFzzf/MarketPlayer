@@ -123,6 +123,57 @@ describe('news filtering', () => {
       content: 'Latest News &nbsp;&nbsp; CNBC',
     })).toEqual({ pass: false, reason: 'section_or_topic_stub' });
   });
+
+  it.each([
+    ['stock_analysis_stub', { title: 'MTB_pl Stock Analysis: Prediction, Earnings, Dividend', source: 'reuters' }],
+    ['non_financial_incident', { title: 'Three children, one adult killed in Florida mass stabbing', source: 'reuters' }],
+    ['profile_or_show', { title: 'The Job Interview TV Show: Watch Full Episodes and Latest Clips', source: 'cnbc' }],
+  ])('rejects %s in preFilter before AI enqueue', async (expectedReason, extra) => {
+    expect(await preFilter({ ...item, ...extra })).toEqual({ pass: false, reason: expectedReason });
+  });
+
+  it.each([
+    {
+      title: '我国海洋垃圾污染态势得到有效遏制，重点海湾清洁程度稳中向好',
+      source: 'wallstreetcn',
+      market: 'a',
+      reason: 'non_financial_ecology',
+    },
+    {
+      title: '随着富裕买家的涌入，豪华综合体充分利用了上海的历史和遗产',
+      source: 'scmp',
+      market: 'macro',
+      reason: 'lifestyle_or_feature',
+    },
+    {
+      title: 'See How China’s Navy Is Advancing in the Pacific',
+      source: 'wsj',
+      market: 'macro',
+      reason: 'commentary_or_explainer',
+    },
+  ])('rejects hard non-financial noise in preFilter ($reason)', async ({ reason, ...news }) => {
+    expect(await preFilter(news)).toEqual({ pass: false, reason });
+  });
+
+  it('rejects weekly wraps, op-ed tags, and retail stock-picker listicles in preFilter', async () => {
+    expect(await preFilter({
+      market: 'a',
+      source: 'eastmoney',
+      title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+    })).toEqual({ pass: false, reason: 'commentary_or_explainer' });
+
+    expect(await preFilter({
+      market: 'us',
+      source: 'yahoo_finance_us',
+      title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股',
+    })).toEqual({ pass: false, reason: 'retail_stock_listicle' });
+
+    expect(await preFilter({
+      market: 'btc',
+      source: 'wallstreetcn',
+      title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%',
+    })).toEqual({ pass: false, reason: 'routine_market_wrap' });
+  });
 });
 
 describe('news fetcher', () => {

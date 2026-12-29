@@ -591,4 +591,237 @@ describe('material news alerts', () => {
   ])('preserves sports corporate business and straight tech reporting: %j', item => {
     expect(isHighSignalNews(item).pass).toBe(true);
   });
+
+  it.each([
+    [
+      'stock_analysis_stub',
+      { title: 'MTB_pl Stock Analysis: Prediction, Earnings, Dividend', source: 'reuters' },
+    ],
+    [
+      'stock_analysis_stub',
+      {
+        title: '0RCU.L 股票分析：预测、收益、股息',
+        content: '0RCU.L Stock Analysis: Prediction, Earnings, Dividend   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '三名儿童和一名成人在佛罗里达州大规模刺伤事件中丧生',
+        content: 'Three children, one adult killed in Florida mass stabbing   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '据当地媒体报道，印度梅加拉亚邦煤矿爆炸造成至少五名工人死亡',
+        content: "At least five workers killed in coal mine explosion in India's Meghalaya, local media reported   Reuters",
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '尼日利亚北部圣诞节人群拥挤造成至少20人死亡，州长称',
+        content: 'At least 20 killed in Christmas crowd crush in northern Nigeria, governor says   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '刚果称埃博拉疫情死亡人数已超过 7,000 人',
+        content: 'Congo says Ebola death toll passes 7,000   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '求职面试电视节目：观看整集和最新剪辑',
+        content: 'The Job Interview TV Show: Watch Full Episodes and Latest Clips   CNBC',
+        source: 'cnbc',
+      },
+    ],
+    [
+      'profile_or_show',
+      { title: "Vaporized: America's E-Cigarette Addiction", source: 'cnbc' },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '独家：军情六处顶级女间谍的秘密生活',
+        content: "Exclusive: The secret life of MI6's top female spy",
+        source: 'ft',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '音乐大亨莱尔·科恩的演变',
+        content: 'The evolution of music mogul Lyor Cohen',
+        source: 'ft',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '杰夫·贝佐斯 (Jeff Bezos) 的亲生父亲在亚利桑那州经营一家小型自行车店，直到 2012 年才知道他的儿子创立了亚马逊',
+        content: "原始标题: Jeff Bezos' Biological Father Ran a Small Bike Shop in Arizona and Didn't Know Until 2012 His Son Founded Amazon",
+        source: 'yahoo_finance_us',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '关于 Nvidia 首席执行官黄仁勋你可能不知道的 5 件事',
+        content: "原始标题: 5 Things You Didn't Know About Nvidia CEO Jensen Huang",
+        source: 'yahoo_finance_us',
+      },
+    ],
+  ])('filters %s non-financial stub/incident/show noise before persistence and push: %j', (expectedReason, item) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it('preserves supply-chain and commodity-impacting industrial incidents', () => {
+    const item = {
+      title: 'Coal mine explosion halts output, coal futures jump 6%',
+      source: 'reuters',
+    };
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    {
+      title: 'See How China’s Navy Is Advancing in the Pacific',
+      content: 'An analysis of more than a decade of ship movements shows how Chinese ships are extending their reach.',
+      source: 'wsj',
+      expectedReason: 'commentary_or_explainer',
+    },
+    {
+      title: '我国海洋垃圾污染态势得到有效遏制，重点海湾清洁程度稳中向好',
+      content: '在生态文明论坛上，《中国海洋垃圾状况研究报告（2025）》对外发布。',
+      source: 'wallstreetcn',
+      expectedReason: 'non_financial_ecology',
+    },
+    {
+      title: '日本必须进行移民辩论，而不是关门',
+      content: 'Japan must have immigration debate, not close its doors',
+      url: 'https://asia.nikkei.com/spotlight/comment/japan-must-have-immigration-debate-not-close-its-doors',
+      source: 'nikkei',
+      expectedReason: 'commentary_or_explainer',
+    },
+    {
+      title: '随着富裕买家的涌入，豪华综合体充分利用了上海的历史和遗产',
+      content: 'Luxury complexes leverage Shanghai’s history, heritage as affluent buyers flock',
+      source: 'scmp',
+      expectedReason: 'lifestyle_or_feature',
+    },
+    {
+      title: '将欧洲一系列灾难与破坏活动联系起来的线索',
+      content: '原始标题: The Clue Linking a Chain of European Disasters to Sabotage',
+      source: 'wsj',
+      expectedReason: 'lifestyle_or_feature',
+    },
+    {
+      title: 'A股2026年大盘点：涨超900% “最牛股”是它！这些正走出新一轮翻倍行情！',
+      source: 'eastmoney',
+      expectedReason: 'retail_stock_listicle',
+    },
+  ])('filters non-financial explainers, ecology bulletins, opinion columns, and features: $title', ({ expectedReason, ...item }) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it.each([
+    {
+      title: '某上市公司因海洋排污违法被生态环保部门罚款5000万元并停产整改',
+      source: 'wallstreetcn',
+    },
+    {
+      title: 'Nord Stream pipeline sabotage disrupts European natural gas supply, crude surges 6%',
+      source: 'reuters',
+    },
+    {
+      title: '美股三大指数暴跌5.5%，标普500触发熔断',
+      source: 'wallstreetcn',
+    },
+  ])('preserves genuine market, corporate penalty, and energy-supply catalysts: $title', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    {
+      source: 'cnbc',
+      title: 'Shopping',
+      content: 'Shopify &nbsp;&nbsp; CNBC',
+      url: 'https://news.google.com/rss/articles/cnbc-shopping',
+    },
+    {
+      source: 'cnbc',
+      title: '购物',
+      content: 'Shopify &nbsp;&nbsp; CNBC',
+      url: 'https://news.google.com/rss/articles/cnbc-shopping-zh',
+    },
+    {
+      source: 'reuters',
+      title: '蒙特利尔银行',
+      content: 'BMO.GO &nbsp;&nbsp; Reuters',
+      url: 'https://news.google.com/rss/articles/reuters-bmo-stub',
+    },
+    {
+      source: 'reuters',
+      title: '闭路电视录像显示印度尼西亚圣诞节发生山体滑坡',
+      content: 'CCTV footage shows Christmas Day landslide in Indonesia &nbsp;&nbsp; Reuters',
+      url: 'https://news.google.com/rss/articles/reuters-landslide-cctv',
+    },
+    {
+      source: 'yahoo_finance_us',
+      title: '标准普尔全球刚刚降低了英伟达的信用评级。这对 NVDA 股票实际上意味着什么',
+      content: 'S&P Global’s downgrade of Nvidia to an AA- rating raises fresh questions about governance and regulatory risks. What should investors do?\n\n原始标题: S&P Global Just Lowered Nvidia\'s Credit Rating. What It Actually Means for NVDA Stock',
+      url: 'https://finance.yahoo.com/news/sp-global-nvidia-means-nvda-stock.html',
+      symbols: ['NVDA'],
+    },
+  ])('filters observed section stub, disaster CCTV, and clickbait explainer leaks at ingestion: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+
+  it('preserves concise real news and market-relevant footage reports', () => {
+    expect(isHighSignalNews({
+      source: 'wsj',
+      title: 'Fed cuts rates by 25 bps',
+      content: 'Federal Reserve &nbsp;&nbsp; WSJ',
+    }).pass).toBe(true);
+    expect(isHighSignalNews({
+      source: 'reuters',
+      title: 'CCTV footage shows explosion halting crude pipeline at export port',
+      content: 'Crude oil exports suspended after port pipeline blast',
+    }).pass).toBe(true);
+    expect(isHighSignalNews({
+      source: 'reuters',
+      title: 'S&P Global lowers company credit rating to AA- amid debt surge',
+      content: 'Rating agency cites rising leverage following acquisition.',
+    }).pass).toBe(true);
+  });
+
+  it.each([
+    { title: '年份简述：曼彻斯特主义', content: 'Year in a word: Manchesterism', source: 'ft' },
+    { title: 'Can a bit more discipline liberate me in 2027?', source: 'ft' },
+    { title: 'Can FIRE work in China? Why young investors are struggling to find financial freedom', source: 'scmp' },
+    { title: 'NHS养老金能否成为其留住员工的秘密武器？', source: 'ft' },
+    { title: '人工智能时代中国年轻人回归手写笔记本', source: 'nikkei' },
+    { title: '土耳其的韩国流行音乐风格 Manifest 面临政府打压', source: 'nikkei' },
+    { title: '美国的出口管制，中国的突破阶梯 | 人民锐评', source: 'eastmoney' },
+    { title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股', source: 'yahoo_finance_us' },
+    { title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%', source: 'wallstreetcn' },
+  ])('filters weekly wraps, op-ed tags, stock-picker listicles, and non-financial columns at ingestion: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(false);
+  });
 });

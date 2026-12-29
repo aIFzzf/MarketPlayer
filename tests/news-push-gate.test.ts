@@ -2790,6 +2790,34 @@ describe('Pundit Forecasts, Outlook Wraps, and Small Contract Boilerplate Push G
         market: 'us',
       },
     ],
+    [
+      'Yahoo Finance syndicated Motley Fool credit-rating clickbait explainer',
+      {
+        source: 'yahoo_finance_us',
+        title: '标准普尔全球刚刚降低了英伟达的信用评级。这对 NVDA 股票实际上意味着什么',
+        content: 'S&P Global’s downgrade of Nvidia to an AA- rating raises fresh questions about governance and regulatory risks. What should investors do?\n\n原始标题: S&P Global Just Lowered Nvidia\'s Credit Rating. What It Actually Means for NVDA Stock',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'Google News CNBC section hub stub',
+      {
+        source: 'cnbc',
+        title: '购物',
+        content: 'Shopify &nbsp;&nbsp; CNBC',
+        market: 'us',
+      },
+    ],
+    [
+      'Reuters non-financial landslide CCTV footage',
+      {
+        source: 'reuters',
+        title: '闭路电视录像显示印度尼西亚圣诞节发生山体滑坡',
+        content: 'CCTV footage shows Christmas Day landslide in Indonesia &nbsp;&nbsp; Reuters',
+        market: 'macro',
+      },
+    ],
   ];
 
   it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
@@ -9097,6 +9125,1561 @@ describe('Spokesperson Q&A, Routine Indication Approvals, and Pundit Trailing/Up
       expect(scored.coreEventCategory).toBe(expectedCategory);
       expect(scored.score).toBeGreaterThanOrEqual(75);
       expect(priorityNews(item).pass).toBe(true);
+    }
+  });
+});
+
+describe('Holiday Human-Interest Features and Concessive Geo Clause Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'WSJ holiday human-interest feature citing blackouts and missiles in concessive clause (CN + EN original)',
+      {
+        source: 'wsj',
+        title: '尽管停电和导弹袭击，乌克兰人仍庆祝圣诞节',
+        content: 'Kyivites are determined to celebrate the holiday even as the volume of incoming Russian fire has been greater than ever.\n\n原始标题: Ukrainians Celebrate Christmas Despite Blackouts and Missiles',
+        url: 'https://www.wsj.com/world/europe/ukrainians-celebrate-christmas-despite-blackouts-and-missiles-368aff51',
+        market: 'macro',
+      },
+    ],
+    [
+      'English holiday celebration headline with trailing despite missile-strikes clause',
+      {
+        source: 'reuters',
+        title: 'Ukrainians Celebrate Christmas Despite Blackouts and Missiles',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-holiday civic headline referencing missile strikes only inside a concessive despite clause',
+      {
+        source: 'reuters',
+        title: 'Despite missile strikes, Kyiv schools reopen for winter term',
+        market: 'macro',
+      },
+    ],
+    [
+      'Chinese concessive clause referencing missile strikes while main clause is non-market civic activity',
+      {
+        source: 'wallstreetcn',
+        title: '尽管存在导弹袭击风险，当地机场仍维持节假日正常航班运行',
+        market: 'macro',
+      },
+    ],
+    [
+      'Holiday cultural shopping feature (Nikkei)',
+      {
+        source: 'nikkei',
+        title: '印度的圣诞节由工匠、跨宗教购物者和中国商品塑造',
+        content: "India's Christmas shaped by artisans, interfaith shoppers and Chinese goods",
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine holiday-dated ceasefire and post-concessive tariff/truce actions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国总统特朗普：俄罗斯和乌克兰之间的圣诞节停火生效。 停火将持续到12月26日。',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Despite US warnings, China imposes 25% retaliatory tariffs on imports',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Despite chip tensions, US and China agree to extend trade truce for 6 months',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '沙特领导的联军拦截胡塞武装导弹，该组织声称袭击了该国',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Financial Cyber Breach, Airspace Intercept, and Concessive Profit Recap Guard', () => {
+  const promotedCatalysts: Array<[string, Partial<NewsItem>, 'corporate_catalyst' | 'geopolitics_trade']> = [
+    [
+      'Major payment processor cyberattack and bank-card data breach (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '意大利支付巨头Nexi遭黑客入侵：银行卡详情等交易数据外泄，事态已获控制',
+        market: 'macro',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Major payment/banking ransomware data breach (EN)',
+      {
+        source: 'reuters',
+        title: 'European payments giant hit by ransomware cyberattack, customer card details leaked',
+        market: 'macro',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'NATO airspace violation missile intercept (CN)',
+      {
+        source: 'wsj',
+        title: '芬兰称其击落了侵犯北约领空的俄罗斯导弹',
+        market: 'macro',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'NATO airspace violation missile intercept (EN)',
+      {
+        source: 'wsj',
+        title: 'Finland says it shot down Russian missile violating NATO airspace',
+        market: 'macro',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'Genuine quantified earnings despite macro headwind',
+      {
+        source: 'reuters',
+        title: '尽管面临关税阻力，英伟达Q3营收同比暴增94%超预期',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+      'corporate_catalyst',
+    ],
+  ];
+
+  it.each(promotedCatalysts)('promotes %s through push gate', (_label, item, expectedCategory) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe(expectedCategory);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  const blockedNoise: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Concessive unquantified profit-decline stock recap (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管利润下降，亚马逊 (AMZN) 股价仍上涨',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Concessive unquantified profit-decline stock recap (EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Amazon.com (AMZN) Shares Rose Despite Profit Decline',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Minor non-financial local cyber incident',
+      {
+        source: 'reuters',
+        title: 'Municipal library system recovers from local ransomware outage',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(blockedNoise)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('Push Gate — Consumer Price Drops, Small Licensing Contracts, and Sovereign Investment Plans', () => {
+  const leaks: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Non-financial consumer lab-grown diamond price plunge',
+      {
+        source: 'wallstreetcn',
+        title: '报告：培育钻石价格暴跌30%，准新娘们盯上5000美元以内的五克拉钻戒',
+        market: 'macro',
+        symbols: ['GOOGL'],
+      },
+    ],
+    [
+      'Meta small annual media licensing contract leak (1亿元 RMB)',
+      {
+        source: 'wallstreetcn',
+        title: 'Meta新闻授权合同曝光，仅一家媒体的年费就超1亿元',
+        market: 'macro',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Mega-cap explicit sub-$1B commercial licensing deal',
+      {
+        source: 'reuters',
+        title: 'Meta signs $15 million annual news licensing contract with publisher',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Sovereign government shipbuilding investment plan (Chinese)',
+      {
+        source: 'nikkei',
+        title: '日本计划投资 37 亿美元重振液化天然气运输船建造',
+        content: 'Japan eyes $3.7bn in investment to revive LNG carrier construction',
+        market: 'macro',
+      },
+    ],
+    [
+      'Sovereign government investment plan (English)',
+      {
+        source: 'nikkei',
+        title: 'Japan plans to invest $3.7 billion to revive LNG carrier construction',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(leaks)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('preserves genuine equity >=5% moves, board buyback authorizations, and corporate >=$1B capex', () => {
+    const valid: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美股半导体指数暴跌6.2%，费城半导体指数创年内最大单日跌幅',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '苹果宣布向美国投资5000亿美元扩建本土供应链与研发设施',
+          market: 'us',
+          symbols: ['AAPL'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '日本软银计划投资400亿美元扩大AI数据中心算力布局',
+          market: 'macro',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple board authorizes $100 billion share buyback program',
+          market: 'us',
+          symbols: ['AAPL'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of valid) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Non-Corporate Acquire Verb and Non-Financial Incident Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Political/cultural metaphorical acquire headline (FT)',
+      {
+        source: 'ft',
+        title: '民主党获得了“耶稣讲的秘方”',
+        content: '原始标题: Democrats acquire the ‘Jesus-speak secret sauce’',
+        market: 'macro',
+      },
+    ],
+    [
+      'Stock analysis SEO stub with earnings/dividend keywords (Reuters)',
+      {
+        source: 'reuters',
+        title: '0RCU.L 股票分析：预测、收益、股息',
+        content: '0RCU.L Stock Analysis: Prediction, Earnings, Dividend   Reuters',
+        market: 'us',
+      },
+    ],
+    [
+      'Local coal mine explosion without market/supply context (Reuters)',
+      {
+        source: 'reuters',
+        title: '据当地媒体报道，印度梅加拉亚邦煤矿爆炸造成至少五名工人死亡',
+        content: "At least five workers killed in coal mine explosion in India's Meghalaya, local media reported   Reuters",
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine corporate acquisitions and market-moving supply incidents', () => {
+    const genuineItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'bloomberg',
+        title: 'Ares Fund to Acquire Green Energy Investor XPLR for $1 Billion',
+        market: 'us',
+      },
+      {
+        source: 'reuters',
+        title: 'Nvidia acquires AI software startup',
+        market: 'us',
+      },
+      {
+        source: 'wsj',
+        title: 'Acme Corp. acquires controlling stake in Beta Holdings',
+        market: 'us',
+      },
+      {
+        source: 'reuters',
+        title: 'Coal mine explosion halts supply, coal stocks surge 6%',
+        market: 'us',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Component Price Surge Forecast & Non-Financial Feature Push Guard', () => {
+  it('blocks investment-bank component price surge commentary and next-year price forecast from critical push alerts', async () => {
+    const item: Partial<NewsItem> = {
+      source: 'wallstreetcn',
+      title: '高盛：今年存储芯片价格暴涨300%，明年电脑价格再涨10%',
+      market: 'us',
+    };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('blocks non-mega-cap component or commodity price surges without equity/index subject from corporate_catalyst move alerts', () => {
+    const item: Partial<NewsItem> = {
+      source: 'wallstreetcn',
+      title: 'DRAM存储芯片现货价格本月暴涨20%',
+      market: 'us',
+    };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).not.toBe('corporate_catalyst');
+  });
+
+  it('continues to push genuine equity/index >=5% moves and mega-cap surges', () => {
+    const equityMoves: Partial<NewsItem>[] = [
+      { source: 'wallstreetcn', title: '美股标普指数暴跌5.8%', market: 'us' },
+      { source: 'wallstreetcn', title: '英伟达暴涨6.5%，Q4营收指引超预期', market: 'us', symbols: ['NVDA.US'] },
+    ];
+    for (const item of equityMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Weekly Cumulative Wraps, Op-Ed Bylines, Stock-Picker Listicles, Unquantified Profit Recaps, and Non-Financial Columns', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Weekly cumulative multi-index market wrap (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%，存储芯片指数跌5.2%，光通信网络指数跌5.7%，半导体设备指数跌1.8%，科技股七巨头指数涨2.3%、超大市值科技股指数涨1.2%。 周四当天，美国股市提前收盘，标普500指数',
+        market: 'btc',
+      },
+    ],
+    [
+      'Weekly cumulative index wrap (EN)',
+      {
+        source: 'marketwatch',
+        title: 'S&P 500 rises 1.7% for the week while chip index drops 5.7% on the week',
+        market: 'us',
+      },
+    ],
+    [
+      'Retail stock-picker listicle after policy news (CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股',
+        content: '原始标题: Retail Investors Are Eyeing 3 Defense Stocks After New AI Chip Export Controls',
+        market: 'us',
+      },
+    ],
+    [
+      'Trailing op-ed commentary tag (人民锐评)',
+      {
+        source: 'eastmoney',
+        title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+        market: 'a',
+      },
+    ],
+    [
+      'Unquantified profit-drop stock-move recap (CN + EN)',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管利润下降，亚马逊 (AMZN) 股价仍上涨',
+        content: '原始标题: Amazon (AMZN) Stock Climbs Despite Profit Drop',
+        market: 'us',
+      },
+    ],
+    [
+      'FT Year-in-a-word lexicon column',
+      {
+        source: 'ft',
+        title: '年份简述：曼彻斯特主义',
+        content: '原始标题: Year in a word: Manchesterism',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT personal self-help question column',
+      {
+        source: 'ft',
+        title: 'Can a bit more discipline liberate me in 2027?',
+        market: 'macro',
+      },
+    ],
+    [
+      'SCMP FIRE personal-finance question/explainer column',
+      {
+        source: 'scmp',
+        title: 'Can FIRE work in China? Why young investors are struggling to find financial freedom',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT UK NHS pension HR retention feature',
+      {
+        source: 'ft',
+        title: 'NHS养老金能否成为其留住员工的秘密武器？',
+        market: 'macro',
+      },
+    ],
+    [
+      'Nikkei consumer stationery lifestyle feature',
+      {
+        source: 'nikkei',
+        title: '人工智能时代中国年轻人回归手写笔记本',
+        market: 'macro',
+      },
+    ],
+    [
+      'Nikkei K-pop entertainment feature',
+      {
+        source: 'nikkei',
+        title: '土耳其的韩国流行音乐风格 Manifest 面临政府打压',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s at push gate', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to ingest and push genuine macro, earnings, and geopolitical catalysts', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'ft',
+          title: '霍尔木兹袭击导致“灾难性”石油泄漏',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple reports quarterly profit of $25 billion, beats expectations',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Tesla shares plunge 8% after Q4 deliveries miss forecasts',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      expect(isHighSignalNews(item).pass).toBe(true);
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+    }
+
+    expect(isHighSignalNews({
+      source: 'wallstreetcn',
+      title: '多家支付机构银企直联端口遭入侵？有机构回应：近期确实受到攻击',
+      market: 'macro',
+    }).pass).toBe(true);
+  });
+});
+
+describe('non-USD multi-billion M&A sizing and op-ed column gate', () => {
+  it('blocks trailing Chinese op-ed commentary column badges across ingestion and push gates', async () => {
+    const opEds: Array<Partial<NewsItem>> = [
+      {
+        source: 'eastmoney',
+        title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+        market: 'a',
+      },
+      {
+        source: 'eastmoney',
+        title: '稳汇率政策信号明确 — 央视热评',
+        market: 'macro',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '关税冲击下的产业链韧性 | 新华时评',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of opEds) {
+      expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'commentary_or_explainer' });
+      expect(priorityNews(item).pass).toBe(false);
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(scored.score).toBeLessThan(75);
+
+      await pushRawNewsToSubscribers(makeNews(item));
+    }
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('promotes >=$1B equivalent non-USD M&A and financing headlines', () => {
+    const majorNonUsdDeals: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '三井住友金融集团（SMFG）计划收购Yes Bank，拟投入超过1.3万亿日元。（日经新闻）',
+          market: 'macro',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'European lender signs €2.5 billion acquisition agreement',
+          market: 'macro',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'Konecta 与贷方达成削减 11 亿欧元债务并融资的协议',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of majorNonUsdDeals) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(priorityNews(item).pass).toBe(true);
+    }
+  });
+
+  it('does not promote sub-billion non-USD deals as >=$1B catalysts', () => {
+    const smallNonUsdDeals: Array<Partial<NewsItem>> = [
+      {
+        source: 'wallstreetcn',
+        title: '某公司拟投入100亿日元收购软件子公司股权',
+        market: 'macro',
+      },
+      {
+        source: 'reuters',
+        title: 'Midcap firm announces 10 billion yen share repurchase',
+        market: 'macro',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '某公司签署7.8亿港元合作协议',
+        market: 'hk',
+      },
+    ];
+
+    for (const item of smallNonUsdDeals) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(priorityNews(item).pass).toBe(false);
+    }
+  });
+});
+
+describe('Calendar-Year Cumulative Move and Pre-Report Preview Push Guard', () => {
+  const calendarYearFalsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Apple 2026 YTD move + January report preview ("must show")',
+      {
+        source: 'yahoo_finance_us',
+        title: '苹果 2026 年股价上涨 27.5%。其 1 月份报告必须显示内存压力已达顶峰',
+        content: 'Key TakeawaysApple shares are up 27. 5% in 2026 heading into the final trading days.\n\n原始标题: Apple Is Up 27.5% in 2026. Its January Report Must Show the Memory Squeeze Is Peaking',
+        url: 'https://www.tikr.com/blog/apple-is-up-27-5-in-2026-its-january-report-must-show-the-memory-squeeze-is-peaking?ref=yahoofinance',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ],
+    [
+      'Meta 2026 YTD move + Evercore 2030 revenue projection',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Muse Hype 推动 Meta 在 2026 年上涨 13.3%。到 2030 年，Evercore 每年的收入将达到 450 亿美元',
+        content: 'Key TakeawaysMeta stock is up 13. 3% in 2026 and sits within 6% of its 52-week high.\n\n原始标题: Meta Is Up 13.3% in 2026 on Muse Hype. Evercore Sees $45 Billion a Year From It by 2030',
+        url: 'https://www.tikr.com/blog/meta-is-up-13-3-in-2026-on-muse-hype-evercore-sees-45-billion-a-year-from-it-by-2030?ref=yahoofinance',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Non-blog Reuters/Yahoo headline summarizing calendar-year return without intraday catalyst',
+      {
+        source: 'yahoo_finance_us',
+        title: '英伟达在 2026 年上涨 42.3%，市值稳居全球前列',
+        content: '原始标题: Nvidia Stock Gained 42.3% in 2026 as AI Spending Persisted',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+  ];
+
+  it.each(calendarYearFalsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows dated or intraday >=5% moves in the same year', () => {
+    const genuineMoves: Partial<NewsItem>[] = [
+      {
+        source: 'reuters',
+        title: '2026年12月28日苹果股价暴跌8%，因供应链中断预警',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+      {
+        source: 'reuters',
+        title: 'Apple shares plunge 8% today in 2026 after guidance cut',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ];
+
+    for (const item of genuineMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Undisclosed Commercial Licensing Deals and Retail Takeaways Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Motley Fool TrueCut licensing deal leak (Pixelworks + Meta)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Pixelworks 与 Meta 签署 TrueCut 许可协议',
+        content: 'Pixelworks signed a multiyear deal to license its TrueCut Motion technology for Meta\'s VR devices.\n\n原始标题: Pixelworks Signs TrueCut Licensing Deal With Meta',
+        url: 'https://www.fool.com/earnings/takeaways/2026/12/27/pixelworks-3-key-takeaways-for-long-term-investors/',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Undisclosed mega-cap licensing deal on wire without blog URL',
+      {
+        source: 'reuters',
+        title: 'Pixelworks 与 Meta 签署 TrueCut 许可协议',
+        content: '原始标题: Pixelworks Signs TrueCut Licensing Deal With Meta',
+        market: 'us',
+        symbols: ['META'],
+      },
+    ],
+    [
+      'Undisclosed mega-cap cloud contract without financial size',
+      {
+        source: 'reuters',
+        title: 'SmallVendor Signs Multiyear Cloud Contract With Amazon',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Sub-billion mega-cap licensing deal ($200M)',
+      {
+        source: 'reuters',
+        title: 'Vendor signs $200 million patent licensing deal with Apple',
+        market: 'us',
+        symbols: ['AAPL'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts and priority news', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    await pushVipBreakingNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows >=$1B licensing deals, >=70亿 RMB contracts, and mega-cap M&A/buybacks', () => {
+    const genuineItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'reuters',
+        title: 'Meta signs $2 billion AI chip licensing deal with Nvidia',
+        market: 'us',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '宁德时代：签订锂电设备采购合同，金额120亿元',
+        market: 'a',
+      },
+      {
+        source: 'reuters',
+        title: 'Microsoft announces acquisition of AI infrastructure startup',
+        market: 'us',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Debt Distress, BoJ Meeting Summaries, Maritime Strikes, and Payment Cyberattack Push Catalysts', () => {
+  const realCatalysts: Array<[string, Partial<NewsItem>, string]> = [
+    [
+      'Corporate bond extension setback and grace period distress',
+      {
+        source: 'eastmoney',
+        title: '万科企业盘中跌超10% 两笔中票展期受阻获宽限期',
+        market: 'a',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Corporate payment-account cyberattack',
+      {
+        source: 'eastmoney',
+        title: '金蝶国际一度跌近9% 多家银企直联支付账户遭攻击 ERP系统成关注焦点',
+        market: 'hk',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'BoJ December meeting summary on weak yen and inflation',
+      {
+        source: 'reuters',
+        title: '12 月会议摘要显示，日本央行讨论日元疲软对通胀的影响',
+        content: '原始标题: BOJ debated weak yen\'s impact on inflation in Dec, summary shows',
+        market: 'macro',
+      },
+      'central_bank',
+    ],
+    [
+      'BoJ December meeting warning on weak yen',
+      {
+        source: 'bloomberg',
+        title: '日本央行在 12 月会议上表达了对日元疲软的担忧',
+        content: '原始标题: BOJ Flagged Concerns Over Weak Yen During December Meeting',
+        market: 'macro',
+      },
+      'central_bank',
+    ],
+    [
+      'Maritime oil tanker struck by projectile near Oman',
+      {
+        source: 'reuters',
+        title: 'UKMTO称，阿曼海塞卜附近的油轮被不明弹丸击中',
+        content: '原始标题: UKMTO says tanker hit by unknown projectile off Oman\'s Khasab',
+        market: 'macro',
+      },
+      'geopolitics_trade',
+    ],
+  ];
+
+  it.each(realCatalysts)('promotes %s as push-eligible', async (_label, item, expectedCategory) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe(expectedCategory);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).toHaveBeenCalled();
+  });
+
+  it('keeps negated default claims and unrelated non-financial cyber/shipping stories blocked', async () => {
+    const negatives: Partial<NewsItem>[] = [
+      {
+        source: 'eastmoney',
+        title: '万科回应称不会违约，将按期完成债券兑付',
+        market: 'a',
+      },
+      {
+        source: 'reuters',
+        title: '2025年全球商船交付量增长5%',
+        market: 'macro',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '某地医院信息系统遭攻击，已报警处理',
+        market: 'a',
+      },
+      {
+        source: 'google_news_macro',
+        title: '上田讲话：日本央行行长讨论加息预期后的政策前景 - FXStreet',
+        content: '原始标题: Ueda Speech: BoJ Governor discusses policy outlook after the expected interest rate hike - FXStreet',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of negatives) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(scored.score).toBeLessThan(75);
+    }
+  });
+});
+
+describe('Crypto Non-Price Network & Mining Metric Push Guard', () => {
+  const nonPriceMetrics: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Bitcoin mining difficulty drop 5.9% (bilingual)',
+      {
+        source: 'theblock',
+        title: '比特币挖矿难度下降 5.9%，2026 年首次出现下降',
+        content:
+          "Miner revenue hit an all-time low earlier this month, per Luxor's hashprice estimate, as more and more BTC miners pivot to AI.\n\n原始标题: Bitcoin mining difficulty drops 5.9%, making 2026 its first down year ever",
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Bitcoin network hashrate plunge 12%',
+      {
+        source: 'coindesk',
+        title: 'Bitcoin hashrate plunges 12% amid winter storm curtailments',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Ethereum gas fees surge 45%',
+      {
+        source: 'cointelegraph',
+        title: 'Ethereum gas fees surge 45% as on-chain minting spikes',
+        market: 'btc',
+        symbols: ['ETH'],
+      },
+    ],
+    [
+      'Bitcoin holds steady as mining difficulty drops 6%',
+      {
+        source: 'theblock',
+        title: 'Bitcoin holds steady near $95,000 as mining difficulty drops 6%',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+    [
+      'Non-equity drop with "slowdown" substring must not match Dow index',
+      {
+        source: 'cointelegraph',
+        title: 'Bitcoin transaction fees drop 8% during winter slowdown',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ],
+  ];
+
+  it.each(nonPriceMetrics)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still promotes genuine >=5% crypto spot price moves even when paired with secondary clauses', () => {
+    const genuineCryptoMoves: Partial<NewsItem>[] = [
+      {
+        source: 'coindesk',
+        title: 'Bitcoin plunges 8% as spot ETF outflows accelerate',
+        market: 'btc',
+        symbols: ['BTC-USD'],
+      },
+      {
+        source: 'wallstreetcn',
+        title: '比特币跌超6%，跌破90000美元关口',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+      {
+        source: 'theblock',
+        title: 'Bitcoin surges past $100k, jumps 6% on ETF inflows',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+      {
+        source: 'coindesk',
+        title: 'Bitcoin plunges 8% as mining difficulty drops 5.9%',
+        market: 'btc',
+        symbols: ['BTC'],
+      },
+    ];
+
+    for (const item of genuineCryptoMoves) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('crypto_shock');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Rate-Hike/Cut Bet Speculation Push Guard', () => {
+  const rateBetWraps: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Reuters gold wrap citing Fed rate-hike bets (1%)',
+      {
+        source: 'reuters',
+        title: '美联储加息押注金价下跌 1%，美元坚挺承压',
+        market: 'macro',
+      },
+    ],
+    [
+      'CNBC gold wrap citing firmer dollar and Fed rate-hike bets',
+      {
+        source: 'cnbc',
+        title: '美元坚挺、美联储加息押注令金价下跌',
+        market: 'macro',
+      },
+    ],
+    [
+      'Google News Macro syndicated CNBC gold wrap',
+      {
+        source: 'google_news_macro',
+        title: '美元坚挺、美联储加息押注拖累金价下跌 - CNBC',
+        market: 'macro',
+      },
+    ],
+    [
+      'Google News Macro syndicated Reuters Chinese gold wrap',
+      {
+        source: 'google_news_macro',
+        title: '美元坚挺、美联储加息押注打压金价下滑 - 路透中文网',
+        market: 'macro',
+      },
+    ],
+    [
+      'English gold wrap on Fed rate hike bets',
+      {
+        source: 'reuters',
+        title: 'Gold dips 1% on Fed rate hike bets, firm dollar',
+        market: 'macro',
+      },
+    ],
+    [
+      'English gold wrap on traders betting on Fed rate hikes',
+      {
+        source: 'cnbc',
+        title: 'Gold slips as traders bet on Fed rate hikes',
+        market: 'macro',
+      },
+    ],
+    [
+      'Chinese gold wrap on market betting on Fed rate hike',
+      {
+        source: 'bloomberg',
+        title: '金价下跌1%，因市场押注美联储加息',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(rateBetWraps)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.rejectReason).toBe('speculation');
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('preserves genuine macro releases that also mention Fed rate-hike bets', () => {
+    const genuineMacro: Array<Partial<NewsItem>> = [
+      {
+        source: 'reuters',
+        title: '美国CPI同比上涨3.5%超预期，推升美联储加息押注',
+        market: 'macro',
+      },
+      {
+        source: 'bloomberg',
+        title: 'US CPI rises 3.5% YoY, beating estimates and boosting Fed rate-hike bets',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of genuineMacro) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('macro_data');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(priorityNews(item)).toEqual({ pass: true, category: 'macro' });
+    }
+  });
+
+  it('keeps browser NewsQualityFilter.priorityNews consistent on rate-hike bets vs genuine CPI', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const browserFilter = require('../public/js/news-quality-filter.js') as {
+      priorityNews(item: Partial<NewsItem>): { pass: boolean; reason?: string; category?: string };
+    };
+    expect(browserFilter.priorityNews({
+      source: 'reuters',
+      title: '美联储加息押注金价下跌 1%，美元坚挺承压',
+    }).pass).toBe(false);
+    expect(browserFilter.priorityNews({
+      source: 'reuters',
+      title: 'Gold dips 1% on Fed rate hike bets, firm dollar',
+    }).pass).toBe(false);
+    expect(browserFilter.priorityNews({
+      source: 'reuters',
+      title: '美国CPI同比上涨3.5%超预期，推升美联储加息押注',
+    })).toEqual({ pass: true, category: 'macro' });
+  });
+});
+
+describe('Military Strikes, Controller Detention, and Prosecutor Chip-Transfer Charges Push Catalysts', () => {
+  const realCatalysts: Array<[string, Partial<NewsItem>, string]> = [
+    [
+      'US precision military strike announcement',
+      {
+        source: 'cnbc',
+        title: '特朗普称美国对古巴发动“精确打击”',
+        content: '原始标题: Trump says US launched precision strike on Cuba',
+        market: 'us',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'Defense secretary fighter-jet strike report with futures reaction',
+      {
+        source: 'wallstreetcn',
+        title: '美防长称F-35战机对古巴实施打击',
+        market: 'macro',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'US equity futures drop on military precision strike',
+      {
+        source: 'wallstreetcn',
+        title: '美股股指期货短线跳水，纳指期货跌幅扩大至1%，标普500指数期货跌约0.5%。特朗普表示，美国军方已对古巴发动精确打击。',
+        market: 'us',
+      },
+      'geopolitics_trade',
+    ],
+    [
+      'Listed-company actual controller criminal detention',
+      {
+        source: 'eastmoney',
+        title: '*ST高科：部分实际控制人因涉嫌挪用资金被刑事拘留',
+        market: 'a',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Prosecutor charges over Nvidia AI chip transfers',
+      {
+        source: 'reuters',
+        title: '新加坡检察官指控 Megaspeed 涉嫌与 Nvidia 芯片相关的案件',
+        content: '原始标题: Singapore prosecutors charge Megaspeed in case linked to Nvidia AI chips',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+    [
+      'Sovereign lawsuit over Nvidia AI chip transfers',
+      {
+        source: 'ft',
+        title: '新加坡就 Nvidia 芯片转让向 Megaspeed 提起诉讼',
+        market: 'us',
+      },
+      'corporate_catalyst',
+    ],
+  ];
+
+  it.each(realCatalysts)('promotes %s as push-eligible', async (_label, item, expectedCategory) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe(expectedCategory);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).toHaveBeenCalled();
+  });
+
+  it('keeps negated detentions and non-corporate criminal blotters blocked', async () => {
+    const negatives: Partial<NewsItem>[] = [
+      {
+        source: 'eastmoney',
+        title: '某公司澄清：实际控制人未被刑事拘留，已解除留置',
+        market: 'a',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '某地警方通报：一名男子因涉嫌盗窃被检方起诉',
+        market: 'a',
+      },
+      {
+        source: 'reuters',
+        title: '以色列军官因伊朗袭击而被起诉',
+        market: 'macro',
+      },
+    ];
+
+    for (const item of negatives) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(false);
+      expect(scored.score).toBeLessThan(75);
+      await pushRawNewsToSubscribers(makeNews(item));
+    }
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('Geopolitical Diplomatic Reaction, Annual Delisting Tally, and Family Advice Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Foreign Ministry Q&A on military strike',
+      {
+        source: 'wallstreetcn',
+        title: '外交部发言人就美国对古巴发动打击答记者问',
+        market: 'macro',
+      },
+    ],
+    [
+      'Lawmaker criticism of air strike',
+      {
+        source: 'wallstreetcn',
+        title: '美议员批评特朗普对古巴发动空袭',
+        market: 'macro',
+      },
+    ],
+    [
+      'Diplomatic condemnation of air strike',
+      {
+        source: 'wallstreetcn',
+        title: '古巴驻多国大使及使团谴责美国空袭',
+        market: 'macro',
+      },
+    ],
+    [
+      'Foreign ministry statement condemning missile strike as unacceptable',
+      {
+        source: 'wallstreetcn',
+        title: '古巴外交部就美国导弹袭击发表声明：不可接受',
+        market: 'macro',
+      },
+    ],
+    [
+      'Third-party country urging halt to air strikes',
+      {
+        source: 'wallstreetcn',
+        title: '意大利敦促美国停止空袭',
+        market: 'macro',
+      },
+    ],
+    [
+      'Foreign politician calling for UN action against air strikes',
+      {
+        source: 'wallstreetcn',
+        title: '梅朗雄：法国应在联合国采取行动制止空袭',
+        market: 'macro',
+      },
+    ],
+    [
+      'English diplomatic condemnation of launched missile strikes',
+      {
+        source: 'reuters',
+        title: 'Cuba condemns US missile strikes launched on Havana as unacceptable',
+        market: 'macro',
+      },
+    ],
+    [
+      'Annual market-wide delisting statistics roundup',
+      {
+        source: 'eastmoney',
+        title: '年内29股退市！财务退占比近半 另有8股等待摘牌',
+        market: 'a',
+      },
+    ],
+    [
+      'MarketWatch Moneyist family dispute advice column',
+      {
+        source: 'marketwatch',
+        title: '我哥哥收留了我们的父亲——现在他要把我的姐妹们赶出我们家。我能做些什么？',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows concrete military strikes, retaliatory escalations, and single-company delisting decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美股股指期货短线跳水，纳指期货跌幅扩大至1%。特朗普表示，美国军方已对古巴发动空袭。',
+          market: 'us',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Iran condemns US sanctions and retaliates with Strait of Hormuz blockade',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '某公司：收到上交所关于公司股票终止上市的决定，公司股票将被强制退市并摘牌',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Small RMB Share-Count Buybacks, Penny Delisting Risk Notices & Retrospective Tallies Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Small RMB buyback quoting >=1亿股 share count (南极电商 3-5亿元 / 1.31亿股)',
+      {
+        source: 'wallstreetcn',
+        title: '南极电商：拟以3亿元至5亿元回购股份，价格不超过3.81元/股，用于注销并减少注册资本。按价格上限测算，预计回购7874.02万股至1.31亿股，约占总股本3.21%至5.35%。回购期限为股东会审议通过之日起12个月内，资金来源为自有资金及自筹资金。',
+        market: 'a',
+      },
+    ],
+    [
+      'Small RMB stake increase quoting >=1亿股 share count (广田集团 1.51亿元 / 1.32亿股)',
+      {
+        source: 'wallstreetcn',
+        title: '广田集团：深投控12月24日至28日以集中竞价方式累计增持公司股份1.32亿股，占总股本3.52%，增持金额1.51亿元（不含交易费用）；深投控及一致行动人合计持股比例由0.29%升至3.81%，增持计划尚未实施完毕。',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine A-share <1 RMB closing price delisting risk notice (中公教育)',
+      {
+        source: 'wallstreetcn',
+        title: '中公教育：股票收盘价首次低于1元，存在被终止上市风险',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine *ST <1 RMB delisting risk notice (ST华谊)',
+      {
+        source: 'eastmoney',
+        title: 'ST华谊：股价再次低于1元 存终止上市风险',
+        market: 'a',
+      },
+    ],
+    [
+      'Retrospective annual market delisting countup (年内29股退市)',
+      {
+        source: 'eastmoney',
+        title: '年内29股退市！财务退占比近半 另有8股等待摘牌',
+        market: 'a',
+      },
+    ],
+    [
+      'CNBC Chinese premarket rundown bulletin (盘前概要)',
+      {
+        source: 'cnbc',
+        title: '盘前概要：2026 年 12 月 28 日',
+        content: '原始标题: Premarket Rundown: December 28, 2026',
+        market: 'us',
+      },
+    ],
+    [
+      'MarketWatch clickbait explainer tail (方法如下 / Here’s how)',
+      {
+        source: 'marketwatch',
+        title: '谷歌刚刚令人惊讶地在人工智能领域卷土重来。方法如下。',
+        content: '原始标题: Google just made a surprising AI comeback. Here’s how.',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects premarket rundown and clickbait "方法如下" in isHighSignalNews', () => {
+    expect(isHighSignalNews({
+      source: 'cnbc',
+      title: '盘前概要：2026 年 12 月 28 日',
+      market: 'us',
+    }).pass).toBe(false);
+    expect(isHighSignalNews({
+      source: 'marketwatch',
+      title: '谷歌刚刚令人惊讶地在人工智能领域卷土重来。方法如下。',
+      market: 'us',
+    }).pass).toBe(false);
+  });
+
+  it('still allows GameStop 6亿股 offering without explicit small RMB amount and actual exchange delisting decisions', () => {
+    const genuineShareCount = scoreNewsImportance({
+      source: 'google_news',
+      title: 'GameStop 申请发行 6 亿股新股',
+      market: 'us',
+      symbols: ['GME.US'],
+    });
+    expect(genuineShareCount.pushEligible).toBe(true);
+    expect(genuineShareCount.coreEventCategory).toBe('corporate_catalyst');
+
+    const actualDelisting = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '某公司：收到上交所关于公司股票终止上市的决定，公司股票将被强制退市并摘牌',
+      market: 'a',
+    });
+    expect(actualDelisting.pushEligible).toBe(true);
+    expect(actualDelisting.coreEventCategory).toBe('corporate_catalyst');
+    expect(actualDelisting.score).toBeGreaterThanOrEqual(75);
+  });
+});
+
+describe('Sovereign Arms-Tally Approval, Pundit Reaction & Mid-Headline Why Explainer Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Sovereign annual arms-export approval tally (德国2026年获批出口武器装备总额创新高)',
+      {
+        source: 'wallstreetcn',
+        title: '德国2026年获批出口武器装备总额创新高',
+        content: '德国经济部发布的数据显示，截至本月3日德国政府2026年已批准总额207.1亿欧元的武器装备出口，远超2024年创下的全年134亿欧元的此前最高纪录。',
+        market: 'macro',
+      },
+    ],
+    [
+      'CNBC TV guest market-reaction commentary (维多利亚·格林谈市场对...的反应)',
+      {
+        source: 'cnbc',
+        title: '维多利亚·格林谈市场对美国对古巴精确打击的反应',
+        content: 'Victoria Greene on market reaction to U.S. precision strike on Cuba   CNBC',
+        market: 'us',
+      },
+    ],
+    [
+      'English-only CNBC guest market-reaction headline',
+      {
+        source: 'cnbc',
+        title: 'Victoria Greene on market reaction to U.S. precision strike on Cuba',
+        market: 'us',
+      },
+    ],
+    [
+      'MarketWatch multi-sentence ". Why" / "。为什么" explainer headline',
+      {
+        source: 'marketwatch',
+        title: '美国空袭古巴。为什么科技股已经下跌。',
+        content: 'Who will get chips now that U.S. restrictions look like they’re here to stay.\n\n原始标题: U.S. strikes Cuba. Why tech stocks were already falling.',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects pundit market-reaction commentary and mid-headline Why explainers in isHighSignalNews', () => {
+    expect(isHighSignalNews({
+      source: 'cnbc',
+      title: '维多利亚·格林谈市场对美国对古巴精确打击的反应',
+      content: 'Victoria Greene on market reaction to U.S. precision strike on Cuba   CNBC',
+      market: 'us',
+    }).pass).toBe(false);
+    expect(isHighSignalNews({
+      source: 'marketwatch',
+      title: '美国空袭古巴。为什么科技股已经下跌。',
+      content: '原始标题: U.S. strikes Cuba. Why tech stocks were already falling.',
+      market: 'us',
+    }).pass).toBe(false);
+  });
+
+  it('still allows genuine corporate drug/export approvals and direct military strike news', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '恒瑞医药：收到国家药监局核准签发的药物临床试验批准通知书，HRS-3095片获批开展临床试验',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '英伟达对华定制AI芯片出口获批',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美股股指期货短线跳水，纳指期货跌幅扩大至1%，美国对古巴实施空袭打击',
+          market: 'us',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
     }
   });
 });
