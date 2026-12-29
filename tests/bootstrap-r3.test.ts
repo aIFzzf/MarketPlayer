@@ -16,7 +16,14 @@ jest.mock('../src/services/futu/connection', () => ({ initAllFutuConnections: je
 jest.mock('../src/services/scheduler/news-fetcher', () => ({ startAllFetchers: jest.fn() }));
 jest.mock('../src/services/scheduler/expiry-checker', () => ({ startExpiryChecker: jest.fn() }));
 jest.mock('../src/services/scheduler/daily-review-scheduler', () => ({ startDailyReviewScheduler: jest.fn(), drainDailyReviewScheduler: jest.fn() }));
+jest.mock('../src/services/scheduler/pre-market-scheduler', () => ({ startPreMarketSchedulers: jest.fn(() => []), drainPreMarketSchedulers: jest.fn() }));
+jest.mock('../src/services/scheduler/weekly-events', () => ({ startWeeklyEventsScheduler: jest.fn(() => ({ stop: jest.fn() })), drainWeeklyEventsScheduler: jest.fn() }));
 jest.mock('../src/services/scheduler/quant-trainer-scheduler', () => ({ startQuantTrainerScheduler: jest.fn(), drainQuantTrainerScheduler: jest.fn() }));
+jest.mock('../src/services/quant/loop-job-manager', () => ({ drainLoopJobs: jest.fn() }));
+jest.mock('../src/services/quant/dual-sleeve-paper', () => ({
+  restoreDualSleeveAutoPaper: jest.fn().mockResolvedValue([]),
+  stopAllDualSleeveAutoPaper: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../src/services/sl-tp/engine', () => ({ slTpEngine: { start: jest.fn(), stop: jest.fn() } }));
 jest.mock('../src/services/notification/events', () => ({ closeTradingEventBus: jest.fn() }));
 jest.mock('../src/api/server', () => {
@@ -32,6 +39,7 @@ let api: typeof import('../src/api/server');
 let postgres: typeof import('../src/db/postgres');
 let redis: typeof import('../src/db/redis');
 let engine: typeof import('../src/services/sl-tp/engine');
+let dualSleeve: typeof import('../src/services/quant/dual-sleeve-paper');
 let events: typeof import('../src/services/notification/events');
 let discord: typeof import('../src/services/discord/bot');
 let futu: typeof import('../src/services/futu/connection');
@@ -54,6 +62,7 @@ beforeEach(async () => {
   postgres = await import('../src/db/postgres');
   redis = await import('../src/db/redis');
   engine = await import('../src/services/sl-tp/engine');
+  dualSleeve = await import('../src/services/quant/dual-sleeve-paper');
   events = await import('../src/services/notification/events');
   discord = await import('../src/services/discord/bot');
   futu = await import('../src/services/futu/connection');
@@ -98,6 +107,7 @@ it.each([
   for (const worker of workers) expect(worker.run).toHaveBeenCalledTimes(1);
   expect(api.startAPIServer).toHaveBeenCalledTimes(1);
   expect(mcp.startMCPServer).toHaveBeenCalledWith(3001);
+  expect(dualSleeve.restoreDualSleeveAutoPaper).toHaveBeenCalledTimes(1);
   await runtime.shutdown();
 });
 
@@ -120,6 +130,8 @@ it('closes every tracked resource, drains workers before dependencies and is ide
   expect(mcpHandle.close).toHaveBeenCalledTimes(1);
   for (const resource of [...workers, ...queues]) expect(resource.close).toHaveBeenCalledTimes(1);
   expect(engine.slTpEngine.stop).toHaveBeenCalledTimes(1);
+  expect(dualSleeve.stopAllDualSleeveAutoPaper).toHaveBeenCalledTimes(1);
+  expect(jest.mocked(dualSleeve.stopAllDualSleeveAutoPaper).mock.invocationCallOrder[0]).toBeLessThan(jest.mocked(postgres.closePostgres).mock.invocationCallOrder[0]);
   expect(discord.discordClient.destroy).toHaveBeenCalledTimes(1);
   expect(events.closeTradingEventBus).toHaveBeenCalledTimes(1);
   expect(postgres.closePostgres).toHaveBeenCalledTimes(1);
@@ -143,6 +155,8 @@ it('cleans up resources if API startup fails and skips an unconfigured MCP serve
   await runtime.bootstrap();
   expect(process.exitCode).toBe(1);
   expect(mcp.startMCPServer).not.toHaveBeenCalled();
+  expect(dualSleeve.restoreDualSleeveAutoPaper).not.toHaveBeenCalled();
+  expect(dualSleeve.stopAllDualSleeveAutoPaper).toHaveBeenCalled();
   expect(engine.slTpEngine.stop).toHaveBeenCalled();
   expect(postgres.closePostgres).toHaveBeenCalled();
   expect(redis.closeRedis).toHaveBeenCalled();
