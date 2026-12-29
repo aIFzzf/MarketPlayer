@@ -318,6 +318,74 @@ describe('Daily Market Columns and Serialized Commentary Push Guard', () => {
   });
 });
 
+describe('Public opinion poll push guard', () => {
+  it.each([
+    {
+      title: '民调：美国民众对军事打击古巴“极不欢迎”',
+      content: 'CNN 援引一项民调报道，美国民众对军事打击古巴“极不欢迎”。',
+    },
+    { title: '民调：多数美国选民反对特朗普加征关税' },
+    { title: '民调显示：超六成民众反对空袭与停火谈判破裂' },
+    {
+      title: '民调显示日本对韩国的正面看法首次超过负面看法',
+      content: "Japan's positive views of South Korea top negative for 1st time: poll",
+    },
+    { title: 'Poll: Majority of Americans oppose new tariffs on imports' },
+    { title: 'Americans largely disapprove of US airstrikes, CNN poll finds' },
+    { title: "Japan's positive views of South Korea top negative for 1st time: poll" },
+    { title: 'Public opinion poll shows voters worried about Fed rate hike' },
+    { title: 'Opinion poll puts support for sanctions at 55%' },
+    { title: 'Voters split over tariffs in Gallup poll' },
+    { title: 'Most Americans oppose new sanctions in Reuters/Ipsos poll' },
+    { title: 'Voters reject tariff increases in public poll' },
+    { title: 'New poll shows voters oppose sanctions' },
+    { title: 'New poll suggests voters favor a ceasefire' },
+    { title: '[VIP·特朗普] POLL：Voters oppose tariffs as US launches airstrikes', source: 'vip_social' },
+    { title: '多数选民反对加征关税', content: '原始标题: Voters oppose new tariffs, poll finds' },
+  ])('rejects $title as poll noise before scoring catalysts', item => {
+    const news = makeNews(item);
+    expect(scoreNewsImportance(news)).toMatchObject({
+      pushEligible: false,
+      rejectReason: 'markets_pulse_or_poll',
+    });
+    expect(isHighSignalNews(news)).toMatchObject({ pass: false, reason: 'markets_pulse_or_poll' });
+  });
+
+  it.each([
+    '美军对伊朗核设施发动空袭',
+    'US launches airstrikes on military targets in Yemen',
+    '特朗普宣布对进口商品加征25%关税',
+    'Fed cuts interest rates by 25 bps',
+    'Apollo Global Management acquires Rival Corp for $5B',
+    '美国11月CPI同比上涨3.2%，预期3.0%',
+    'US CPI rises 3.2% vs 3.0% in Reuters poll of economists',
+    '美国公布居民调查结果，11月失业率降至4.1%',
+  ])('keeps genuine catalyst eligible: %s', title => {
+    const news = makeNews({ title });
+    expect(scoreNewsImportance(news).pushEligible).toBe(true);
+    expect(isHighSignalNews(news).pass).toBe(true);
+  });
+});
+
+describe('Airstrike headlines and product launch filtering', () => {
+  it('recognizes an airstrike when the original English headline is also present', () => {
+    const news = makeNews({
+      title: '美军对也门军事目标发动空袭',
+      content: '原始标题: US launches airstrikes on military targets in Yemen',
+    });
+    expect(scoreNewsImportance(news)).toMatchObject({ pushEligible: true, coreEventCategory: 'geopolitics_trade' });
+    expect(isHighSignalNews(news).pass).toBe(true);
+  });
+
+  it.each([
+    { title: 'Company launches tariff tracker as US imposes new tariffs', source: 'reuters' },
+    { title: 'US launches airstrikes on military targets in Yemen', source: 'prnewswire' },
+  ])('still applies product and PR wire checks to $title', item => {
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'soft_pr' });
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'soft_pr' });
+  });
+});
+
 describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalysts Pass', () => {
   const coreCatalysts: Array<[string, Partial<NewsItem>, string]> = [
     [
@@ -742,6 +810,365 @@ describe('Industrial accidents with material losses or production shutdowns', ()
   it('does not combine accident and loss evidence from different headlines', () => {
     const item = makeNews({ title: '某公司：仓库起火已扑灭', content: '原始标题: Company X reports $50M in losses' });
     expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+});
+
+describe('Government entity, military and sanctions list changes', () => {
+  it.each([
+    ['wallstreetcn', '美国国防部将长鑫存储移出“中国军事企业”名单'],
+    ['eastmoney', '美国将长鑫存储从涉军企业名单移除'],
+    ['reuters', 'Pentagon removes CXMT from Chinese Military Companies list'],
+    ['bloomberg', 'US adds Chinese chipmaker to Commerce Entity List'],
+    ['reuters', 'China places US defense firms on Unreliable Entity List'],
+    ['wallstreetcn', '商务部将两家美国军工企业列入不可靠实体清单'],
+    ['eastmoney', '美国财政部将多家企业纳入制裁黑名单'],
+    ['wallstreetcn', '美国商务部将三家中国企业从实体清单中剔除'],
+    ['reuters', 'Pentagon delists CXMT from Section 1260H list'],
+    ['bloomberg', 'US Treasury designates two firms on sanctions blacklist'],
+    ['reuters', 'US adds Chinese chipmakers to Pentagon blacklist'],
+    ['reuters', 'Chinese chipmaker added to US trade blacklist'],
+    ['reuters', 'Chipmaker removed from U.S. Entity List'],
+    ['bloomberg', 'Pentagon adds Chinese firms to U.S. military blacklist'],
+  ])('prioritizes %s headline "%s"', (source, title) => {
+    const item = { source, title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    ['reuters', 'US weighs adding Chinese chipmakers to Pentagon blacklist'],
+    ['wallstreetcn', '传美国考虑将某半导体公司列入实体清单'],
+    ['eastmoney', '分析：实体清单对国产半导体产业链的长期影响'],
+    ['eastmoney', '消费者协会公布旅游行业黑名单'],
+    ['wallstreetcn', '工信部公布首批绿色工厂名单'],
+    ['reuters', 'US considers removing chipmaker from sanctions list'],
+    ['wallstreetcn', '美国商务部尚未将该公司移出实体清单'],
+    ['wallstreetcn', '分析：被列入实体清单对芯片企业意味着什么'],
+    ['eastmoney', '消费者协会将两家旅行社列入旅游行业黑名单'],
+    ['reuters', 'Travel association adds two agencies to its blacklist'],
+    ['reuters', 'US announces review of Commerce Entity List'],
+    ['reuters', 'Commerce Entity List adds to pressure on chipmakers'],
+    ['reuters', 'Commerce Entity List unchanged. Nasdaq adds two firms to index'],
+  ])('blocks %s headline "%s"', (source, title) => {
+    const item = { source, title };
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+});
+
+describe('Strait of Hormuz maritime incidents', () => {
+  it.each([
+    ['wallstreetcn', '伊朗称三艘油轮在霍尔木兹海峡附近触雷。'],
+    ['reuters', '伊朗革命卫队在霍尔木兹海峡扣押一艘油轮'],
+    ['bloomberg', '伊朗宣布封锁霍尔木兹海峡'],
+    ['reuters', 'Three oil tankers hit sea mines near Strait of Hormuz, Iran says'],
+    ['bloomberg', 'Iran seizes oil tanker in Strait of Hormuz'],
+    ['wsj', 'Iran blockades Strait of Hormuz amid regional escalation'],
+    ['wallstreetcn', '伊朗在霍尔木兹海峡布设水雷'],
+    ['reuters', 'Iran lays naval mines in the Strait of Hormuz'],
+    ['reuters', 'Tanker struck by a mine near the Strait of Hormuz, no injuries reported'],
+    ['bloomberg', '一艘商船在霍尔木兹海峡遭劫持'],
+    ['reuters', 'Oil tanker hijacked near the Strait of Hormuz'],
+    ['wallstreetcn', '霍尔木兹海峡附近一艘油轮遭袭击'],
+    ['reuters', 'Iran restricts shipping through the Strait of Hormuz'],
+  ])('treats %s report as critical: %s', (source, title) => {
+    const scored = scoreNewsImportance({ source, title, market: 'macro' });
+    expect(scored.sourceTier).toBe('tier1');
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score - scored.authorityBonus).toBe(84);
+    expect(scored.tier).toBe('critical');
+  });
+
+  it.each([
+    ['bloomberg', '分析：霍尔木兹海峡局势紧张可能推高原油风险溢价'],
+    ['wallstreetcn', '市场担忧伊朗或将封锁霍尔木兹海峡'],
+    ['reuters', 'Analysts warn Iran could blockade Strait of Hormuz'],
+    ['wallstreetcn', '霍尔木兹海峡油轮通行量保持平稳'],
+    ['wallstreetcn', '分析：伊朗封锁霍尔木兹海峡的可能性有多大'],
+    ['reuters', 'Iran may seize oil tankers in the Strait of Hormuz'],
+    ['bloomberg', 'Oil tankers transit Strait of Hormuz despite fears of sea mines'],
+    ['reuters', 'Iran denies laying mines in the Strait of Hormuz'],
+    ['reuters', 'Shipping firms seize opportunity to expand routes through Strait of Hormuz'],
+    ['wallstreetcn', '航运公司宣布霍尔木兹海峡油轮通行量保持平稳'],
+    ['wallstreetcn', '海关扣押涉嫌违反制裁规定的货船'],
+  ])('blocks speculation, commentary and routine traffic from %s: %s', (source, title) => {
+    expect(scoreNewsImportance({ source, title, market: 'macro' }).pushEligible).toBe(false);
+  });
+});
+
+describe('Sovereign tariff cuts and tariff schedule adjustments', () => {
+  it.each([
+    '中国将于2027年1月1日起降低936项商品进口关税',
+    'China to cut import tariffs on 936 goods starting Jan. 1, 2027',
+    '中国下调部分商品进口关税',
+    '中国调降汽车进口关税',
+    '欧盟削减部分商品关税',
+    '中国减免部分设备进口关税',
+    '美国豁免部分商品进口关税',
+    '中国调整进口关税税目',
+    '中国部分商品进口关税下调',
+    '中国部分商品进口关税将自明年1月1日起降低',
+    'China reduces import tariffs on cars',
+    'US eases tariffs on steel',
+    'China adjusts import tariffs on machinery starting May 1',
+  ])('gives tariff policy full weight without a source bonus: %s', title => {
+    const scored = scoreNewsImportance({ source: 'seekingalpha', title });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score).toBeGreaterThanOrEqual(84);
+  });
+
+  it('treats the official tariff rate and schedule adjustment as critical', () => {
+    const scored = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '国务院关税税则委员会：自2027年1月1日起，对部分商品的进口关税税率和税目进行调整。',
+    });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score).toBeGreaterThanOrEqual(90);
+    expect(scored.tier).toBe('critical');
+  });
+
+  it('recognizes a US import tariff reduction', () => {
+    const scored = scoreNewsImportance({
+      source: 'reuters',
+      title: 'US lowers import tariffs on semiconductor equipment',
+    });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+  });
+
+  it.each([
+    '市场预计中国或将下调部分进口关税',
+    'Analysts say China could cut import tariffs next year',
+    '市场预计中国将下调部分进口关税',
+    '中国可能降低进口关税',
+    'China may cut import tariffs next year',
+  ])('rejects tariff speculation: %s', title => {
+    const scored = scoreNewsImportance({ source: 'reuters', title });
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.rejectReason).toBe('speculation');
+  });
+
+  it.each([
+    "Why tariff cuts won't save exporters",
+    '解读：进口关税调整背后的逻辑',
+  ])('rejects tariff commentary: %s', title => {
+    expect(scoreNewsImportance({ source: 'reuters', title }).pushEligible).toBe(false);
+  });
+
+  it.each([
+    '韩国拟调整个税最低两个税率档次的应税收入门槛',
+    '美国调整对俄制裁名单',
+    '中东空袭风险降低',
+    'US eases sanctions on oil producers',
+    '美国调整对俄制裁名单，进口关税维持不变',
+    '进口关税维持不变，企业下调商品价格',
+  ])('does not treat unrelated changes as tariff actions: %s', title => {
+    const scored = scoreNewsImportance({ source: 'wallstreetcn', title });
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.rejectReason).toBe('no_core_catalyst');
+  });
+});
+
+describe('Exchange delisting decisions and removal dates', () => {
+  it.each([
+    '镇洋发展：上交所决定终止公司A股股票上市，1月6日摘牌',
+    '某某股份：深交所决定终止公司股票上市，公司股票将于1月8日摘牌',
+    '某某科技：北交所决定终止公司股票上市',
+    '某某股份：收到上交所关于终止公司股票上市的决定',
+    '某某股份：公司股票将于1月10日终止上市暨摘牌',
+    '某某股份：上交所决定终止公司B股股票上市',
+    '某某股份：收到上海证券交易所《关于终止某某股份有限公司股票上市的决定》',
+    '某某股份：公司股票将于1月8日摘牌',
+    '某某股份：公司股票已正式退市',
+  ])('passes a confirmed delisting: %s', title => {
+    const item: Partial<NewsItem> = { source: 'wallstreetcn', market: 'a', title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    '深交所决定终止鸿星科技创业板发行上市审核',
+    '三达膜：终止筹划H股上市',
+    '泽璟制药：终止发行H股股票并在香港联交所上市',
+    '某某科技：撤回科创板首次公开发行股票并在科创板上市申请',
+    '某某股份：公司可转债将于1月10日终止上市暨摘牌',
+
+    'ST华谊：股票收盘价0.97元/股，首次低于1元，存在被终止上市风险',
+    '中公教育：股票收盘价首次低于1元 存在被终止上市风险',
+    '*ST赛为：股票可能因股价低于面值及市值低于3亿元被终止上市',
+    '重庆钢铁：A股收盘价0.97元/股低于1元，存在因股价低于1元被终止上市风险',
+    '*ST启环：收到深交所终止上市事先告知书',
+    '*ST启环：收到终止上市事先告知书，深交所拟决定终止公司股票上市交易',
+    '某某股份：公司股票存在退市风险',
+    '某某股份：公司股票拟于1月10日终止上市暨摘牌',
+    '某某股份：尚未收到上交所关于终止公司股票上市的决定',
+
+    '镇洋发展：提出主动终止上市申请',
+    '镇洋发展：上交所受理公司股票主动终止上市申请',
+    '某某股份：向上交所申请主动退市',
+
+    '年内29股退市！财务退占比近半 另有8股等待摘牌',
+    '12月24日投资避雷针：科创板“遥感卫星第一股”面临终止上市风险',
+    '12月23日投资避雷针：连续20个交易日收盘价低于1元 这只股票被终止上市',
+    '12月23日投资避雷针：北交所决定终止公司股票上市',
+
+    '某某股份：上交所决定不终止公司股票上市',
+    '某某股份：公司股票不会被终止上市',
+    '某某股份：免于终止上市',
+  ])('blocks a non-decision or roundup: %s', title => {
+    const item: Partial<NewsItem> = { source: 'wallstreetcn', market: 'a', title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+});
+
+describe('Franchisee and corporate bankruptcy push gate', () => {
+  it.each([
+    {
+      source: 'bloomberg',
+      title: 'Subway、Wendy’s 和 Outback Steakhouse 特许经营商将于 2026 年申请破产',
+      content: '原始标题: Subway, Wendy’s, Outback Steakhouse Franchisees File for Bankruptcy in 2026',
+    },
+    { source: 'reuters', title: "Wendy's and Subway Franchisee Files for Bankruptcy" },
+    { source: 'bloomberg', title: 'Major Burger King Franchise Operator Files for Bankruptcy' },
+    { source: 'reuters', title: 'Restaurant Franchise Owners File for Bankruptcy' },
+    { source: 'wallstreetcn', title: '某连锁快餐品牌加盟商申请破产保护' },
+  ])('blocks a franchisee filing: $title', async item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).not.toBe('corporate_catalyst');
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { source: 'reuters', title: 'Spirit Airlines Files for Bankruptcy Protection' },
+    { source: 'wallstreetcn', title: '某上市公司正式向法院申请破产重整' },
+    { source: 'reuters', title: 'Franchisees Close Stores, Parent Company Files for Bankruptcy' },
+    { source: 'wallstreetcn', title: '某品牌加盟商申请破产，上市公司股票停牌' },
+  ])('preserves an independent corporate catalyst: $title', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+});
+
+describe('Chinese executive departures in the news push gate', () => {
+  it.each([
+    '齐鲁银行：董事长郑祖刚因工作调整辞去董事长、执行董事、董事会战略委员会主任及委员职务，离任时间为2026年12月28日，辞任不会导致董事会成员低于法定人数。',
+    '某科技公司：首席执行官因个人原因辞任',
+    '某上市公司：财务总监因工作变动辞去财务总监职务',
+    '某公司：CFO因个人原因离职',
+    '某公司：首席财务官辞职不会影响公司经营',
+    '某公司：董事长并未辞职，CEO已卸任',
+  ])('promotes a confirmed departure as a corporate catalyst: %s', title => {
+    const scored = scoreNewsImportance({ source: 'wallstreetcn', title });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+
+  it.each([
+    '某公司：副董事长李明因工作调整辞去副董事长职务',
+    '某公司：独立董事王五辞去独立董事职务',
+    '某公司：副总经理张某因个人原因辞去副总经理职务',
+    '某公司回应传闻：董事长并未辞职，目前正常履职',
+    '某公司：董事长出席行业论坛，公司某子公司财务经理辞去职务',
+    '某公司：董事长并未辞职',
+    '某公司：CEO不会辞职',
+    '某公司：财务总监否认辞任',
+    '某公司否认董事长辞任',
+    '某公司：董事长辞职消息不实',
+  ])('rejects unrelated or denied departures: %s', title => {
+    expect(scoreNewsImportance({ source: 'wallstreetcn', title }).pushEligible).toBe(false);
+  });
+
+  it.each(['，', '。', '；', ';', '\n'])('keeps the role and verb in one clause across %j', separator => {
+    const title = `某公司：董事长参会${separator}财务经理辞职`;
+    expect(scoreNewsImportance({ source: 'wallstreetcn', title }).pushEligible).toBe(false);
+  });
+});
+
+describe('RMB corporate investment and deal size', () => {
+  it.each([
+    ['wallstreetcn', 'TCL中环：控股子公司拟投资约82亿元建设集成电路用半导体大硅片及其配套合肥项目'],
+    ['eastmoney', 'TCL中环：子公司拟82亿元投建合肥集成电路用半导体大硅片项目'],
+    ['wallstreetcn', 'TCL中环：子公司拟82亿元投建合肥大硅片项目并设31亿元合资公司'],
+    ['wallstreetcn', '东威科技：签订设备采购合同，金额72亿元'],
+  ])('promotes [%s] %s as a corporate catalyst', (source, title) => {
+    const item = { source, title };
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'corporate_catalyst',
+    });
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it.each(['72亿元', '约 72.5 亿元', '不超过82亿元', '不超82亿元', '超82亿元', '逾82亿元', '近82亿元', '10亿美元'])(
+    'recognizes 投资%s at or above the $1B threshold', amount => {
+      const title = `某公司：拟投资${amount}建设新工厂`;
+      expect(scoreNewsImportance({ source: 'wallstreetcn', title })).toMatchObject({
+        pushEligible: true,
+        coreEventCategory: 'corporate_catalyst',
+      });
+    },
+  );
+
+  it.each([
+    ['wallstreetcn', '生益科技：全资子公司拟投资约68.8亿元建设苏州生益第二工厂项目'],
+    ['wallstreetcn', '粤电力A：拟定增募资不超过50亿元，用于汕尾电厂二期扩建工程及补充流动资金'],
+    ['eastmoney', '欧派家居：2027年拟使用不超过160亿元闲置自有资金进行现金管理'],
+    ['wallstreetcn', '北京今年涉宅用地出让收官：全年土地出让金1095.5亿元'],
+    ['wallstreetcn', '某公司：拟投资71.99亿元建设新工厂'],
+    ['eastmoney', '某公司：拟50亿元投建新工厂并设31亿元合资公司'],
+  ])('keeps small or non-catalyst announcements out of pushes: [%s] %s', (source, title) => {
+    const item = { source, title };
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each(['9.99亿美元', '82亿港元', '82亿欧元', '82亿日元'])('does not count %s as a qualifying amount', amount => {
+    const title = `某公司：拟投资${amount}建设新工厂`;
+    expect(scoreNewsImportance({ source: 'wallstreetcn', title }).pushEligible).toBe(false);
+  });
+});
+
+describe('Acquisition materiality in the news push gate', () => {
+  it.each([
+    { source: 'seekingalpha', title: 'BOS intends to acquire Dangot Computers for ~$3M' },
+    { source: 'reuters', title: 'SmallCo acquires LocalTech for $25 million' },
+    { source: 'reuters', title: 'RegionalCorp agrees to acquire Widget Inc.' },
+    { source: 'reuters', title: 'SmallCo acquires LocalTech for $999 million' },
+  ])('blocks $title', ({ source, title }) => {
+    const item = makeNews({ source, title, market: 'us' });
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each([
+    { source: 'reuters', title: 'SmallCo acquires LocalTech for $1B', score: 94 },
+    { source: 'reuters', title: 'Synopsys to acquire Ansys for $35B', score: 94 },
+    { source: 'bloomberg', title: 'BiotechCorp acquires PeerCo for $1.2 billion', score: 94 },
+    { source: 'bloomberg', title: 'Apple acquires AI startup DarwinAI', score: 96 },
+    { source: 'reuters', title: 'Google to acquire Wiz for $32B', score: 100 },
+  ])('promotes $title', ({ source, title, score }) => {
+    expect(scoreNewsImportance({ source, title, market: 'us' })).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'corporate_catalyst',
+      score,
+    });
   });
 });
 
@@ -1335,6 +1762,47 @@ describe('Syndicated PR-Wire Market Research, Clickbait Listicle & False Mega-Ca
   });
 });
 
+describe('Chinese apple futures vs. Apple Inc. push gate', () => {
+  it.each([
+    '商品期货收盘，沪锡主力合约跌超5%，集运欧线跌近4%，红枣、多晶硅、苹果跌超3%。铂涨超2%。',
+    '商品期货收盘，苹果主力合约跌超5%。',
+    '郑商所苹果期货涨停，涨幅超6%',
+    '国内商品期货夜盘收盘，苹果期货跌超5%，红枣跌逾3%。',
+    '苹果2605合约盘中大涨超6%，创阶段新高',
+    '苹果605合约暴跌超6%',
+    '国内商品期货午盘收盘，黑色系普跌；苹果涨超5%。',
+    '红枣、多晶硅、苹果跌超5%。',
+    '苹果主力盘中涨超5%',
+    '郑商所宣布苹果期货新合约上市',
+  ])('blocks commodity news: %s', async title => {
+    const item = makeNews({ source: 'wallstreetcn', title });
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).toBeUndefined();
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['wallstreetcn', '苹果股价大跌超6%，市值蒸发逾2000亿美元'],
+    ['wallstreetcn', '苹果公司发布季度财报，营收同比下滑5%不及预期'],
+    ['wallstreetcn', '苹果宣布1100亿美元股票回购计划'],
+    ['reuters', 'Apple shares plunge 6% after guidance cut'],
+    ['wallstreetcn', '苹果盘后涨超6%'],
+    ['wallstreetcn', '苹果主力机型销量不及预期，盘后跌超6%'],
+    ['wallstreetcn', '苹果期货收跌1%；英伟达涨超6%'],
+    ['wallstreetcn', '苹果期货收跌1%；苹果公司发布季度财报，营收同比增长3%'],
+  ])('keeps genuine corporate catalysts from %s: %s', (source, title) => {
+    const item = { source, title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(priorityNews(item).pass).toBe(true);
+  });
+});
+
 describe('Macro Acronym Boundary, Market Research PR & Pundit Noise Push Guard', () => {
   const leakedProductionNoise: Array<[string, Partial<NewsItem>]> = [
     [
@@ -1497,6 +1965,37 @@ describe('Macro Acronym Boundary, Market Research PR & Pundit Noise Push Guard',
     });
     expect(cnPpi.pushEligible).toBe(true);
     expect(cnPpi.coreEventCategory).toBe('macro_data');
+  });
+});
+
+describe('GDP releases and shares of GDP', () => {
+  it.each([
+    ['wallstreetcn', '国家统计局：2025年全国数字经济核心产业增加值占GDP比重为11.0%'],
+    ['wallstreetcn', '巴西财政部预计，2026年中央政府基本赤字将占GDP的0.6%，到2036年将转为占GDP 1.5%的盈余。 2026年公共债务总额将占国内生产总值的83.8%。'],
+    ['yahoo_finance_us', '人工智能投资占美国 GDP 增长的“接近一个百分点”。放慢速度会损害英伟达和经济'],
+    ['reuters', 'U.S. defense spending reaches 3.5% of GDP in 2026'],
+    ['bloomberg', 'Japan debt-to-GDP ratio climbs to 260%'],
+    ['reuters', 'China digital economy accounts for 11% of GDP in 2025'],
+    ['reuters', 'Defense spending rises as a share of GDP'],
+    ['wallstreetcn', '日本政府债务与GDP之比升至260%'],
+    ['reuters', 'Officials weigh inflation risks as defense spending reaches 3.5% of U.S. GDP'],
+    ['bloomberg', 'Japan weighs inflation risks as debt-to-GDP ratio climbs to 260%'],
+  ])('blocks GDP shares and ratios from %s: %s', (source, title) => {
+    const item = { source, title };
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).coreEventCategory).not.toBe('macro_data');
+  });
+
+  it.each([
+    ['wallstreetcn', '美国第三季度实际GDP年化季率初值录得2.8%，高于预期'],
+    ['wallstreetcn', '中国2026年三季度GDP同比增长4.8%'],
+    ['reuters', 'US Q3 GDP grows 2.8%, beating estimates'],
+    ['reuters', 'US Q3 GDP rises 3.1% even as AI investment accounts for 1% of GDP'],
+    ['wallstreetcn', '数字经济占GDP比重为11.0%，中国三季度GDP同比增长4.8%'],
+  ])('keeps GDP releases from %s: %s', (source, title) => {
+    const item = { source, title };
+    expect(priorityNews(item)).toMatchObject({ pass: true, category: 'macro' });
+    expect(scoreNewsImportance(item).coreEventCategory).toBe('macro_data');
   });
 });
 
@@ -1870,6 +2369,60 @@ describe('Small-Cap Earnings, Pundit Hypotheticals, Pending Investigations, and 
       expect(scored.coreEventCategory).toBe(expectedCategory);
       expect(scored.score).toBeGreaterThanOrEqual(75);
     }
+  });
+});
+
+describe('Corporate criminal investigations and financial crime disclosures', () => {
+  const disclosures: Partial<NewsItem>[] = [
+    { source: 'wallstreetcn', market: 'macro', title: '梦网科技：子公司鞍山云数被合同诈骗，公安机关已立案侦查' },
+    { source: 'eastmoney', market: 'a', title: '梦网科技：子公司遭合同诈骗 涉案预付款约2.34亿元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：实际控制人因涉嫌职务侵占被公安机关立案侦查' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：公安机关已立案侦查' },
+    { source: 'eastmoney', market: 'a', title: '某上市公司公告：董事长已被公安机关刑事立案' },
+    { source: 'eastmoney', market: 'a', title: '某某股份公告：高管涉嫌职务侵占，涉案金额达6000万元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某科技披露子公司原总经理挪用资金1.2亿元' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：子公司遭合同诈骗，预计减少净利润1.2亿元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：实控人被刑事立案，尚未收到其他通知' },
+  ];
+
+  it.each(disclosures)('pushes the corporate disclosure "$title"', async item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'catalyst' });
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  const nonEvents: Partial<NewsItem>[] = [
+    { source: 'eastmoney', market: 'a', title: '近40家机构入局 融资逾20亿元 中昊芯英被指或涉合同诈骗' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：子公司被指或涉合同诈骗，涉案金额约2亿元' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：子公司或遭合同诈骗，涉案预付款约2亿元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某科技：尚未收到公安机关立案侦查最终结论' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：公安机关决定不予立案侦查' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：公安机关决定撤销立案侦查' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：子公司遭合同诈骗涉案2亿元，公安机关决定不予刑事立案' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：实控人未被公安机关刑事立案' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：已向公安机关申请刑事立案' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：关于立案侦查事项，公司尚未收到最终结论' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：公司否认高管挪用资金1亿元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某科技：子公司不涉及2亿元合同诈骗案' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：开展防范合同诈骗与职务侵占培训' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：举办职务侵占刑事立案标准培训' },
+    { source: 'wallstreetcn', market: 'macro', title: '警方通报：男子涉嫌合同诈骗50万元已被警方立案侦查' },
+    { source: 'wallstreetcn', market: 'macro', title: '警方通报：男子涉嫌合同诈骗2亿元', content: '原始标题: 某上市公司发布公告' },
+  ];
+
+  it.each(nonEvents)('blocks "$title"', async item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
   });
 });
 
@@ -4860,5 +5413,271 @@ describe('Sports Match Recaps, Opinion/Feature URLs, and Stock-Buy Clickbait Pus
     const scored = scoreNewsImportance(item);
     expect(scored.pushEligible).toBe(true);
     expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+});
+
+describe('HK Session Bulletins, Antitrust Clearances, Judicial Roundups, Pundit Commentary, and Concrete Tariff Threats', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Traditional-Chinese HK full-day session wrap bulletin',
+      {
+        source: 'yahoo_finance_hk',
+        title: '《全日速報》恆指跌313點; 恆生科技指數跌126點 小米集團跌逾5% 阿里巴巴跌逾3% 中遠海運港口、江蘇寧滬高速、招商局港口、中遠海控創新高 成交暢旺',
+        market: 'hk',
+      },
+    ],
+    [
+      'Routine SAMR antitrust merger clearance notice',
+      {
+        source: 'eastmoney',
+        title: '天邦食品：通威集团收到《经营者集中反垄断审查不实施进一步审查决定书》',
+        market: 'a',
+      },
+    ],
+    [
+      'Supreme Court guiding-case roundup mentioning delisting',
+      {
+        source: 'wallstreetcn',
+        title: '涉非法经营犯罪、上市公司退市等，最高法发布指导性案例',
+        market: 'a',
+      },
+    ],
+    [
+      'CNBC pundit commentary on next steps',
+      {
+        source: 'cnbc',
+        title: '米歇尔·卡鲁索-卡布雷拉谈美国对古巴的精确打击以及下一步行动',
+        content: '原始标题: Michelle Caruso-Cabrera on the U.S. precision strike on Cuba and what’s next',
+        market: 'us',
+      },
+    ],
+    [
+      'Political Fed-enemy jawboning',
+      {
+        source: 'google_news_macro',
+        title: '特朗普称美联储“是我们国家最大、最危险的敌人” - 财富',
+        content: '原始标题: Trump says the Fed ‘is our country’s biggest and most dangerous enemy’ - Fortune',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('allows concrete dated/% presidential tariff threat while still blocking vague Fed speculation and genuine antitrust probes', () => {
+    const tariffThreat = scoreNewsImportance({
+      source: 'cnbc',
+      title: 'Trump could hike tariffs on Canadian vehicles and auto parts to 50% on Jan. 1',
+      market: 'macro',
+    });
+    expect(tariffThreat.pushEligible).toBe(true);
+    expect(tariffThreat.coreEventCategory).toBe('geopolitics_trade');
+    expect(tariffThreat.score).toBeGreaterThanOrEqual(75);
+
+    const antitrustProbe = scoreNewsImportance({
+      source: 'wallstreetcn',
+      title: '市场监管总局对某平台企业涉嫌垄断行为立案调查，涉反垄断处罚',
+      market: 'a',
+    });
+    expect(antitrustProbe.pushEligible).toBe(true);
+    expect(antitrustProbe.coreEventCategory).toBe('corporate_catalyst');
+
+    const vagueCryptoCould = scoreNewsImportance({
+      source: 'cointelegraph',
+      title: 'AI IPOs could hit crypto markets later this year',
+      market: 'btc',
+    });
+    expect(vagueCryptoCould.pushEligible).toBe(false);
+  });
+});
+
+describe('Routine NMPA IND/Supplementary Approvals & Non-Binding Order Disclaimer Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Routine NMPA IND clinical trial initiation notice (恒瑞医药)',
+      {
+        source: 'wallstreetcn',
+        title: '恒瑞医药：公司及子公司成都盛迪医药有限公司收到国家药监局核准签发的《药物临床试验批准通知书》，HRS-3095片获批开展原发性膜性肾病（PMN）临床试验，HRS-5041片获批开展联合HS-10502片用于晚期前列腺癌的临床试验。',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine NMPA supplementary drug filing approval (安科生物)',
+      {
+        source: 'eastmoney',
+        title: '安科生物：人生长激素注射液补充申请获批准',
+        market: 'a',
+      },
+    ],
+    [
+      'Non-binding framework supply agreement with subject-to-actual-order disclaimer (天赐材料/宁德时代)',
+      {
+        source: 'wallstreetcn',
+        title: '天赐材料：全资子公司天赐（广州）供应链有限公司与宁德时代签订《采购合作协议》，协议为框架性协议，有效期2027年1月1日至2029年12月31日。宁德时代向天赐供应链预计采购电解液产品225万吨，并将额外采购六氟磷酸锂产品，具体采购量以实际订单为准。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows NDA drug registration approvals, Phase III trials, and binding >=$1B supply contracts', () => {
+    const genuineItems: Partial<NewsItem>[] = [
+      {
+        source: 'wallstreetcn',
+        title: '福安药业：全资子公司福安药业集团湖北人民制药有限公司收到国家药监局签发的药品注册证书，药品氨磺必利口服溶液获批注册，适用于治疗精神分裂症。',
+        market: 'a',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '康方生物：依沃西单抗III期临床试验达到主要终点并获批上市',
+        market: 'hk',
+      },
+      {
+        source: 'wallstreetcn',
+        title: '宁德时代：签订锂电设备采购合同，金额120亿元，具体交付节点以实际订单为准',
+        market: 'a',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Political / Diplomatic Congressional Subpoena Guard', () => {
+  const politicalSubpoenas: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Chinese congressional subpoena of cabinet official (鲁比奥将被美国会传唤作证)',
+      {
+        source: 'wallstreetcn',
+        title: '鲁比奥将被美国会传唤作证',
+        market: 'macro',
+      },
+    ],
+    [
+      'English congressional subpoena of diplomatic official to testify',
+      {
+        source: 'reuters',
+        title: 'House Foreign Affairs Committee subpoenas Secretary of State Rubio to testify',
+        market: 'macro',
+      },
+    ],
+    [
+      'Chinese Senate committee subpoena of diplomat',
+      {
+        source: 'wallstreetcn',
+        title: '美国参议院外交委员会传唤驻外大使作证',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(politicalSubpoenas)('blocks %s from corporate_catalyst push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still promotes congressional subpoenas targeting companies, executives, or banking/financial entities', () => {
+    const corporateSubpoenas: Partial<NewsItem>[] = [
+      {
+        source: 'wallstreetcn',
+        title: '美国参议院银行委员会将传唤英伟达总法律顾问及董事会成员',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+      {
+        source: 'reuters',
+        title: 'Senate committee subpoenas OpenAI CEO over AI safety disclosures',
+        market: 'us',
+      },
+      {
+        source: 'bloomberg',
+        title: 'House panel subpoenas major crypto exchange executives over compliance controls',
+        market: 'btc',
+      },
+    ];
+
+    for (const item of corporateSubpoenas) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Corporate control changes', () => {
+  it.each([
+    { source: 'wallstreetcn', title: '盟升电子：拟发行股份购买天箭惯性96.52%股份，实控人拟变更为四川省国资委' },
+    { source: 'wallstreetcn', title: '佳禾食品：控股股东、实际控制人终止筹划控制权变更事项' },
+    { source: 'eastmoney', title: '华测科技：控股股东签署股份转让协议，公司实际控制人将变更为地方国资委' },
+    { source: 'reuters', title: 'Acme Corp agrees to strategic stake sale resulting in change of control' },
+    { source: 'wallstreetcn', title: '某公司：签署股份转让协议，控制权拟发生变更' },
+    { source: 'wallstreetcn', title: '某公司：控股股东正在筹划控制权变更事项' },
+  ])('qualifies without a trading halt or resumption: $title', item => {
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'corporate_catalyst',
+    });
+  });
+
+  it.each([
+    { source: 'wallstreetcn', title: '顺博合金：拟向全资子公司增资2亿元，不涉及控制权变更' },
+    { source: 'wallstreetcn', title: '某公司：控股股东协议转让5%股份，不会导致公司控股股东及实际控制人发生变更' },
+    { source: 'wallstreetcn', title: '某公司：本次增资不会导致实际控制人变更' },
+    { source: 'wallstreetcn', title: '某公司：股份过户完成，未发生控制权变更' },
+    { source: 'wallstreetcn', title: '某公司：本次交易没有发生控制权变更，不涉及实控人变更' },
+    { source: 'wallstreetcn', title: '某公司：本次股权转让不构成控制权变更' },
+    { source: 'wallstreetcn', title: '某公司：股权结构调整，无实际控制人变更' },
+    { source: 'reuters', title: 'Acme Corp completes internal restructuring with no change of control' },
+    { source: 'reuters', title: 'Acme Corp transfers shares without a change of control' },
+    { source: 'reuters', title: 'Acme Corp says stake sale will not result in a change of control' },
+  ])('ignores a control-change disclaimer: $title', item => {
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: false,
+      rejectReason: 'no_core_catalyst',
+    });
+  });
+
+  it('keeps an independent catalyst in a headline with a disclaimer', () => {
+    const item = { source: 'wallstreetcn', title: '某公司：本次增资不涉及控制权变更，公司股票明日复牌' };
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'corporate_catalyst',
+    });
+  });
+
+  it('blocks speculation about a controller change', () => {
+    const item = { source: 'wallstreetcn', title: '据传某公司实控人或将变更？' };
+    expect(scoreNewsImportance(item)).toMatchObject({
+      pushEligible: false,
+      rejectReason: 'speculation',
+    });
   });
 });
