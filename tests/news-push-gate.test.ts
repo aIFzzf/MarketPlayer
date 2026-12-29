@@ -382,6 +382,52 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Government entity, military and sanctions list changes', () => {
+  it.each([
+    ['wallstreetcn', '美国国防部将长鑫存储移出“中国军事企业”名单'],
+    ['eastmoney', '美国将长鑫存储从涉军企业名单移除'],
+    ['reuters', 'Pentagon removes CXMT from Chinese Military Companies list'],
+    ['bloomberg', 'US adds Chinese chipmaker to Commerce Entity List'],
+    ['reuters', 'China places US defense firms on Unreliable Entity List'],
+    ['wallstreetcn', '商务部将两家美国军工企业列入不可靠实体清单'],
+    ['eastmoney', '美国财政部将多家企业纳入制裁黑名单'],
+    ['wallstreetcn', '美国商务部将三家中国企业从实体清单中剔除'],
+    ['reuters', 'Pentagon delists CXMT from Section 1260H list'],
+    ['bloomberg', 'US Treasury designates two firms on sanctions blacklist'],
+    ['reuters', 'US adds Chinese chipmakers to Pentagon blacklist'],
+    ['reuters', 'Chinese chipmaker added to US trade blacklist'],
+    ['reuters', 'Chipmaker removed from U.S. Entity List'],
+    ['bloomberg', 'Pentagon adds Chinese firms to U.S. military blacklist'],
+  ])('prioritizes %s headline "%s"', (source, title) => {
+    const item = { source, title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    ['reuters', 'US weighs adding Chinese chipmakers to Pentagon blacklist'],
+    ['wallstreetcn', '传美国考虑将某半导体公司列入实体清单'],
+    ['eastmoney', '分析：实体清单对国产半导体产业链的长期影响'],
+    ['eastmoney', '消费者协会公布旅游行业黑名单'],
+    ['wallstreetcn', '工信部公布首批绿色工厂名单'],
+    ['reuters', 'US considers removing chipmaker from sanctions list'],
+    ['wallstreetcn', '美国商务部尚未将该公司移出实体清单'],
+    ['wallstreetcn', '分析：被列入实体清单对芯片企业意味着什么'],
+    ['eastmoney', '消费者协会将两家旅行社列入旅游行业黑名单'],
+    ['reuters', 'Travel association adds two agencies to its blacklist'],
+    ['reuters', 'US announces review of Commerce Entity List'],
+    ['reuters', 'Commerce Entity List adds to pressure on chipmakers'],
+    ['reuters', 'Commerce Entity List unchanged. Nasdaq adds two firms to index'],
+  ])('blocks %s headline "%s"', (source, title) => {
+    const item = { source, title };
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {

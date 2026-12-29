@@ -154,6 +154,18 @@ const PUSH_SPECULATION_RE = /\b(?:might|may\s+(?:soon|not|be)|may\s+not\s+be|rum
 // Direct leader/official export-policy quote exemption for "could" (e.g., Xi says Trump told him US could export more chips)
 const DIRECT_LEADER_COULD_POLICY_RE = /(?:says\s+.{0,40}\s+told\s+him.{0,40}\bcould\s+(?:export|lift|cut|impose)|told\s+.{0,30}\bcould\s+export)/i;
 
+// An unqualified blacklist can be a routine consumer or industry notice.
+function mentionsOfficialList(text: string): boolean {
+  return /实体清单|(?:涉军企业|中国军事企业|制裁|1260H)\s*["'”’」』]?\s*(?:黑?名单|清单)/i.test(text)
+    || /\b(?:entity\s+list|unreliable\s+entities\s+list|military\s+compan(?:y|ies)["'”’]?\s+list|section\s+1260h|1260h\s+list|sanctions?\s+(?:blacklist|list)|(?:military|trade|export)\s+blacklist)\b/i.test(text)
+    || (/\bblacklist\b|黑名单/i.test(text)
+      && /\b(?:pentagon|(?:defense|commerce|treasury)\s+department|ofac)\b|五角大楼|国防部|商务部|财政部/i.test(text));
+}
+
+// "Adds to pressure" has no object being listed. Passive "added to" is a valid change.
+const LIST_CHANGE_RE = /移出|移除|列入|纳入|剔除|加入|增列|\b(?:remov(?:e[sd]?|ing)|add(?:s|ing)?(?!\s+to\b)|added|plac(?:e[sd]?|ing)|delist(?:s|ed|ing)?|designat(?:e[sd]?|ing))\b/i;
+const UNCONFIRMED_LIST_RE = /^传(?:美|中|欧|英|日|俄|:)|考虑|拟将|拟把|计划将|可能|否认|尚未|并未|未将|未被|不会|\b(?:(?:weigh|consider|mull)(?:s|ing)?|may\s+(?:be|add|remove|place|delist|designate)|plans?\s+to|denies|not)\b/i;
+
 // ─── Source Authority Tiers ─────────────────────────────────────────────────────
 
 const TIER1_SOURCES_RE = /\b(?:reuters|bloomberg|wsj|wall\s+street\s+journal|ft|financial\s+times|cnbc|marketwatch|nikkei|fed_official|ecb_official|boj_official|pboc_official|wallstreetcn|cls|scmp|sec_edgar|dow_jones|barrons|jin10|caixin|yicai|ap_news)\b|路透|彭博|华尔街日报|金融时报|华尔街见闻|财联社|日经|南华早报|金十|财新|第一财经/i;
@@ -233,6 +245,10 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
   const rawCombined = `${headlines.join('\n')}\n${item.source || ''}\n${item.url || ''}`;
   const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
   const cleanedCombined = cleanedHeadlines.join('\n');
+
+  if (cleanedHeadlines.some(h => /^分析\s*:/.test(h) && mentionsOfficialList(h))) {
+    return 'commentary_or_explainer';
+  }
 
   if (MARKET_RESEARCH_PR_RE.test(`${cleanedCombined}\n${item.content || ''}\n${item.url || ''}`)) {
     return 'market_research_report';
@@ -330,7 +346,11 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   // 3. Major Geopolitics / Tariffs / Sanctions / Export Controls / War Escalation / OPEC+ Supply Cuts
   const geoSubject = /\b(?:tariffs?|sanctions?|export\s+controls?|export(?:s|ing)?\s+(?:more\s+)?(?:computing\s+|ai\s+)?chips?|opec\+?|strait\s+of\s+hormuz|air\s*strikes?|missile\s+strikes?|invasion|ceasefire|truce|trade\s+war)\b|关税|制裁|出口管制|出口(?:更多)?(?:计算)?芯片|欧佩克|霍尔木兹|空袭|导弹|停火|贸易战|战争升级|冲突升级/i;
   const geoAction = /\b(?:announces?|imposes?|lifts?|removes?|expands?|bans?|restricts?|cuts?\s+(?:oil|crude|output|supply)|slashes?|agrees?|reaches?|signs?|launches?|retaliates?|escalates?|takes?\s+effect|collapses?|breaks?\s+down|says\s+.{0,40}\s+told\s+him|told\s+.{0,30}\s+could\s+export|willing\s+to\s+export|\d+%)\b|宣布|加征|实施|生效|取消|解除|禁令|管制|出口|减产|打击|袭击|达成|签署|破裂|称.{0,30}告诉|愿意向.{0,20}出口|可以向.{0,20}出口/i;
-  if (geoSubject.test(text) && geoAction.test(text)) {
+  // Pair list verbs with an official list in the same clause, keeping initials like "U.S." intact.
+  const hasListChange = text.split(/[。；;!\n|]|(?<!\b[A-Z])\.(?=\s|$)/).some(clause =>
+    mentionsOfficialList(clause) && LIST_CHANGE_RE.test(clause),
+  );
+  if (hasListChange || (geoSubject.test(text) && geoAction.test(text))) {
     const isCriticalGeo = /\b(?:tariffs?|air\s*strikes?|missile\s+strikes?|opec\+?|hormuz)\b|加征.*关税|空袭|导弹|欧佩克.*减产/i.test(text);
     return {
       category: 'geopolitics_trade',
@@ -507,6 +527,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
   const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
   const hasSpeculation = cleanedHeadlines.some(h =>
     PUSH_SPECULATION_RE.test(h)
+    || (mentionsOfficialList(h) && UNCONFIRMED_LIST_RE.test(h))
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
     || POLITICAL_CB_JAWBONING_RE.test(h)
     || (/\bcould\b/i.test(h) && !DIRECT_LEADER_COULD_POLICY_RE.test(h)),
