@@ -382,6 +382,33 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Acquisition materiality in the news push gate', () => {
+  it.each([
+    { source: 'seekingalpha', title: 'BOS intends to acquire Dangot Computers for ~$3M' },
+    { source: 'reuters', title: 'SmallCo acquires LocalTech for $25 million' },
+    { source: 'reuters', title: 'RegionalCorp agrees to acquire Widget Inc.' },
+    { source: 'reuters', title: 'SmallCo acquires LocalTech for $999 million' },
+  ])('blocks $title', ({ source, title }) => {
+    const item = makeNews({ source, title, market: 'us' });
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each([
+    { source: 'reuters', title: 'SmallCo acquires LocalTech for $1B', score: 94 },
+    { source: 'reuters', title: 'Synopsys to acquire Ansys for $35B', score: 94 },
+    { source: 'bloomberg', title: 'BiotechCorp acquires PeerCo for $1.2 billion', score: 94 },
+    { source: 'bloomberg', title: 'Apple acquires AI startup DarwinAI', score: 96 },
+    { source: 'reuters', title: 'Google to acquire Wiz for $32B', score: 100 },
+  ])('promotes $title', ({ source, title, score }) => {
+    expect(scoreNewsImportance({ source, title, market: 'us' })).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'corporate_catalyst',
+      score,
+    });
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {
