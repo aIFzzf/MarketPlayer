@@ -8,7 +8,7 @@
 
   const explainer = /^(why|how|what|here['’]?s why|here['’]?s what|opinion|commentary|analysis|editorial|podcast|video|watch|column|transcript|q&a)\b/i;
   const chineseExplainer = /^(为什么|为何|如何|深度|评论|观点|专栏|解读|科普|盘点|视频|直播)[:：]?/;
-  const opinion = /\b(analysts? say|could be good news|might be good|should you (?:buy|sell|hold|invest)|stocks? to watch|best stocks|top \d+ stocks|is it time to buy|is it (?:the )?best\b.{0,24}\bstock|dividend kings?|core of my portfolio|if i were in my \d+s|in this .{0,24}\bstock instead)\b|^\s*prediction\s*:|\b\d+\s+(?:[a-z-]+\s+){0,3}(?:stocks?|shares|etfs?|picks?|names?)\s+(?:(?:retail\s+)?investors?|traders?|wall\s+street|analysts?|you)\s+(?:are|is|should\s+be)\s+(?:watching|buying|selling|eyeing|loading\s+up\s+on|following)\b|\b(?:stocks?|shares|etfs?)\s+(?:retail\s+)?investors?\s+are\s+(?:watching|buying|eyeing)\b|分析师表示|可能是好事|值得买吗|该买吗|该卖吗|应该(?:买入|卖出|出售)|怎么看|这几只股票|十大|是时候(?:买入|购买|卖出)了吗|最好的.{0,12}(?:股票|收益股)|股息之王|投资组合的核心|如果我\s*\d+\s*多岁|在这支.{0,16}股票中|^\s*预测\s*[:：]|(?:散户(?:投资者)?|投资者|华尔街|交易员|市场)(?:正|正在)?(?:关注|看好|买入|抢购|紧盯)(?:这|的)?\s*\d+\s*只.{0,12}(?:股票|股|概念股|标的|ETF)|(?:值得关注|重点关注)的\s*\d+\s*只.{0,12}(?:股票|股|标的)/i;
+  const opinion = /\b(analysts? say|could be good news|might be good|should you (?:buy|sell|hold|invest)|is\s+(?:the|this|[a-z0-9'.&-]+(?:'s)?)\s+stock\s+(?:a\s+)?buy|worth\s+buying|stocks? to watch|best stocks|top \d+ stocks|\d+\s+(?:[a-z]+\s+){0,3}(?:stocks?|etfs?|picks?|companies)\s+(?:to\s+(?:buy|own|hold|avoid|watch)|you\s+should)|is it time to buy|is it (?:the )?best\b.{0,24}\bstock|dividend kings?|core of my portfolio|if i were in my \d+s|in this .{0,24}\bstock instead)\b|^\s*prediction\s*:|\b\d+\s+(?:[a-z-]+\s+){0,3}(?:stocks?|shares|etfs?|picks?|names?)\s+(?:(?:retail\s+)?investors?|traders?|wall\s+street|analysts?|you)\s+(?:are|is|should\s+be)\s+(?:watching|buying|selling|eyeing|loading\s+up\s+on|following)\b|\b(?:stocks?|shares|etfs?)\s+(?:retail\s+)?investors?\s+are\s+(?:watching|buying|eyeing)\b|分析师表示|可能是好事|值得(?:买入|购买|买)吗|该买(?:入)?吗|该卖吗|应该(?:买入|卖出|出售)|适合(?:买入|购买)吗|(?:值得|适合)(?:买入|购买|关注|持有)的\s*\d+\s*只|怎么看|这几只股票|十大|是时候(?:买入|购买|卖出)了吗|最好的.{0,12}(?:股票|收益股)|股息之王|投资组合的核心|如果我\s*\d+\s*多岁|在这支.{0,16}股票中|^\s*预测\s*[:：]|(?:散户(?:投资者)?|投资者|华尔街|交易员|市场)(?:正|正在)?(?:关注|看好|买入|抢购|紧盯)(?:这|的)?\s*\d+\s*只.{0,12}(?:股票|股|概念股|标的|ETF)|(?:值得关注|重点关注)的\s*\d+\s*只.{0,12}(?:股票|股|标的)/i;
   const fluff = /\b(commits? to|committed to|wins? awards?|named to|honored)\b|致力于|荣膺|荣获/i;
   const socialFluff = /\b(teslarati|notateslaapp|tmz|page\s*six|dailymail|ladbible|unilad|boredpanda|buzzfeed|held\s+hostage\s+by\s+a|laugh(?:s|ing|ed)?|jok(?:e|es|ing)|hilarious|funny|viral|meme|memes|kitten|puppy|cat\b|cats\b|dog\b|dogs\b|pet\b|pets\b|caught\s+on\s+camera|video\s+shows|spotted\s+at|trolls?|roasts?)\b|被一只猫|猫咪|宠物|在笑|大笑|调侃|段子|趣闻|搞笑|热搜|网友|吐槽|八卦|围观|花边|偶遇|扣为人质/i;
   const roundupPreview = /\b(week ahead|what to watch|things to know|market wrap|morning brief|daily brief|weekly roundup|in focus)\b|[《【\[]?(?:全日|半日|午市|早市|收市|開市|开市)速[报報][》】\]]?|整[点點]回[顾顧]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|成为焦点/i;
@@ -49,6 +49,18 @@
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
   const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
   const directory = /\bprofile and biography\b|简介和传记|个人简历|^Bloomberg (?:Talks|TV|Radio|Podcasts?)\b/i;
+  const isOpinionOrFeatureUrl = url => /\/(?:opinion|commentary|views|news\/features)\//i.test((url || '').trim());
+  const sportsMatchRecap = /\b(?:premier\s+league|champions\s+league|europa\s+league|fa\s+cup|carabao\s+cup|la\s+liga|serie\s+a|bundesliga|ligue\s+1|world\s+cup|euro\s+20\d{2}|hat[- ]trick|goalkeeper|red\s+card|penalty\s+shootout|relegation\s+battle)\b|\b(?:treble|hat[- ]trick)\b.{0,50}\b(?:chelsea|arsenal|liverpool|manchester|lampard|premier\s+league|champions\s+league)\b|\b(?:chelsea|arsenal|liverpool|manchester\s+(?:united|city)|tottenham|real\s+madrid|barcelona|bayern\s+munich|juventus|inter\s+milan|ac\s+milan)\b.{0,50}\b(?:win|wins|won|loss|lose|loses|lost|draw|draws|drew|beat|beats|defeat(?:s|ed)?|treble|hat[- ]trick|reunion|boss|manager|coach|striker|fixture|derby|clash|match)\b|(?:英超|欧冠|西甲|意甲|德甲|法甲|足总杯|世界杯|中超|亚冠|帽子戏法|点球大战)|(?:切尔西|曼联|曼城|阿森纳|利物浦|热刺|皇马|巴萨|拜仁|尤文|国米|米兰).{0,24}(?:三冠王|帽子戏法|重聚|绝杀|平局|完胜|惨败|晋级|夺冠|主帅|教练|球员|进球|门将|前锋|中场)/iu;
+  const sportsFinancialContext = /\b(?:stock|stocks|shares?|earnings|revenues?|guidance|ipo|merger|acquir(?:e[sd]?|ing)|acquisition|buyout|stake|valuation|market\s+cap|broadcast\s+rights?|tv\s+rights?|sponsorship|billion|million|sec|antitrust)\b|股价|股票|营收|财报|收购|并购|持股|估值|市值|转播权|赞助|亿美元|亿元/i;
+  const isNonFinancialSports = (item, headlinesOverride) => {
+    if (!item) return false;
+    const url = (item.url || '').trim();
+    const headlines = Array.isArray(headlinesOverride) ? headlinesOverride : getHeadlines(item);
+    const contextText = headlines.join('\n') + '\n' + (item.content || '');
+    if (sportsFinancialContext.test(contextText)) return false;
+    if (/\/sports\//i.test(url)) return true;
+    return headlines.some(h => sportsMatchRecap.test(h));
+  };
   const bareTickerToken = /^(?=.*[A-Za-z])(?:\^[A-Za-z0-9]{1,8}|[A-Za-z0-9]{1,8}\.[A-Za-z]{1,4}|[A-Z0-9]{1,6}-[A-Z0-9]{1,4})$/;
   const quotePageStub = /\|\s*(?:stock\s+price\s*(?:&|and)\s*latest\s+news|股价及最新消息)\s*$|^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|股票价格[、,，]\s*报价|^latest\s+from\s+(?:cnbc|reuters|bloomberg|wsj|ft|marketwatch)\s*$|^(?:cnbc|reuters|bloomberg)\s*最新报道\s*$/iu;
   const trailingStubPublisher = /\s+(?:reuters|cnbc|bloomberg(?:\.com)?|wsj|financial\s+times|nikkei\s+asia|scmp|marketwatch)\s*$/i;
@@ -167,6 +179,12 @@
     if (noiseReason) {
       return { pass: false, reason: noiseReason, category: 'commentary' };
     }
+    if (isNonFinancialSports(item)) {
+      return { pass: false, reason: 'non_financial_sports', category: 'commentary' };
+    }
+    if (isOpinionOrFeatureUrl(item.url)) {
+      return { pass: false, reason: 'commentary_or_explainer', category: 'commentary' };
+    }
     if (isVipNews(item)) return { pass: true, category: 'vip' };
     const base = isHighSignalNews(item);
     if (!base.pass) return base;
@@ -207,6 +225,12 @@
     const noiseReason = classifyIncidentOrEntertainmentNoise(item, headlines);
     if (noiseReason) {
       return { pass: false, reason: noiseReason, category: 'commentary' };
+    }
+    if (isNonFinancialSports(item, headlines)) {
+      return { pass: false, reason: 'non_financial_sports', category: 'commentary' };
+    }
+    if (isOpinionOrFeatureUrl(item.url)) {
+      return { pass: false, reason: 'commentary_or_explainer', category: 'commentary' };
     }
     if (isVipNews(item)) return { pass: true, category: 'vip' };
     if (headlines.some(title => directory.test(title)) || videoPromoUrl.test(item.url || '')) {
@@ -276,5 +300,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub, isBareStatFragment, matchNoiseStubReason, isNonFinancialNoise, classifyIncidentOrEntertainmentNoise, isQuoteOrSectionStub, isBareTickerToken, isTickerOrQuoteStub };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub, isBareStatFragment, matchNoiseStubReason, isNonFinancialNoise, classifyIncidentOrEntertainmentNoise, isQuoteOrSectionStub, isBareTickerToken, isTickerOrQuoteStub, isNonFinancialSports, isOpinionOrFeatureUrl };
 });

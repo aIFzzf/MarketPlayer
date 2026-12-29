@@ -539,4 +539,56 @@ describe('material news alerts', () => {
     expect(priorityNews(item).pass).toBe(false);
     expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'ticker_or_quote_stub' });
   });
+
+  it.each([
+    {
+      title: '若奥·佩德罗三冠王，兰帕德遭遇切尔西重聚不愉快',
+      content: 'João Pedro treble as Lampard suffers unhappy Chelsea reunion   Reuters',
+      source: 'reuters',
+    },
+    {
+      title: 'SK 海力士刚刚巩固了其在 AI 内存领域的领先地位。该股票值得买入吗？',
+      content: 'SK Hynix Just Cemented Its AI Memory Lead. Is the Stock a Buy?',
+      source: 'yahoo_finance_us',
+      url: 'https://beincrypto.com/sk-hynix-stock-ai-memory-lead/',
+    },
+    {
+      title: '科技股下跌时值得买入的 5 只最明智的消费类股票',
+      content: '5 Smartest Consumer Stocks to Buy When Tech Drops',
+      source: 'yahoo_finance_us',
+      url: 'https://finance.yahoo.com/news/5-smartest-consumer-stocks-buy-191609991.html',
+    },
+    {
+      title: '停战一年后，泰国集束炸弹仍然威胁柬埔寨',
+      source: 'nikkei',
+      url: 'https://asia.nikkei.com/opinion/a-year-since-truce-thai-cluster-bombs-still-threaten-cambodia',
+    },
+    {
+      title: '2026 年 12 个定义市场的行业：伊朗战争赌注、人工智能财富、Polymarket 利润',
+      content: '原始标题: 12 Defining Market Trades of 2026: Iran War Bets, AI Riches, Polymarket Profit',
+      source: 'bloomberg',
+      url: 'https://www.bloomberg.com/news/features/2026-12-27/12-defining-market-trades-of-2026-iran-war-bets-ai-riches-polymarket-profit',
+    },
+  ])('filters live sports match recaps, opinion/feature URLs, and stock-buy clickbait at ingestion: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+
+  it.each([
+    {
+      title: 'Manchester United reports Q1 revenue growth of 12%',
+      source: 'reuters',
+    },
+    {
+      title: 'Premier League signs $6 billion TV broadcast rights deal',
+      source: 'reuters',
+    },
+    {
+      title: 'SK Hynix begins HBM4E mass production ahead of Samsung',
+      source: 'reuters',
+    },
+  ])('preserves sports corporate business and straight tech reporting: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
 });

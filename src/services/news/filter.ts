@@ -42,6 +42,7 @@ const HARD_PREFILTER_REJECT_REASONS = new Set([
   'generic_macro_opinion',
   'minor_private_deal',
   'social_fluff',
+  'non_financial_sports',
   'market_research_pr',
   'pundit_commentary',
   'retail_opinion_source',
