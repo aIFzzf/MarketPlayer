@@ -1167,6 +1167,30 @@ describe('Push Gate Noise Leaks Guard (Regional CB Suffix, Jawboning, Listicles,
   });
 });
 
+describe('Comma-separated price moves', () => {
+  it.each<Partial<NewsItem>>([
+    { source: 'wallstreetcn', market: 'hk', title: '恒指涨超1%，联想集团涨超7%，华虹宏力涨近4%。' },
+    { source: 'wallstreetcn', market: 'us', title: '标普500指数微涨0.3%，某小盘股涨超8%。' },
+    { source: 'wallstreetcn', market: 'hk', title: '恒指报22,600，360涨超8%。' },
+    { source: 'reuters', market: 'us', title: 'S&P 500 edges up 0.4%, Lenovo jumps 7%' },
+    { source: 'reuters', market: 'us', title: 'S&P 500 at 3,600,3M jumps 7%' },
+  ])('does not attribute a separate stock move to the index in "$title"', item => {
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+
+  it.each<Partial<NewsItem>>([
+    { source: 'wallstreetcn', market: 'hk', title: '恒指涨超5%，联想集团涨超7%，华虹宏力涨近4%。' },
+    { source: 'wallstreetcn', market: 'hk', title: '恒指涨超1%，腾讯涨超6%，华虹宏力涨近4%。' },
+    { source: 'reuters', market: 'us', title: 'Nvidia, AMD shares surge 8%' },
+    { source: 'reuters', market: 'us', title: 'S&P 500 plunges 5.2%, tech stocks lead losses' },
+    { source: 'reuters', market: 'us', title: 'S&P 500 futures near 3,600 plunge 5.2%' },
+  ])('promotes a qualifying move within one clause in "$title"', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+});
+
 describe('Analyst Upside Targets, Live-Coverage Wraps, and Year-Ahead Outlook Guard', () => {
   const noiseItems: Array<[string, Partial<NewsItem>]> = [
     [
