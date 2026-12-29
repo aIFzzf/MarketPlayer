@@ -38,6 +38,7 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   isBareStatFragment(text: string): boolean;
   matchNoiseStubReason(headlines: string[]): string | null;
   isNonFinancialNoise(item: Partial<NewsItem>, headlinesOverride?: string[]): boolean;
+  classifyIncidentOrEntertainmentNoise(item: Partial<NewsItem>, headlinesOverride?: string[]): string | null;
 };
 
 export const { isDemoNews, isQuoteOrSectionStub, isBareStatFragment } = qualityFilter;
@@ -427,6 +428,11 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
   if (qualityFilter.isNonFinancialNoise(item, cleanedHeadlines)) {
     return 'non_financial_noise';
+  }
+
+  const incidentOrEntertainmentReason = qualityFilter.classifyIncidentOrEntertainmentNoise(item, cleanedHeadlines);
+  if (incidentOrEntertainmentReason) {
+    return incidentOrEntertainmentReason;
   }
 
   if (ROUTINE_RECAP_RE.test(cleanedCombined) && !hasMajorPriceMove5Pct(cleanedCombined)) {

@@ -4019,3 +4019,63 @@ describe('Analyst Sales Projections and Retail Blog Cheerleading Push Guard', ()
     }
   });
 });
+
+describe('Non-Financial Disaster and Entertainment Feature Push Guard', () => {
+  it.each<[string, Partial<NewsItem>]>([
+    [
+      'Kashmir avalanche/boulder casualties',
+      {
+        source: 'reuters',
+        title: '印度克什米尔大雪过后发生雪崩、落石造成七人死亡',
+        content: 'Avalanche, falling boulder kill seven in Indian Kashmir after heavy snowfall',
+        market: 'us',
+      },
+    ],
+    [
+      'Ecuador rain landslide casualties',
+      {
+        source: 'cnbc',
+        title: '厄瓜多尔暴雨引发山体滑坡已造成17人死亡',
+        content: 'Ecuador landslides triggered by heavy rains kill 17',
+        market: 'us',
+      },
+    ],
+    [
+      'SCMP reality-TV / microdrama entertainment feature',
+      {
+        source: 'scmp',
+        title: 'AI能否颠覆真人秀？中国引领潮流，微剧吸引全球观众',
+        content: 'Can AI topple live-action? China leads trend as microdramas captivate global audiences',
+        market: 'macro',
+      },
+    ],
+  ])('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows disaster alerts that halt major energy/commodity or mega-cap output', () => {
+    const refineryHalt = scoreNewsImportance({
+      source: 'bloomberg',
+      title: '厄瓜多尔国家石油公司在厄尔尼诺引发洪水后暂停主要炼油厂生产',
+      content: 'Petroecuador Halts Output at Key Refinery After El Niño Floods',
+      market: 'macro',
+    });
+    expect(refineryHalt.rejectReason).not.toBe('non_financial_incident');
+
+    const megaCapFabHalt = scoreNewsImportance({
+      source: 'reuters',
+      title: '台积电因地震暂停晶圆厂生产，股价大跌6%',
+      content: 'TSMC halts fab output after earthquake as shares drop 6%',
+      market: 'us',
+    });
+    expect(megaCapFabHalt.pushEligible).toBe(true);
+    expect(megaCapFabHalt.coreEventCategory).toBe('corporate_catalyst');
+    expect(megaCapFabHalt.score).toBeGreaterThanOrEqual(75);
+  });
+});

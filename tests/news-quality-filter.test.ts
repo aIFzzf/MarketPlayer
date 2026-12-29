@@ -412,4 +412,61 @@ describe('material news alerts', () => {
   ])('preserves legitimate business/corporate stories in sports media and travel sectors: %j', item => {
     expect(isHighSignalNews(item).pass).toBe(true);
   });
+
+  it.each([
+    {
+      title: '印度克什米尔大雪过后发生雪崩、落石造成七人死亡',
+      content: 'Avalanche, falling boulder kill seven in Indian Kashmir after heavy snowfall',
+      source: 'reuters',
+      expectedReason: 'non_financial_incident',
+    },
+    {
+      title: 'Ecuador landslides triggered by heavy rains kill 17',
+      source: 'cnbc',
+      expectedReason: 'non_financial_incident',
+    },
+    {
+      title: '秘鲁普诺大区发生泥石流灾害，已致23人死亡',
+      source: 'wallstreetcn',
+      expectedReason: 'non_financial_incident',
+    },
+    {
+      title: '土耳其东部发生5.4级地震',
+      source: 'wallstreetcn',
+      expectedReason: 'non_financial_incident',
+    },
+    {
+      title: 'AI能否颠覆真人秀？中国引领潮流，微剧吸引全球观众',
+      content: 'Can AI topple live-action? China leads trend as microdramas captivate global audiences',
+      source: 'scmp',
+      expectedReason: 'entertainment_feature',
+    },
+  ])('filters non-financial disaster and entertainment features before persistence and push: $title', ({ expectedReason, ...item }) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it.each([
+    {
+      title: '厄瓜多尔国家石油公司在厄尔尼诺引发洪水后暂停主要炼油厂生产',
+      content: 'Petroecuador Halts Output at Key Refinery After El Niño Floods',
+      source: 'bloomberg',
+    },
+    {
+      title: '施瓦布青睐比特币、以太坊而非 XRP Ledger、Avalanche 进入 2027 年',
+      content: 'Schwab favors Bitcoin, Ethereum over XRP Ledger, Avalanche heading into 2027',
+      source: 'yahoo_finance_btc',
+    },
+    {
+      title: '星源卓镁：全资子公司星源奉化因火灾事故被罚款70万元',
+      source: 'wallstreetcn',
+    },
+    {
+      title: 'Netflix shares jump 8% after microdrama streaming revenue beats guidance',
+      source: 'reuters',
+    },
+  ])('preserves disasters with supply/corporate impact and Avalanche crypto coverage: $title', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
 });
