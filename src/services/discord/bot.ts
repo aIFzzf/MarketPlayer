@@ -344,8 +344,13 @@ async function handleRemind(
   await interaction.reply({ content: '⏰ 好的，将在 30 分钟后提醒您此信号', ephemeral: true });
 }
 
-export function isValidDiscordSnowflake(userId: string | null | undefined): boolean {
+/** Checks whether a Discord user identifier is a 17-20 digit numeric snowflake. */
+export function isDiscordSnowflake(userId: unknown): userId is string {
   return typeof userId === 'string' && /^\d{17,20}$/.test(userId.trim());
+}
+
+export function isValidDiscordSnowflake(userId: string | null | undefined): boolean {
+  return isDiscordSnowflake(userId);
 }
 
 // 推送信号给单个用户（gateway 可用时走 discord.js，否则降级 REST）
@@ -353,11 +358,11 @@ export async function sendSignalToUser(
   userId: string,
   message: any
 ): Promise<{ messageId: string; channelId: string } | null> {
-  if (!isValidDiscordSnowflake(userId)) {
+  const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
+  if (!isDiscordSnowflake(normalizedUserId)) {
     logger.warn(`Skipping Discord DM for non-snowflake recipient: ${JSON.stringify(userId)}`);
     return null;
   }
-  const normalizedUserId = userId.trim();
 
   if (discordClient.isReady()) {
     try {

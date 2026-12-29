@@ -228,7 +228,7 @@ describe('pre-market market analysis report', () => {
     expect(report.summaryText).toContain('宏观综合体制：温和扩张');
   });
 
-  test('scheduler pushes only to eligible users with market enabled and deduplicates via Redis', async () => {
+  test('scheduler pushes only to eligible non-synthetic users with market enabled and deduplicates via Redis', async () => {
     mockGetAllUsers.mockResolvedValue([
       {
         id: 'u1',
@@ -241,6 +241,18 @@ describe('pre-market market analysis report', () => {
         isActive: true,
         notificationChannels: ['feishu'],
         notificationPreferences: { events: { pre_market: false } },
+      },
+      {
+        id: 'u-bt',
+        discordUserId: 'paper-bt-weekly-momentum',
+        isActive: true,
+        notificationChannels: ['discord'],
+      },
+      {
+        id: 'u-test',
+        discordUserId: 'test_user_123',
+        isActive: true,
+        notificationChannels: ['discord'],
       },
     ]);
     // u1 has HK enabled, custom prompt

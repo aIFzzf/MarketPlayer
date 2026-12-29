@@ -13,6 +13,7 @@ import { redisClient } from '../db/redis';
 import { enqueueSignalDeliveries, enqueueNewsOnlyDeliveries } from './delivery-queue';
 import { publishTradingEvent } from '../services/notification/events';
 import type { NewsItem } from '../models/signal';
+import { isSyntheticUser, User } from '../models/user';
 import { isDemoNews, isHighSignalNews, scoreNewsImportance } from '../services/news/quality-filter';
 import { claimSemanticEvent } from '../services/news/event';
 import { pushRawNewsToSubscribers } from '../services/notification/pusher';
@@ -143,6 +144,11 @@ export async function processSignal(
   }
 }
 
+async function getDeliveryRecipients(): Promise<User[]> {
+  const users = await getAllUsers();
+  return users.filter(user => user.isActive && !isSyntheticUser(user));
+}
+
 // ─── 步骤3：推送信号给所有用户（拆分为独立 delivery job，互不干扰）────────────
 
 export async function processDelivery(signalId: string): Promise<void> {
@@ -150,8 +156,8 @@ export async function processDelivery(signalId: string): Promise<void> {
     const signal = await getSignal(signalId);
     if (!signal) throw new Error(`Signal ${signalId} not found`);
 
-    const users = await getAllUsers();
-    if (!users || users.length === 0) {
+    const users = await getDeliveryRecipients();
+    if (users.length === 0) {
       logger.warn('No users found, skipping signal delivery');
       return;
     }
@@ -170,8 +176,8 @@ export async function processNewsOnly(
   analysis: AnalysisResult,
 ): Promise<void> {
   try {
-    const users = await getAllUsers();
-    if (!users || users.length === 0) {
+    const users = await getDeliveryRecipients();
+    if (users.length === 0) {
       logger.warn('No users found, skipping news-only delivery');
       return;
     }

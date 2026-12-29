@@ -23,6 +23,7 @@ import { getAccountSnapshot } from '../services/broker';
 import { AnalysisResult } from '../services/ai/analyzer';
 import { isDemoNews } from '../services/news/quality-filter';
 import { getNewsItem } from '../db/queries';
+import { isSyntheticUser } from '../models/user';
 import { logger } from '../utils/logger';
 import { config } from '../config';
 import { v4 as uuidv4 } from 'uuid';
@@ -99,8 +100,8 @@ export const deliveryWorker = new Worker<DeliveryJobData>(
     const { type, userId } = job.data;
 
     const fullUser = await getUserById(userId);
-    if (!fullUser) {
-      logger.warn(`deliveryQueue: user ${userId} not found, skipping`);
+    if (!fullUser || !fullUser.isActive || isSyntheticUser(fullUser)) {
+      logger.warn(`deliveryQueue: skipping unavailable or synthetic user ${userId}`);
       return;
     }
 

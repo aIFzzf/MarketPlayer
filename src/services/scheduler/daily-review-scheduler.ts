@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import { config } from '../../config';
 import { getAllUsers } from '../../db/queries';
+import { selectBroadcastSubscribers } from '../../models/user';
 import { redisClient } from '../../db/redis';
 import { buildDailyMarketReview, dailyReviewDate, pushDailyMarketReview } from '../market-data/daily-review';
 import { logger } from '../../utils/logger';
@@ -9,9 +10,9 @@ const pending = new Set<Promise<void>>();
 
 /** Redis failure skips delivery: a process-local fallback cannot prevent duplicates. */
 export async function runDailyReview(now = new Date()): Promise<void> {
-  const users = (await getAllUsers()).filter(user => user.isActive
-    && (user.notificationChannels ?? ['discord']).length > 0
-    && user.notificationPreferences?.events?.daily_review !== false);
+  const users = selectBroadcastSubscribers(await getAllUsers(), 'daily_review', {
+    requireExplicitChannels: false,
+  });
   if (!users.length) return;
   const review = await buildDailyMarketReview();
   const date = dailyReviewDate(now);
