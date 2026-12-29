@@ -218,6 +218,11 @@ describe('material news alerts', () => {
     { title: 'Apple Hospitality 宣布派息 0.08 美元', content: 'Apple Hospitality declares $0.08 dividend', source: 'seekingalpha' },
     { title: 'Cambria 外国股东收益 ETF 宣布股息 0.6032 美元', content: 'Cambria Foreign Shareholder Yield ETF declares $0.6032 dividend', source: 'seekingalpha' },
     { title: 'FlexShares 优质股息防御指数基金宣布季度分配为 0.5025 美元', source: 'seekingalpha' },
+    { title: 'Corgi U.S. Equities 15% Structured Buffr ETF-May S declares $0.1661 dividend', source: 'seekingalpha' },
+    { title: 'Corgi 美国股票 15% 结构性 Bffr ETF - July S 宣布股息 0.0711 美元', content: 'Corgi US Equities 15% Structured Bffr ETF - July S declares $0.0711 dividend', source: 'seekingalpha' },
+    { title: 'Corgi 美国股票 10% Strctrd Bffr ETF - Aug S 宣布股息 0.0363 美元', content: 'Corgi US Equities 10% Strctrd Bffr ETF - Aug S declares $0.0363 dividend', source: 'seekingalpha' },
+    { title: 'Cadiz Inc. 8.875% DEP PFD A 宣布股息 0.55 美元', content: 'Cadiz Inc. 8.875% DEP PFD A declares $0.55 dividend', source: 'seekingalpha' },
+    { title: 'Cadiz Inc. 8.875% DEP PFD A 宣布 0.55 美元股息', source: 'seekingalpha' },
   ])('filters out routine per-share dividend/distribution boilerplate before persistence and push: %j', item => {
     expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'routine_dividend_notice' });
     expect(priorityNews(item).pass).toBe(false);
@@ -231,7 +236,9 @@ describe('material news alerts', () => {
     'Intel suspends dividend amid restructuring',
     'Meta initiates $0.50 quarterly dividend',
     'Apple declares $1.5 billion dividend payout',
+    'XYZ declares $0.50 dividend (yield 8.5%)',
     '好市多宣布派发每股15美元特别股息',
+    'Centerspace 宣布 0.004 美元特别股息',
   ])('preserves material dividend catalysts: %s', title => {
     expect(isHighSignalNews({ title, source: 'seekingalpha' }).pass).toBe(true);
   });
