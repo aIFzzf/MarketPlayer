@@ -1,5 +1,6 @@
 import { RssFeedCache } from '../utils/rss-feed-cache';
-import { canonicalizeNewsUrl } from '../utils/rss';
+import { resetGoogleNewsThrottleForTests } from '../utils/google-news-throttle';
+import { canonicalizeNewsUrl, sanitizeRssContent } from '../utils/rss';
 /**
  * Google News RSS 数据源
  *
@@ -17,6 +18,7 @@ const googleNewsFeedCache = new RssFeedCache();
 
 export function resetGoogleNewsCacheForTests(): void {
   googleNewsFeedCache.clear();
+  resetGoogleNewsThrottleForTests();
 }
 
 async function fetchGoogleNewsRSS(
@@ -50,7 +52,7 @@ async function fetchGoogleNewsRSS(
       source: 'google_news',
       externalId: canonicalUrl,
       title,
-      content: description || undefined,
+      content: sanitizeRssContent(description, title),
       url: canonicalUrl,
       market,
       symbols,

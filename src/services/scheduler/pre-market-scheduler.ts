@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import cron, { ScheduledTask } from 'node-cron';
 import { config } from '../../config';
 import { getAllUsers } from '../../db/queries';
-import { preMarketNotificationsEnabled } from '../../models/user';
+import { preMarketNotificationsEnabled, selectBroadcastSubscribers } from '../../models/user';
 import { redisClient } from '../../db/redis';
 import { logger } from '../../utils/logger';
 import {
@@ -27,12 +27,9 @@ const finishClaim = `
 
 /** Redis failure skips delivery: a process-local fallback cannot prevent duplicates. */
 export async function runPreMarketReports(market: PreMarketMarket, now = new Date()): Promise<void> {
-  const users = (await getAllUsers()).filter(
-    user =>
-      user.isActive &&
-      (user.notificationChannels ?? ['discord']).length > 0 &&
-      preMarketNotificationsEnabled(user),
-  );
+  const users = selectBroadcastSubscribers(await getAllUsers(), 'pre_market', {
+    requireExplicitChannels: false,
+  }).filter(preMarketNotificationsEnabled);
   if (!users.length) return;
 
   let snapshot: Awaited<ReturnType<typeof collectPreMarketSnapshot>> | undefined;

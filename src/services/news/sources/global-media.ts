@@ -2,7 +2,26 @@ import { proxyAwareFetch } from '../../../utils/http';
 import { logger } from '../../../utils/logger';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import {
+  canonicalizeNewsUrl,
+  isGoogleNewsEntityStub,
+  isRssTickerOrTopicStub,
+  normalizeRssComparableText,
+  parseRSSItems,
+  sanitizeRssContent,
+  stripHtmlToText,
+} from '../utils/rss';
+import { extractBracketedLeadHeadline } from '../event';
+import { parseRetryAfterMs } from '../utils/rss-feed-cache';
+import {
+  isGoogleNewsCoolingDown,
+  isGoogleNewsUrl,
+  recordGoogleNewsRateLimit,
+  recordGoogleNewsSuccess,
+  resetGoogleNewsThrottleForTests,
+  runWithGoogleNewsThrottle,
+} from '../utils/google-news-throttle';
+import { isBareStatFragment, isQuoteOrSectionStub, isTickerOrQuoteStub } from '../quality-filter';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -229,6 +248,25 @@ export function getGlobalMediaSourceTier(source: string): SourceTier | undefined
 const OPINION_OR_SPAM_PATTERN =
   /^\s*(?:opinion|editorial|commentary|op-ed|letters?\s+to\s+the\s+editor|sponsored|advertorial)\s*:/i;
 
+const TITLE_CASE_ENTITY_RE = /^[A-Z][A-Za-z.'&-]{0,24}(?:\s+[A-Z][A-Za-z.'&-]{0,24}){0,3}$/;
+const HEADLINE_ACTION_VERB_RE =
+  /\b(?:cuts?|hikes?|raises?|lowers?|rises?|falls?|drops?|surges?|plunges?|jumps?|tumbles?|soars?|slumps?|slides?|beats?|misses?|warns?|files?|halts?|approves?|rejects?|signs?|buys?|sells?|wins?|loses?|opens?|closes?|rebounds?|rallies?|holds?|keeps?|pauses?|bans?|blocks?|sues?|probes?|sets?|plans?|seeks?|backs?|faces?|calls?|says?)\b/i;
+
+function isGoogleNewsProfileStub(
+  title: string,
+  cleanContent: string | undefined,
+  feed: GlobalMediaFeedConfig,
+): boolean {
+  if (!feed.url.includes('news.google.com')) return false;
+  if (!TITLE_CASE_ENTITY_RE.test(title) || HEADLINE_ACTION_VERB_RE.test(title)) return false;
+  if (!cleanContent) return true;
+  const strippedContent = feed.stripPublisherSuffix
+    ? cleanContent.replace(feed.stripPublisherSuffix, '').trim()
+    : cleanContent.trim();
+  const contentWithoutSource = strippedContent.replace(/\s+(?:CNBC|Reuters|Bloomberg(?:\.com)?)\s*$/i, '').trim();
+  return !contentWithoutSource || contentWithoutSource.toLowerCase() === title.toLowerCase();
+}
+
 const SYMBOL_PATTERNS: [string, RegExp][] = [
   ['AAPL', /\b(?:Apple|AAPL)\b/i],
   ['NVDA', /\b(?:Nvidia|NVDA)\b|英伟达/i],
@@ -257,12 +295,8 @@ const MACRO_MARKET_PATTERN =
 const US_MARKET_PATTERN =
   /\b(?:s&p\s*500|nasdaq|dow\s+jones|wall\s+street|nyse|u\.s\.\s+stocks?|us\s+stocks?|apple|aapl|nvidia|nvda|tesla|tsla|microsoft|msft|amazon|amzn|alphabet|google|meta\s+platforms|spacex|broadcom|anthropic|openai|qualcomm|amd|oracle|palantir|earnings|guidance|ipo|sec\b)\b|美股|纳斯达克|标普|道指|华尔街|英伟达|苹果|特斯拉|微软|马斯克|博通|高通|甲骨文/i;
 
-function stripHtml(text: string): string {
-  return text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
 export function extractGlobalMediaSymbols(title: string, content = ''): string[] {
-  const text = `${title} ${stripHtml(content)}`;
+  const text = `${title} ${stripHtmlToText(content)}`;
   return SYMBOL_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([symbol]) => symbol);
 }
 
@@ -271,7 +305,7 @@ export function classifyGlobalMediaMarket(
   content: string,
   defaultMarket: Market,
 ): Market {
-  const text = `${title} ${stripHtml(content)}`;
+  const text = `${title} ${stripHtmlToText(content)}`;
 
   if (CRYPTO_MARKET_PATTERN.test(text)) return 'btc';
   if (A_SHARE_MARKET_PATTERN.test(text)) return 'a';
@@ -288,14 +322,32 @@ export function parseGlobalMediaRssItems(
 ): Partial<NewsItem>[] {
   const results: Partial<NewsItem>[] = [];
   for (const item of parseRSSItems(xml, feed.limit)) {
-    let title = stripHtml(item.title);
+    let title = stripHtmlToText(item.title);
     if (feed.stripPublisherSuffix) {
       title = title.replace(feed.stripPublisherSuffix, '').trim();
     }
     if (!title || OPINION_OR_SPAM_PATTERN.test(title)) continue;
 
     const canonicalUrl = canonicalizeNewsUrl(item.link) || item.link;
-    const cleanContent = stripHtml(item.description || '') || undefined;
+    const cleanContent = sanitizeRssContent(item.description, title);
+    if (
+      isQuoteOrSectionStub({ title, content: cleanContent, url: canonicalUrl, source: feed.source })
+      || isGoogleNewsProfileStub(title, cleanContent, feed)
+    ) {
+      continue;
+    }
+    if (
+      isQuoteOrSectionStub({ title, content: cleanContent, url: canonicalUrl, source: feed.source })
+      || (feed.url.includes('news.google.com') && isGoogleNewsEntityStub(title, cleanContent, feed.stripPublisherSuffix))
+    ) {
+      continue;
+    }
+    if (
+      isTickerOrQuoteStub({ title, content: cleanContent, url: canonicalUrl, source: feed.source })
+      || isRssTickerOrTopicStub(title, cleanContent, feed.stripPublisherSuffix, feed.url.includes('news.google.com'))
+    ) {
+      continue;
+    }
     const market = classifyGlobalMediaMarket(title, cleanContent || '', feed.defaultMarket);
 
     results.push({
@@ -339,8 +391,22 @@ export function parseWallstreetCNLiveItems(
   for (const entry of list.slice(0, feed.limit)) {
     const rawContent = (entry.content_text || '').replace(/\s+/g, ' ').trim();
     const rawTitle = (entry.title || '').replace(/\s+/g, ' ').trim();
-    const title = rawTitle || rawContent.slice(0, 140);
-    if (!title || OPINION_OR_SPAM_PATTERN.test(title)) continue;
+    const bracketedFromTitle = rawTitle ? extractBracketedLeadHeadline(rawTitle) : null;
+    const bracketedFromContent = !rawTitle && rawContent ? extractBracketedLeadHeadline(rawContent) : null;
+    const title = bracketedFromTitle || rawTitle || bracketedFromContent || rawContent.slice(0, 140);
+    if (!title || OPINION_OR_SPAM_PATTERN.test(title) || isBareStatFragment(title)) continue;
+    // WallstreetCN Live emits untitled image/chart captions (e.g. "中国即将发行或正在发行的地方政府债")
+    // without a colon, numeric figure, or sentence punctuation.
+    if (
+      !rawTitle
+      && !/[:：]/.test(rawContent)
+      && !/\d/.test(rawContent)
+      && !/[。；;!?！？]/.test(rawContent)
+      && rawContent.length < 24
+    ) {
+      continue;
+    }
+    const content = rawContent || (bracketedFromTitle ? rawTitle : undefined);
 
     const rawUrl = entry.uri?.trim() || `https://wallstreetcn.com/live/global/${entry.id ?? ''}`;
     const url = canonicalizeNewsUrl(rawUrl) || rawUrl;
@@ -349,16 +415,16 @@ export function parseWallstreetCNLiveItems(
       typeof entry.display_time === 'number' && entry.display_time > 0
         ? new Date(entry.display_time * 1000)
         : new Date();
-    const market = classifyGlobalMediaMarket(title, rawContent, feed.defaultMarket);
+    const market = classifyGlobalMediaMarket(title, content || '', feed.defaultMarket);
 
     results.push({
       source: feed.source,
       externalId,
       title,
-      content: rawContent || undefined,
+      content,
       url,
       market,
-      symbols: extractGlobalMediaSymbols(title, rawContent),
+      symbols: extractGlobalMediaSymbols(title, content || ''),
       triggerType: 'news',
       aiProcessed: false,
       publishedAt,
@@ -380,11 +446,17 @@ const feedInFlight = new Map<string, Promise<Partial<NewsItem>[]>>();
 export function resetGlobalMediaCache(): void {
   feedCache.clear();
   feedInFlight.clear();
+  resetGoogleNewsThrottleForTests();
 }
 
 async function fetchSingleFeed(feed: GlobalMediaFeedConfig): Promise<Partial<NewsItem>[]> {
   const now = Date.now();
   const cached = feedCache.get(feed.id);
+  const isGoogle = isGoogleNewsUrl(feed.url);
+
+  if (isGoogle && isGoogleNewsCoolingDown(now)) {
+    return cached?.items ?? [];
+  }
 
   if (cached) {
     if (cached.backoffUntil > now) {
@@ -400,26 +472,42 @@ async function fetchSingleFeed(feed: GlobalMediaFeedConfig): Promise<Partial<New
 
   const task = (async () => {
     try {
-      const response = await proxyAwareFetch(feed.url, {
-        headers: {
-          'User-Agent': USER_AGENT,
-          Accept:
-            feed.format === 'wscn_json'
-              ? 'application/json, */*'
-              : 'application/rss+xml, application/xml, text/xml, */*',
-        },
-        signal: AbortSignal.timeout(GLOBAL_MEDIA_CONFIG.fetchTimeoutMs),
-      });
+      const throttled = await runWithGoogleNewsThrottle(feed.url, () =>
+        proxyAwareFetch(feed.url, {
+          headers: {
+            'User-Agent': USER_AGENT,
+            Accept:
+              feed.format === 'wscn_json'
+                ? 'application/json, */*'
+                : 'application/rss+xml, application/xml, text/xml, */*',
+          },
+          signal: AbortSignal.timeout(GLOBAL_MEDIA_CONFIG.fetchTimeoutMs),
+        }),
+      );
+      if (throttled.skipped) {
+        return cached?.items ?? [];
+      }
+      const response = throttled.value;
 
       if (!response.ok) {
         const isRateLimit = response.status === 429 || response.status === 403;
-        const backoffMs = isRateLimit
+        const retryAfterHeader =
+          typeof response.headers?.get === 'function' ? response.headers.get('retry-after') : null;
+        const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+        const baseBackoffMs = isRateLimit
           ? GLOBAL_MEDIA_CONFIG.rateLimitBackoffMs
           : GLOBAL_MEDIA_CONFIG.errorBackoffMs;
+        let backoffUntil = Date.now() + Math.max(baseBackoffMs, retryAfterMs ?? 0);
+        if (isRateLimit && isGoogle) {
+          const sharedUntil = recordGoogleNewsRateLimit({ retryAfterMs: retryAfterMs ?? undefined });
+          if (sharedUntil > backoffUntil) {
+            backoffUntil = sharedUntil;
+          }
+        }
         feedCache.set(feed.id, {
           items: cached?.items ?? [],
           fetchedAt: cached?.fetchedAt ?? 0,
-          backoffUntil: Date.now() + backoffMs,
+          backoffUntil,
         });
         throw new Error(`HTTP ${response.status}`);
       }
@@ -429,6 +517,9 @@ async function fetchSingleFeed(feed: GlobalMediaFeedConfig): Promise<Partial<New
           ? parseWallstreetCNLiveItems(await response.json(), feed)
           : parseGlobalMediaRssItems(await response.text(), feed);
 
+      if (isGoogle) {
+        recordGoogleNewsSuccess();
+      }
       feedCache.set(feed.id, {
         items,
         fetchedAt: Date.now(),
@@ -453,14 +544,6 @@ async function fetchSingleFeed(feed: GlobalMediaFeedConfig): Promise<Partial<New
 
   feedInFlight.set(feed.id, task);
   return task;
-}
-
-function normalizeTitleKey(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/['"`“”‘’]/g, '')
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
-    .trim();
 }
 
 export async function fetchGlobalMediaNews(
@@ -495,7 +578,7 @@ export async function fetchGlobalMediaNews(
 
   for (const entry of tagged) {
     const { item } = entry;
-    const titleKey = item.title ? normalizeTitleKey(item.title) : '';
+    const titleKey = item.title ? normalizeRssComparableText(item.title) : '';
     const canonicalExternalId = item.externalId ? canonicalizeNewsUrl(item.externalId) : '';
     const canonicalUrl = item.url ? canonicalizeNewsUrl(item.url) : '';
     const keys = [

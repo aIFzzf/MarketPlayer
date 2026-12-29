@@ -66,10 +66,58 @@ describe('high-signal news quality', () => {
       expect(isHighSignalNews({ title: 'Why company revenue could rise', source }).pass).toBe(false);
     });
 
-  it.each(['fool.com', 'seekingalpha.com', 'investorplace.com', 'tipranks.com', 'zacks.com', '247wallst.com'])(
+  it.each(['fool.com', 'seekingalpha.com', 'investorplace.com', 'tipranks.com', 'zacks.com', '247wallst.com', 'tikr.com'])(
     'recognizes retail opinion URL %s', domain => {
       expect(isHighSignalNews({ title: 'A compelling long-term investment', url: `https://${domain}/article` }).pass).toBe(false);
     });
+
+  it.each([
+    {
+      title: '如果我 50 多岁，这 3 个股息之王将成为我投资组合的核心',
+      content: 'If I Were in My 50s, These 3 Dividend Kings Would Be the Core of My Portfolio',
+      url: 'https://www.fool.com/investing/2026/12/26/if-i-were-in-my-50s-these-3-dividend-kings-would-be-the-core-of-my-portfolio/',
+    },
+    {
+      title: '迈克尔·伯里 (Michael Burry) 在一周内出售了他的 Nvidia 股份，转而在这支 AI 芯片股票中建立新的头寸',
+      content: "Michael Burry Sold His Nvidia Stake Within a Week, and He's Building a New Position in This AI Chip Stock Instead",
+      url: 'https://www.fool.com/investing/2026/12/26/michael-burry-sold-his-nvidia-stake-within-a-week/',
+    },
+    {
+      title: '博通的股息持续增长。它是最好的人工智能收益股吗？',
+      content: "Broadcom's Dividend Keeps Growing. Is It the Best AI Income Stock?",
+      url: 'https://www.fool.com/investing/2026/12/26/broadcoms-dividend-keeps-growing-is-it-the-best-ai-income-stock/',
+    },
+    {
+      title: '你应该像沃伦·巴菲特那样出售苹果股票吗？',
+      content: 'Should You Sell Apple Stock Like Warren Buffett Did?',
+      url: 'https://www.fool.com/investing/2026/12/26/should-you-sell-apple-stock-like-warren-buffett-did/',
+    },
+    {
+      title: '预测：这将是 2027 年表现最好的“七雄”股票（提示：不是 Nvidia）',
+      content: 'Prediction: This Will Be the Best-Performing "Magnificent Seven" Stock in 2027',
+      url: 'https://www.fool.com/investing/2026/12/25/prediction-this-will-be-the-best-performing-stock/',
+    },
+    {
+      title: 'UPS 支付 54 亿美元股息并刚刚订购 20 架波音 777。它的现金可以同时满足两者吗？',
+      content: 'UPS Pays $5.4 Billion in Dividends and Just Ordered 20 Boeing 777s. Can Its Cash Cover Both?',
+      url: 'https://www.tikr.com/blog/ups-pays-5-4-billion-in-dividends-and-just-ordered-20-boeing-777s',
+    },
+    {
+      title: 'Big Tech’s Buybacks Have Collapsed This Year. That Cash Is “Flowing Into the Microns,” per Josh Brown',
+      url: 'https://www.tikr.com/blog/big-techs-buybacks-have-collapsed',
+    },
+    {
+      title: 'Meta 的 Muse 网络正在 AI 代理上“运行其 FB 护城河剧本”。这对 Meta 的广告业务来说是个好消息',
+      url: 'https://www.tikr.com/blog/metas-muse-network-is-running-its-fb-moat-playbook',
+    },
+    {
+      title: '随着人工智能推动数据存储需求，希捷可能面临重大机遇',
+      content: 'Seagate Could Be Sitting on a Major Opportunity as AI Drives Demand for Data Storage',
+      url: 'https://247wallst.com/investing/2026/12/26/seagate-could-be-sitting-on-a-major-opportunity/',
+    },
+  ])('blocks retail blog clickbait and stock-picker commentary even when catalyst keywords appear: %j', item => {
+    expect(isHighSignalNews({ source: 'yahoo_finance_us', ...item }).pass).toBe(false);
+  });
 
   it.each(['MarketWatch', '市场观察'])(
     'rejects analyst sentiment from %s without blocking straight reporting', source => {
@@ -218,6 +266,11 @@ describe('material news alerts', () => {
     { title: 'Apple Hospitality 宣布派息 0.08 美元', content: 'Apple Hospitality declares $0.08 dividend', source: 'seekingalpha' },
     { title: 'Cambria 外国股东收益 ETF 宣布股息 0.6032 美元', content: 'Cambria Foreign Shareholder Yield ETF declares $0.6032 dividend', source: 'seekingalpha' },
     { title: 'FlexShares 优质股息防御指数基金宣布季度分配为 0.5025 美元', source: 'seekingalpha' },
+    { title: 'Corgi U.S. Equities 15% Structured Buffr ETF-May S declares $0.1661 dividend', source: 'seekingalpha' },
+    { title: 'Corgi 美国股票 15% 结构性 Bffr ETF - July S 宣布股息 0.0711 美元', content: 'Corgi US Equities 15% Structured Bffr ETF - July S declares $0.0711 dividend', source: 'seekingalpha' },
+    { title: 'Corgi 美国股票 10% Strctrd Bffr ETF - Aug S 宣布股息 0.0363 美元', content: 'Corgi US Equities 10% Strctrd Bffr ETF - Aug S declares $0.0363 dividend', source: 'seekingalpha' },
+    { title: 'Cadiz Inc. 8.875% DEP PFD A 宣布股息 0.55 美元', content: 'Cadiz Inc. 8.875% DEP PFD A declares $0.55 dividend', source: 'seekingalpha' },
+    { title: 'Cadiz Inc. 8.875% DEP PFD A 宣布 0.55 美元股息', source: 'seekingalpha' },
   ])('filters out routine per-share dividend/distribution boilerplate before persistence and push: %j', item => {
     expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'routine_dividend_notice' });
     expect(priorityNews(item).pass).toBe(false);
@@ -231,7 +284,9 @@ describe('material news alerts', () => {
     'Intel suspends dividend amid restructuring',
     'Meta initiates $0.50 quarterly dividend',
     'Apple declares $1.5 billion dividend payout',
+    'XYZ declares $0.50 dividend (yield 8.5%)',
     '好市多宣布派发每股15美元特别股息',
+    'Centerspace 宣布 0.004 美元特别股息',
   ])('preserves material dividend catalysts: %s', title => {
     expect(isHighSignalNews({ title, source: 'seekingalpha' }).pass).toBe(true);
   });
@@ -240,5 +295,533 @@ describe('material news alerts', () => {
     const item = { title: 'Apple Hospitality reports revenue growth', source: 'seekingalpha' };
     const scored = scoreNewsImportance(item);
     expect(scored.score).toBe(58);
+  });
+
+  it.each([
+    { title: "Check out On Holding AG's stock price (ONON) in real time", source: 'cnbc' },
+    { title: "Check out SPGSCI NA CP TR's stock price (.SPGSHGTR) in real time", source: 'cnbc' },
+    { title: '实时查看On Holding AG的股价（ONON）', content: "Check out On Holding AG's stock price (ONON) in real time", source: 'cnbc' },
+    { title: '实时查看三菱UFJ金融集团公司的股价（8306.T-JP&--SOURCE=OTS）', source: 'cnbc' },
+    { title: 'TSLA, AMZN, NVDA, GME, VLO, MSFT, TGT, MSFT, HD, BABA - Stock Price, Quote', source: 'cnbc' },
+    { title: 'ESCV1、SPX、SPY、DIA、QQQ - 股票价格、报价', source: 'cnbc' },
+    { title: 'Transportation News: Airlines, Autos, Roads and Rails', source: 'cnbc' },
+    { title: '交通新闻：航空、汽车、公路和铁路', source: 'cnbc' },
+    { title: 'Politics & Policy', source: 'cnbc' },
+    { title: '政治与政策', source: 'cnbc' },
+    { title: 'Latest News', source: 'cnbc' },
+    { title: 'NVIDIA Corp.', url: 'https://www.cnbc.com/quotes/NVDA', source: 'cnbc' },
+  ])('filters out quote pages and section index stubs before persistence and push: %j', item => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'quote_or_section_stub' });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'quote_or_section_stub' });
+  });
+
+  it('rejects bare section index stub "Analysis" across ingestion and push gates', () => {
+    const item = { title: 'Analysis', source: 'cnbc' };
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+
+  it.each([
+    'Apple stock price jumps 8% after beating quarterly earnings',
+    'Nvidia shares rally as AI chip orders surge',
+  ])('preserves genuine news titles containing price words: %s', title => {
+    expect(isHighSignalNews({ title, source: 'cnbc' }).pass).toBe(true);
+  });
+
+  it.each([
+    [{ title: '韩国 83.5%。', source: 'wallstreetcn' }, 'bare_stat_fragment'],
+    [{ title: '华尔街见闻早餐 | 2026年12月21日', content: '美联储降息预期升温，国债收益率走低', source: 'wallstreetcn' }, 'roundup_or_preview'],
+    [{ title: '东方财富财经早餐 12月21日周一', source: 'eastmoney' }, 'roundup_or_preview'],
+    [{ title: '12月21日国内四大证券报纸、重要财经媒体头版头条内容精华摘要', source: 'eastmoney' }, 'roundup_or_preview'],
+    [{ title: '提醒：日内请重点关注（以下均为北京时间）', source: 'wallstreetcn' }, 'roundup_or_preview'],
+    [{ title: '经济日报金观平：防止资本异化为创新“堵门人”', source: 'wallstreetcn' }, 'commentary_or_explainer'],
+    [{ title: '北京商报侃股：莫把机构调研当投资背书', source: 'eastmoney' }, 'commentary_or_explainer'],
+    [{ title: '北京商报：募资长期“躺平”不可取', source: 'eastmoney' }, 'commentary_or_explainer'],
+    [{ title: '大手笔分红 即将到账！', source: 'eastmoney' }, 'commentary_or_explainer'],
+  ])('filters out bare fragments, Chinese morning digests, calendar stubs, and op-eds: %j', (item, expectedReason) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it.each([
+    { title: '韩国12月进口20天同比 27.8%，前值 39.4%。', source: 'wallstreetcn' },
+    { title: '石四药集团：阿奇霉素通过欧盟CEP认证。', source: 'wallstreetcn' },
+    { title: '信达生物：拟15亿元现金全资收购浦合医药', source: 'eastmoney' },
+    { title: '美国CPI 3.2%', source: 'reuters' },
+  ])('preserves concrete data releases and company catalysts: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    {
+      title: '湖人队的卢卡·东契奇（四人组）将缺席圣诞对阵 76 人队的比赛',
+      content: "原始标题: Lakers' Luka Doncic (quad) to miss Christmas game vs. 76ers",
+      source: 'reuters',
+    },
+    {
+      title: '前中量级冠军村田亮太将领导日本传奇的帝拳拳击馆',
+      content: "原始标题: Ex-middleweight champ Ryota Murata to lead Japan's storied Teiken boxing gym",
+      url: 'https://asia.nikkei.com/spotlight/sports/ex-middleweight-champ-ryota-murata-to-lead-japan-s-storied-teiken-boxing-gym',
+      source: 'nikkei',
+    },
+    {
+      title: '超越阿育吠陀：在印度健康疗养胜地放慢脚步',
+      content: '原始标题: Beyond Ayurveda: slowing down at an Indian wellness retreat',
+      url: 'https://asia.nikkei.com/life-arts/life/beyond-ayurveda-slowing-down-at-an-indian-wellness-retreat',
+      source: 'nikkei',
+    },
+    {
+      title: '2027 年孟买电视租赁价目表：Rentomojo 的 32 英寸 LED 每月 458 卢比起，Smart LED 每月 685 卢比，Google TV 748 卢比，55 英寸三星超高清每月 2,939 卢比',
+      content: '原始标题: Mumbai TV Rental Price List 2027: Rentomojo 32-inch LED Starts at Rs 458/Month, Smart LED at Rs 685, Google TV at Rs 748, and 55-inch Samsung Ultra HD at Rs 2,939',
+      url: 'https://finance.yahoo.com/real-estate/articles/mumbai-tv-rental-price-list-224200226.html',
+      source: 'yahoo_finance_us',
+      symbols: ['GOOGL'],
+    },
+    {
+      title: '南非短跑运动员 Munyai 去世，享年 28 岁',
+      content: '原始标题: South African sprinter Munyai dies at 28',
+      source: 'reuters',
+    },
+    {
+      title: '德鲁·罗森豪斯：NFL 的赛程最艰苦，而且没有完全保障的合同',
+      content: '原始标题: Drew Rosenhaus: NFL has toughest schedule without fully guaranteed contracts',
+      source: 'cnbc',
+    },
+  ])('filters non-financial sports, lifestyle, and consumer rental price-list noise before persistence and push: %j', item => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'non_financial_noise' });
+    expect(priorityNews(item)).toMatchObject({ pass: false, reason: 'non_financial_noise' });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'non_financial_noise' });
+  });
+
+  it.each([
+    {
+      title: '特许通讯公司就电视转播权起诉洛杉矶湖人队',
+      content: '原始标题: Charter Communications sues L.A. Lakers over TV rights',
+      url: 'https://www.wsj.com/business/media/charter-communications-sues-l-a-lakers-over-tv-rights-6ac73f18',
+      source: 'wsj',
+    },
+    {
+      title: '香港机场贵宾室运营商关注的不仅仅是亚洲航班的需求',
+      content: '原始标题: Hong Kong airport lounge operator eyes demand beyond just flights in Asia',
+      url: 'https://asia.nikkei.com/business/travel-leisure/hong-kong-airport-lounge-operator-eyes-demand-beyond-just-flights-in-asia',
+      source: 'nikkei',
+    },
+  ])('preserves legitimate business/corporate stories in sports media and travel sectors: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    {
+      title: '印度克什米尔大雪过后发生雪崩、落石造成七人死亡',
+      content: 'Avalanche, falling boulder kill seven in Indian Kashmir after heavy snowfall',
+      source: 'reuters',
+      expectedReason: 'non_financial_incident',
+    },
+    {
+      title: 'Ecuador landslides triggered by heavy rains kill 17',
+      source: 'cnbc',
+      expectedReason: 'non_financial_incident',
+    },
+    {
+      title: '秘鲁普诺大区发生泥石流灾害，已致23人死亡',
+      source: 'wallstreetcn',
+      expectedReason: 'non_financial_incident',
+    },
+    {
+      title: '土耳其东部发生5.4级地震',
+      source: 'wallstreetcn',
+      expectedReason: 'non_financial_incident',
+    },
+    {
+      title: 'AI能否颠覆真人秀？中国引领潮流，微剧吸引全球观众',
+      content: 'Can AI topple live-action? China leads trend as microdramas captivate global audiences',
+      source: 'scmp',
+      expectedReason: 'entertainment_feature',
+    },
+  ])('filters non-financial disaster and entertainment features before persistence and push: $title', ({ expectedReason, ...item }) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it.each([
+    {
+      title: '厄瓜多尔国家石油公司在厄尔尼诺引发洪水后暂停主要炼油厂生产',
+      content: 'Petroecuador Halts Output at Key Refinery After El Niño Floods',
+      source: 'bloomberg',
+    },
+    {
+      title: '施瓦布青睐比特币、以太坊而非 XRP Ledger、Avalanche 进入 2027 年',
+      content: 'Schwab favors Bitcoin, Ethereum over XRP Ledger, Avalanche heading into 2027',
+      source: 'yahoo_finance_btc',
+    },
+    {
+      title: '星源卓镁：全资子公司星源奉化因火灾事故被罚款70万元',
+      source: 'wallstreetcn',
+    },
+    {
+      title: 'Netflix shares jump 8% after microdrama streaming revenue beats guidance',
+      source: 'reuters',
+    },
+  ])('preserves disasters with supply/corporate impact and Avalanche crypto coverage: $title', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    {
+      item: {
+        title: '热带气旋正在澳大利亚昆士兰州酝酿',
+        content: "Tropical cyclone brewing off Australia's Queensland state   Reuters",
+        source: 'reuters',
+      },
+      reason: 'non_financial_weather',
+    },
+    {
+      item: {
+        title: '瑞士表示，欧安组织同意未来主席的四年计划',
+        content: 'Switzerland says OSCE agrees four-year plan for future chairs   Reuters',
+        source: 'reuters',
+      },
+      reason: 'non_financial_diplomacy',
+    },
+    {
+      item: {
+        title: '美国在电动汽车技术方面落后了',
+        content: 'America got left behind on EV tech',
+        url: 'https://thehustle.videonest.co/videos/1786838/america-got-left-behind-on-ev-tech-EUo7UiIXHr',
+        source: 'yahoo_finance_us',
+      },
+      reason: 'profile_or_show',
+    },
+    {
+      item: {
+        title: '最新消息',
+        content: 'Latest News &nbsp;&nbsp; CNBC',
+        source: 'cnbc',
+      },
+      reason: 'section_or_topic_stub',
+    },
+  ])('filters non-financial weather, routine diplomacy, video promos, and section stubs ($reason)', ({ item, reason }) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: reason });
+  });
+
+  it.each([
+    {
+      title: 'Tropical cyclone halts Queensland coal exports and shuts port',
+      source: 'reuters',
+    },
+    {
+      title: 'Hurricane shuts in 40% of Gulf of Mexico crude oil production',
+      source: 'reuters',
+    },
+    {
+      title: 'OSCE warns new sanctions and energy export curbs could hit regional trade',
+      source: 'reuters',
+    },
+  ])('preserves weather and diplomatic headlines with concrete commodity or trade impact: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    { title: 'BKBG.D', content: 'BKBG.D &nbsp;&nbsp; Reuters', source: 'reuters' },
+    { title: '学士', content: 'JPMm.BA &nbsp;&nbsp; Reuters', source: 'reuters' },
+    { title: 'SKCSyF', content: 'SKCSy.F &nbsp;&nbsp; Reuters', source: 'reuters' },
+    { title: 'AUBN.B', content: 'AUBN.B &nbsp;&nbsp; Reuters', source: 'reuters' },
+    { title: '泛印尼银行 Tbk PT (PNBN.F) |股价及最新消息', content: 'Bank Pan Indonesia Tbk PT (PNBN.F) | Stock Price & Latest News   Reuters', source: 'reuters' },
+    { title: 'CNBC 最新报道', content: 'Latest from CNBC   CNBC', source: 'cnbc' },
+    { title: 'BTC-USD', source: 'yahoo_finance_btc' },
+  ])('rejects bare ticker symbols and quote-page stubs in ingestion and push gates: %j', item => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: 'ticker_or_quote_stub' });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'ticker_or_quote_stub' });
+  });
+
+  it.each([
+    {
+      title: '若奥·佩德罗三冠王，兰帕德遭遇切尔西重聚不愉快',
+      content: 'João Pedro treble as Lampard suffers unhappy Chelsea reunion   Reuters',
+      source: 'reuters',
+    },
+    {
+      title: 'SK 海力士刚刚巩固了其在 AI 内存领域的领先地位。该股票值得买入吗？',
+      content: 'SK Hynix Just Cemented Its AI Memory Lead. Is the Stock a Buy?',
+      source: 'yahoo_finance_us',
+      url: 'https://beincrypto.com/sk-hynix-stock-ai-memory-lead/',
+    },
+    {
+      title: '科技股下跌时值得买入的 5 只最明智的消费类股票',
+      content: '5 Smartest Consumer Stocks to Buy When Tech Drops',
+      source: 'yahoo_finance_us',
+      url: 'https://finance.yahoo.com/news/5-smartest-consumer-stocks-buy-191609991.html',
+    },
+    {
+      title: '停战一年后，泰国集束炸弹仍然威胁柬埔寨',
+      source: 'nikkei',
+      url: 'https://asia.nikkei.com/opinion/a-year-since-truce-thai-cluster-bombs-still-threaten-cambodia',
+    },
+    {
+      title: '2026 年 12 个定义市场的行业：伊朗战争赌注、人工智能财富、Polymarket 利润',
+      content: '原始标题: 12 Defining Market Trades of 2026: Iran War Bets, AI Riches, Polymarket Profit',
+      source: 'bloomberg',
+      url: 'https://www.bloomberg.com/news/features/2026-12-27/12-defining-market-trades-of-2026-iran-war-bets-ai-riches-polymarket-profit',
+    },
+  ])('filters live sports match recaps, opinion/feature URLs, and stock-buy clickbait at ingestion: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+
+  it.each([
+    {
+      title: 'Manchester United reports Q1 revenue growth of 12%',
+      source: 'reuters',
+    },
+    {
+      title: 'Premier League signs $6 billion TV broadcast rights deal',
+      source: 'reuters',
+    },
+    {
+      title: 'SK Hynix begins HBM4E mass production ahead of Samsung',
+      source: 'reuters',
+    },
+  ])('preserves sports corporate business and straight tech reporting: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    [
+      'stock_analysis_stub',
+      { title: 'MTB_pl Stock Analysis: Prediction, Earnings, Dividend', source: 'reuters' },
+    ],
+    [
+      'stock_analysis_stub',
+      {
+        title: '0RCU.L 股票分析：预测、收益、股息',
+        content: '0RCU.L Stock Analysis: Prediction, Earnings, Dividend   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '三名儿童和一名成人在佛罗里达州大规模刺伤事件中丧生',
+        content: 'Three children, one adult killed in Florida mass stabbing   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '据当地媒体报道，印度梅加拉亚邦煤矿爆炸造成至少五名工人死亡',
+        content: "At least five workers killed in coal mine explosion in India's Meghalaya, local media reported   Reuters",
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '尼日利亚北部圣诞节人群拥挤造成至少20人死亡，州长称',
+        content: 'At least 20 killed in Christmas crowd crush in northern Nigeria, governor says   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'non_financial_incident',
+      {
+        title: '刚果称埃博拉疫情死亡人数已超过 7,000 人',
+        content: 'Congo says Ebola death toll passes 7,000   Reuters',
+        source: 'reuters',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '求职面试电视节目：观看整集和最新剪辑',
+        content: 'The Job Interview TV Show: Watch Full Episodes and Latest Clips   CNBC',
+        source: 'cnbc',
+      },
+    ],
+    [
+      'profile_or_show',
+      { title: "Vaporized: America's E-Cigarette Addiction", source: 'cnbc' },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '独家：军情六处顶级女间谍的秘密生活',
+        content: "Exclusive: The secret life of MI6's top female spy",
+        source: 'ft',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '音乐大亨莱尔·科恩的演变',
+        content: 'The evolution of music mogul Lyor Cohen',
+        source: 'ft',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '杰夫·贝佐斯 (Jeff Bezos) 的亲生父亲在亚利桑那州经营一家小型自行车店，直到 2012 年才知道他的儿子创立了亚马逊',
+        content: "原始标题: Jeff Bezos' Biological Father Ran a Small Bike Shop in Arizona and Didn't Know Until 2012 His Son Founded Amazon",
+        source: 'yahoo_finance_us',
+      },
+    ],
+    [
+      'profile_or_show',
+      {
+        title: '关于 Nvidia 首席执行官黄仁勋你可能不知道的 5 件事',
+        content: "原始标题: 5 Things You Didn't Know About Nvidia CEO Jensen Huang",
+        source: 'yahoo_finance_us',
+      },
+    ],
+  ])('filters %s non-financial stub/incident/show noise before persistence and push: %j', (expectedReason, item) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it('preserves supply-chain and commodity-impacting industrial incidents', () => {
+    const item = {
+      title: 'Coal mine explosion halts output, coal futures jump 6%',
+      source: 'reuters',
+    };
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    {
+      title: 'See How China’s Navy Is Advancing in the Pacific',
+      content: 'An analysis of more than a decade of ship movements shows how Chinese ships are extending their reach.',
+      source: 'wsj',
+      expectedReason: 'commentary_or_explainer',
+    },
+    {
+      title: '我国海洋垃圾污染态势得到有效遏制，重点海湾清洁程度稳中向好',
+      content: '在生态文明论坛上，《中国海洋垃圾状况研究报告（2025）》对外发布。',
+      source: 'wallstreetcn',
+      expectedReason: 'non_financial_ecology',
+    },
+    {
+      title: '日本必须进行移民辩论，而不是关门',
+      content: 'Japan must have immigration debate, not close its doors',
+      url: 'https://asia.nikkei.com/spotlight/comment/japan-must-have-immigration-debate-not-close-its-doors',
+      source: 'nikkei',
+      expectedReason: 'commentary_or_explainer',
+    },
+    {
+      title: '随着富裕买家的涌入，豪华综合体充分利用了上海的历史和遗产',
+      content: 'Luxury complexes leverage Shanghai’s history, heritage as affluent buyers flock',
+      source: 'scmp',
+      expectedReason: 'lifestyle_or_feature',
+    },
+    {
+      title: '将欧洲一系列灾难与破坏活动联系起来的线索',
+      content: '原始标题: The Clue Linking a Chain of European Disasters to Sabotage',
+      source: 'wsj',
+      expectedReason: 'lifestyle_or_feature',
+    },
+    {
+      title: 'A股2026年大盘点：涨超900% “最牛股”是它！这些正走出新一轮翻倍行情！',
+      source: 'eastmoney',
+      expectedReason: 'retail_stock_listicle',
+    },
+  ])('filters non-financial explainers, ecology bulletins, opinion columns, and features: $title', ({ expectedReason, ...item }) => {
+    expect(isHighSignalNews(item)).toMatchObject({ pass: false, reason: expectedReason });
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: expectedReason });
+  });
+
+  it.each([
+    {
+      title: '某上市公司因海洋排污违法被生态环保部门罚款5000万元并停产整改',
+      source: 'wallstreetcn',
+    },
+    {
+      title: 'Nord Stream pipeline sabotage disrupts European natural gas supply, crude surges 6%',
+      source: 'reuters',
+    },
+    {
+      title: '美股三大指数暴跌5.5%，标普500触发熔断',
+      source: 'wallstreetcn',
+    },
+  ])('preserves genuine market, corporate penalty, and energy-supply catalysts: $title', item => {
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    {
+      source: 'cnbc',
+      title: 'Shopping',
+      content: 'Shopify &nbsp;&nbsp; CNBC',
+      url: 'https://news.google.com/rss/articles/cnbc-shopping',
+    },
+    {
+      source: 'cnbc',
+      title: '购物',
+      content: 'Shopify &nbsp;&nbsp; CNBC',
+      url: 'https://news.google.com/rss/articles/cnbc-shopping-zh',
+    },
+    {
+      source: 'reuters',
+      title: '蒙特利尔银行',
+      content: 'BMO.GO &nbsp;&nbsp; Reuters',
+      url: 'https://news.google.com/rss/articles/reuters-bmo-stub',
+    },
+    {
+      source: 'reuters',
+      title: '闭路电视录像显示印度尼西亚圣诞节发生山体滑坡',
+      content: 'CCTV footage shows Christmas Day landslide in Indonesia &nbsp;&nbsp; Reuters',
+      url: 'https://news.google.com/rss/articles/reuters-landslide-cctv',
+    },
+    {
+      source: 'yahoo_finance_us',
+      title: '标准普尔全球刚刚降低了英伟达的信用评级。这对 NVDA 股票实际上意味着什么',
+      content: 'S&P Global’s downgrade of Nvidia to an AA- rating raises fresh questions about governance and regulatory risks. What should investors do?\n\n原始标题: S&P Global Just Lowered Nvidia\'s Credit Rating. What It Actually Means for NVDA Stock',
+      url: 'https://finance.yahoo.com/news/sp-global-nvidia-means-nvda-stock.html',
+      symbols: ['NVDA'],
+    },
+  ])('filters observed section stub, disaster CCTV, and clickbait explainer leaks at ingestion: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+  });
+
+  it('preserves concise real news and market-relevant footage reports', () => {
+    expect(isHighSignalNews({
+      source: 'wsj',
+      title: 'Fed cuts rates by 25 bps',
+      content: 'Federal Reserve &nbsp;&nbsp; WSJ',
+    }).pass).toBe(true);
+    expect(isHighSignalNews({
+      source: 'reuters',
+      title: 'CCTV footage shows explosion halting crude pipeline at export port',
+      content: 'Crude oil exports suspended after port pipeline blast',
+    }).pass).toBe(true);
+    expect(isHighSignalNews({
+      source: 'reuters',
+      title: 'S&P Global lowers company credit rating to AA- amid debt surge',
+      content: 'Rating agency cites rising leverage following acquisition.',
+    }).pass).toBe(true);
+  });
+
+  it.each([
+    { title: '年份简述：曼彻斯特主义', content: 'Year in a word: Manchesterism', source: 'ft' },
+    { title: 'Can a bit more discipline liberate me in 2027?', source: 'ft' },
+    { title: 'Can FIRE work in China? Why young investors are struggling to find financial freedom', source: 'scmp' },
+    { title: 'NHS养老金能否成为其留住员工的秘密武器？', source: 'ft' },
+    { title: '人工智能时代中国年轻人回归手写笔记本', source: 'nikkei' },
+    { title: '土耳其的韩国流行音乐风格 Manifest 面临政府打压', source: 'nikkei' },
+    { title: '美国的出口管制，中国的突破阶梯 | 人民锐评', source: 'eastmoney' },
+    { title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股', source: 'yahoo_finance_us' },
+    { title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%', source: 'wallstreetcn' },
+  ])('filters weekly wraps, op-ed tags, stock-picker listicles, and non-financial columns at ingestion: %j', item => {
+    expect(isHighSignalNews(item).pass).toBe(false);
   });
 });

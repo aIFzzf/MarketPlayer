@@ -44,7 +44,7 @@ describe('Bloomberg RSS', () => {
     expect(items.map(item => item.title)).toEqual(['Tesla surges', 'Apple & Nvidia rally', 'Fed signals rate cut']);
     expect(items[1]).toMatchObject({ source: 'bloomberg', externalId: 'https://www.bloomberg.com/news/older',
       url: 'https://www.bloomberg.com/news/older', market: 'us', symbols: ['AAPL', 'NVDA', 'MSFT'],
-      content: '<p>Microsoft joins the rally.</p>', triggerType: 'news', aiProcessed: false,
+      content: 'Microsoft joins the rally.', triggerType: 'news', aiProcessed: false,
       publishedAt: new Date('2026-12-06T09:00:00Z') });
     expect(items[2].symbols).toEqual([]);
     for (const [, options] of fetchMock.mock.calls) {
@@ -292,5 +292,30 @@ describe('NewsService Bloomberg priority', () => {
     const cached = await service.getMarketAdapters('macro')[0].fetchNews({ market: 'macro' });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(cached.items[0].market).toBe('macro');
+  });
+
+  it('filters Bloomberg Google News section, insights, topic, and bare entity/ETF stubs', async () => {
+    fetchMock.mockImplementation(async url => {
+      const target = String(url);
+      if (target.includes('feeds.bloomberg.com')) {
+        return response('', 403);
+      }
+      if (target.includes('markets%20OR%20stocks')) {
+        return response(feed(
+          article('Investing - Bloomberg', 'https://news.google.com/rss/articles/investing', 'Fri, 26 Dec 2026 06:00:00 GMT', '<a href="https://news.google.com/rss/articles/investing">Investing</a> Bloomberg'),
+          article('All foreign-exhange Insights - Bloomberg', 'https://news.google.com/rss/articles/fx-insights', 'Fri, 26 Dec 2026 06:00:00 GMT', '<a href="https://news.google.com/rss/articles/fx-insights">All foreign-exhange Insights</a> Bloomberg'),
+          article('Bloomberg Professional Services - Bloomberg', 'https://news.google.com/rss/articles/bps', 'Fri, 26 Dec 2026 06:00:00 GMT', '<a href="https://news.google.com/rss/articles/bps">Bloomberg Professional Services</a> Bloomberg'),
+          article('El Niño: Trending News, Latest Updates, Analysis - Bloomberg', 'https://news.google.com/rss/articles/elnino', 'Fri, 26 Dec 2026 06:00:00 GMT', '<a href="https://news.google.com/rss/articles/elnino">El Niño: Trending News, Latest Updates, Analysis</a> Bloomberg'),
+          article('Carlsberg India Ltd - Bloomberg', 'https://news.google.com/rss/articles/carlsberg', 'Fri, 26 Dec 2026 06:00:00 GMT', '<a href="https://news.google.com/rss/articles/carlsberg">Carlsberg India Ltd</a> Bloomberg'),
+          article('Harvest SSE STAR Chip Design Theme ETF - Bloomberg', 'https://news.google.com/rss/articles/etf', 'Fri, 26 Dec 2026 06:00:00 GMT', '<a href="https://news.google.com/rss/articles/etf">Harvest SSE STAR Chip Design Theme ETF</a> Bloomberg'),
+          article('Trump Says He Will Sign Chip Export Control Legislation - Bloomberg', 'https://news.google.com/rss/articles/chip-bill', 'Fri, 26 Dec 2026 06:05:00 GMT', '<a href="https://news.google.com/rss/articles/chip-bill">Trump Says He Will Sign Chip Export Control Legislation</a> Bloomberg'),
+        ));
+      }
+      return response(feed());
+    });
+
+    const items = await fetchBloombergNews();
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe('Trump Says He Will Sign Chip Export Control Legislation');
   });
 });

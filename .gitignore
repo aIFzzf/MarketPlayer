@@ -82,3 +82,4 @@ __pycache__/
 /data/research/
 !src/db/migrations/022_research_committee.sql
 !src/db/migrations/023_decision_history.sql
+!src/db/migrations/024_pre_market_reports.sql

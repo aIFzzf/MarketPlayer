@@ -1,4 +1,5 @@
 -- A pre-market report and its pending channels are recorded before any delivery.
+-- Per-user pre-market analysis preferences (natural-language strategy prompts) and report history
 CREATE TABLE IF NOT EXISTS pre_market_settings (
   user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   enabled_markets TEXT[] NOT NULL DEFAULT ARRAY['hk', 'us']::TEXT[],

@@ -2,7 +2,7 @@ import { DateTime } from 'luxon';
 import { redisClient } from '../src/db/redis';
 import { markAsProcessed, preFilter, RawNewsItem } from '../src/services/news/filter';
 import { getMarketSession, getPreMarketWarning, isMarketOpen } from '../src/utils/market-hours';
-import { parseRSSItems } from '../src/services/news/utils/rss';
+import { parseRSSItems, sanitizeRssContent, stripHtmlToText } from '../src/services/news/utils/rss';
 import { newsService } from '../src/services/news/adapters/service';
 import {
   fetchUSStockNewsRaw, fetchHKStockNewsRaw, fetchAStockNewsRaw, fetchMacroNewsRaw,
@@ -82,6 +82,97 @@ describe('news filtering', () => {
     expect((await preFilter({ ...item, market: 'btc' })).reason).toBe('btc_rate_limit');
     entries.set(`ai:daily:calls:${new Date().toISOString().split('T')[0]}`, '10');
     expect((await preFilter(item)).reason).toBe('daily_call_limit_reached');
+  });
+
+  it('rejects non-financial disaster casualties and entertainment features in preFilter', async () => {
+    expect(await preFilter({
+      market: 'us',
+      source: 'reuters',
+      title: '印度克什米尔大雪过后发生雪崩、落石造成七人死亡',
+      content: 'Avalanche, falling boulder kill seven in Indian Kashmir after heavy snowfall',
+    })).toEqual({ pass: false, reason: 'non_financial_incident' });
+    expect(await preFilter({
+      market: 'macro',
+      source: 'scmp',
+      title: 'AI能否颠覆真人秀？中国引领潮流，微剧吸引全球观众',
+      content: 'Can AI topple live-action? China leads trend as microdramas captivate global audiences',
+    })).toEqual({ pass: false, reason: 'entertainment_feature' });
+  });
+
+  it('rejects non-financial weather, routine diplomacy, video promos, and section stubs in preFilter', async () => {
+    expect(await preFilter({
+      market: 'macro',
+      source: 'reuters',
+      title: "Tropical cyclone brewing off Australia's Queensland state",
+    })).toEqual({ pass: false, reason: 'non_financial_weather' });
+    expect(await preFilter({
+      market: 'macro',
+      source: 'reuters',
+      title: 'Switzerland says OSCE agrees four-year plan for future chairs',
+    })).toEqual({ pass: false, reason: 'non_financial_diplomacy' });
+    expect(await preFilter({
+      market: 'us',
+      source: 'yahoo_finance_us',
+      title: 'America got left behind on EV tech',
+      url: 'https://thehustle.videonest.co/videos/1786838/america-got-left-behind-on-ev-tech-EUo7UiIXHr',
+    })).toEqual({ pass: false, reason: 'profile_or_show' });
+    expect(await preFilter({
+      market: 'us',
+      source: 'cnbc',
+      title: '最新消息',
+      content: 'Latest News &nbsp;&nbsp; CNBC',
+    })).toEqual({ pass: false, reason: 'section_or_topic_stub' });
+  });
+
+  it.each([
+    ['stock_analysis_stub', { title: 'MTB_pl Stock Analysis: Prediction, Earnings, Dividend', source: 'reuters' }],
+    ['non_financial_incident', { title: 'Three children, one adult killed in Florida mass stabbing', source: 'reuters' }],
+    ['profile_or_show', { title: 'The Job Interview TV Show: Watch Full Episodes and Latest Clips', source: 'cnbc' }],
+  ])('rejects %s in preFilter before AI enqueue', async (expectedReason, extra) => {
+    expect(await preFilter({ ...item, ...extra })).toEqual({ pass: false, reason: expectedReason });
+  });
+
+  it.each([
+    {
+      title: '我国海洋垃圾污染态势得到有效遏制，重点海湾清洁程度稳中向好',
+      source: 'wallstreetcn',
+      market: 'a',
+      reason: 'non_financial_ecology',
+    },
+    {
+      title: '随着富裕买家的涌入，豪华综合体充分利用了上海的历史和遗产',
+      source: 'scmp',
+      market: 'macro',
+      reason: 'lifestyle_or_feature',
+    },
+    {
+      title: 'See How China’s Navy Is Advancing in the Pacific',
+      source: 'wsj',
+      market: 'macro',
+      reason: 'commentary_or_explainer',
+    },
+  ])('rejects hard non-financial noise in preFilter ($reason)', async ({ reason, ...news }) => {
+    expect(await preFilter(news)).toEqual({ pass: false, reason });
+  });
+
+  it('rejects weekly wraps, op-ed tags, and retail stock-picker listicles in preFilter', async () => {
+    expect(await preFilter({
+      market: 'a',
+      source: 'eastmoney',
+      title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+    })).toEqual({ pass: false, reason: 'commentary_or_explainer' });
+
+    expect(await preFilter({
+      market: 'us',
+      source: 'yahoo_finance_us',
+      title: '新的人工智能芯片出口管制后，散户投资者正在关注3只国防股',
+    })).toEqual({ pass: false, reason: 'retail_stock_listicle' });
+
+    expect(await preFilter({
+      market: 'btc',
+      source: 'wallstreetcn',
+      title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%',
+    })).toEqual({ pass: false, reason: 'routine_market_wrap' });
   });
 });
 
@@ -171,5 +262,22 @@ describe('shared RSS parser', () => {
     expect(parseRSSItems(xml)[0].publishedAt.toISOString()).toBe('2026-01-05T10:00:00.000Z');
     expect(parseRSSItems(xml, 1, false)[0].title).toBe('No link');
     expect(parseRSSItems(xml, 0)).toEqual([]);
+  });
+
+  it('strips HTML tags and double-encoded entities while dropping redundant Google News stubs', () => {
+    const cointelegraphHtml = '<p style="float:right; margin:0 0 10px 15px; width:240px;"><img src="https://example.com/img.jpg" alt="cover"></p><p>AIP-137 proposes quantum-safe signatures &amp;amp; keys.</p>';
+    expect(sanitizeRssContent(cointelegraphHtml, 'Aptos approves post-quantum signatures')).toBe(
+      'AIP-137 proposes quantum-safe signatures & keys.',
+    );
+
+    const googleDoubleEncoded = '&lt;a href=&quot;https://news.google.com/rss/articles/CBMi123&quot; target=&quot;_blank&quot;&gt;Anthropic joins Nasdaq-100&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color=&quot;#6f6f6f&quot;&gt;CNBC&lt;/font&gt;';
+    expect(stripHtmlToText(googleDoubleEncoded)).toBe('Anthropic joins Nasdaq-100 CNBC');
+    expect(sanitizeRssContent(googleDoubleEncoded, 'Anthropic joins Nasdaq-100')).toBeUndefined();
+    expect(sanitizeRssContent(googleDoubleEncoded, 'Anthropic joins Nasdaq-100 - CNBC')).toBeUndefined();
+
+    const googleMultiStory = '<ol><li><a href="https://news.google.com/rss/articles/CBMi1">Fed holds rates</a>&nbsp;&nbsp;<font>Reuters</font></li><li><a href="https://news.google.com/rss/articles/CBMi2">Dollar falls after CPI</a>&nbsp;&nbsp;<font>Bloomberg</font></li></ol>';
+    expect(sanitizeRssContent(googleMultiStory, 'Fed holds rates')).toBe(
+      'Fed holds rates Reuters Dollar falls after CPI Bloomberg',
+    );
   });
 });

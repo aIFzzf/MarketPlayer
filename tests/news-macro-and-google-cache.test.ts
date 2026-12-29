@@ -1,6 +1,7 @@
 import { logger } from '../src/utils/logger';
 import { RssFeedCache, parseRetryAfterMs } from '../src/services/news/utils/rss-feed-cache';
 import { fetchMacroNews, resetMacroNewsCacheForTests } from '../src/services/news/sources/macro';
+import { fetchCryptoExtraNews } from '../src/services/news/sources/crypto-extra';
 import {
   fetchAStockNewsViaGoogle,
   fetchHKMarketNewsViaGoogle,
@@ -226,5 +227,50 @@ describe('Macro & Google News sources', () => {
     const aShare = await fetchAStockNewsViaGoogle();
     expect(hk.every(i => i.market === 'hk')).toBe(true);
     expect(aShare.every(i => i.market === 'a')).toBe(true);
+  });
+
+  it('sanitizes HTML tags and Google News stubs across Cointelegraph, Google News, and Macro RSS feeds', async () => {
+    fetchMock.mockImplementation(async url => {
+      const target = String(url);
+      if (target.includes('cointelegraph.com')) {
+        return new Response(
+          feed(
+            `<item><title><![CDATA[Aptos approves quantum signatures]]></title><link>https://cointelegraph.com/news/aptos</link><description><![CDATA[<p style="float:right"><img src="https://img.example.com/a.jpg"></p><p>AIP-137&nbsp;adds&nbsp;quantum-safe&nbsp;keys.</p>]]></description><pubDate>Thu, 17 Dec 2026 00:00:00 GMT</pubDate></item>`,
+          ),
+          { status: 200 },
+        );
+      }
+      if (target.includes('theblock.co')) {
+        return new Response(feed(), { status: 200 });
+      }
+      if (target.includes('news.google.com')) {
+        return new Response(
+          feed(
+            `<item><title><![CDATA[Southbound inflows hit HK$1.35B - BigGo Finance]]></title><link>https://news.google.com/rss/articles/CBMiTest?oc=5</link><description><![CDATA[<a href="https://news.google.com/rss/articles/CBMiTest?oc=5">Southbound inflows hit HK$1.35B</a>&amp;nbsp;&amp;nbsp;<font color="#6f6f6f">BigGo Finance</font>]]></description><pubDate>Thu, 17 Dec 2026 00:00:00 GMT</pubDate></item>`,
+          ),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        feed(
+          `<item><title><![CDATA[Fed Policy Statement]]></title><link>https://www.federalreserve.gov/1.htm</link><description><![CDATA[<p>FOMC held rates steady.</p>]]></description><pubDate>Thu, 17 Dec 2026 00:00:00 GMT</pubDate></item>`,
+        ),
+        { status: 200 },
+      );
+    });
+
+    const crypto = await fetchCryptoExtraNews();
+    expect(crypto).toHaveLength(1);
+    expect(crypto[0].content).toBe('AIP-137 adds quantum-safe keys.');
+
+    const googleUs = await fetchUSMarketNewsViaGoogle();
+    expect(googleUs.length).toBeGreaterThan(0);
+    expect(googleUs[0].content).toBeUndefined();
+
+    const macro = await fetchMacroNews();
+    const fed = macro.find(i => i.source === 'federal_reserve');
+    const gMacro = macro.find(i => i.source === 'google_news_macro');
+    expect(fed?.content).toBe('FOMC held rates steady.');
+    expect(gMacro?.content).toBeUndefined();
   });
 });

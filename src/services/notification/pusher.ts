@@ -6,7 +6,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from 'discord.js';
 import { getUserById, getOrder, getSignal, getAllUsers } from '../../db/queries';
 import { redisClient } from '../../db/redis';
 import { Order, PositionProtection } from '../../models/order';
-import { NotificationChannelName, User } from '../../models/user';
+import { NotificationChannelName, selectBroadcastSubscribers, User } from '../../models/user';
 import { Signal, SignalDelivery, RiskCheckResult, NewsItem } from '../../models/signal';
 import { AccountSnapshot } from '../../models/position';
 import { AnalysisResult } from '../ai/analyzer';
@@ -110,10 +110,19 @@ export const NEWS_PUSH_RATE_LIMITS = {
   criticalMinScore: 90,
 } as const;
 
-const memoryPushTimestampsByUser = new Map<string, Array<{ ts: number; critical: boolean }>>();
+interface PushQuotaEvent {
+  ts: number;
+  critical: boolean;
+}
+
+const ONE_HOUR_MS = 3600 * 1000;
+const ONE_DAY_MS = 86400 * 1000;
+const memoryPushTimestampsByUser = new Map<string, PushQuotaEvent[]>();
+const userQuotaLocks = new Map<string, Promise<void>>();
 
 export function resetNewsPushGateStateForTests(): void {
   memoryPushTimestampsByUser.clear();
+  userQuotaLocks.clear();
   resetSemanticDedupCacheForTests();
 }
 
@@ -129,104 +138,121 @@ async function claimHeadline(userId: string, item: NewsItem): Promise<boolean> {
   } catch { return true; } // Best effort when Redis is unavailable.
 }
 
-function getQuotaBuckets(userId: string, now = new Date()) {
-  const hourBucket = now.toISOString().slice(0, 13); // YYYY-MM-DDTHH
-  const dayBucket = now.toISOString().slice(0, 10);  // YYYY-MM-DD
-  return {
-    totalHourKey: `news:push:rate:1h:${userId}:${hourBucket}`,
-    totalDayKey: `news:push:rate:24h:${userId}:${dayBucket}`,
-    stdHourKey: `news:push:rate:std:1h:${userId}:${hourBucket}`,
-    stdDayKey: `news:push:rate:std:24h:${userId}:${dayBucket}`,
-  };
+function getPushQuotaKey(userId: string): string {
+  return `news:push:rate:events:${userId}`;
 }
 
 function hasRedisQuotaClient(): boolean {
-  return typeof redisClient?.get === 'function'
-    && typeof redisClient?.incr === 'function'
-    && typeof redisClient?.expire === 'function';
+  try {
+    return typeof redisClient?.get === 'function'
+      && (typeof redisClient?.setEx === 'function' || typeof redisClient?.set === 'function');
+  } catch {
+    return false;
+  }
+}
+
+async function withUserQuotaLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = userQuotaLocks.get(userId) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => { release = resolve; });
+  userQuotaLocks.set(userId, current);
+  await previous.catch(() => {});
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (userQuotaLocks.get(userId) === current) {
+      userQuotaLocks.delete(userId);
+    }
+  }
+}
+
+function pruneQuotaEvents(raw: unknown, nowMs: number): PushQuotaEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const oneDayAgo = nowMs - ONE_DAY_MS;
+  const events: PushQuotaEvent[] = [];
+  for (const entry of raw) {
+    if (
+      entry
+      && typeof entry === 'object'
+      && typeof (entry as { ts?: unknown }).ts === 'number'
+      && Number.isFinite((entry as { ts: number }).ts)
+      && (entry as { ts: number }).ts > oneDayAgo
+    ) {
+      events.push({
+        ts: (entry as { ts: number }).ts,
+        critical: Boolean((entry as { critical?: unknown }).critical),
+      });
+    }
+  }
+  return events;
+}
+
+function canPushWithEvents(events: readonly PushQuotaEvent[], isCritical: boolean, nowMs: number): boolean {
+  const oneHourAgo = nowMs - ONE_HOUR_MS;
+  const lastHour = events.filter(entry => entry.ts > oneHourAgo);
+
+  // Standard alerts use their own dedicated hourly/24h budget so critical bursts cannot starve them.
+  if (!isCritical) {
+    const stdHour = lastHour.filter(entry => !entry.critical).length;
+    const stdDay = events.filter(entry => !entry.critical).length;
+    return stdHour < NEWS_PUSH_RATE_LIMITS.maxPerHour && stdDay < NEWS_PUSH_RATE_LIMITS.maxPer24h;
+  }
+
+  const totalHourLimit = NEWS_PUSH_RATE_LIMITS.maxPerHour + NEWS_PUSH_RATE_LIMITS.criticalExtraSlots;
+  const totalDayLimit = NEWS_PUSH_RATE_LIMITS.maxPer24h + NEWS_PUSH_RATE_LIMITS.criticalExtraSlots;
+  return lastHour.length < totalHourLimit && events.length < totalDayLimit;
+}
+
+async function loadQuotaEvents(userId: string, nowMs: number): Promise<{ events: PushQuotaEvent[]; fromRedis: boolean }> {
+  if (hasRedisQuotaClient()) {
+    try {
+      const raw = await redisClient.get(getPushQuotaKey(userId));
+      const parsed = raw ? JSON.parse(raw) : [];
+      return { events: pruneQuotaEvents(parsed, nowMs), fromRedis: true };
+    } catch {
+      // Fall back to in-memory sliding window
+    }
+  }
+  const existing = pruneQuotaEvents(memoryPushTimestampsByUser.get(userId) || [], nowMs);
+  memoryPushTimestampsByUser.set(userId, existing);
+  return { events: existing, fromRedis: false };
+}
+
+async function saveQuotaEventsToRedis(userId: string, events: readonly PushQuotaEvent[]): Promise<boolean> {
+  if (!hasRedisQuotaClient()) return false;
+  try {
+    const key = getPushQuotaKey(userId);
+    const payload = JSON.stringify(events);
+    if (typeof redisClient.setEx === 'function') {
+      await redisClient.setEx(key, 86400, payload);
+    } else {
+      await redisClient.set(key, payload, { EX: 86400 });
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function hasNewsPushQuota(userId: string, importance: NewsImportanceScore): Promise<boolean> {
   const isCritical = importance.score >= NEWS_PUSH_RATE_LIMITS.criticalMinScore;
-  const totalHourLimit = NEWS_PUSH_RATE_LIMITS.maxPerHour + NEWS_PUSH_RATE_LIMITS.criticalExtraSlots;
-  const totalDayLimit = NEWS_PUSH_RATE_LIMITS.maxPer24h + NEWS_PUSH_RATE_LIMITS.criticalExtraSlots;
-
-  if (hasRedisQuotaClient()) {
-    try {
-      const { totalHourKey, totalDayKey, stdHourKey, stdDayKey } = getQuotaBuckets(userId);
-      const [totalHourRaw, totalDayRaw, stdHourRaw, stdDayRaw] = await Promise.all([
-        redisClient.get(totalHourKey),
-        redisClient.get(totalDayKey),
-        redisClient.get(stdHourKey),
-        redisClient.get(stdDayKey),
-      ]);
-      const totalHour = Number(totalHourRaw || 0);
-      const totalDay = Number(totalDayRaw || 0);
-      if (totalHour >= totalHourLimit || totalDay >= totalDayLimit) {
-        return false;
-      }
-      if (!isCritical) {
-        const stdHour = Number(stdHourRaw || 0);
-        const stdDay = Number(stdDayRaw || 0);
-        if (stdHour >= NEWS_PUSH_RATE_LIMITS.maxPerHour || stdDay >= NEWS_PUSH_RATE_LIMITS.maxPer24h) {
-          return false;
-        }
-      }
-      return true;
-    } catch {
-      // Fall back to in-memory sliding window
-    }
-  }
-
   const nowMs = Date.now();
-  const oneHourAgo = nowMs - 3600 * 1000;
-  const oneDayAgo = nowMs - 86400 * 1000;
-  const existing = (memoryPushTimestampsByUser.get(userId) || []).filter(entry => entry.ts > oneDayAgo);
-  memoryPushTimestampsByUser.set(userId, existing);
-
-  const lastHour = existing.filter(entry => entry.ts > oneHourAgo);
-  if (lastHour.length >= totalHourLimit || existing.length >= totalDayLimit) {
-    return false;
-  }
-  if (!isCritical) {
-    const stdHour = lastHour.filter(entry => !entry.critical).length;
-    const stdDay = existing.filter(entry => !entry.critical).length;
-    if (stdHour >= NEWS_PUSH_RATE_LIMITS.maxPerHour || stdDay >= NEWS_PUSH_RATE_LIMITS.maxPer24h) {
-      return false;
-    }
-  }
-  return true;
+  const { events } = await loadQuotaEvents(userId, nowMs);
+  return canPushWithEvents(events, isCritical, nowMs);
 }
 
 async function recordNewsPushQuota(userId: string, importance: NewsImportanceScore): Promise<void> {
   const isCritical = importance.score >= NEWS_PUSH_RATE_LIMITS.criticalMinScore;
-
-  if (hasRedisQuotaClient()) {
-    try {
-      const { totalHourKey, totalDayKey, stdHourKey, stdDayKey } = getQuotaBuckets(userId);
-      const incrWithTtl = async (key: string, ttlSeconds: number) => {
-        const next = await redisClient.incr(key);
-        if (next === 1) await redisClient.expire(key, ttlSeconds);
-      };
-      const updates: Array<Promise<void>> = [
-        incrWithTtl(totalHourKey, 3600),
-        incrWithTtl(totalDayKey, 86400),
-      ];
-      if (!isCritical) {
-        updates.push(incrWithTtl(stdHourKey, 3600), incrWithTtl(stdDayKey, 86400));
-      }
-      await Promise.all(updates);
+  await withUserQuotaLock(userId, async () => {
+    const nowMs = Date.now();
+    const { events, fromRedis } = await loadQuotaEvents(userId, nowMs);
+    const nextEvents = [...events, { ts: nowMs, critical: isCritical }];
+    if (fromRedis && await saveQuotaEventsToRedis(userId, nextEvents)) {
       return;
-    } catch {
-      // Fall back to in-memory sliding window
     }
-  }
-
-  const nowMs = Date.now();
-  const oneDayAgo = nowMs - 86400 * 1000;
-  const existing = (memoryPushTimestampsByUser.get(userId) || []).filter(entry => entry.ts > oneDayAgo);
-  existing.push({ ts: nowMs, critical: isCritical });
-  memoryPushTimestampsByUser.set(userId, existing);
+    memoryPushTimestampsByUser.set(userId, nextEvents);
+  });
 }
 
 async function authorizeNewsPushForUser(
@@ -272,20 +298,14 @@ export async function pushNewsOnlyToUser(user: User, newsItem: NewsItem, analysi
   return result;
 }
 
-export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void> {
-  const importance = scoreNewsImportance(newsItem);
-  if (!importance.pushEligible) return;
+async function dispatchNewsBroadcastToSubscribers(
+  newsItem: NewsItem,
+  importance: NewsImportanceScore,
+  payload: NotificationPayload,
+): Promise<void> {
   const users = await getAllUsers().catch(() => [] as User[]);
-  const targets = users.filter(user =>
-    user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
-    && user.notificationPreferences?.events?.news !== false);
+  const targets = selectBroadcastSubscribers(users, 'news');
   if (!targets.length) return;
-  const impact = analyzeNewsImpact(newsItem);
-  const body = formatNewsPushBody(newsItem);
-  const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, body, {
-    market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
-    importanceScore: importance.score, importanceTier: importance.tier,
-  });
   await Promise.allSettled(targets.map(async user => {
     if (!await authorizeNewsPushForUser(user.id, newsItem, importance)) return;
     const deliveries = await pushNotification(user, payload);
@@ -295,16 +315,23 @@ export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void
   }));
 }
 
+export async function pushRawNewsToSubscribers(newsItem: NewsItem): Promise<void> {
+  const importance = scoreNewsImportance(newsItem);
+  if (!importance.pushEligible) return;
+  const impact = analyzeNewsImpact(newsItem);
+  const body = formatNewsPushBody(newsItem);
+  const payload = createNotificationPayload('news', `[${impact.directionLabel}] ${newsItem.title}`, body, {
+    market: newsItem.market, symbol: impact.symbols[0] || newsItem.symbols?.[0], newsId: newsItem.id, url: newsItem.url,
+    importanceScore: importance.score, importanceTier: importance.tier,
+  });
+  await dispatchNewsBroadcastToSubscribers(newsItem, importance, payload);
+}
+
 export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Promise<void> {
   const importance = scoreNewsImportance(newsItem);
   if (isDemoNews(newsItem) || !importance.pushEligible) return;
   const impact = analyzeNewsImpact(newsItem);
   publishTradingEvent('news', { newsItem: { ...newsItem, impactAnalysis: impact } });
-  const users = await getAllUsers().catch(() => [] as User[]);
-  const targets = users.filter(user =>
-    user.isActive && Array.isArray(user.notificationChannels) && user.notificationChannels.length > 0
-    && user.notificationPreferences?.events?.news !== false);
-  if (!targets.length) return;
   const body = formatNewsPushBody(newsItem);
   const baseTitle = newsItem.title.startsWith('🔴') ? newsItem.title : `🔴 ${newsItem.title}`;
   const title = `${baseTitle} [${impact.directionLabel}]`;
@@ -315,13 +342,7 @@ export async function pushVipBreakingNewsToSubscribers(newsItem: NewsItem): Prom
     }),
     urgency: importance.tier === 'critical' ? 'high' : 'high',
   };
-  await Promise.allSettled(targets.map(async user => {
-    if (!await authorizeNewsPushForUser(user.id, newsItem, importance)) return;
-    const deliveries = await pushNotification(user, payload);
-    if (didDeliverAnyChannel(deliveries)) {
-      await recordNewsPushQuota(user.id, importance);
-    }
-  }));
+  await dispatchNewsBroadcastToSubscribers(newsItem, importance, payload);
 }
 
 export async function sendTextToUser(user: User, text: string, payload = createNotificationPayload('order', 'MarketPlayer 通知', text)): Promise<PushResult> {

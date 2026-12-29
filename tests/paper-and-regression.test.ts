@@ -13,7 +13,7 @@ import { placeDirectOrder } from '../src/services/trading/orders';
 import { getCandlesticks } from '../src/services/market-data';
 import { PaperAccount, PaperTrader, PostgresPaperAccountStore } from '../src/services/quant/paper-trader';
 import { clearQuantBarsCache } from '../src/services/quant/history-provider';
-import { regressionMarkdown, runQuantAutoRegression, selectBestStrategyByMarket, syntheticCandlesticks, weightedWinRatePct } from '../src/services/quant/regression';
+import { regressionMarkdown, resetPublicHistoryCacheForTests, runQuantAutoRegression, selectBestStrategyByMarket, syntheticCandlesticks, weightedWinRatePct } from '../src/services/quant/regression';
 import type { Candlestick } from '../src/services/market-data/types';
 
 jest.mock('../src/config', () => ({ config: { JWT_SECRET: 'paper-test-secret-at-least-32-characters' } }));
@@ -361,27 +361,118 @@ it('runs authenticated regression and validates bounded requests without persist
   }
 });
 
-it('fetches public historical candles without app/provider initialization and falls back on network failure', async () => {
+it('fetches public historical candles without app/provider initialization, rotates Yahoo hosts, falls back to Eastmoney, and uses synthetic if all fail', async () => {
   await clearQuantBarsCache();
+  resetPublicHistoryCacheForTests();
   const bars = syntheticCandlesticks('700.HK', 140);
+  const chartPayload = (sourceBars: Candlestick[], meta?: Record<string, unknown>, omitLastClose = false) => ({
+    chart: {
+      result: [{
+        ...(meta ? { meta } : {}),
+        timestamp: sourceBars.map(bar => bar.timestamp),
+        indicators: {
+          quote: [{
+            open: sourceBars.map(bar => bar.open),
+            high: sourceBars.map(bar => bar.high),
+            low: sourceBars.map(bar => bar.low),
+            close: sourceBars.map((bar, idx) => (omitLastClose && idx === sourceBars.length - 1 ? null : bar.close)),
+            volume: sourceBars.map(bar => bar.volume),
+          }],
+        },
+      }],
+    },
+  });
+  const toEastmoneyKlines = (sourceBars: Candlestick[]) =>
+    sourceBars.map((bar, idx) => {
+      const date = new Date((1700000000 + idx * 86400) * 1000).toISOString().slice(0, 10);
+      return `${date},${bar.open},${bar.close},${bar.high},${bar.low},${bar.volume}`;
+    });
   const fetchMock = jest.spyOn(globalThis, 'fetch');
   try {
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ chart: { result: [{
-      timestamp: bars.map(bar => bar.timestamp), indicators: { quote: [{
-        open: bars.map(bar => bar.open), high: bars.map(bar => bar.high), low: bars.map(bar => bar.low),
-        close: bars.map(bar => bar.close), volume: bars.map(bar => bar.volume),
-      }] },
-    }] } }) } as Response);
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => chartPayload(bars) } as Response);
     const options = { rounds: 2, strategies: ['ema_cross' as const], symbols: [{ symbol: '700.HK', market: 'hk' as const }], fetchMarketData: true };
     const report = await runQuantAutoRegression(options);
     expect(report.results.every(row => row.dataSource === 'fetched')).toBe(true);
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/0700.HK?interval=1d&range=2y'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('https://query1.finance.yahoo.com/v8/finance/chart/0700.HK?interval=1d&range=2y'),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        headers: expect.objectContaining({ 'User-Agent': expect.stringContaining('Chrome/') }),
+      }),
+    );
+
+    // When query1 returns HTTP 403, rotate to query2 and recover a null latest close from regularMarketPrice.
     await clearQuantBarsCache();
-    fetchMock.mockRejectedValue(new Error('offline'));
+    const latest = bars[bars.length - 1];
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 403 } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => chartPayload(
+          bars,
+          { regularMarketPrice: latest.close, regularMarketTime: latest.timestamp + 60 },
+          true,
+        ),
+      } as Response);
+    const rotated = await runQuantAutoRegression(options);
+    expect(rotated.results.every(row => row.dataSource === 'fetched')).toBe(true);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining('https://query2.finance.yahoo.com/v8/finance/chart/0700.HK?interval=1d&range=2y'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    // Both Yahoo hosts HTTP 403 -> Eastmoney K-line fallback succeeds for HK and US (with secid prefix probe + cache)
+    await clearQuantBarsCache();
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 403 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 403 } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { klines: toEastmoneyKlines(bars) } }) } as Response);
+    const hkFallback = await runQuantAutoRegression(options);
+    expect(hkFallback.results.every(row => row.dataSource === 'fetched')).toBe(true);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining('push2his.eastmoney.com/api/qt/stock/kline/get?secid=116.00700'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    const spyBars = syntheticCandlesticks('SPY', 140);
+    const spyOptions = { rounds: 2, strategies: ['ema_cross' as const], symbols: [{ symbol: 'SPY', market: 'us' as const }], fetchMarketData: true };
+    await clearQuantBarsCache();
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 403 } as Response) // Yahoo query1 SPY 403
+      .mockResolvedValueOnce({ ok: false, status: 403 } as Response) // Yahoo query2 SPY 403
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: null }) } as Response) // 105.SPY miss
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: null }) } as Response) // 106.SPY miss
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { klines: toEastmoneyKlines(spyBars) } }) } as Response); // 107.SPY hit
+    const spyFallback = await runQuantAutoRegression(spyOptions);
+    expect(spyFallback.results.every(row => row.dataSource === 'fetched')).toBe(true);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining('secid=107.SPY'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    // Second US call uses cached secid 107.SPY first without re-probing 105/106.
+    await clearQuantBarsCache();
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 403 } as Response)
+      .mockResolvedValueOnce({ ok: false, status: 403 } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { klines: toEastmoneyKlines(spyBars) } }) } as Response);
+    const spyCached = await runQuantAutoRegression(spyOptions);
+    expect(spyCached.results.every(row => row.dataSource === 'fetched')).toBe(true);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      expect.stringContaining('secid=107.SPY'),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    await clearQuantBarsCache();
+    fetchMock
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'));
     const fallback = await runQuantAutoRegression(options);
     expect(fallback.results.every(row => row.dataSource === 'synthetic')).toBe(true);
     expect(fallback.warnings).toEqual([expect.stringContaining('historical data unavailable'), expect.stringContaining('No eligible research samples')]);
   } finally {
+    resetPublicHistoryCacheForTests();
     fetchMock.mockRestore();
     await clearQuantBarsCache();
   }

@@ -4,7 +4,7 @@ import { Server } from 'http';
 import jwt from 'jsonwebtoken';
 import { AddressInfo } from 'net';
 import path from 'path';
-import type { Candlestick } from '../src/services/market-data/types';
+import type { Candlestick, ChartMarket } from '../src/services/market-data/types';
 import type { MacroLeiOverview } from '../src/services/market-data/macro-lei';
 import {
   classifyAssetClass,
@@ -14,6 +14,7 @@ import {
   evaluateLongTermTrend,
   evaluateShortTermSwing,
   InMemoryDualSleeveStateStore,
+  PostgresDualSleeveStateStore,
   LONG_TERM_RISK_BANDS,
   SHORT_TERM_RISK_BANDS,
 } from '../src/services/quant/dual-sleeve-paper';
@@ -1474,5 +1475,148 @@ describe('Dual-sleeve paper HTTP routes (/api/trade/paper/dual-sleeve/*)', () =>
     expect(sellRes.status.recentActions[0].realizedPnlPct).toBeCloseTo(15, 2);
 
     engine.stopAll();
+  });
+
+  it('persists auto-paper config across shutdown/restart and clears it on explicit stopAuto', async () => {
+    const stateStore = new InMemoryDualSleeveStateStore();
+    const accountStore = new InMemoryPaperAccountStore();
+    const depsFor = () => ({
+      trader: new PaperTrader(accountStore),
+      stateStore,
+      fetchMacroOverview: async () => makeMacroOverview(65, 'pos', '宏观扩张'),
+      fetchCandlesticks: async () => uptrendBars(100),
+      fetchQuote: async (symbol: string, market: ChartMarket) => ({
+        symbol, market, price: 100, timestamp: 1700000000, open: 100, high: 100, low: 100, volume: 1000,
+      }),
+    });
+
+    const engine1 = new DualSleevePaperEngine(depsFor());
+    const started = await engine1.startAuto('auto-restart-user', {
+      shortTermIntervalSeconds: 180,
+      longTermIntervalSeconds: 1800,
+    });
+    expect(started).toMatchObject({
+      running: true,
+      intervalSeconds: 180,
+      shortTermIntervalSeconds: 180,
+      longTermIntervalSeconds: 1800,
+    });
+    expect((await stateStore.load('auto-restart-user'))?.auto).toEqual({
+      running: true,
+      shortTermIntervalSeconds: 180,
+      longTermIntervalSeconds: 1800,
+    });
+
+    // Server shutdown stops in-memory timers without erasing the user's persisted auto intent.
+    await engine1.drainAll();
+    expect((await engine1.getStatus('auto-restart-user')).running).toBe(false);
+    expect((await stateStore.load('auto-restart-user'))?.auto?.running).toBe(true);
+
+    // A fresh engine instance restores active auto-paper scheduling after restart.
+    const engine2 = new DualSleevePaperEngine(depsFor());
+    const beforeRestore = await engine2.getStatus('auto-restart-user');
+    expect(beforeRestore.running).toBe(false);
+    expect(beforeRestore.shortTermIntervalSeconds).toBe(180);
+    expect(beforeRestore.longTermIntervalSeconds).toBe(1800);
+
+    const restoredUsers = await engine2.restoreAutoUsers();
+    expect(restoredUsers).toEqual(['auto-restart-user']);
+    const afterRestore = await engine2.getStatus('auto-restart-user');
+    expect(afterRestore).toMatchObject({
+      running: true,
+      intervalSeconds: 180,
+      shortTermIntervalSeconds: 180,
+      longTermIntervalSeconds: 1800,
+    });
+    expect(afterRestore.nextShortTermRunAt).not.toBeNull();
+    expect(afterRestore.nextLongTermRunAt).not.toBeNull();
+
+    // Explicit stopAuto persists running=false so future restarts do not re-enable it.
+    const stopped = await engine2.stopAuto('auto-restart-user');
+    expect(stopped.running).toBe(false);
+    expect((await stateStore.load('auto-restart-user'))?.auto?.running).toBe(false);
+
+    const engine3 = new DualSleevePaperEngine(depsFor());
+    expect(await engine3.restoreAutoUsers()).toEqual([]);
+    expect((await engine3.getStatus('auto-restart-user')).running).toBe(false);
+  });
+
+  it('drainAll stops timers and waits for any in-flight cycle to finish', async () => {
+    let releaseMacro!: () => void;
+    const macroGate = new Promise<void>(resolve => {
+      releaseMacro = resolve;
+    });
+    const engine = new DualSleevePaperEngine({
+      trader: new PaperTrader(new InMemoryPaperAccountStore()),
+      stateStore: new InMemoryDualSleeveStateStore(),
+      fetchMacroOverview: async () => {
+        await macroGate;
+        return makeMacroOverview(65, 'pos', '宏观扩张');
+      },
+      fetchCandlesticks: async () => uptrendBars(100),
+      fetchQuote: async (symbol, market) => ({
+        symbol, market, price: 100, timestamp: 1700000000, open: 100, high: 100, low: 100, volume: 1000,
+      }),
+    });
+
+    await engine.startAuto('drain-user', { shortTermIntervalSeconds: 180, longTermIntervalSeconds: 1800 });
+    const cyclePromise = engine.runCycle('drain-user', { scope: 'short_term' });
+    await new Promise(resolve => setImmediate(resolve));
+
+    let drained = false;
+    const drainPromise = engine.drainAll().then(() => {
+      drained = true;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(drained).toBe(false);
+    expect((await engine.getStatus('drain-user')).running).toBe(false);
+
+    releaseMacro();
+    await cyclePromise;
+    await drainPromise;
+    expect(drained).toBe(true);
+  });
+
+  it('PostgresDualSleeveStateStore.listAutoEnabledUsers queries active users and normalizes intervals', async () => {
+    const postgres = await import('../src/db/postgres');
+    const queryMock = jest.mocked(postgres.query);
+    const defaultImpl = queryMock.getMockImplementation();
+    queryMock
+      .mockResolvedValueOnce([]) // CREATE TABLE IF NOT EXISTS
+      .mockResolvedValueOnce([
+        {
+          userId: 'user-valid',
+          auto: { running: true, shortTermIntervalSeconds: 180, longTermIntervalSeconds: 1800 },
+        },
+        {
+          userId: 'user-clamp',
+          auto: { running: true, shortTermIntervalSeconds: 2, longTermIntervalSeconds: Number.NaN },
+        },
+        {
+          userId: 'user-off',
+          auto: { running: false, shortTermIntervalSeconds: 300, longTermIntervalSeconds: 3600 },
+        },
+      ]);
+
+    try {
+      const store = new PostgresDualSleeveStateStore();
+      const entries = await store.listAutoEnabledUsers();
+      expect(entries).toEqual([
+        {
+          userId: 'user-valid',
+          auto: { running: true, shortTermIntervalSeconds: 180, longTermIntervalSeconds: 1800 },
+        },
+        {
+          userId: 'user-clamp',
+          auto: { running: true, shortTermIntervalSeconds: 300, longTermIntervalSeconds: 3600 },
+        },
+      ]);
+      expect(queryMock).toHaveBeenNthCalledWith(
+        2,
+        expect.stringContaining(`state->'auto'->>'running'`),
+      );
+    } finally {
+      if (defaultImpl) queryMock.mockImplementation(defaultImpl);
+    }
   });
 });

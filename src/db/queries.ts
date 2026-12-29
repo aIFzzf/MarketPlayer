@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
-import { newsIdentity, recentEventsSql, stripHeadlineDecorations } from '../services/news/event';
+import {
+  buildMarketPrefixTitleVariants, newsIdentity, recentEventsSql, stripHeadlineDecorations, stripLeadingMarketPrefix,
+} from '../services/news/event';
 import { canonicalizeNewsUrl } from '../services/news/utils/rss';
 import { query, queryOne } from '../db/postgres';
 import { User, BrokerAccount, ManualPosition, NotificationSettings, RiskSettings, WatchlistItem, TradingRule, normalizeNotificationEvents } from '../models/user';
@@ -284,21 +286,29 @@ export const getRecentNewsItems = getRecentNews;
 
 export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem | null> {
   const identity = newsIdentity(data);
-  const canonicalUrl = data.url?.trim()
-    ? (canonicalizeNewsUrl(data.url) || data.url.trim())
-    : data.url;
-  const canonicalExternalId = data.externalId && /^https?:\/\//i.test(data.externalId)
-    ? (canonicalizeNewsUrl(data.externalId) || data.externalId)
-    : data.externalId;
-  const normalizedTitle = stripHeadlineDecorations(data.title ?? '').toLowerCase();
+  const trimmedUrl = data.url?.trim();
+  const canonicalUrl = trimmedUrl
+    ? (canonicalizeNewsUrl(trimmedUrl) || trimmedUrl)
+    : undefined;
+  const trimmedExternalId = data.externalId?.trim();
+  const canonicalExternalId = trimmedExternalId && /^https?:\/\//i.test(trimmedExternalId)
+    ? (canonicalizeNewsUrl(trimmedExternalId) || trimmedExternalId)
+    : (trimmedExternalId || undefined);
+  const titleVariants = buildMarketPrefixTitleVariants(data.title ?? '');
+  // A repost can change the assigned market, so the lock ignores any eligible board prefix.
+  const normalizedTitle = stripHeadlineDecorations(stripLeadingMarketPrefix(data.title ?? '')).toLowerCase();
   const dedupLockKey = [
     data.source ?? '',
     normalizedTitle || canonicalUrl || identity?.key || canonicalExternalId || '',
   ].join('|');
   return queryOne<NewsItem>(`
     WITH dedup_lock AS MATERIALIZED (
-      -- Serialize concurrent inserts of the same source headline/URL across READ COMMITTED calls.
-      SELECT pg_advisory_xact_lock(hashtext($12::text)) AS locked, 1 AS token
+      -- Serialize concurrent inserts of the same source headline/URL across READ COMMITTED calls,
+      -- and serialize cross-source inserts sharing a canonical URL via disjoint lock namespace 1.
+      SELECT
+        pg_advisory_xact_lock(hashtext($12::text)) AS locked,
+        CASE WHEN $5::text IS NOT NULL THEN pg_advisory_xact_lock(1, hashtext($5::text)) END AS url_locked,
+        1 AS token
     ),
     inserted AS (
     INSERT INTO news_items (
@@ -311,29 +321,37 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
       SELECT 1
       FROM news_items existing
       WHERE dedup_lock.token = 1
-        AND existing.source = $1::varchar
         AND (
           ($5::text IS NOT NULL AND existing.url = $5::text)
-          OR ($3::text IS NOT NULL AND existing.title = $3::text AND existing.created_at >= NOW() - INTERVAL '24 hours')
           OR (
-            $10::text IS NOT NULL
-            AND existing.event_key = $10::text
+            existing.source = $1::varchar
             AND (
-              existing.title = $3::text
-              OR EXISTS (
-                SELECT 1
-                FROM news_event_revisions r
-                WHERE r.news_item_id = existing.id
-                  AND r.revision = $11::text
+              (
+                $3::text IS NOT NULL
+                AND (existing.title = $3::text OR existing.title = ANY($13::text[]))
+                AND existing.created_at >= NOW() - INTERVAL '24 hours'
+              )
+              OR (
+                $10::text IS NOT NULL
+                AND existing.event_key = $10::text
+                AND (
+                  existing.title = $3::text
+                  OR EXISTS (
+                    SELECT 1
+                    FROM news_event_revisions r
+                    WHERE r.news_item_id = existing.id
+                      AND r.revision = $11::text
+                  )
+                )
+              )
+              OR (
+                $9::timestamptz IS NOT NULL
+                AND $3::text IS NOT NULL
+                AND (existing.title = $3::text OR existing.title = ANY($13::text[]))
+                AND existing.published_at >= $9::timestamptz - INTERVAL '24 hours'
+                AND existing.published_at <= $9::timestamptz + INTERVAL '24 hours'
               )
             )
-          )
-          OR (
-            $9::timestamptz IS NOT NULL
-            AND $3::text IS NOT NULL
-            AND existing.title = $3::text
-            AND existing.published_at >= $9::timestamptz - INTERVAL '24 hours'
-            AND existing.published_at <= $9::timestamptz + INTERVAL '24 hours'
           )
         )
     )
@@ -355,7 +373,7 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
     data.market,
     data.symbols,
     data.triggerType,
-    data.publishedAt, identity?.key ?? null, identity?.revision ?? null, dedupLockKey,
+    data.publishedAt, identity?.key ?? null, identity?.revision ?? null, dedupLockKey, titleVariants,
   ]);
 }
 

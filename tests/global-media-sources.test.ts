@@ -125,6 +125,39 @@ describe('Global Authoritative Media Sources', () => {
     });
   });
 
+  it('drops CNBC stock quote pages, section index pages, and Google News bare profile stubs', () => {
+    const cnbcFeed: GlobalMediaFeedConfig = {
+      id: 'cnbc_test',
+      source: 'cnbc',
+      sourceTier: 'tier1',
+      url: 'https://news.google.com/rss/search?q=site:cnbc.com+(markets+OR+stocks)+when:1d&hl=en-US&gl=US&ceid=US:en',
+      format: 'rss',
+      defaultMarket: 'us',
+      limit: 20,
+      stripPublisherSuffix: /\s+[-–—]\s+CNBC\s*$/i,
+    };
+
+    const xml = rssDoc(
+      rssItem("Check out On Holding AG's stock price (ONON) in real time - CNBC", 'https://news.google.com/rss/articles/quote-1', { description: "Check out On Holding AG's stock price (ONON) in real time   CNBC" }),
+      rssItem('TSLA, AMZN, NVDA - Stock Price, Quote - CNBC', 'https://news.google.com/rss/articles/quote-2'),
+      rssItem('Transportation News: Airlines, Autos, Roads and Rails - CNBC', 'https://news.google.com/rss/articles/sec-1'),
+      rssItem('Politics & Policy - CNBC', 'https://news.google.com/rss/articles/sec-2'),
+      rssItem('Latest News - CNBC', 'https://news.google.com/rss/articles/sec-3'),
+      rssItem('Jensen Huang - CNBC', 'https://news.google.com/rss/articles/prof-1', { description: 'Jensen Huang &nbsp;&nbsp; CNBC' }),
+      rssItem('Howard Lutnick - CNBC', 'https://news.google.com/rss/articles/prof-2', { description: 'Howard Lutnick &nbsp;&nbsp; CNBC' }),
+      rssItem('BILL Holdings - CNBC', 'https://news.google.com/rss/articles/prof-3', { description: 'BILL Holdings &nbsp;&nbsp; CNBC' }),
+      rssItem('Nvidia Quote - CNBC', 'https://www.cnbc.com/quotes/NVDA'),
+      rssItem('Fed Holds Rates Steady - CNBC', 'https://news.google.com/rss/articles/real-1', { description: 'Fed Holds Rates Steady   CNBC' }),
+      rssItem('New Berkshire buys push its Delta stake above 10% - CNBC', 'https://news.google.com/rss/articles/real-2', { description: 'New Berkshire buys push its Delta stake above 10%   CNBC' }),
+    );
+
+    const items = parseGlobalMediaRssItems(xml, cnbcFeed);
+    expect(items.map(item => item.title)).toEqual([
+      'Fed Holds Rates Steady',
+      'New Berkshire buys push its Delta stake above 10%',
+    ]);
+  });
+
   it('parses WallstreetCN live JSON wire and classifies macro/a/hk/btc accurately', () => {
     const wscnFeed: GlobalMediaFeedConfig = {
       id: 'wscn_test',
@@ -680,5 +713,161 @@ describe('Bloomberg Market Classification Fix', () => {
       externalId: 'mcp-id-1',
       url: 'https://finance.eastmoney.com/a/202612183959010779.html',
     });
+  });
+
+  it('extracts bracketed lead headlines from WallstreetCN untitled flashes and deduplicates against titled siblings', async () => {
+    const wscnFeed: GlobalMediaFeedConfig = {
+      id: 'wscn_test',
+      source: 'wallstreetcn',
+      sourceTier: 'tier1',
+      url: 'https://feeds.example.com/wscn-bracketed',
+      format: 'wscn_json',
+      defaultMarket: 'macro',
+      limit: 10,
+    };
+
+    const payload = {
+      data: {
+        items: [
+          {
+            id: 3221182,
+            title: '',
+            content_text:
+              '【工业和信息化部：将建立保持制造业合理比重投入机制】从今天（12月26日）在北京举行的全国工业和信息化工作会议上了解到，2027年将加快发展新一代智能制造。',
+            uri: 'https://wallstreetcn.com/livenews/3221182',
+            display_time: 1798264948,
+          },
+          {
+            id: 3221183,
+            title: '工业和信息化部：将建立保持制造业合理比重投入机制',
+            content_text: '工业和信息化部：将建立保持制造业合理比重投入机制',
+            uri: 'https://wallstreetcn.com/livenews/3221183',
+            display_time: 1798264957,
+          },
+          {
+            id: 3221184,
+            title: '',
+            content_text: '【快讯】央行今日开展1000亿元逆回购操作。',
+            uri: 'https://wallstreetcn.com/livenews/3221184',
+            display_time: 1798264960,
+          },
+        ],
+      },
+    };
+
+    const parsed = parseWallstreetCNLiveItems(payload, wscnFeed);
+    expect(parsed).toHaveLength(3);
+    expect(parsed[0]).toMatchObject({
+      externalId: 'wscn:3221182',
+      title: '工业和信息化部：将建立保持制造业合理比重投入机制',
+      content: expect.stringContaining('从今天（12月26日）在北京举行的全国工业和信息化工作会议上了解到'),
+    });
+    expect(parsed[1]?.title).toBe('工业和信息化部：将建立保持制造业合理比重投入机制');
+    // Short boilerplate prefix tags like 【快讯】 must not become the headline
+    expect(parsed[2]?.title).toBe('【快讯】央行今日开展1000亿元逆回购操作。');
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(payload), { status: 200 }));
+    const deduped = await fetchGlobalMediaNews(undefined, [wscnFeed]);
+    expect(deduped).toHaveLength(2);
+    expect(deduped.map(item => item.externalId)).toEqual(['wscn:3221184', 'wscn:3221182']);
+  });
+
+  it('drops bare numeric fragments and untitled chart captions from WallstreetCN Live while keeping valid flashes', () => {
+    const feed: GlobalMediaFeedConfig = {
+      id: 'wscn_test',
+      source: 'wallstreetcn',
+      sourceTier: 'tier1',
+      url: 'https://api.example.com/wscn',
+      format: 'wscn_json',
+      defaultMarket: 'macro',
+      limit: 10,
+    };
+
+    const items = parseWallstreetCNLiveItems(
+      {
+        data: {
+          items: [
+            { id: 3218148, title: '', content_text: '韩国 83.5%。', display_time: 1797439000 },
+            { id: 3218149, title: '', content_text: '中国即将发行或正在发行的地方政府债', display_time: 1797439000 },
+            { id: 3218147, title: '', content_text: '韩国12月进口20天同比 27.8%，前值 39.4%。', display_time: 1797439000 },
+            { id: 3218144, title: '', content_text: '石四药集团：阿奇霉素通过欧盟CEP认证。', display_time: 1797439000 },
+          ],
+        },
+      },
+      feed,
+    );
+
+    expect(items.map(i => i.externalId)).toEqual(['wscn:3218147', 'wscn:3218144']);
+  });
+
+  it('drops Reuters quote-page stubs and bare company stubs from Google News RSS', () => {
+    const reutersFeed: GlobalMediaFeedConfig = {
+      id: 'reuters_test',
+      source: 'reuters',
+      sourceTier: 'tier1',
+      url: 'https://news.google.com/rss/search?q=site:reuters.com',
+      format: 'rss',
+      defaultMarket: 'us',
+      limit: 10,
+      stripPublisherSuffix: /\s+[-–—]\s+Reuters\s*$/i,
+    };
+
+    const xml = rssDoc(
+      rssItem('BNP Paribas SA (BNPP.PA) | Stock Price & Latest News - Reuters', 'https://news.google.com/rss/articles/bnpp', {
+        description: 'BNP Paribas SA (BNPP.PA) | Stock Price & Latest News Reuters',
+      }),
+      rssItem('Allianz SE (ALVG.DE) | Stock Price & Latest News - Reuters', 'https://news.google.com/rss/articles/alvg', {
+        description: 'Allianz SE (ALVG.DE) | Stock Price & Latest News Reuters',
+      }),
+      rssItem('Wuxi Biologics Cayman Inc - Reuters', 'https://news.google.com/rss/articles/wuxi', {
+        description: 'Wuxi Biologics Cayman Inc Reuters',
+      }),
+      rssItem('Fed holds rates steady as inflation cools - Reuters', 'https://news.google.com/rss/articles/fed-hold'),
+    );
+
+    const items = parseGlobalMediaRssItems(xml, reutersFeed);
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe('Fed holds rates steady as inflation cools');
+  });
+
+  it('drops bare exchange-suffixed ticker stubs, quote pages, and Google News topic stubs from RSS', () => {
+    const reutersGoogleFeed: GlobalMediaFeedConfig = {
+      id: 'reuters_markets_test',
+      source: 'reuters',
+      sourceTier: 'tier1',
+      url: 'https://news.google.com/rss/search?q=site:reuters.com',
+      format: 'rss',
+      defaultMarket: 'macro',
+      limit: 10,
+      stripPublisherSuffix: /\s+[-–—]\s+Reuters\s*$/i,
+    };
+
+    const xml = rssDoc(
+      rssItem('BKBG.D - Reuters', 'https://news.google.com/rss/articles/bkbg', {
+        description: 'BKBG.D &nbsp;&nbsp; Reuters',
+      }),
+      rssItem('JPMm.BA - Reuters', 'https://news.google.com/rss/articles/jpmm', {
+        description: 'JPMm.BA &nbsp;&nbsp; Reuters',
+      }),
+      rssItem('SKCSyF - Reuters', 'https://news.google.com/rss/articles/skcs', {
+        description: 'SKCSy.F &nbsp;&nbsp; Reuters',
+      }),
+      rssItem('Bank Pan Indonesia Tbk PT (PNBN.F) | Stock Price & Latest News - Reuters', 'https://news.google.com/rss/articles/pnbn', {
+        description: 'Bank Pan Indonesia Tbk PT (PNBN.F) | Stock Price & Latest News &nbsp;&nbsp; Reuters',
+      }),
+      rssItem('Latest from CNBC - CNBC', 'https://news.google.com/rss/articles/cnbc-latest', {
+        description: 'Latest from CNBC &nbsp;&nbsp; CNBC',
+      }),
+      rssItem('Medicaid - CNBC', 'https://news.google.com/rss/articles/medicaid', {
+        description: 'Medicaid &nbsp;&nbsp; CNBC',
+      }),
+      rssItem('Fed holds rates steady as inflation cools - Reuters', 'https://news.google.com/rss/articles/fed-hold', {
+        description: 'Fed holds rates steady as inflation cools &nbsp;&nbsp; Reuters',
+      }),
+    );
+
+    const items = parseGlobalMediaRssItems(xml, reutersGoogleFeed);
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe('Fed holds rates steady as inflation cools');
   });
 });

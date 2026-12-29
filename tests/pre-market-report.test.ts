@@ -233,7 +233,7 @@ describe('pre-market market analysis report', () => {
     expect(report.summaryText).toContain('宏观综合体制：温和扩张');
   });
 
-  test('scheduler pushes only to eligible users with market enabled and deduplicates via Redis', async () => {
+  test('scheduler pushes only to eligible non-synthetic users with market enabled and deduplicates via Redis', async () => {
     const users = [
       {
         id: 'u1',
@@ -250,6 +250,18 @@ describe('pre-market market analysis report', () => {
       {
         id: 'u3', isActive: true, notificationChannels: ['feishu'],
         notificationPreferences: { events: { preMarket: false } },
+      },
+      {
+        id: 'u-bt',
+        discordUserId: 'paper-bt-weekly-momentum',
+        isActive: true,
+        notificationChannels: ['discord'],
+      },
+      {
+        id: 'u-test',
+        discordUserId: 'test_user_123',
+        isActive: true,
+        notificationChannels: ['discord'],
       },
     ];
     mockGetAllUsers.mockResolvedValue(users);
@@ -308,5 +320,53 @@ describe('pre-market market analysis report', () => {
     expect(mockPushNotification).not.toHaveBeenCalled();
     const [key, owner] = mockRedisSet.mock.calls[0];
     expect(redisClient.eval).toHaveBeenCalledWith(expect.any(String), { keys: [key], arguments: [owner, 'release'] });
+  });
+
+  test('does not duplicate 前值 prefix when macro-lei indicator prev already includes it', async () => {
+    const macro = sampleMacro();
+    macro.indicators = [
+      {
+        ...macro.indicators[0],
+        id: 'nfp',
+        cat: 'labor',
+        name: '非农就业人数（NFP）',
+        value: '-6K',
+        prev: '前值 +144K',
+        badge: '就业走弱',
+      },
+      {
+        ...macro.indicators[1],
+        id: 't10y2y',
+        cat: 'market',
+        name: '10Y-2Y 美债利差',
+        value: '+0.32%',
+        prev: '0.28%',
+        badge: '正斜率',
+      },
+      {
+        ...macro.indicators[0],
+        id: 'hkma_agg',
+        cat: 'global_liquidity',
+        name: '香港银行总结余',
+        value: '450亿港元',
+        prev: '   ',
+        badge: '稳定',
+      },
+    ];
+    mockGetMacroLeiOverview.mockResolvedValueOnce(macro);
+
+    const report = await buildPreMarketReport({
+      market: 'hk',
+      now: new Date('2026-12-28T01:00:00.000Z'),
+      skipAI: true,
+    });
+
+    const macroSection = report.sections.find(sec => sec.id === 'macro');
+    expect(macroSection).toBeDefined();
+    const joined = macroSection!.items.join('\n');
+    expect(joined).not.toContain('前值 前值');
+    expect(joined).toContain('非农就业人数（NFP）：-6K（前值 +144K · 就业走弱）');
+    expect(joined).toContain('10Y-2Y 美债利差：+0.32%（前值 0.28% · 正斜率）');
+    expect(joined).toContain('香港银行总结余：450亿港元（前值 暂无 · 稳定）');
   });
 });

@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from '../../../utils/http';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { canonicalizeNewsUrl, parseRSSItems, sanitizeRssContent } from '../utils/rss';
 import { SourceCooldownStore, TtlSingleFlightCache } from '../utils/cooldown';
 import { config } from '../../../config';
 import { logger } from '../../../utils/logger';
@@ -159,7 +159,7 @@ async function fetchRSSFeed(
         source,
         externalId: canonicalUrl || title,
         title,
-        content: description || undefined,
+        content: sanitizeRssContent(description, title),
         url: canonicalUrl || undefined,
         market: 'btc',
         symbols: ['BTC'],

@@ -2,7 +2,17 @@ import { proxyAwareFetch } from '../../../utils/http';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { logger } from '../../../utils/logger';
-import { canonicalizeNewsUrl, parseRSSItems } from '../utils/rss';
+import { isQuoteOrSectionStub } from '../quality-filter';
+import { canonicalizeNewsUrl, isGoogleNewsEntityStub, normalizeRssComparableText, parseRSSItems, sanitizeRssContent } from '../utils/rss';
+import { parseRetryAfterMs } from '../utils/rss-feed-cache';
+import {
+  isGoogleNewsCoolingDown,
+  isGoogleNewsUrl,
+  recordGoogleNewsRateLimit,
+  recordGoogleNewsSuccess,
+  resetGoogleNewsThrottleForTests,
+  runWithGoogleNewsThrottle,
+} from '../utils/google-news-throttle';
 
 const FEEDS = [
   { section: 'markets', query: 'markets OR stocks' },
@@ -26,37 +36,11 @@ const feedInFlight = new Map<string, Promise<Partial<NewsItem>[]>>();
 export function resetBloombergFeedCache(): void {
   feedCache.clear();
   feedInFlight.clear();
+  resetGoogleNewsThrottleForTests();
 }
 
 export function canonicalizeBloombergUrl(rawUrl: string): string {
   return canonicalizeNewsUrl(rawUrl);
-}
-
-function normalizeTitleKey(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/['"`“”‘’]/g, '')
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, ' ')
-    .trim();
-}
-
-function sanitizeGoogleFallbackContent(description: string, headline: string): string | undefined {
-  if (!description.trim()) return undefined;
-  const plain = description
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!plain) return undefined;
-  const isGoogleStub = /https?:\/\/news\.google\.com\//i.test(description);
-  const plainWithoutPublisher = plain.replace(/\s*Bloomberg(?:\.com)?\s*$/i, '').trim();
-  if (
-    isGoogleStub &&
-    (!plainWithoutPublisher || normalizeTitleKey(plainWithoutPublisher) === normalizeTitleKey(headline))
-  ) {
-    return undefined;
-  }
-  return plain;
 }
 
 const SYMBOL_PATTERNS: [string, RegExp][] = [
@@ -109,9 +93,13 @@ export function extractBloombergSymbols(title: string, content = ''): string[] {
   return SYMBOL_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([symbol]) => symbol);
 }
 
-async function fetchFeed(url: string, section: string, isGoogleFallback: boolean): Promise<Partial<NewsItem>[]> {
+async function fetchFeed(url: string, section: string, isGoogleFallback = false): Promise<Partial<NewsItem>[]> {
   const now = Date.now();
   const cached = feedCache.get(url);
+  const isGoogle = isGoogleFallback || isGoogleNewsUrl(url);
+  if (isGoogle && isGoogleNewsCoolingDown(now)) {
+    return cached?.items ?? [];
+  }
   if (cached) {
     if (cached.backoffUntil > now) return cached.items;
     if (cached.fetchedAt > 0 && now - cached.fetchedAt < FEED_CACHE_TTL_MS) return cached.items;
@@ -122,31 +110,51 @@ async function fetchFeed(url: string, section: string, isGoogleFallback: boolean
 
   const task = (async () => {
     try {
-      const response = await proxyAwareFetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          'Accept': 'application/rss+xml, application/xml, text/xml, */*',
-        },
-        signal: AbortSignal.timeout(12000),
-      });
+      const throttled = await runWithGoogleNewsThrottle(url, () =>
+        proxyAwareFetch(url, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'Accept': 'application/rss+xml, application/xml, text/xml, */*',
+          },
+          signal: AbortSignal.timeout(12000),
+        }),
+      );
+      if (throttled.skipped) {
+        return cached?.items ?? [];
+      }
+      const response = throttled.value;
       if (!response.ok) {
         const isRateLimit = response.status === 429 || response.status === 403;
+        const retryAfterHeader =
+          typeof response.headers?.get === 'function' ? response.headers.get('retry-after') : null;
+        const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+        let backoffUntil = Date.now() + Math.max(isRateLimit ? RATE_LIMIT_BACKOFF_MS : ERROR_BACKOFF_MS, retryAfterMs ?? 0);
+        if (isRateLimit && isGoogle) {
+          const sharedUntil = recordGoogleNewsRateLimit({ retryAfterMs: retryAfterMs ?? undefined });
+          if (sharedUntil > backoffUntil) {
+            backoffUntil = sharedUntil;
+          }
+        }
         feedCache.set(url, {
           items: cached?.items ?? [],
           fetchedAt: cached?.fetchedAt ?? 0,
-          backoffUntil: Date.now() + (isRateLimit ? RATE_LIMIT_BACKOFF_MS : ERROR_BACKOFF_MS),
+          backoffUntil,
         });
         throw new Error(`HTTP ${response.status}`);
       }
 
-      const parsed = parseRSSItems(await response.text()).map(({ title, link, description, publishedAt }) => {
-        const headline = title.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '');
+      const parsed = parseRSSItems(await response.text()).flatMap(({ title, link, description, publishedAt }) => {
+        const headline = title.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '').trim();
         const cleanUrl = canonicalizeBloombergUrl(link);
-        const content = isGoogleFallback
-          ? sanitizeGoogleFallbackContent(description, headline)
-          : (description || undefined);
+        const content = sanitizeRssContent(description, headline);
+        if (
+          isQuoteOrSectionStub({ title: headline, content, url: cleanUrl, source: 'bloomberg' })
+          || (isGoogleFallback && isGoogleNewsEntityStub(headline, content))
+        ) {
+          return [];
+        }
         const market = classifyBloombergMarket(headline, content ?? '', section);
-        return {
+        return [{
           source: 'bloomberg',
           externalId: cleanUrl,
           title: headline,
@@ -157,9 +165,12 @@ async function fetchFeed(url: string, section: string, isGoogleFallback: boolean
           triggerType: 'news' as const,
           aiProcessed: false,
           publishedAt,
-        };
+        }];
       });
 
+      if (isGoogle) {
+        recordGoogleNewsSuccess();
+      }
       if (parsed.length === 0) {
         feedCache.set(url, {
           items: cached?.items ?? [],
@@ -201,7 +212,7 @@ async function fetchFeed(url: string, section: string, isGoogleFallback: boolean
  */
 export async function fetchBloombergNews(market?: Market): Promise<Partial<NewsItem>[]> {
   const batches = await Promise.all(FEEDS.map(async ({ section, query }) => {
-    const direct = await fetchFeed(`https://feeds.bloomberg.com/${section}/news.rss`, section, false);
+    const direct = await fetchFeed(`https://feeds.bloomberg.com/${section}/news.rss`, section);
     if (direct.length > 0) return direct.map(item => ({ item, isFallback: false }));
 
     const search = encodeURIComponent(`site:bloomberg.com (${query}) when:1d`);
@@ -226,7 +237,7 @@ export async function fetchBloombergNews(market?: Market): Promise<Partial<NewsI
   const deduped: Array<{ item: Partial<NewsItem>; isFallback: boolean }> = [];
   for (const entry of orderedForDedup) {
     const { item } = entry;
-    const titleKey = item.title ? normalizeTitleKey(item.title) : '';
+    const titleKey = item.title ? normalizeRssComparableText(item.title) : '';
     const keys = [
       item.url ? `url:${item.url}` : '',
       titleKey ? `title:${titleKey}` : '',

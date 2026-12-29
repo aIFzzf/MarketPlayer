@@ -261,6 +261,12 @@ export interface DualSleeveOrderResult {
   status: DualSleeveStatus;
 }
 
+export interface PersistedDualSleeveAutoConfig {
+  running: boolean;
+  shortTermIntervalSeconds: number;
+  longTermIntervalSeconds: number;
+}
+
 export interface PersistedDualSleeveState {
   holdings: {
     long_term: InternalPositionMeta[];
@@ -277,12 +283,19 @@ export interface PersistedDualSleeveState {
   macroRegime: MacroRegimeSnapshot | null;
   lastDiscovered: DiscoveredCandidate[];
   recentActions: DualSleeveAction[];
+  auto?: PersistedDualSleeveAutoConfig;
+}
+
+export interface DualSleeveAutoUserEntry {
+  userId: string;
+  auto: PersistedDualSleeveAutoConfig;
 }
 
 export interface DualSleeveStateStore {
   load(userId: string): Promise<PersistedDualSleeveState | null>;
   save(userId: string, state: PersistedDualSleeveState): Promise<void>;
   delete?(userId: string): Promise<void>;
+  listAutoEnabledUsers?(): Promise<DualSleeveAutoUserEntry[]>;
 }
 
 export class InMemoryDualSleeveStateStore implements DualSleeveStateStore {
@@ -299,6 +312,16 @@ export class InMemoryDualSleeveStateStore implements DualSleeveStateStore {
 
   async delete(userId: string): Promise<void> {
     this.store.delete(userId);
+  }
+
+  async listAutoEnabledUsers(): Promise<DualSleeveAutoUserEntry[]> {
+    const entries: DualSleeveAutoUserEntry[] = [];
+    for (const [userId, state] of this.store.entries()) {
+      if (state.auto?.running) {
+        entries.push({ userId, auto: structuredClone(state.auto) });
+      }
+    }
+    return entries;
   }
 }
 
@@ -373,6 +396,41 @@ export class PostgresDualSleeveStateStore implements DualSleeveStateStore {
       // Ignore fallback cleanup error
     }
   }
+
+  async listAutoEnabledUsers(): Promise<DualSleeveAutoUserEntry[]> {
+    const ready = await this.ensureTable();
+    if (!ready) return this.fallback.listAutoEnabledUsers();
+    try {
+      const { query } = await import('../../db/postgres');
+      const rows = await query<{ userId: string; auto: Partial<PersistedDualSleeveAutoConfig> | null }>(
+        `SELECT user_id AS "userId", state->'auto' AS auto
+         FROM paper_dual_sleeve_state
+         WHERE COALESCE((state->'auto'->>'running')::boolean, false) = true`,
+      );
+      const entries: DualSleeveAutoUserEntry[] = [];
+      for (const row of rows) {
+        if (!row.userId || !row.auto?.running) continue;
+        const shortTermIntervalSeconds = Number(row.auto.shortTermIntervalSeconds);
+        const longTermIntervalSeconds = Number(row.auto.longTermIntervalSeconds);
+        entries.push({
+          userId: row.userId,
+          auto: {
+            running: true,
+            shortTermIntervalSeconds: Number.isFinite(shortTermIntervalSeconds) && shortTermIntervalSeconds >= 10
+              ? Math.floor(shortTermIntervalSeconds)
+              : DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
+            longTermIntervalSeconds: Number.isFinite(longTermIntervalSeconds) && longTermIntervalSeconds >= 10
+              ? Math.floor(longTermIntervalSeconds)
+              : DEFAULT_LONG_TERM_INTERVAL_SECONDS,
+          },
+        });
+      }
+      return entries;
+    } catch (error) {
+      logger.debug(`Dual-sleeve auto user lookup fell back to memory: ${error instanceof Error ? error.message : 'unavailable'}`);
+      return this.fallback.listAutoEnabledUsers();
+    }
+  }
 }
 
 export interface DualSleeveDependencies {
@@ -404,6 +462,7 @@ interface InternalPositionMeta {
 interface UserSleeveState {
   hydrated: boolean;
   running: boolean;
+  autoEnabled: boolean;
   intervalSeconds: number;
   shortTermIntervalSeconds: number;
   longTermIntervalSeconds: number;
@@ -1037,6 +1096,7 @@ export class DualSleevePaperEngine {
       state = {
         hydrated: false,
         running: false,
+        autoEnabled: false,
         intervalSeconds: DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
         shortTermIntervalSeconds: DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
         longTermIntervalSeconds: DEFAULT_LONG_TERM_INTERVAL_SECONDS,
@@ -1090,6 +1150,11 @@ export class DualSleevePaperEngine {
       macroRegime: state.macroRegime ? structuredClone(state.macroRegime) : null,
       lastDiscovered: structuredClone(state.lastDiscovered),
       recentActions: structuredClone(state.recentActions),
+      auto: {
+        running: state.autoEnabled,
+        shortTermIntervalSeconds: state.shortTermIntervalSeconds,
+        longTermIntervalSeconds: state.longTermIntervalSeconds,
+      },
     };
   }
 
@@ -1175,6 +1240,18 @@ export class DualSleevePaperEngine {
         state.macroRegime = persisted.macroRegime ?? null;
         state.lastDiscovered = Array.isArray(persisted.lastDiscovered) ? persisted.lastDiscovered : [];
         state.recentActions = Array.isArray(persisted.recentActions) ? persisted.recentActions : [];
+        if (persisted.auto) {
+          state.autoEnabled = persisted.auto.running === true;
+          const persistedShort = Number(persisted.auto.shortTermIntervalSeconds);
+          const persistedLong = Number(persisted.auto.longTermIntervalSeconds);
+          if (Number.isFinite(persistedShort) && persistedShort >= 10) {
+            state.shortTermIntervalSeconds = Math.floor(persistedShort);
+            state.intervalSeconds = state.shortTermIntervalSeconds;
+          }
+          if (Number.isFinite(persistedLong) && persistedLong >= 10) {
+            state.longTermIntervalSeconds = Math.floor(persistedLong);
+          }
+        }
       }
       state.hydrated = true;
     }
@@ -2441,6 +2518,7 @@ export class DualSleevePaperEngine {
   async startAuto(
     userId: string,
     intervalOrOptions: number | DualSleeveAutoStartInput = DEFAULT_SHORT_TERM_INTERVAL_SECONDS,
+    options: { persist?: boolean } = {},
   ): Promise<DualSleeveStatus> {
     const raw = typeof intervalOrOptions === 'number'
       ? { intervalSeconds: intervalOrOptions }
@@ -2452,6 +2530,7 @@ export class DualSleevePaperEngine {
     const { state } = await this.hydrateUserState(userId);
     this.clearAutoTimers(state);
     const nowMs = this.deps.now().getTime();
+    state.autoEnabled = true;
     state.running = true;
     state.intervalSeconds = shortTermSeconds;
     state.shortTermIntervalSeconds = shortTermSeconds;
@@ -2460,6 +2539,7 @@ export class DualSleevePaperEngine {
     state.nextLongTermRunAt = new Date(nowMs + longTermSeconds * 1000).toISOString();
 
     state.timer = setInterval(() => {
+      if (!state.running) return;
       state.nextShortTermRunAt = new Date(this.deps.now().getTime() + shortTermSeconds * 1000).toISOString();
       void this.runCycle(userId, { scope: 'short_term' }).catch(error => {
         logger.warn(`Dual-sleeve short-term auto paper cycle failed for ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`);
@@ -2468,6 +2548,7 @@ export class DualSleevePaperEngine {
     state.timer.unref?.();
 
     state.longTermTimer = setInterval(() => {
+      if (!state.running) return;
       state.nextLongTermRunAt = new Date(this.deps.now().getTime() + longTermSeconds * 1000).toISOString();
       void this.runCycle(userId, { scope: 'long_term' }).catch(error => {
         logger.warn(`Dual-sleeve long-term auto paper cycle failed for ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`);
@@ -2475,18 +2556,60 @@ export class DualSleevePaperEngine {
     }, longTermSeconds * 1000);
     state.longTermTimer.unref?.();
 
+    if (options.persist !== false) {
+      await this.persistUserState(userId, state);
+    }
+
     return this.getStatus(userId);
   }
 
   async stopAuto(userId: string): Promise<DualSleeveStatus> {
     const { state } = await this.hydrateUserState(userId);
     this.clearAutoTimers(state);
+    state.autoEnabled = false;
+    await this.persistUserState(userId, state);
     return this.getStatus(userId);
+  }
+
+  async restoreAutoUsers(): Promise<string[]> {
+    const entries = await this.deps.stateStore.listAutoEnabledUsers?.() ?? [];
+    const restored: string[] = [];
+    for (const { userId, auto } of entries) {
+      if (!auto?.running) continue;
+      if (this.states.get(userId)?.running) {
+        restored.push(userId);
+        continue;
+      }
+      try {
+        await this.startAuto(
+          userId,
+          {
+            shortTermIntervalSeconds: auto.shortTermIntervalSeconds,
+            longTermIntervalSeconds: auto.longTermIntervalSeconds,
+          },
+          { persist: false },
+        );
+        restored.push(userId);
+      } catch (error) {
+        logger.warn(`Failed to restore dual-sleeve auto paper for ${userId}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      }
+    }
+    return restored;
   }
 
   stopAll(): void {
     for (const state of this.states.values()) {
       this.clearAutoTimers(state);
+    }
+  }
+
+  async drainAll(): Promise<void> {
+    this.stopAll();
+    const inFlight = [...this.states.values()]
+      .map(state => state.inFlightPromise)
+      .filter((promise): promise is Promise<DualSleeveStatus> => promise !== null);
+    if (inFlight.length > 0) {
+      await Promise.allSettled(inFlight);
     }
   }
 
@@ -2533,4 +2656,12 @@ export function startDualSleeveAutoPaper(
 
 export function stopDualSleeveAutoPaper(userId: string): Promise<DualSleeveStatus> {
   return dualSleevePaperEngine.stopAuto(userId);
+}
+
+export function restoreDualSleeveAutoPaper(): Promise<string[]> {
+  return dualSleevePaperEngine.restoreAutoUsers();
+}
+
+export function stopAllDualSleeveAutoPaper(): Promise<void> {
+  return dualSleevePaperEngine.drainAll();
 }

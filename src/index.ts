@@ -20,6 +20,7 @@ import { startPreMarketSchedulers, drainPreMarketSchedulers } from './services/s
 import { startWeeklyEventsScheduler, drainWeeklyEventsScheduler } from './services/scheduler/weekly-events';
 import { startQuantTrainerScheduler, drainQuantTrainerScheduler } from './services/scheduler/quant-trainer-scheduler';
 import { drainLoopJobs } from './services/quant/loop-job-manager';
+import { restoreDualSleeveAutoPaper, stopAllDualSleeveAutoPaper } from './services/quant/dual-sleeve-paper';
 import { logger } from './utils/logger';
 import { config } from './config';
 import { slTpEngine } from './services/sl-tp/engine';
@@ -100,6 +101,15 @@ export async function bootstrap() {
       mcpServer = await startMCPServer(mcpPort);
     }
 
+    // 9. 恢复持久化开启的双轨模拟盘自动运行任务
+    const restoredDualSleeveUsers = await restoreDualSleeveAutoPaper().catch((error: unknown) => {
+      logger.warn(`Failed to restore dual-sleeve auto paper users: ${error instanceof Error ? error.message : String(error)}`);
+      return [] as string[];
+    });
+    if (restoredDualSleeveUsers.length > 0) {
+      logger.info(`Restored dual-sleeve auto paper for ${restoredDualSleeveUsers.length} user(s)`);
+    }
+
     logger.info('MarketPlayer started successfully');
     
     // 优雅关闭
@@ -146,6 +156,7 @@ export function shutdown(): Promise<void> {
     await close('weekly events scheduler', () => drainWeeklyEventsScheduler());
     await close('quant trainer scheduler', () => drainQuantTrainerScheduler());
     await close('quant background loop jobs', () => drainLoopJobs());
+    await close('dual-sleeve auto paper', () => stopAllDualSleeveAutoPaper());
     const closingHttp = close('HTTP server', () => closeServer(apiServer.httpServer));
     const closingMcp = close('MCP server', () => closeServer(mcpServer));
     await close('WebSocket hub', () => apiServer.webSocketHub.shutdown());
@@ -167,27 +178,66 @@ export function shutdown(): Promise<void> {
   return shutdownPromise;
 }
 
-const TRANSIENT_SOCKET_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+const TRANSIENT_SOCKET_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNABORTED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
 
-function isTransientNetworkError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
+const TRANSIENT_NETWORK_MESSAGE_RE =
+  /socket disconnected before secure TLS|ECONNRESET|socket hang up|Opening handshake has timed out|WebSocket was closed before the connection was established|Unexpected server response: 5\d\d/i;
+
+/** Returns true for recoverable socket, TLS, or WebSocket handshake errors. */
+export function isTransientNetworkError(error: unknown, seen = new Set<unknown>()): boolean {
+  if (!error || typeof error !== 'object' || seen.has(error)) return false;
+  seen.add(error);
+
   const code = (error as { code?: unknown }).code;
   if (typeof code === 'string' && TRANSIENT_SOCKET_CODES.has(code)) return true;
+
   const message = (error as { message?: unknown }).message;
-  return typeof message === 'string' && /socket disconnected before secure TLS|ECONNRESET|socket hang up/i.test(message);
+  if (typeof message === 'string' && TRANSIENT_NETWORK_MESSAGE_RE.test(message)) return true;
+
+  const cause = (error as { cause?: unknown }).cause;
+  if (cause !== undefined && isTransientNetworkError(cause, seen)) return true;
+
+  const nestedErrors = (error as { errors?: unknown }).errors;
+  if (
+    Array.isArray(nestedErrors)
+    && nestedErrors.length > 0
+    && nestedErrors.every(item => isTransientNetworkError(item, seen))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/** Handles process-level uncaught exceptions, keeping the server alive on transient network faults. */
+export function handleUncaughtException(error: Error): boolean {
+  if (isTransientNetworkError(error)) {
+    logger.warn(`Recovered from transient uncaught network error: ${error.message}`, {
+      code: (error as { code?: unknown }).code,
+      host: (error as { host?: unknown }).host,
+    });
+    return true;
+  }
+  logger.error('Fatal uncaughtException, shutting down:', error);
+  process.exit(1);
+  return false;
 }
 
 if (require.main === module) {
   process.on('uncaughtException', (error) => {
-    if (isTransientNetworkError(error)) {
-      logger.warn(`Recovered from transient uncaught network error: ${error.message}`, {
-        code: (error as { code?: unknown }).code,
-        host: (error as { host?: unknown }).host,
-      });
-      return;
-    }
-    logger.error('Fatal uncaughtException, shutting down:', error);
-    process.exit(1);
+    handleUncaughtException(error);
   });
   process.on('unhandledRejection', (reason) => {
     logger.warn(`Unhandled promise rejection: ${reason instanceof Error ? reason.message : String(reason)}`);

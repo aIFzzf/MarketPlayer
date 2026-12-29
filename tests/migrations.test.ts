@@ -90,6 +90,16 @@ describe('migration runner', () => {
     expect(statements().at(-1)).toBe('ROLLBACK');
     expect(validatePreMarket).not.toHaveBeenCalled();
   });
+
+  it('ships 024_pre_market_reports.sql on disk with idempotent pre-market tables', () => {
+    const sql = fs.readFileSync(path.join(directory, '024_pre_market_reports.sql'), 'utf8');
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS pre_market_settings');
+    expect(sql).toContain('CREATE TABLE IF NOT EXISTS pre_market_reports');
+    expect(sql).toContain('CREATE INDEX IF NOT EXISTS idx_pre_market_reports_user_market_created');
+    for (const col of ['enabled_markets', 'strategy_prompt', 'hk_prompt', 'us_prompt', 'report_date', 'ai_status', 'ai_model', 'summary_text', 'payload']) {
+      expect(sql).toContain(col);
+    }
+  });
 });
 
 describe('Q01/Q04 artifact checks', () => {
