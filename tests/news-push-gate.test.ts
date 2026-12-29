@@ -382,6 +382,46 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Major investments distinguish committed amounts from target valuations', () => {
+  it('blocks the SCMP story about Zheng Qinwen investing in a billion-dollar startup', () => {
+    const scored = scoreNewsImportance({
+      source: 'scmp',
+      market: 'hk',
+      title: '中国网球明星郑勤文投资 10 亿美元人工智能初创公司，斩获王牌',
+      content: 'A venture capital platform linked to the family of tennis ace Zheng Qinwen has invested in a high-flying AI start-up',
+      url: 'https://www.scmp.com/business/china-business/article/3379641/chinese-tennis-star-zheng-qinwen-hits-ace-investment-us1b-ai-start',
+    });
+    expect(scored.pushEligible).toBe(false);
+  });
+
+  it.each([
+    'Chinese tennis star Zheng Qinwen hits ace with investment in US$1B AI start-up',
+    'Venture fund invests in $1 billion AI startup',
+    'Family office invests in a $2B unicorn',
+    'Fund announces investment in a US$1B software company',
+    '某家族办公室投资10亿美元估值AI初创公司',
+    '某机构投资20亿美元独角兽企业',
+    '某基金投资15亿美元半导体初创公司',
+    'Fund invests $5 million in a $2 billion AI startup',
+  ])('blocks target valuations in "%s"', title => {
+    expect(scoreNewsImportance({ source: 'scmp', market: 'hk', title }).pushEligible).toBe(false);
+  });
+
+  it.each([
+    '台积电投资100亿美元在美国建厂',
+    '微软宣布向AI数据中心投资100亿美元',
+    'Amazon to invest $10 billion in AI data centers',
+    'Nvidia invests $2 billion in AI startup CoreWeave',
+    '某财团宣布投资15亿美元建设半导体工厂',
+    '英伟达投资20亿美元入股人工智能初创公司',
+    'Fund invests $2 billion in a $10 billion AI startup',
+  ])('promotes the disclosed commitment in "%s"', title => {
+    const scored = scoreNewsImportance({ source: 'reuters', market: 'us', title });
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {

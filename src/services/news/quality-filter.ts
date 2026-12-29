@@ -217,6 +217,17 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
+// "invests in a $2B startup" and "投资20亿美元初创公司" describe the target.
+// An intervening action such as 入股 or 建设 instead signals how the money will be spent.
+const EN_TARGET_VALUATION_RE = /\b(?:in|into)\s+(?:(?:an?|the)\s+)?(?:us\$|\$|usd\s*)?\d+(?:\.\d+)?\s*(?:billion|bn|b)\b(?:\s+(?!(?:investment|in|into)\b)[a-z-]+){0,4}\s+(?:start[- ]?up|unicorn|company|firm)\b/gi;
+const ZH_TARGET_VALUATION_RE = /投资\s*\d+(?:\.\d+)?\s*亿美元\s*(?:估值|(?!(?:在|向|用于|投向|入股|收购|建设|建厂|设立|成立|支持))[\p{Script=Han}a-z]{0,10}\s*(?:初创公司|初创企业|独角兽|公司|企业))/giu;
+
+function hasOnlyTargetValuation(text: string): boolean {
+  // Preserve a separate large commitment, e.g. "invests $1B in a $2B startup".
+  const remaining = text.replace(EN_TARGET_VALUATION_RE, ' ').replace(ZH_TARGET_VALUATION_RE, ' ');
+  return remaining !== text && parseDollarSizeMillions(remaining) < 1000;
+}
+
 const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
 
 function hasMajorPriceMove5Pct(text: string): boolean {
@@ -405,7 +416,8 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const majorCapexInvestment = hasBigSize
     && !sovereignInvestmentPledge
     && (/\binvest(?:s|ed|ing|ment)?\b|投资|建厂/i.test(text))
-    && (/\b(?:to\s+invest|invests?|announces?|commits?|plans?\s+to\s+build)\b|向.{0,24}投资|宣布.{0,12}投资|投资\s*\d/i.test(text));
+    && (/\b(?:to\s+invest|invests?|announces?|commits?|plans?\s+to\s+build)\b|向.{0,24}投资|宣布.{0,12}投资|投资\s*\d/i.test(text))
+    && !hasOnlyTargetValuation(text);
   if (majorCapexInvestment) {
     return {
       category: 'corporate_catalyst',
