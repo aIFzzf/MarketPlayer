@@ -26,7 +26,7 @@ export function extractBracketedLeadHeadline(rawText: string): string | null {
 }
 
 // Trailing outlet/publisher suffixes common in Google News, Yahoo, and syndicated RSS feeds.
-const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo!?\s+finance(?:\s+(?:canada|uk|u\.?k\.?|australia|singapore|india|hk|hong\s+kong))?|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|wral|pbs(?:\s+news(?:\s*hour)?)?|us\s*news(?:\s*(?:&|and)\s*world\s*report)?|fxstreet|fx\s*news\s*group|路透社?|路透中文网|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|密苏里州|《?南华早报》?|《?联合早报》?|《?日经亚洲》?|美国新闻与世界报道|雅虎财经|《?巴伦周刊》?)\s*$/iu;
+const KNOWN_PUBLISHER_TAIL_RE = /\s+(?:[-–—|｜])\s+(?:reuters|bloomberg(?:\.com)?|cnbc|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei|scmp|ap|associated\s+press|barron'?s|yahoo!?\s+finance(?:\s+(?:canada|uk|u\.?k\.?|australia|singapore|india|hk|hong\s+kong))?|seeking\s+alpha|motley\s+fool|tradingview|facebook|wetm|whdh|news4jax|boston\s+herald|press\s+democrat|the\s+herald\s+journal|scranton\s+times[- ]tribune|miami\s+herald|wral|pbs(?:\s+news(?:\s*hour)?)?|us\s*news(?:\s*(?:&|and)\s*world\s*report)?|fxstreet|fx\s*news\s*group|路透社?|路透中文网|彭博社?|华尔街日报|金融时报|市场观察|财联社|华尔街见闻|迈阿密先驱报|密苏里州|《?南华早报》?|《?联合早报》?|《?日经亚洲》?|美国新闻与世界报道|雅虎财经|《?巴伦周刊》?)\s*$/iu;
 const PIPE_COMMENT_TAIL_RE = /\s*[|｜]\s*(?:通过\s+ANC\s*24\/7.*|links?\s+to\s+full\s+story.*|[^|｜]{2,60})$/iu;
 const GENERIC_PUBLISHER_DASH_RE = /\s+[-–—]\s+(《?[A-Za-z0-9\u4e00-\u9fff.'&!/ ]{2,42}》?)$/u;
 const BY_AUTHOR_TAIL_RE = /\s+by\s+[A-Za-z0-9_.-]{2,32}\s*$/i;
@@ -115,7 +115,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['musk', /\b(?:elon\s+)?musk\b|马斯克/i],
   ['bessent', /\b(?:scott\s+)?bessent\b|贝森特/i],
   ['lagarde', /\blagarde\b|拉加德/i],
-  ['ueda', /\bueda\b|植田和男/i],
+  ['ueda', /\bueda\b|植田(?:和男)?|(?:日本央行|日央行|央行行长|行长)(?:的)?上田|上田(?:行长|表示|称|指出|认为|警告|强调|将)/i],
+  ['stournaras', /\bstournaras\b|斯托纳拉斯/i],
 
   // Countries / Regions
   ['china', /\b(?:china|chinese|beijing|prc|sino)\b|中国|中國|北京(?!时间|時間)|中方|中概|中美(?!洲|元)|美中(?!不足)/i],
@@ -171,6 +172,9 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   // Core Catalysts / Actions
   ['ai', /\b(?:artificial\s+intelligence|ai)\b|人工智能/i],
   ['chip', /\b(?:computing\s+chips?|ai\s+chips?|semiconductors?|chips?|gpus?|memory\s+chips?)\b|计算芯片|芯片|半导体|半導體|算力|晶片|記憶體|内存/i],
+  ['invest', /\binvest(?:s|ed|ing|ment)?\b|投资/i],
+  ['fund', /\bfunds?\b|基金/i],
+  ['jawboning', /\b(?:truth\s*social|ridiculous|absurd|biggest\s+problem|slams?|blasts?)\b|发帖|荒谬|最大的问题|抨击|炮轰/i],
   ['export', /\bexport(?:s|ed|ing)?\b|出口/i],
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
@@ -185,8 +189,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['control_change', /\bchange\s+(?:of|in)\s+control\b|控制权变更|控制權變更|实际控制人|实控人/i],
   ['equity_move', /\b(?:stocks?|shares?|equities)\s+(?:fall|drop|sink|slide|tumble|rally|surge|jump|rise)\b|(?:股票|股价|股價|板块|板塊).{0,8}(?:下跌|下挫|走低|暴跌|大跌|上涨|上漲|大涨|大漲|飙升|飆升)/i],
   ['rate_cut', /\b(?:rate\s+cuts?|cuts?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|slashes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|lowers?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|降息|下调(?:[\u4e00-\u9fff]{0,4})?利率|将利率下调/i],
-  ['rate_hike', /\b(?:rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
-  ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged)\b|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
+  ['rate_hike', /\b(?:(?<!pause\s)(?<!pauses\s)(?<!pausing\s)rate\s+hikes?|hikes?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|raises?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|increases?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?)\b|(?<!暂停)(?<!停止)加息|上调(?:[\u4e00-\u9fff]{0,4})?利率|将利率上调/i],
+  ['rate_hold', /\b(?:holds?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?|keeps?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+(?:steady|unchanged|on\s+hold)|leaves?\s+(?:[\w-]+\s+){0,2}(?:interest\s+)?rates?\s+unchanged|paus(?:e|es|ing)\s+(?:(?:interest\s+)?rate\s+)?hikes?)\b|(?:暂停|停止)(?:加息|降息|利率)|维持(?:[\u4e00-\u9fff]{0,4})?利率(?:不变)?|按兵不动/i],
   ['rate', /\b(?:interest\s+rates?|rates?)\b|利率/i],
   ['cpi', /\bcpi\b|消费者物价/i],
   ['inflation', /\binflation(?:ary)?\b|通胀/i],
@@ -205,6 +209,9 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['buyback', /\b(?:buybacks?|share\s+repurchases?)\b|回购/i],
   ['dividend', /\bdividends?\b|分红|派息/i],
   ['antitrust', /\b(?:antitrust|doj|ftc)\b|反垄断|立案调查|(?:被|遭)(?:中国)?证监会立案|(?:中国)?证监会决定对.{0,24}立案|收到(?:中国)?证监会.{0,16}《?立案告知书》?/i],
+  ['penalty', /\b(?:administrative\s+penalt(?:y|ies)|market\s+ban)\b|行政处罚(?:事先)?告知书|行政处罚决定书|(?:证券)?市场禁入决定书/i],
+  ['restructuring', /\b(?:restructuring\s+plan|bankruptcy\s+reorganization|chapter\s+11)\b|重整计划|破产重整|裁定受理.{0,12}重整/i],
+  ['court_approval', /\bcourt\s+approv(?:es?|ed|al)\b|法院裁定(?:批准|受理)|获法院裁定批准/i],
   ['criminal_charges', /\b(?:criminal\s+charges?|charg(?:e[sd]?|ing)|indict(?:s|ed|ing|ment)?|prosecut(?:e[sd]?|ing|ors?))\b|刑事指控|指控|起诉/i],
   ['financial_crime', /\b(?:financial\s+crimes?|criminal\s+proceeds?|money\s+laundering|illicit\s+proceeds?)\b|金融犯罪|犯罪所得|洗钱/i],
   ['delisting', /\bdelist(?:ed|ing)?\b|退市|终止上市(?!辅导)/i],
@@ -237,7 +244,7 @@ const STOP_WORDS = new Set([
 ]);
 
 const PREVIEW_OR_REMINDER_RE =
-  /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder)\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)/i;
+  /^(?:提醒|预告)\s*[:：]|\b(?:preview|outlook|ahead\s+of|reminder|likely\s+to\s+(?:pause|hold|keep|cut|lower|raise|hike))\b|展望\s*\d{4}|前瞻|将于.{0,20}(?:公布|发布)|可能在.{0,16}(?:下次会议|下月|本月|今年|明年|近期|未来|进一步)?(?:暂停|停止|维持|降息|加息|降准|按兵不动)/i;
 const SIGNED_LAW_RE =
   /\b(?:signs?|signed|signing)\b.{0,40}\b(?:bills?|legislations?|acts?|into\s+law)\b|签署.{0,20}(?:法案|立法|成为法律)/i;
 
@@ -816,6 +823,12 @@ export function areSemanticallyDuplicate(
   if (Boolean(a.isPreview) !== Boolean(b.isPreview)) return false;
   if (areMacroReleasesDuplicate(a, b)) return true;
   if (hasConflictingFigures(a, b) || hasConflictingLegislativeOutcome(a, b)) return false;
+  const rateActions = ['rate_hike', 'rate_cut', 'rate_hold'] as const;
+  const aRateActions = rateActions.filter(t => a.canonicalTokens.includes(t));
+  const bRateActions = rateActions.filter(t => b.canonicalTokens.includes(t));
+  if (aRateActions.length > 0 && bRateActions.length > 0 && !aRateActions.some(t => bRateActions.includes(t))) {
+    return false;
+  }
   if (hasDisjointCorporateEntities(a, b)) return false;
   if (hasDisjointAlphanumericCodes(a, b)) return false;
   if (hasConflictingEventFraming(a, b)) return false;
@@ -862,7 +875,13 @@ export function areSemanticallyDuplicate(
     if (jaccard >= 0.65) return true;
     const overlap = overlapCoefficient(a.canonicalTokens, b.canonicalTokens);
     const shared = a.canonicalTokens.filter(t => b.canonicalTokens.includes(t));
-    if (shared.length >= 3 && overlap >= 0.75) return true;
+    // 'rate' is automatically implied by rate_hike/rate_cut/rate_hold; do not double-count it.
+    const hasSpecificRateAction = shared.some(t => t === 'rate_hike' || t === 'rate_cut' || t === 'rate_hold');
+    const effectiveSharedCount = hasSpecificRateAction && shared.includes('rate')
+      ? shared.length - 1
+      : shared.length;
+    if (effectiveSharedCount >= 3 && overlap >= 0.75) return true;
+    if (overlap === 1 && shared.length >= 3 && jaccard >= 0.5) return true;
     if (shared.length >= 5 && overlap >= 0.7) return true;
     if (
       shared.length >= 4

@@ -928,4 +928,232 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     expect(await claimSemanticEvent('push:pce', yahooCanada)).toBe(false);
     expect(await claimSemanticEvent('push:pce', revisedPrint)).toBe(true);
   });
+
+  it('deduplicates SK Hynix $10B AI/chip fund investment across Bloomberg, WallstreetCN, and English variants', () => {
+    const bbg = {
+      source: 'bloomberg',
+      title: 'SK 海力士将向人工智能、半导体基金投资 100 亿美元',
+    };
+    const wscn = {
+      source: 'wallstreetcn',
+      title: 'SK海力士将于2027年向人工智能及芯片基金投资100亿美元。 投资将以现金方式进行。',
+    };
+    const en = {
+      source: 'reuters',
+      title: 'SK Hynix to invest $10 billion in AI and semiconductor fund',
+    };
+
+    expect(areSemanticallyDuplicate(bbg, wscn)).toBe(true);
+    expect(areSemanticallyDuplicate(bbg, en)).toBe(true);
+    expect(areSemanticallyDuplicate(wscn, en)).toBe(true);
+  });
+
+  it('does not let political Fed jawboning collide with real Fed inflation/rate news', () => {
+    const jawboning = {
+      source: 'wallstreetcn',
+      title: '美国总统特朗普在社交平台Truth Social上发帖称：美联储才是我们最大的问题。 美联储加息很“荒谬”。',
+    };
+    const pceInflation = {
+      source: 'google_news_macro',
+      title: '雅虎财经：美联储通胀指标升至三年高位，加息可能性加大',
+    };
+
+    expect(areSemanticallyDuplicate(jawboning, pceInflation)).toBe(false);
+  });
+
+  it('deduplicates cross-source BoJ Ueda AI remarks across short surname (上田) and full name (植田和男) in Redis', async () => {
+    const wscn = {
+      source: 'wallstreetcn',
+      title: '日本央行行长植田和男：人工智能是决定加息时机和步伐的关键因素',
+    };
+    const bloomberg = {
+      source: 'bloomberg',
+      title: '日本央行上田将人工智能视为加息时机和步伐的关键因素',
+      content: '原始标题: BOJ’s Ueda Sees AI as Key Factor for Timing, Pace of Rate Hikes',
+    };
+
+    const fpWscn = buildSemanticFingerprint(wscn);
+    const fpBbg = buildSemanticFingerprint(bloomberg);
+    expect(fpWscn.canonicalTokens).toEqual(['ai', 'boj', 'japan', 'rate', 'rate_hike', 'ueda']);
+    expect(fpBbg.canonicalTokens).toEqual(['ai', 'boj', 'japan', 'rate', 'rate_hike', 'ueda']);
+    expect(fpWscn.fingerprintKey).toBe(fpBbg.fingerprintKey);
+
+    expect(await claimSemanticEvent('push:u3', wscn)).toBe(true);
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:u3', bloomberg)).toBe(false);
+  });
+
+  it('deduplicates cross-source BoJ AI rate-hike variants via Redis window even when one wire omits Ueda', async () => {
+    const wscn = {
+      source: 'wallstreetcn',
+      title: '日本央行行长植田和男：人工智能是决定加息时机和步伐的关键因素',
+    };
+    const reuters = {
+      source: 'reuters',
+      title: '日本央行强调人工智能是影响加息时间表的关键因素',
+      content: 'Bank of Japan highlights AI as key factor affecting rate-hike schedule   Reuters',
+    };
+    const distinctBojHold = {
+      source: 'reuters',
+      title: '日本央行维持利率不变',
+    };
+
+    expect(await claimSemanticEvent('push:u-boj', wscn)).toBe(true);
+
+    // Simulate worker restart / separate process sharing only Redis.
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:u-boj', reuters)).toBe(false);
+
+    // An unrelated BoJ rate-hold story must not be suppressed.
+    expect(await claimSemanticEvent('push:u-boj', distinctBojHold)).toBe(true);
+  });
+
+  it('deduplicates bilingual Stournaras ECB likely-pause previews as rate_hold without suppressing actual decisions', async () => {
+    const wscn = {
+      source: 'wallstreetcn',
+      title: '欧洲央行管委兼希腊央行行长Stournaras：欧洲央行可能在下次会议上暂停加息。 欧洲央行无需对持续上升的通胀采取更强有力的应对措施。',
+    };
+    const miamiHeraldCn = {
+      source: 'google_news_macro',
+      title: '斯托纳拉斯称欧洲央行可能在下次会议上暂停加息 - 迈阿密先驱报',
+    };
+    const miamiHeraldEn = {
+      source: 'google_news_macro',
+      title: 'ECB likely to pause rate hikes at next meeting, Stournaras says - Miami Herald',
+    };
+    const actualPause = {
+      source: 'reuters',
+      title: '欧洲央行宣布暂停加息，维持利率不变',
+    };
+
+    for (const preview of [wscn, miamiHeraldCn, miamiHeraldEn]) {
+      const fp = buildSemanticFingerprint(preview);
+      expect(fp.isPreview).toBe(true);
+      expect(fp.canonicalTokens).toEqual(expect.arrayContaining(['ecb', 'rate', 'rate_hold', 'stournaras']));
+      expect(fp.canonicalTokens).not.toContain('rate_hike');
+    }
+
+    expect(areSemanticallyDuplicate(wscn, miamiHeraldCn)).toBe(true);
+    expect(areSemanticallyDuplicate(wscn, miamiHeraldEn)).toBe(true);
+    expect(areSemanticallyDuplicate(miamiHeraldCn, actualPause)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u3', wscn)).toBe(true);
+    expect(await claimSemanticEvent('push:u3', miamiHeraldCn)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', actualPause)).toBe(true);
+  });
+
+  it('deduplicates CSRC case-filing phrasings for the same issuer while preserving distinct issuers', async () => {
+    const em = {
+      source: 'eastmoney',
+      title: '丰原药业：公司及控股股东遭证监会立案调查',
+    };
+    const wscnShort = {
+      source: 'wallstreetcn',
+      title: '丰原药业：公司及控股股东因涉嫌信息披露违法违规被中国证监会立案',
+    };
+    const wscnNotice = {
+      source: 'wallstreetcn',
+      title: '丰原药业：公司及控股股东安徽丰原集团有限公司于2026年12月25日收到中国证监会《立案告知书》，因涉嫌信息披露违法违规，中国证监会决定对公司及安徽丰原集团有限公司立案。',
+    };
+    const otherIssuer = {
+      source: 'eastmoney',
+      title: '海天瑞声：公司及控股股东被中国证监会立案',
+    };
+
+    const emFp = buildSemanticFingerprint(em);
+    const shortFp = buildSemanticFingerprint(wscnShort);
+    const noticeFp = buildSemanticFingerprint(wscnNotice);
+    const otherFp = buildSemanticFingerprint(otherIssuer);
+
+    expect(emFp.canonicalTokens).toEqual(['antitrust', 'issuer:丰原药业', 'sec']);
+    expect(shortFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:丰原药业', 'sec']);
+    expect(noticeFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:丰原药业', 'sec']);
+    expect(otherFp.canonicalTokens).toEqual(['antitrust', 'china', 'issuer:海天瑞声', 'sec']);
+
+    expect(areSemanticallyDuplicate(em, wscnShort)).toBe(true);
+    expect(areSemanticallyDuplicate(em, wscnNotice)).toBe(true);
+    expect(areSemanticallyDuplicate(em, otherIssuer)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u3', em)).toBe(true);
+    expect(await claimSemanticEvent('push:u3', wscnShort)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', wscnNotice)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', otherIssuer)).toBe(true);
+  });
+
+  it('deduplicates delisting acceptance phrasings per issuer without merging distinct issuers', async () => {
+    const first = {
+      source: 'wallstreetcn',
+      title: '镇洋发展：上交所受理公司股票主动终止上市申请。',
+    };
+    const second = {
+      source: 'eastmoney',
+      title: '镇洋发展：公司股票主动终止上市申请获上交所受理',
+    };
+    const other = {
+      source: 'wallstreetcn',
+      title: '中航产融：上交所受理公司股票主动终止上市申请。',
+    };
+
+    expect(buildSemanticFingerprint(first).canonicalTokens).toEqual(
+      expect.arrayContaining(['delisting', 'issuer:镇洋发展']),
+    );
+    expect(areSemanticallyDuplicate(first, second)).toBe(true);
+    expect(areSemanticallyDuplicate(first, other)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u4', first)).toBe(true);
+    expect(await claimSemanticEvent('push:u4', second)).toBe(false);
+    expect(await claimSemanticEvent('push:u4', other)).toBe(true);
+  });
+
+  it('deduplicates court restructuring approvals and CSRC penalty notices per issuer without merging distinct issuers', async () => {
+    const emRestructure = {
+      source: 'eastmoney',
+      title: '*ST华幸：重整计划获法院裁定批准',
+    };
+    const wscnRestructure = {
+      source: 'wallstreetcn',
+      title: '*ST华幸：公司及六家子公司重整计划获法院裁定批准',
+    };
+    const otherRestructure = {
+      source: 'eastmoney',
+      title: '*ST金科：重整计划获法院裁定批准',
+    };
+
+    expect(buildSemanticFingerprint(emRestructure).canonicalTokens).toEqual([
+      'court_approval',
+      'issuer:*st华幸',
+      'restructuring',
+    ]);
+    expect(areSemanticallyDuplicate(emRestructure, wscnRestructure)).toBe(true);
+    expect(areSemanticallyDuplicate(emRestructure, otherRestructure)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u3', emRestructure)).toBe(true);
+    expect(await claimSemanticEvent('push:u3', wscnRestructure)).toBe(false);
+    expect(await claimSemanticEvent('push:u3', otherRestructure)).toBe(true);
+
+    const smPenalty = {
+      source: 'eastmoney',
+      title: '神马股份：收到证监会行政处罚事先告知书',
+    };
+    const smPenaltyVariant = {
+      source: 'wallstreetcn',
+      title: '神马股份：收到证监会《行政处罚事先告知书》',
+    };
+    const otherPenalty = {
+      source: 'eastmoney',
+      title: '海越股份：收到证监会行政处罚事先告知书',
+    };
+
+    expect(buildSemanticFingerprint(smPenalty).canonicalTokens).toEqual([
+      'issuer:神马股份',
+      'penalty',
+      'sec',
+    ]);
+    expect(areSemanticallyDuplicate(smPenalty, smPenaltyVariant)).toBe(true);
+    expect(areSemanticallyDuplicate(smPenalty, otherPenalty)).toBe(false);
+
+    expect(await claimSemanticEvent('push:u4', smPenalty)).toBe(true);
+    expect(await claimSemanticEvent('push:u4', smPenaltyVariant)).toBe(false);
+    expect(await claimSemanticEvent('push:u4', otherPenalty)).toBe(true);
+  });
 });

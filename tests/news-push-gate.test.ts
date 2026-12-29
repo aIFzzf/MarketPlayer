@@ -7488,3 +7488,1615 @@ describe('Contractual Damages (违约金), Editorial Impressions, and Forward Gr
     }
   });
 });
+
+describe('Social-media CB jawboning, sub-$1B supplier orders, and fund-manager clickbait guard', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetNewsPushGateStateForTests();
+  });
+
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Political Truth Social jawboning attacking Fed rate hikes (CN)',
+      {
+        source: 'wallstreetcn',
+        title: '美国总统特朗普在社交平台Truth Social上发帖称：美联储才是我们最大的问题。 美联储加息很“荒谬”。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political Truth Social jawboning attacking Fed rate hikes (EN)',
+      {
+        source: 'reuters',
+        title: 'Trump posts on Truth Social that the Fed is our biggest problem and rate hikes are ridiculous',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-mega-cap $400M planned Nvidia GPU order (CN)',
+      {
+        source: 'wallstreetcn',
+        title: 'Freedom Holding Corp.披露计划向英伟达下达4亿美元设备订单，并在哈萨克斯坦建设人工智能（AI）基础设施。 计划部署432台英伟达B300服务器，并于2027年推出GPU云服务。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-mega-cap $400M planned Nvidia GPU order (EN)',
+      {
+        source: 'bloomberg',
+        title: 'Freedom Holding Corp. discloses plans to place $400 million equipment order with Nvidia for AI infrastructure',
+        market: 'us',
+      },
+    ],
+    [
+      'Fund-manager CoreWeave/Applied Digital quote clickbait (CN buyback mistranslation)',
+      {
+        source: 'yahoo_finance_us',
+        title: '格斯特纳回购 CoreWeave，Applied Digital 股价飙升 8%：“太便宜了，不容忽视”',
+        market: 'us',
+      },
+    ],
+    [
+      'Fund-manager CoreWeave quote clickbait (EN/CN)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Altimeter 的 Brad Gerstner 重新买入 CoreWeave 股价飙升 7%：“太便宜了，不容忽视”',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine Fed inflation remarks and >=$1B mega-cap orders or investments', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: '美联储主席鲍威尔：通胀仍是最大的问题，美联储维持利率不变并评估后续路径',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'SK 海力士将向人工智能、半导体基金投资 100 亿美元',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'bloomberg',
+          title: 'Nvidia wins $2.5 billion AI chip supply contract from sovereign cloud consortium',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Rate-Hike Bets and Pre-Open Equity Market Wrap Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Reuters regional pre-open equity wrap blaming Fed rate-hike bets (CN + EN)',
+      {
+        source: 'reuters',
+        title: '由于美国通胀数据强化美联储加息押注，印度股市可能低开',
+        content: 'Indian shares may open lower as US inflation data reinforces Fed rate hike bets   Reuters',
+        market: 'macro',
+      },
+    ],
+    [
+      'Reuters English-only pre-open equity wrap with Fed rate-hike bets',
+      {
+        source: 'reuters',
+        title: 'Indian shares may open lower as US inflation data reinforces Fed rate hike bets',
+        market: 'macro',
+      },
+    ],
+    [
+      'SeekingAlpha gold price wrap citing Fed rate-hike bets (CN + EN)',
+      {
+        source: 'seekingalpha',
+        title: '油价上涨强化美联储加息押注，金价跌破 3,600 美元',
+        content: 'Gold dips below $3,600 as rising oil prices reinforce Fed rate hike bets',
+        market: 'macro',
+      },
+    ],
+    [
+      'Pre-open European/US equity market wrap referencing central bank',
+      {
+        source: 'bloomberg',
+        title: 'European stocks set to open higher after ECB holds rates',
+        market: 'macro',
+      },
+    ],
+    [
+      'Chinese pre-open futures/equity wrap',
+      {
+        source: 'wallstreetcn',
+        title: '欧股料将高开，美股期指盘前低开',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine G5 rate decisions and PCE/CPI inflation prints', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'FOMC raises interest rates by 25 bps to curb inflation',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国11月核心PCE物价指数同比 3.41%，预期 3.3%，前值 3.3%。',
+          market: 'macro',
+        },
+        'macro_data',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Trailing Multi-Month Moves, Consensus Bank-Spread Rate Forecasts, and Minor-Economy Rate Hikes', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Trailing 3-month used-vehicle price move with speculative "可能会"',
+      {
+        source: 'yahoo_finance_us',
+        title: '埃隆·马斯克(Elon Musk)可能会停止特斯拉的Cybertruck，但二手车型的价格在三个月内飙升21%至97,000美元以上',
+        market: 'us',
+        symbols: ['TSLA'],
+      },
+    ],
+    [
+      'Passive Fed hike consensus and big-bank 2027 rate divergence',
+      {
+        source: 'google_news_macro',
+        title: '美联储预计 1 月份加息，但大型银行在 2027 年利率结束时相差 125 个基点 - Forex Factory',
+        market: 'macro',
+      },
+    ],
+    [
+      'Minor-economy (Uruguay) rate hike citing above-target inflation',
+      {
+        source: 'bloomberg',
+        title: '通胀率高于目标 乌拉圭将关键利率上调至 6.25%',
+        content: '原始标题: Uruguay Hikes Key Rate to 6.25% Amid Above-Target Inflation',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues allowing genuine G5 governor remarks and intraday >=5% mega-cap stock moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '日本央行行长植田和男：人工智能是决定加息时机和步伐的关键因素',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '特斯拉股价大涨 8.5%，因交付量超预期',
+          market: 'us',
+          symbols: ['TSLA'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Active Market-Consensus Rate Forecasts, Trader Rate-Hike Bets, and Fed Biggest-Problem Jawboning', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Market-consensus Fed hike forecast (CN + EN, Forbes)',
+      {
+        source: 'google_news_macro',
+        title: '市场预计美联储将于 1 月 28 日再次加息 - 福布斯',
+        content: '原始标题: Markets Expect Fed To Hike Again On Jan 28 - Forbes',
+        market: 'macro',
+      },
+    ],
+    [
+      'Market-consensus Fed hike forecast (EN only)',
+      {
+        source: 'google_news_macro',
+        title: 'Markets Expect Fed To Hike Again On Jan 28 - Forbes',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political Fed jawboning with trader January rate-hike bet (CN + EN, Yahoo Finance)',
+      {
+        source: 'google_news_macro',
+        title: '特朗普称美联储是美国“最大的问题”，交易员押注一月加息 - 雅虎财经',
+        content: '原始标题: Trump Says Fed Is America’s ‘Biggest Problem’ As Traders Bet On A January Rate Hike - Yahoo Finance',
+        market: 'macro',
+      },
+    ],
+    [
+      'Political Fed jawboning with trader January rate-hike bet (EN only)',
+      {
+        source: 'google_news_macro',
+        title: 'Trump Says Fed Is America’s ‘Biggest Problem’ As Traders Bet On A January Rate Hike - Yahoo Finance',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine central-bank policy decisions and governor AI/inflation remarks', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: '美联储主席鲍威尔：通胀仍是最大的问题，美联储维持利率不变并评估后续路径',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '日本央行强调人工智能是影响加息时间表的关键因素',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'FOMC raises interest rates by 25 bps to curb inflation',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('YTD Stock Recaps, Holiday Multi-Topic Roundups, and Background Rate-Hike Jitters Wraps', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'YTD stock performance recap with future tariff commentary (CN + EN, Stocktwits/Yahoo)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Target 股价今年上涨 64% — 商店改造取得成效，但 2027 年 1.3B 美元的关税暴利阴云密布',
+        content: 'Target’s sales rebound, but tariff refunds and rising costs loom.\n\n原始标题: Target Stock Is Up 64% This Year — Store Makeover Pays Off, But $1.3B Tariff Windfall Clouds 2027',
+        url: 'https://stocktwits.com/news-articles/markets/equity/target-stock-is-up-64-percent-this-year-store-makeover-tariff-windfall-clouds-2027/cNdk8x2RaJT',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+    [
+      'Multi-topic holiday roundup digest (CN + EN, Stocktwits/Yahoo)',
+      {
+        source: 'yahoo_finance_us',
+        title: '美国芯片出口限制、Anthropic 纳入纳斯达克 100 指数以及 OpenAI 代理商的不合时宜，让科技投资者在圣诞节期间保持关注',
+        content: 'Congress passed the Export Controls Modernization Act this week.\n\n原始标题: US Chip Export Curbs, Anthropic’s Nasdaq-100 Inclusion And OpenAI Agents Going Off-Script Kept Tech Investors Glued In Christmas Week',
+        url: 'https://stocktwits.com/news-articles/markets/equity/us-chip-export-curbs-anthropic-s-nasdaq-100-and-open-ai-agents-going-off-script/cNdk8k0Ra7U',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+    [
+      'FX/gold market wrap mentioning lingering Fed rate-hike concerns (CN + EN, Reuters)',
+      {
+        source: 'reuters',
+        title: '美元贬值，金价上涨；美联储加息忧虑挥之不去',
+        content: 'Gold rises as dollar eases; Fed rate hike concerns linger   Reuters',
+        market: 'macro',
+      },
+    ],
+    [
+      'FX/gold market wrap mentioning lingering Fed rate-hike concerns (EN only, Reuters)',
+      {
+        source: 'reuters',
+        title: 'Gold rises as dollar eases; Fed rate hike concerns linger',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine single-session >=5% moves, index inclusions, and G5 decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Target 股价今日暴涨 12%，上调全年盈利指引',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Anthropic 获纳入纳斯达克 100 指数，将于下周一盘前生效',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Fed holds rates steady as rate hike concerns linger',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '欧洲央行管委兼希腊央行行长Stournaras：欧洲央行可能在下次会议上暂停加息。',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '坚决反对！中国贸促会回应美国国会审议通过《2026年出口管制现代化法案》',
+          market: 'a',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Forward Revenue Expectations, CB Likely-Pause Previews, and Clickbait Jab Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Private company forward annual revenue expectation (DAZN CN + EN, WSJ)',
+      {
+        source: 'wsj',
+        title: '体育流媒体 DAZN 预计 2026 年收入为 63 亿美元',
+        content: 'The Sports media company said it expects to deliver revenue of $6.3 billion for 2026 and to be profitable on its preferred earnings metric.\n\n原始标题: Sports Streamer DAZN Expects $6.3 Billion in 2026 Revenue',
+        url: 'https://www.wsj.com/business/earnings/sports-streamer-dazn-expects-6-3-billion-in-2026-revenue-b1ffc59e',
+        market: 'us',
+      },
+    ],
+    [
+      'English forward annual revenue expectation without guidance revision',
+      {
+        source: 'wsj',
+        title: 'Sports Streamer DAZN Expects 2026 Revenue of $6.3 Billion',
+        market: 'us',
+      },
+    ],
+    [
+      'ECB official likely-pause preview (CN + EN, Google News / Miami Herald)',
+      {
+        source: 'google_news_macro',
+        title: '斯托纳拉斯称欧洲央行可能在下次会议上暂停加息 - 迈阿密先驱报',
+        content: 'ECB likely to pause rate hikes at next meeting, Stournaras says - Miami Herald\n\n原始标题: ECB likely to pause rate hikes at next meeting, Stournaras says - Miami Herald',
+        market: 'macro',
+      },
+    ],
+    [
+      'ECB official likely-pause flash (wallstreetcn)',
+      {
+        source: 'wallstreetcn',
+        title: '欧洲央行管委兼希腊央行行长Stournaras：欧洲央行可能在下次会议上暂停加息。 欧洲央行无需对持续上升的通胀采取更强有力的应对措施。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Clickbait 7-word jab headline (VIP social)',
+      {
+        source: 'vip_social',
+        title: '[VIP·特朗普] 美联储主席凯文·沃什刚刚就利率问题对唐纳德·特朗普总统进行了七个字的猛烈抨击，华尔街应该明智地关注',
+        content: '原始标题: [VIP·特朗普] Fed Chair Kevin Warsh Just Took a 7-Word Jab at President Donald Trump Over Interest Rates, and Wall Street Would Be Wise to Pay Attention',
+        market: 'macro',
+      },
+    ],
+    [
+      'Clickbait 7-word jab headline (Google News)',
+      {
+        source: 'google_news_macro',
+        title: '美联储主席凯文·沃什刚刚就利率问题对唐纳德·特朗普总统进行了七个字的猛烈抨击，华尔街应该明智地关注 - 96配资',
+        content: '原始标题: Fed Chair Kevin Warsh Just Took a 7-Word Jab at President Donald Trump Over Interest Rates, and Wall Street Would Be Wise to Pay Attention - The Motley Fool',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine EPS/guidance raises and actual CB rate decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'reuters',
+          title: 'Cintas 目标 2027 财年收入为 $12.24B-$12.30B，将调整后每股收益展望上调至 $5.55-$5.61',
+          content: 'Cintas targets $12.24B-$12.30B fiscal 2027 revenue as it raises adjusted EPS outlook to $5.55-$5.61',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Target reports $28.4 billion quarterly revenue beat and raises profit outlook',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '欧洲央行宣布暂停加息，维持存款便利利率在2.75%不变',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Retail Blogs, Political Fed Jawboning, Colon Explainers, and Profit-Aside Stock Wraps Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      '24/7 Wall St. syndicated political Fed jawboning leak',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普称美联储加息是比中国更大的问题',
+        content: 'Trump just extended a trade truce with Beijing and named a different adversary, the central bank.\n\n原始标题: Trump Says the Fed’s Rate Hikes Are a Bigger Problem Than China',
+        url: 'https://247wallst.com/investing/2026/12/24/trump-says-the-feds-rate-hikes-are-a-bigger-problem-than-china/',
+        market: 'us',
+        symbols: ['SPY'],
+      },
+    ],
+    [
+      'Tier-1 political Fed jawboning without explicit verb ("bigger problem")',
+      {
+        source: 'reuters',
+        title: '特朗普称美联储加息是比中国更大的问题',
+        content: '原始标题: Trump Says the Fed’s Rate Hikes Are a Bigger Problem Than China',
+        market: 'macro',
+      },
+    ],
+    [
+      'Stocktwits colon-introduced Fed retrospective explainer',
+      {
+        source: 'google_news_macro',
+        title: '两次加息、新任美联储主席和通胀冲击：美联储如何在 2026 年改变路线 - Stocktwits',
+        content: '原始标题: Two Rate Hikes, A New Fed Chair And An Inflation Shock: How The Fed Changed Course In 2026 - Stocktwits',
+        market: 'macro',
+      },
+    ],
+    [
+      'Reuters colon-introduced retrospective explainer without quotes',
+      {
+        source: 'reuters',
+        title: '两次加息与通胀冲击：美联储如何在 2026 年改变路线',
+        content: '原始标题: Two Rate Hikes And An Inflation Shock: How The Fed Changed Course In 2026',
+        market: 'macro',
+      },
+    ],
+    [
+      'Routine mega-cap stock-move wrap with qualitative profit aside',
+      {
+        source: 'yahoo_finance_us',
+        title: '尽管利润下降，亚马逊 (AMZN) 股价仍上涨',
+        content: 'If you only glanced at the headlines this year, Amazon.com’s story looked messy.\n\n原始标题: Amazon.com (AMZN) Shares Rose Even As Profit Fell',
+        url: 'https://finance.yahoo.com/markets/stocks/articles/amazon-com-amzn-shares-rose-130816359.html',
+        market: 'us',
+        symbols: ['AMZN'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass genuine mega-cap earnings releases and M&A catalysts', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'bloomberg',
+          title: 'Ares 基金将以 10 亿美元收购绿色能源投资者 XPLR',
+          content: 'Affiliates of an Ares Infrastructure Equity fund agreed to buy XPLR Infrastructure LP, an owner of renewable energy assets across the US, for about $1 billion.\n\n原始标题: Ares Fund to Acquire Green Energy Investor XPLR for $1 Billion',
+          url: 'https://www.bloomberg.com/news/articles/2026-12-24/ares-fund-to-acquire-green-energy-investor-xplr-for-1-billion',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '尽管营收放缓，亚马逊第四季度利润同比增长 14% 超预期',
+          content: '原始标题: Amazon Q4 profit beats estimates, up 14% YoY',
+          market: 'us',
+          symbols: ['AMZN'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Crypto-Proxy Equity Moves, Syndicated TIKR Blogs, and Qualitative Growth Commentary Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Crypto-proxy equity 8% surge citing Bitcoin rebound (without blog URL)',
+      {
+        source: 'yahoo_finance_btc',
+        title: '随着比特币反弹提振加密股票，该策略飙升 8%',
+        content: '原始标题: Strategy Soars 8% as Bitcoin Rebound Lifts Crypto Stocks',
+        market: 'btc',
+      },
+    ],
+    [
+      'Crypto-proxy equity 7% stock move citing Bitcoin buying',
+      {
+        source: 'yahoo_finance_btc',
+        title: '迈克尔塞勒的策略本周继续购买比特币。今天该股上涨 7%，一周内上涨 23%',
+        content: '原始标题: Michael Saylor’s Strategy Kept Buying Bitcoin This Week. Today the Stock Is Rising 7% and Is Up 23% in a Week',
+        market: 'btc',
+      },
+    ],
+    [
+      'Generic crypto stocks rally as Bitcoin climbs',
+      {
+        source: 'yahoo_finance_btc',
+        title: 'Crypto stocks jump 8% as Bitcoin climbs',
+        market: 'btc',
+      },
+    ],
+    [
+      'Syndicated TIKR blog pundit recap',
+      {
+        source: 'yahoo_finance_us',
+        title: 'CoreWeave Soars 7% as Altimeter’s Brad Gerstner Buys Back In: “Too Cheap to Ignore”',
+        url: 'https://www.tikr.com/blog/coreweave-soars-7-as-altimeters-brad-gerstner-buys-back-in-too-cheap-to-ignore?ref=yahoofinance',
+        market: 'us',
+      },
+    ],
+    [
+      'Mega-cap qualitative outperformance / revenue growth commentary (MSFT)',
+      {
+        source: 'yahoo_finance_us',
+        title: '微软公司 (MSFT) 表现优于大盘，人工智能投资转化为加速收入增长',
+        content: '原始标题: Microsoft Corp. (MSFT) Outperforms as AI Investments Translate into Accelerating Revenue Growth',
+        url: 'https://finance.yahoo.com/technology/ai/articles/microsoft-corp-msft-outperforms-ai-160810385.html',
+        market: 'us',
+        symbols: ['MSFT'],
+      },
+    ],
+    [
+      'Tier-1 qualitative revenue growth slows wrap without numbers (Anthropic / CNBC)',
+      {
+        source: 'cnbc',
+        title: '尽管人工智能的采用、收入增长放缓，但新的人择模型给华尔街留下了深刻的印象',
+        content: '原始标题: New Anthropic models impress Wall Street even as AI adoption, revenue growth slows - CNBC',
+        market: 'us',
+      },
+    ],
+    [
+      'Qualitative expects revenue growth to remain strong commentary (NVDA)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'NVIDIA Corporation (NVDA) Expects Revenue Growth to Remain Strong as AI Spending Continues',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine BTC/ETH >=5% spot moves and concrete mega-cap earnings growth releases', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'coindesk',
+          title: 'Bitcoin plunges 8% as spot ETF outflows accelerate',
+          market: 'btc',
+          symbols: ['BTC-USD'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '以太坊大涨 7.5%，突破 3500 美元',
+          market: 'btc',
+          symbols: ['ETH-USD'],
+        },
+        'crypto_shock',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Apple reports Q1 revenue growth of 11% YoY',
+          market: 'us',
+          symbols: ['AAPL.US'],
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Weekly Cumulative Index Recaps and Holiday Early-Close Wraps Push Guard', () => {
+  const weeklyWrapFalsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Wallstreetcn weekly index recap with 5%+ sub-index cumulative drop and holiday early close',
+      {
+        source: 'wallstreetcn',
+        title: '本周，标普累涨1.7%，道指涨1.8%，纳斯达克100指数涨0.6%。美股费城半导体指数累跌4.3%，存储芯片指数跌5.2%，光通信网络指数跌5.7%，半导体设备指数跌1.8%，科技股七巨头指数涨2.3%、超大市值科技股指数涨1.2%。 周四当天，美国股市提前收盘，标普500指数',
+        url: 'https://wallstreetcn.com/livenews/3220539',
+        market: 'us',
+      },
+    ],
+    [
+      'Chinese cumulative weekly sector index gain >= 5%',
+      {
+        source: 'wallstreetcn',
+        title: '彭博电动汽车指数本周累计上涨5.8%，单周表现创两个月最佳',
+        market: 'us',
+      },
+    ],
+    [
+      'English for-the-week sector index move >= 5%',
+      {
+        source: 'reuters',
+        title: 'Philadelphia Semiconductor Index drops 5.4% for the week as stocks end mixed',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(weeklyWrapFalsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine single-session >=5% mega-cap or index moves even with weekday prefix', () => {
+    const genuineItems: Partial<NewsItem>[] = [
+      {
+        source: 'wallstreetcn',
+        title: '本周四，英伟达股价暴跌12%，受业绩指引不及预期拖累',
+        market: 'us',
+      },
+      {
+        source: 'reuters',
+        title: 'Nasdaq plunges 5.4% on surprise tariff escalation',
+        market: 'us',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Phase I Clinical Trials, Sovereign Bond Issuance Rumors, and Qualitative Revenue Commentary Guard', () => {
+  const falsePositiveItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Unconfirmed sovereign JGB retail sales rumor (Bloomberg "Said to" / "据称")',
+      {
+        source: 'bloomberg',
+        title: '据称日本 JGB 零售额将增加一倍以上，达到 958 亿美元',
+        content: 'Japan is said to more than double its issuance of government bonds that can be purchased by retail investors next fiscal year.\n\n原始标题: Japan Said to More Than Double Retail JGB Sales to $95.8 billion',
+        market: 'macro',
+      },
+    ],
+    [
+      'Routine Phase I clinical trial / ethics approval (Eastmoney)',
+      {
+        source: 'eastmoney',
+        title: '步长制药：控股子公司BC923注射液获批正式开展I期临床研究',
+        content: '【步长制药：控股子公司BC923注射液获批正式开展I期临床研究】近日获得伦理审查意见，正式开展I期临床研究。',
+        market: 'a',
+        symbols: ['603858'],
+      },
+    ],
+    [
+      'Routine Phase II clinical trial initiation (EN)',
+      {
+        source: 'reuters',
+        title: 'Biotech firm receives approval for Phase II clinical trial in oncology',
+        market: 'us',
+      },
+    ],
+    [
+      'Qualitative AI product impression headline mentioning revenue growth slowdown (CNBC)',
+      {
+        source: 'google_news',
+        title: '尽管人工智能的采用、收入增长放缓，但新的人择模型给华尔街留下了深刻的印象 - CNBC',
+        content: '原始标题: New Anthropic models impress Wall Street even as AI adoption, revenue growth slows - CNBC',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to pass NDA drug marketing approvals and Phase III trial readouts', () => {
+    const genuineItems: Array<Partial<NewsItem>> = [
+      {
+        source: 'eastmoney',
+        title: '科伦药业：子公司RET抑制剂仑博替尼获批上市',
+        market: 'a',
+        symbols: ['002422'],
+      },
+      {
+        source: 'reuters',
+        title: 'Eli Lilly posts positive Phase III obesity drug trial results',
+        market: 'us',
+      },
+      {
+        source: 'eastmoney',
+        title: '某创新药企：核心肿瘤新药获批开展III期临床试验',
+        market: 'a',
+      },
+    ];
+
+    for (const item of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe('corporate_catalyst');
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Routine Share Placement Approvals and Short-Term Technical Trading Halts Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Regional bank private placement approval with passive mega-cap subscriber (Guizhou Bank / Moutai)',
+      {
+        source: 'wallstreetcn',
+        title: '贵州银行29.12亿股定增方案获批，茅台集团拟认购不超过6.19亿股',
+        content: '国家金融监督管理总局贵州监管局12月24日披露批复，同意贵州银行定向增发内资股不超过24.73亿股、非公开发行H股不超过4.39亿股，募集资金净额将全部用于补充核心一级资本。',
+        market: 'a',
+      },
+    ],
+    [
+      'Small-cap directional share placement approved with billion-share phrasing',
+      {
+        source: 'eastmoney',
+        title: '某区域银行15亿股定向增发获批，某大型机构拟认购',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine 1-day technical trading halt without material catalyst (*ST XiLv)',
+      {
+        source: 'eastmoney',
+        title: '*ST西旅：12月25日起停牌一个交易日',
+        content: '为实施资本公积金转增股本事项，公司股票将于2026年12月25日停牌一个交易日，并于2026年12月28日开市起复牌。',
+        market: 'a',
+      },
+    ],
+    [
+      'Routine continuation of short-term trading halt without material catalyst (Jiahe Foods)',
+      {
+        source: 'eastmoney',
+        title: '佳禾食品：12月25日开市起继续停牌 预计不超过3个交易日',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow material drug approvals, control-change halts, and mega-cap equity offerings', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '科伦药业：子公司RET抑制剂仑博替尼获批上市',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '君亭酒店：控股股东筹划控制权变更，股票自12月21日起停牌不超过2个交易日',
+          market: 'a',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'google_news',
+          title: 'GameStop 申请发行 6 亿股新股',
+          market: 'us',
+          symbols: ['GME.US'],
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '某公司宣布 15 亿美元定增方案获批用于收购海外资产',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Editorial Bylines, Unquoted Colon Explainers, and Strategist Punditry Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'State-media editorial column suffix (People Daily Ruiping on US export controls)',
+      {
+        source: 'eastmoney',
+        title: '美国的出口管制，中国的突破阶梯 | 人民锐评',
+        content: '【美国的出口管制，中国的突破阶梯 | 人民锐评】在任何困难和打压面前，腿肚子不会抖，腰杆子不会弯。',
+        url: 'https://finance.eastmoney.com/a/202612253964150063.html',
+        market: 'a',
+      },
+    ],
+    [
+      'Trailing English editorial column tag (| Opinion / - Editorial)',
+      {
+        source: 'ft',
+        title: 'US chip export curbs risk splitting global supply chains | Opinion',
+        content: '原始标题: US chip export curbs risk splitting global supply chains | Opinion',
+        market: 'macro',
+      },
+    ],
+    [
+      'Unquoted colon-led Fed retrospective explainer (How The Fed Changed Course)',
+      {
+        source: 'google_news_macro',
+        title: '两次加息、新任美联储主席和通胀冲击：美联储如何在 2026 年改变路线',
+        content: '原始标题: Two Rate Hikes, A New Fed Chair And An Inflation Shock: How The Fed Changed Course In 2026',
+        market: 'macro',
+      },
+    ],
+    [
+      'Strategist index-earnings commentary citing mega-caps (Liz Ann Sonders)',
+      {
+        source: 'yahoo_finance_us',
+        title: '桑德斯表示，“仅仅两只股票”，美光科技和英伟达就推动了标准普尔预期盈利增长的一半左右。指数基金乘势而上',
+        content: '原始标题: “Just Two Stocks,” Micron and Nvidia, Drive About Half of Expected S&P Earnings Growth, Sonders Says. Index Funds Ride Them',
+        market: 'us',
+        symbols: ['NVDA'],
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('continues to allow genuine official tariff actions, export control policy, and Fed rate decisions', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国总统特朗普：刚刚签署文件，对无烟煤进口征收100%关税，这将使我们的煤矿蓬勃发展。',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'ft',
+          title: '唐纳德·特朗普将对中国人工智能芯片实施出口管制',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: '美联储加息25个基点并维持缩表节奏，官方对关税影响发表评论',
+          market: 'macro',
+        },
+        'central_bank',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('Retrospective Tariff-Hit Adaptation & Export-Control Self-Match Guard', () => {
+  const falsePositiveItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'FT Swiss Army knife tariff-hit adaptation feature (CN + EN original)',
+      {
+        source: 'ft',
+        title: '特朗普关税打击后瑞士军刀瞄准蘑菇和3D打印',
+        content:
+          'Manufacturer Victorinox is struggling with US import tariffs of almost 30% on its Swiss-made knives\n\n原始标题: Swiss Army knife regears for mushrooms and 3D printing after Trump tariff hit',
+        url: 'https://www.ft.com/content/28b534e2-cd13-4618-a6a2-113a9ec8f872',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT Swiss Army knife tariff-hit adaptation feature (CN title-only)',
+      {
+        source: 'ft',
+        title: '特朗普关税打击后瑞士军刀瞄准蘑菇和3D打印',
+        market: 'macro',
+      },
+    ],
+    [
+      'FT Swiss Army knife tariff-hit adaptation feature (EN title-only)',
+      {
+        source: 'ft',
+        title: 'Swiss Army knife regears for mushrooms and 3D printing after Trump tariff hit',
+        market: 'macro',
+      },
+    ],
+    [
+      'Company restructuring announcement citing 30% tariff hit (CN + EN)',
+      {
+        source: 'reuters',
+        title: '受30%特朗普关税打击，某瑞士制造商宣布调整产能',
+        content: '原始标题: Swiss manufacturer announces production shift after 30% Trump tariff hit',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-policy commentary mentioning export controls without sovereign action verb',
+      {
+        source: 'eastmoney',
+        title: '美方出口管制背景下国产替代加速',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(falsePositiveItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows genuine tariff announcements, retaliations, and export-control legislation', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '美国总统特朗普：刚刚签署文件，对无烟煤进口征收100%关税，这将使我们的煤矿蓬勃发展。',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'ft',
+          title: '唐纳德·特朗普将对中国人工智能芯片实施出口管制',
+          content: '原始标题: Donald Trump set to impose export controls on AI chips to China',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'wallstreetcn',
+          title: '坚决反对！中国贸促会回应美国国会审议通过《2026年出口管制现代化法案》',
+          market: 'a',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'China retaliates after US imposes 25% tariffs on industrial imports',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+    }
+  });
+});
+
+describe('CSRC Case-Filing & Delisting Acceptance Push Gate', () => {
+  beforeEach(() => {
+    resetNewsPushGateStateForTests();
+    jest.clearAllMocks();
+    (getAllUsers as jest.Mock).mockResolvedValue([testUser]);
+  });
+
+  const genuineRegulatoryCatalysts: Array<[string, Partial<NewsItem>]> = [
+    [
+      'CSRC formal case filing (被中国证监会立案)',
+      {
+        source: 'wallstreetcn',
+        title: '丰原药业：公司及控股股东因涉嫌信息披露违法违规被中国证监会立案',
+        market: 'macro',
+      },
+    ],
+    [
+      'CSRC case notice receipt (收到中国证监会《立案告知书》)',
+      {
+        source: 'wallstreetcn',
+        title: '丰原药业：公司及控股股东安徽丰原集团有限公司于2026年12月25日收到中国证监会《立案告知书》，因涉嫌信息披露违法违规，中国证监会决定对公司及安徽丰原集团有限公司立案。',
+        market: 'macro',
+      },
+    ],
+    [
+      'Exchange acceptance of voluntary delisting (主动终止上市)',
+      {
+        source: 'wallstreetcn',
+        title: '镇洋发展：上交所受理公司股票主动终止上市申请。',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(genuineRegulatoryCatalysts)('promotes %s to push alerts', (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  const negatedOrNonDelistingItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Pending/unreceived CSRC investigation notice',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：尚未收到证监会《立案告知书》及最终调查结论',
+        market: 'a',
+      },
+    ],
+    [
+      'Withdrawn voluntary delisting application',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：决定撤回公司股票主动终止上市申请',
+        market: 'a',
+      },
+    ],
+    [
+      'Pre-IPO tutoring termination (终止上市辅导)',
+      {
+        source: 'wallstreetcn',
+        title: '某科技公司：公司与券商协商一致终止上市辅导',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(negatedOrNonDelistingItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('CSRC Administrative Penalty & Court Restructuring Push Gate', () => {
+  beforeEach(() => {
+    resetNewsPushGateStateForTests();
+    jest.clearAllMocks();
+    (getAllUsers as jest.Mock).mockResolvedValue([testUser]);
+  });
+
+  const genuineRegulatoryAndRestructuringItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'CSRC prior administrative penalty notice (行政处罚事先告知书)',
+      {
+        source: 'eastmoney',
+        title: '神马股份：收到证监会行政处罚事先告知书',
+        market: 'a',
+      },
+    ],
+    [
+      'CSRC formal administrative penalty decision (行政处罚决定书)',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：收到证监会《行政处罚决定书》及市场禁入决定书',
+        market: 'a',
+      },
+    ],
+    [
+      'Court approval of restructuring plan (Eastmoney concise)',
+      {
+        source: 'eastmoney',
+        title: '*ST华幸：重整计划获法院裁定批准',
+        market: 'a',
+      },
+    ],
+    [
+      'Court approval of restructuring plan (Wallstreetcn detailed)',
+      {
+        source: 'wallstreetcn',
+        title: '*ST华幸：公司及六家子公司重整计划获法院裁定批准',
+        market: 'macro',
+      },
+    ],
+    [
+      'Court acceptance of bankruptcy restructuring application',
+      {
+        source: 'eastmoney',
+        title: '*ST东易：法院裁定受理公司重整申请',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(genuineRegulatoryAndRestructuringItems)('promotes %s to push alerts', (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  const negatedOrRejectedItems: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Unreceived CSRC administrative penalty notice',
+      {
+        source: 'eastmoney',
+        title: '某公司：尚未收到证监会行政处罚事先告知书',
+        market: 'a',
+      },
+    ],
+    [
+      'No administrative penalty imposed',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：公司未受到证监会行政处罚',
+        market: 'a',
+      },
+    ],
+    [
+      'Rejected restructuring application',
+      {
+        source: 'eastmoney',
+        title: '某公司：法院裁定不予受理重整申请',
+        market: 'a',
+      },
+    ],
+    [
+      'Unapproved restructuring plan',
+      {
+        source: 'wallstreetcn',
+        title: '某公司：重整计划未获法院裁定批准',
+        market: 'a',
+      },
+    ],
+  ];
+
+  it.each(negatedOrRejectedItems)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('AI-Chip Restriction Bills, Bans, and Trade Truce Extensions Push Gate', () => {
+  const genuineGeoCatalysts: Array<[string, Partial<NewsItem>]> = [
+    [
+      'Reuters CN bill restricting China access to AI chips with retaliation threat',
+      {
+        source: 'reuters',
+        title: '特朗普将签署限制中国获取人工智能芯片的法案；北京威胁进行报复',
+        market: 'us',
+      },
+    ],
+    [
+      'Reuters EN bill restricting China access to AI chips with retaliation threat',
+      {
+        source: 'reuters',
+        title: "Trump to sign bill restricting China's access to AI chips; Beijing threatens retaliation",
+        market: 'us',
+      },
+    ],
+    [
+      'VIP Trump approval of action targeting China access to advanced AI chips',
+      {
+        source: 'vip_social',
+        title: '[VIP·特朗普] 特朗普表示他将批准打击中国获取先进人工智能芯片',
+        market: 'macro',
+      },
+    ],
+    [
+      'WSJ chip export bill signing',
+      {
+        source: 'wsj',
+        title: '特朗普将不情愿地签署芯片出口法案',
+        content: '原始标题: Trump to Reluctantly Sign Chip Export Bill',
+        market: 'us',
+      },
+    ],
+    [
+      'Reuters US-China trade truce extension agreement',
+      {
+        source: 'reuters',
+        title: '尽管芯片紧张，中美同意将贸易休战期延长六个月',
+        market: 'macro',
+      },
+    ],
+  ];
+
+  it.each(genuineGeoCatalysts)('promotes %s as pushEligible geopolitics_trade', (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('geopolitics_trade');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  const nonPolicyNoise: Array<[string, Partial<NewsItem>]> = [
+    [
+      'CNBC China stocks worst week wrap on chip curbs',
+      {
+        source: 'cnbc',
+        title: '美国芯片限制收紧打击市场情绪，中国股市将迎来两个月来最糟糕的一周',
+        market: 'us',
+      },
+    ],
+    [
+      'Bloomberg reaction commentary on US chip curbs',
+      {
+        source: 'bloomberg',
+        title: '中国称美国芯片限制将适得其反，刺激突破',
+        market: 'macro',
+      },
+    ],
+    [
+      'CNBC Fast Money traders react to trade truce extension',
+      {
+        source: 'cnbc',
+        title: '“快钱”交易员对延长中美贸易休战做出反应',
+        market: 'us',
+      },
+    ],
+    [
+      'Bloomberg soybean price wrap on trade truce extension',
+      {
+        source: 'bloomberg',
+        title: '市场考虑延长中美贸易休战，大豆价格稳定',
+        market: 'macro',
+      },
+    ],
+    [
+      'Yahoo speculative question on chip export bill',
+      {
+        source: 'yahoo_finance_us',
+        title: '特朗普表示他将签署芯片出口法案。这会揭示更多 Nvidia 芯片吗？',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(nonPolicyNoise)('keeps %s blocked from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('Spokesperson Q&A, Routine Indication Approvals, and Pundit Trailing/Upside Wraps Push Guard', () => {
+  const falsePositives: Array<[string, Partial<NewsItem>]> = [
+    [
+      'MOFCOM spokesperson Q&A on proposed US export-control bill (答记者问)',
+      {
+        source: 'wallstreetcn',
+        title: '商务部新闻发言人就美拟签署《2026年出口管制现代化法案》答记者问',
+        market: 'macro',
+      },
+    ],
+    [
+      'Foreign ministry routine press conference Q&A',
+      {
+        source: 'wallstreetcn',
+        title: '外交部发言人就美方拟出台新限制措施答记者问',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-mega-cap drug supplemental indication approval in China (新适应症在华获批)',
+      {
+        source: 'wallstreetcn',
+        title: '罗氏制药：佳罗华原发性膜性肾病新适应症在华获批',
+        market: 'macro',
+      },
+    ],
+    [
+      'Non-mega-cap generic drug / consistency approval (仿制药获批)',
+      {
+        source: 'eastmoney',
+        title: '华海药业：子公司厄贝沙坦片仿制药注册获批',
+        market: 'a',
+      },
+    ],
+    [
+      'Pundit valuation wrap with YTD comparison (比 2026 年初减少了 60%)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Nvidia 股价下跌 25%，收入几乎翻倍：Shay Boloor 表示，投资者为每美元收入支付的费用比 2026 年初“减少了 60%”',
+        market: 'us',
+      },
+    ],
+    [
+      'Pundit merger speculation + weekly trailing move (一周上涨 9%)',
+      {
+        source: 'yahoo_finance_us',
+        title: '“我们可能会看到交易谈判在新年后恢复，”未来基金的加里·布莱克 (Gary Black) 在谈到 SpaceX 的合并时说道。特斯拉一周上涨 9%',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst upside forecast in Chinese (Dan Ives 认为...上涨 38%)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Dan Ives 认为 AI 芯片增长将令 Alphabet 股票上涨 38%',
+        market: 'us',
+      },
+    ],
+    [
+      'Analyst upside forecast in English (believes shares will rise 38%)',
+      {
+        source: 'yahoo_finance_us',
+        title: 'Dan Ives believes Alphabet shares will rise 38% on AI chip growth',
+        market: 'us',
+      },
+    ],
+  ];
+
+  it.each(falsePositives)('blocks %s from push alerts', async (_label, item) => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('still allows enacted ministry countermeasures, $10B+ chip deals, FDA mega-cap approvals, and real >=5% moves', () => {
+    const genuineItems: Array<[Partial<NewsItem>, string]> = [
+      [
+        {
+          source: 'wallstreetcn',
+          title: '商务部新闻发言人就反制措施答记者问：自即日起对原产于美国的部分进口商品加征25%关税',
+          market: 'macro',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'yahoo_finance_us',
+          title: '特朗普将签署芯片法案。 Lumentum 价值 1,150 亿美元的 Marvell 交易仍需北京方面的批准',
+          content: '原始标题: Trump Will Sign the Chip Bill. Lumentum’s $115 Billion Marvell Deal Still Needs Beijing’s Approval',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'Nvidia shares plunge 8% after export controls take effect',
+          market: 'us',
+        },
+        'geopolitics_trade',
+      ],
+      [
+        {
+          source: 'reuters',
+          title: 'FDA approves Eli Lilly obesity pill after Phase III trial results',
+          market: 'us',
+        },
+        'corporate_catalyst',
+      ],
+    ];
+
+    for (const [item, expectedCategory] of genuineItems) {
+      const scored = scoreNewsImportance(item);
+      expect(scored.pushEligible).toBe(true);
+      expect(scored.coreEventCategory).toBe(expectedCategory);
+      expect(scored.score).toBeGreaterThanOrEqual(75);
+      expect(priorityNews(item).pass).toBe(true);
+    }
+  });
+});
