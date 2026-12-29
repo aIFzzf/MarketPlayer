@@ -103,6 +103,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['china', /\b(?:china|chinese|beijing|prc|sino)\b|中国|中國|北京(?!时间|時間)|中方|中概|中美(?!洲|元)|美中(?!不足)/i],
   ['us', /\b(?:united\s+states|u\.s\.a?\.?|us\b|america(?:n)?|washington|white\s+house)\b|美国|美國|美方|华盛顿|華盛頓|白宫|白宮|中美(?!洲|元)|美中(?!不足)/i],
   ['eu', /\b(?:european\s+union|eurozone|eu\b)\b|欧盟|欧元区/i],
+  ['netherlands', /\b(?:netherlands|dutch|amsterdam)\b|荷兰/i],
   ['japan', /\b(?:japan|japanese|tokyo)\b|日本|东京/i],
   ['iran', /\biran(?:ian)?\b|伊朗/i],
   ['israel', /\bisrael(?:i)?\b|以色列/i],
@@ -152,7 +153,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['export', /\bexport(?:s|ed|ing)?\b|出口/i],
   ['tariff', /\btariffs?\b|\bduties\b|关税/i],
   ['sanction', /\bsanctions?\b|制裁/i],
-  ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制/i],
+  ['restriction', /\b(?:bans?|banned|restrict(?:s|ed|ions?)?|controls?)\b|禁令|管制|限制|叫停|勒令停止|停止.{0,8}销售/i],
+  ['court', /\b(?:court|judge|ruling|ordered)\b|法院|裁定|勒令/i],
   ['order_cut', /\b(?:cut(?:s|ting)?|slash(?:es|ing)?|reduc(?:e[sd]?|ing)|cancel(?:s|led|ing)?)\s+(?:[\w-]+\s+){0,3}orders?\b|(?:砍|削减|削減|缩减|縮減|取消).{0,16}(?:订单|訂單|长单|長單)/i],
   ['trading_halt', /\b(?:trading\s+halt(?:ed)?|halt(?:s|ed)?\s+trading|suspend(?:s|ed|ing)?\s+trading)\b|停牌|复牌|復牌/i],
   ['major_matter', /\bmajor\s+(?:matter|restructuring|transaction)\b|重大事项|重大事項|重大资产重组|筹划/i],
@@ -173,7 +175,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['guidance', /\b(?:guidance|outlook)\b|指引/i],
   ['beat', /\b(?:beats?|tops?|surpasses?|exceeds?)\b|超预期|超出预期/i],
   ['miss', /\b(?:miss(?:es)?|falls?\s+short)\b|不及预期|低于预期/i],
-  ['merger', /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?)\b|收购|并购|合并/i],
+  ['merger', /\b(?:acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?)\b|收购|并购|合并|(?:发行股份|支付现金)?购买.{0,24}股权/i],
   ['buyback', /\b(?:buybacks?|share\s+repurchases?)\b|回购/i],
   ['dividend', /\bdividends?\b|分红|派息/i],
   ['antitrust', /\b(?:antitrust|doj|ftc)\b|反垄断|立案调查/i],
@@ -215,6 +217,7 @@ function extractCorporateIssuerPrefix(cleaned: string): string | null {
 
 export interface SemanticFingerprint {
   normalizedTitle: string;
+  leadSubject?: string | null;
   canonicalTokens: string[];
   lexicalTokens: string[];
   numericSignatures: string[];
@@ -238,6 +241,14 @@ function parseDurationNumber(raw: string): number | null {
   return WORD_DURATION_NUMBERS[trimmed] ?? null;
 }
 
+const LEAD_SUBJECT_RE = /^(?:\d+天\d+板\s*)?(\*?ST[\u4e00-\u9fffA-Za-z0-9]{1,10}|[\u4e00-\u9fffA-Za-z0-9·•]{2,14})\s*[：:]/u;
+
+function extractLeadSubject(cleanedTitle: string): string | null {
+  const match = cleanedTitle.match(LEAD_SUBJECT_RE);
+  if (!match) return null;
+  const subject = match[1].trim().toLowerCase();
+  return subject.length >= 2 ? subject : null;
+}
 export function extractNumericSignatures(text: string): string[] {
   const normalized = (text || '').normalize('NFKC').toLowerCase();
   const sigs = new Set<string>();
@@ -278,12 +289,21 @@ export function extractNumericSignatures(text: string): string[] {
     const n = Number(m[1] || m[2]);
     if (n > 0) sigs.add(`${n}d`);
   }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*亿元/g)) {
+    const millions = Number(m[1]) * 100;
+    sigs.add(`¥${Number(millions.toFixed(4))}m`);
+  }
+  for (const m of normalized.matchAll(/(\d+(?:\.\d+)?)\s*万元/g)) {
+    const millions = Number(m[1]) / 100;
+    sigs.add(`¥${Number(millions.toFixed(4))}m`);
+  }
   return [...sigs].sort();
 }
 
 export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFingerprint {
   const cleaned = stripHeadlineDecorations(item.title || '');
   const normalizedTitle = cleaned.toLowerCase();
+  const leadSubject = extractLeadSubject(cleaned);
   const canonicalSet = new Set<string>();
   const isPreview = PREVIEW_OR_REMINDER_RE.test(cleaned);
 
@@ -330,6 +350,7 @@ export function buildSemanticFingerprint(item: Partial<NewsItem>): SemanticFinge
 
   return {
     normalizedTitle,
+    leadSubject,
     canonicalTokens,
     lexicalTokens,
     numericSignatures,
@@ -365,11 +386,22 @@ function overlapCoefficient(a: string[], b: string[]): number {
   return intersection / Math.min(setA.size, setB.size);
 }
 
-type FigureUnitFamily = '%' | 'bps' | '$' | 'mo' | 'd';
+function countSharedTokens(a: string[], b: string[]): number {
+  if (!a.length || !b.length) return 0;
+  const setB = new Set(b);
+  let shared = 0;
+  for (const v of new Set(a)) {
+    if (setB.has(v)) shared++;
+  }
+  return shared;
+}
+
+type FigureUnitFamily = '%' | 'bps' | '$' | '¥' | 'mo' | 'd';
 
 function figureUnitFamily(sig: string): FigureUnitFamily {
   if (sig.endsWith('%')) return '%';
   if (sig.endsWith('bps')) return 'bps';
+  if (sig.startsWith('¥')) return '¥';
   if (sig.endsWith('mo')) return 'mo';
   if (sig.endsWith('d')) return 'd';
   return '$';
@@ -389,7 +421,7 @@ function isSubset(smaller: Set<string>, larger: Set<string>): boolean {
  */
 export function areFigureSetsConflicting(sigsA: readonly string[], sigsB: readonly string[]): boolean {
   if (!sigsA.length || !sigsB.length) return false;
-  const families: FigureUnitFamily[] = ['%', 'bps', '$', 'mo', 'd'];
+  const families: FigureUnitFamily[] = ['%', 'bps', '$', '¥', 'mo', 'd'];
   for (const family of families) {
     const setA = new Set(sigsA.filter(sig => figureUnitFamily(sig) === family));
     const setB = new Set(sigsB.filter(sig => figureUnitFamily(sig) === family));
@@ -462,6 +494,22 @@ export function areSemanticallyDuplicate(
       if (lexShared >= 6 && overlapCoefficient(a.lexicalTokens, b.lexicalTokens) >= 0.78) {
         return true;
       }
+    }
+
+    const minLexLen = Math.min(a.lexicalTokens.length, b.lexicalTokens.length);
+    const lexOverlap = overlapCoefficient(a.lexicalTokens, b.lexicalTokens);
+    const sharedLexCount = countSharedTokens(a.lexicalTokens, b.lexicalTokens);
+
+    // Concise wire headline vs verbose multi-clause flash (e.g. Eastmoney vs Wallstreetcn)
+    if (minLexLen >= 10 && sharedLexCount >= 8 && lexOverlap >= 0.8) {
+      return true;
+    }
+
+    // Same corporate announcement subject backed by strong lexical or shared-figure overlap
+    if (a.leadSubject && b.leadSubject && a.leadSubject === b.leadSubject) {
+      if (sharedLexCount >= 6 && lexOverlap >= 0.55) return true;
+      const sharesSpecificFigure = a.numericSignatures.some(sig => b.numericSignatures.includes(sig));
+      if (sharesSpecificFigure && sharedLexCount >= 5 && lexOverlap >= 0.3) return true;
     }
   }
 
