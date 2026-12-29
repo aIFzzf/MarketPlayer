@@ -89,7 +89,7 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   ],
   [
     'routine_market_wrap',
-    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing)\b|\bkept\s+(?:[a-z]+\s+){0,3}investors?\s+(?:glued|hooked|busy|guessing|watching|on\s+edge)\b|\bin\s+(?:christmas|thanksgiving|holiday)\s+week\b|\(\s*live\s+coverage\s*\)|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|让.{0,12}投资者(?:在.{0,16}期间)?保持关注|(?:圣诞节|感恩节|假期)(?:期间|这一周).{0,12}(?:保持关注|热点盘点|一周回顾)/i,
+    /\b(?:morning\s+brief|market\s+wrap|daily\s+brief|closing\s+bell|week\s+ahead|what\s+to\s+watch|things\s+to\s+know|weekly\s+roundup|in\s+focus|stock\s+market\s+today|hodler['’]?s\s+digest|weekly\s+digest|daily\s+digest|tokenization[- ]briefing|mag\s*7\s+voices|voices\s+this\s+week)\b|\bkept\s+(?:[a-z]+\s+){0,3}investors?\s+(?:glued|hooked|busy|guessing|watching|on\s+edge)\b|\bin\s+(?:christmas|thanksgiving|holiday)\s+week\b|\(\s*live\s+coverage\s*\)|(?:今年|20\d{2}\s*年)是.{0,24}(?:最糟糕|最好|表现最佳|表现最差)的一年|\b(?:worst|best)\s+year\s+since\b|午评|早评|收评|盘前必读|早报|晚报|今日股市[:：\s]?|[（(]现场报道[）)]|未来一周[:：]?|本周前瞻|下周前瞻|一周前瞻|让.{0,12}投资者(?:在.{0,16}期间)?保持关注|(?:圣诞节|感恩节|假期)(?:期间|这一周).{0,12}(?:保持关注|热点盘点|一周回顾)/i,
   ],
   [
     'routine_market_wrap',
@@ -100,6 +100,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   [
     'routine_market_wrap',
     /(?:\blive\s+(?:updates|blog)\b|实时更新)\s*(?:[:：|｜–—]|-\s)|(?:^|[:：(（|｜–—-])\s*(?:live\s+(?:updates|blog)|实时更新)\s*(?:$|[)）])/iu,
+  ],
+  [
+    'syndicated_retail_blog',
+    /(?:^|[\s/])(?:www\.)?(?:tikr\.com\/blog\b|trefis\.com\/|barchart\.com\/story\/|stocktwits\.com\/news-articles\/)/i,
   ],
   [
     'newsletter_or_digest',
@@ -264,7 +268,7 @@ function parseDollarSizeMillions(text: string): number {
   return maxMillions;
 }
 
-const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+a\s+month|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year))\b/i;
+const TRAILING_WINDOW_MOVE_RE = /自新年伊始以来|自年初以来|今年以来|年内迄今|一周内|这周内?|本周内?|过去一周|过去?(?:一|两|三|六|1|2|3|6)?个?月内?|过去?一年|20\d{2}\s*年(?:股价)?(?:累计)?(?:上涨|下跌|大涨|大跌|飙升|暴涨|暴跌)|过去.{0,12}(?:跳跃|大涨|大跌)|\b(?:since\s+(?:the\s+)?start\s+of\s+(?:the\s+)?(?:new\s+)?year|year[- ]to[- ]date|\bytd\b|in\s+(?:a|one|the\s+past|the\s+last)\s+(?:week|month)|(?:this|for\s+the)\s+week|over\s+the\s+(?:past|last)\s+(?:week|month|quarter|year)|within\s+a\s+month|(?:up|down|gains?|losses?|falls?|drops?|rises?|surges?|soars?|plunges?)\s+\d+(?:\.\d+)?%\s+in\s+20\d{2}|(?:worst|best)\s+year\s+since|since\s+(?:its\s+)?ipo)\b/i;
 
 const FORWARD_MOVE_TARGET_RE = /(?:在.{0,12}(?:上涨|下跌|涨幅|跌幅)\s*\d+(?:\.\d+)?[%％]\s*之前|\bahead\s+of\s+(?:a\s+)?\d+(?:\.\d+)?%\s+(?:[a-z]+\s+){0,2}(?:rally|surge|jump|gain|drop|fall|crash)\b)/i;
 
@@ -291,7 +295,7 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
     if (headlines.some(h => pattern.test(h)) || cleanedHeadlines.some(h => pattern.test(h))) {
       return reason;
     }
-    if ((reason === 'retail_tutorial_or_idea' || reason === 'social_spam_link' || reason === 'newsletter_or_digest') && pattern.test(rawCombined)) {
+    if ((reason === 'retail_tutorial_or_idea' || reason === 'social_spam_link' || reason === 'newsletter_or_digest' || reason === 'syndicated_retail_blog') && pattern.test(rawCombined)) {
       return reason;
     }
   }
