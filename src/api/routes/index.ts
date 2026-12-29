@@ -13,6 +13,7 @@ import tradeRoutes from './trade';
 import accountRoutes from './account';
 import rulesRoutes from './rules';
 import quantRoutes, { paperRoutes } from './quant';
+import governanceRoutes from './governance';
 
 const router = express.Router();
 router.use('/trade/quant', quantRoutes);
@@ -20,6 +21,7 @@ router.use('/trade/paper', paperRoutes);
 router.use(tradeRoutes);
 router.use('/account', accountRoutes);
 router.use('/rules', rulesRoutes);
+router.use('/governance', governanceRoutes);
 // Keep the original paths, but require an administrator for shared legacy data.
 router.use(['/technical', '/portfolio', '/sentiment', '/dashboard', '/watchlist', '/futu'], requireAuth, requireAdmin);
 router.use(legacyRoutes);

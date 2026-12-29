@@ -116,14 +116,25 @@ commander（总指挥）
 - **risk-agent**: 金融硬闸门，override 需 commander 批准
 - **test-agent**: 开发质量门禁，override 需 dev-commander 批准
 
+## 人机协作与治理宪法（Single Source of Truth）
+
+所有 Agent（含 Codex / Antigravity / OpenClaw / 应用内定时任务）在发起任何代码改动前，必须遵守以下唯一权威文件（只引用不复制）：
+
+- **决策宪法**：[PRINCIPLES.md](./PRINCIPLES.md)（`P1`–`P6`，冲突时靠前者优先；仅人类可修改）
+- **目标与护栏**：[GOALS.md](./GOALS.md)（`G1`–`G4` 及子系统可维护性护栏）
+- **自动化总表**：[AUTOMATION_REGISTRY.json](./AUTOMATION_REGISTRY.json)（未登记任务禁止自动写仓）
+- **人机协作手册**：[docs/human-machine-collaboration.md](./docs/human-machine-collaboration.md)（Tier 0–3 权限、热区熔断、Change Card、`auto/daily-YYYY-MM-DD` 日批次与早报机制）
+
+任何自动化代码提交前必须通过 `npm run gov:check` 校验，并为变更生成结构化 `Change Card`（`npm run gov:card`）。
+
 ---
 
 ## 开发顺序
 
 1. Phase 1: Multi-Agent 执行链跑通 ✅
 2. Phase 2: 学习迭代闭环 + routing-policy + 状态机 ✅
-3. Phase 3: 权限模型 + 审计 + 异常升级
+3. Phase 3: 权限模型 + 审计 + 异常升级 + 人机协作治理闭环
 
 ---
 
-更新时间: 2026-03-29
+更新时间: 2026-12-30
