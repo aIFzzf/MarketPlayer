@@ -133,21 +133,22 @@
     return headlines.some(h => sportsMatchRecap.test(h));
   };
   const bareTickerToken = /^(?=.*[A-Za-z])(?:\^[A-Za-z0-9]{1,8}|[A-Za-z0-9]{1,8}\.[A-Za-z]{1,4}|[A-Z0-9]{1,6}-[A-Z0-9]{1,4})$/;
-  const quotePageStub = /\|\s*(?:stock\s+price\s*(?:&|and)\s*latest\s+news|股价及最新消息)\s*$|^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|股票价格[、,，]\s*报价|^latest\s+from\s+(?:cnbc|reuters|bloomberg|wsj|ft|marketwatch)\s*$|^(?:cnbc|reuters|bloomberg)\s*最新报道\s*$/iu;
+  const quotePage = /\|\s*(?:stock\s+price\s*(?:&|and)\s*latest\s+news|股价及最新消息)\s*$|^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*(?:news,\s*)?quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|(?:股票价格|股价)[、,，]\s*(?:新闻[、,，]\s*)?报价/iu;
+  const latestFromPublisher = /^latest\s+from\s+(?:cnbc|reuters|bloomberg|wsj|ft|marketwatch)\s*$|^(?:cnbc|reuters|bloomberg)\s*最新报道\s*$/iu;
   const trailingStubPublisher = /\s+(?:reuters|cnbc|bloomberg(?:\.com)?|wsj|financial\s+times|nikkei\s+asia|scmp|marketwatch)\s*$/i;
   const isBareTickerToken = text => bareTickerToken.test((text || '').trim());
+  const isTickerOrQuoteLine = text => isBareTickerToken(text) || quotePage.test(text) || latestFromPublisher.test(text);
   const stripStubPublisher = text =>
     (text || '').replace(/&nbsp;/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().replace(trailingStubPublisher, '').trim();
   const isTickerOrQuoteStub = item => {
     if (!item) return false;
     if (/\/quotes?\//i.test(item.url || '')) return true;
     const headlines = getHeadlines(item);
-    if (headlines.some(h => isBareTickerToken(h) || quotePageStub.test(h))) return true;
+    if (headlines.some(isTickerOrQuoteLine)) return true;
     const firstLine = (item.content || '').split('\n')[0];
     const cleanLead = stripStubPublisher(firstLine);
-    return Boolean(cleanLead && (isBareTickerToken(cleanLead) || quotePageStub.test(cleanLead)));
+    return Boolean(cleanLead && isTickerOrQuoteLine(cleanLead));
   };
-  const quotePage = /\|\s*(?:stock\s+price\s*(?:&|and)\s*latest\s+news|股价及最新消息)\s*$|^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|股票价格[、,，]\s*报价/iu;
   const sectionIndexPage = /^(?:investing|economics|markets?|technology|tech|green|energy|politics|opinion|business|world|wealth|pursuits|hyperdrive|crypto|commodities|currencies|rates|fixed\s+income|bloomberg\s+professional\s+services|politics\s*(?:&|and)\s*policy|analysis|latest\s+news|markets?\s+news|business\s+news|world\s+news|tech\s+news)$|^[a-z]+\s+news\s*:\s*(?:[a-z]+\s*,\s*){2,}[a-z]+(?:\s*(?:&|and)\s*[a-z]+)?$|^(?:投资|经济学|绿色的|活力|彭博专业服务|政治与政策|[\u4e00-\u9fff]{2,6}新闻\s*[:：]\s*[\u4e00-\u9fff]{2,8}(?:[、,，][\u4e00-\u9fff]{2,8}){2,})$|^all\s+[a-z0-9\s-]{1,48}\s+insights?$|^所有.{1,24}见解$|(?:[:：]\s*|\b)trending\s+news,\s*latest\s+updates,\s*analysis$|[:：]\s*趋势新闻[、,，]\s*最新动态[、,，]\s*分析$/iu;
   const isQuoteOrSectionStub = (item, headlinesOverride) => {
     if (!item) return false;
