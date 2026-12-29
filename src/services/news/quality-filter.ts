@@ -39,9 +39,10 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   matchNoiseStubReason(headlines: string[]): string | null;
   isNonFinancialNoise(item: Partial<NewsItem>, headlinesOverride?: string[]): boolean;
   classifyIncidentOrEntertainmentNoise(item: Partial<NewsItem>, headlinesOverride?: string[]): string | null;
+  isQuoteOrSectionStub(item: Partial<NewsItem>, headlinesOverride?: string[]): boolean;
 };
 
-export const { isDemoNews, isQuoteOrSectionStub, isBareStatFragment } = qualityFilter;
+export const { isDemoNews, isQuoteOrSectionStub, isBareStatFragment, isQuoteOrSectionStub } = qualityFilter;
 
 export function headlineKey(item: Partial<NewsItem>): string {
   const cleaned = stripHeadlineDecorations(item.title || '');
@@ -109,6 +110,10 @@ const HARD_NOISE_PATTERNS: Array<[string, RegExp]> = [
   [
     'syndicated_retail_blog',
     /(?:^|[\s/])(?:www\.)?(?:tikr\.com\/blog\b|trefis\.com\/|barchart\.com\/story\/|stocktwits\.com\/news-articles\/)/i,
+  ],
+  [
+    'market_review_or_look_ahead',
+    /\b20\d{2}\s+(?:market|stock|macro|crypto|economic|equity|equities|bond|year(?:[- ]end)?)\s+(?:review|recap|roundup|wrap(?:-up)?|outlook)\b|\b(?:market|stock|macro|year(?:[- ]end)?)\s+(?:review|recap|roundup|wrap)\s+(?:for\s+|of\s+)?20\d{2}\b|^(?:the\s+)?look\s+ahead\s*:\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\d{4}\b)|(?:20\d{2}\s*年|(?:A股|港股|美股)\s*20\d{2}\s*年)\s*(?:市场|股市|美股|港股|A股|宏观|加密|财经|年度)?\s*(?:大)?(?:回顾|盘点|总结|复盘)|^展望未来\s*[:：]\s*(?:20\d{2}\s*年|\d{1,2}\s*月)/iu,
   ],
   [
     'newsletter_or_digest',
@@ -439,6 +444,10 @@ function matchHardNoise(item: Partial<NewsItem>): string | null {
 
   if (MINOR_PRIVATE_DEAL_RE.test(cleanedCombined) && !MEGA_CAP_RE.test(cleanedCombined) && parseDollarSizeMillions(cleanedCombined) < 1000) {
     return 'minor_private_deal';
+  }
+
+  if (qualityFilter.isQuoteOrSectionStub(item, cleanedHeadlines)) {
+    return 'quote_or_section_stub';
   }
 
   if (qualityFilter.isRoutineDividendNotice(cleanedHeadlines)) {

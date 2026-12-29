@@ -26,6 +26,7 @@
     if (headlines.some(h => chineseEditorialOrClickbait.test(h))) return 'commentary_or_explainer';
     return null;
   };
+  const marketReviewRecap = /\b20\d{2}\s+(?:market|stock|macro|crypto|economic|equity|equities|bond|year(?:[- ]end)?)\s+(?:review|recap|roundup|wrap(?:-up)?|outlook)\b|\b(?:market|stock|macro|year(?:[- ]end)?)\s+(?:review|recap|roundup|wrap)\s+(?:for\s+|of\s+)?20\d{2}\b|^(?:the\s+)?look\s+ahead\s*:\s*(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|\d{4}\b)|(?:20\d{2}\s*年|(?:A股|港股|美股)\s*20\d{2}\s*年)\s*(?:市场|股市|美股|港股|A股|宏观|加密|财经|年度)?\s*(?:大)?(?:回顾|盘点|总结|复盘)|^展望未来\s*[:：]\s*(?:20\d{2}\s*年|\d{1,2}\s*月)/iu;
   const productPr = /\b(launches?|unveils?|introduces?|rolls?\s+out|adds?\s+support\s+for|expands?\s+offering)\b|推出|上线|新增支持/i;
   const prWireSource = /fx\s*news\s*group|fxnewsgroup|finance\s*magnates|leaprate|pr\s*newswire|globenewswire|business\s*wire|accesswire|einpresswire/i;
   const prWireDateline = /\(\s*(?:globe\s*newswire|pr\s*newswire|prnewswire|business\s*wire|accesswire|ein\s*presswire)\s*\)\s*(?:--|—|–)/i;
@@ -48,6 +49,14 @@
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
   const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
   const directory = /\bprofile and biography\b|简介和传记|个人简历|^Bloomberg (?:Talks|TV|Radio|Podcasts?)\b/i;
+  const quotePage = /\|\s*(?:stock\s+price\s*(?:&|and)\s*latest\s+news|股价及最新消息)\s*$|^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|股票价格[、,，]\s*报价/iu;
+  const sectionIndexPage = /^(?:investing|economics|markets?|technology|tech|green|energy|politics|opinion|business|world|wealth|pursuits|hyperdrive|crypto|commodities|currencies|rates|fixed\s+income|bloomberg\s+professional\s+services|latest\s+news|politics\s*(?:&|and)\s*policy|analysis|markets?\s+news|business\s+news|world\s+news|tech\s+news)$|^(?:投资|经济学|绿色的|活力|彭博专业服务|最新消息|政治与政策)$|^all\s+[a-z0-9\s-]{1,48}\s+insights?$|^所有.{1,24}见解$|(?:[:：]\s*|\b)trending\s+news,\s*latest\s+updates,\s*analysis$|[:：]\s*趋势新闻[、,，]\s*最新动态[、,，]\s*分析$/iu;
+  const isQuoteOrSectionStub = (item, headlinesOverride) => {
+    if (!item) return false;
+    if (/\/quotes?\//i.test(item.url || '')) return true;
+    const headlines = Array.isArray(headlinesOverride) ? headlinesOverride : getHeadlines(item);
+    return headlines.some(title => quotePage.test(title) || sectionIndexPage.test(title));
+  };
   const videoPromoUrl = /(?:^https?:\/\/[^/]*videonest\.co\/|\/(?:news\/)?(?:videos?|podcasts?)\/)/i;
   const genericSectionStub = /^(?:latest\s+news|breaking\s+news|top\s+stories|world\s+news|business\s+news|markets?\s+news|latest\s+from\s+(?:cnbc|reuters|bloomberg|wsj|ft|marketwatch)|最新消息|突发新闻|头条新闻|财经要闻)$/iu;
   const trailingPublisherLead = /\s+(?:reuters|cnbc|bloomberg(?:\.com)?|wsj|wall\s+street\s+journal|financial\s+times|ft|marketwatch|nikkei(?:\s+asia)?|scmp)\s*$/i;
@@ -201,6 +210,9 @@
     if (headlines.some(h => routineDiplomacy.test(h)) && !diplomacyMarketContext.test(combinedText)) {
       return { pass: false, reason: 'non_financial_diplomacy' };
     }
+    if (isQuoteOrSectionStub(item, headlines)) {
+      return { pass: false, reason: 'quote_or_section_stub' };
+    }
     if (isRoutineDividendNotice(headlines)) {
       return { pass: false, reason: 'routine_dividend_notice', category: 'pr' };
     }
@@ -212,7 +224,7 @@
     if (explainer.test(headline) || headlines.some(text => explainer.test(text) || chineseExplainer.test(text)) || opinion.test(headline)) {
       return { pass: false, reason: 'commentary_or_explainer', category: 'commentary' };
     }
-    if (roundupPreview.test(headline)) {
+    if (roundupPreview.test(headline) || headlines.some(text => marketReviewRecap.test(text))) {
       return { pass: false, reason: 'roundup_or_preview', category: 'commentary' };
     }
     const stubReason = matchNoiseStubReason(headlines);
@@ -246,5 +258,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub, isBareStatFragment, matchNoiseStubReason, isNonFinancialNoise, classifyIncidentOrEntertainmentNoise };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub, isBareStatFragment, matchNoiseStubReason, isNonFinancialNoise, classifyIncidentOrEntertainmentNoise, isQuoteOrSectionStub };
 });

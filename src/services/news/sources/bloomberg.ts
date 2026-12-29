@@ -2,7 +2,8 @@ import { proxyAwareFetch } from '../../../utils/http';
 import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import { logger } from '../../../utils/logger';
-import { canonicalizeNewsUrl, normalizeRssComparableText, parseRSSItems, sanitizeRssContent } from '../utils/rss';
+import { isQuoteOrSectionStub } from '../quality-filter';
+import { canonicalizeNewsUrl, isGoogleNewsEntityStub, normalizeRssComparableText, parseRSSItems, sanitizeRssContent } from '../utils/rss';
 import { parseRetryAfterMs } from '../utils/rss-feed-cache';
 import {
   isGoogleNewsCoolingDown,
@@ -142,12 +143,18 @@ async function fetchFeed(url: string, section: string, isGoogleFallback = false)
         throw new Error(`HTTP ${response.status}`);
       }
 
-      const parsed = parseRSSItems(await response.text()).map(({ title, link, description, publishedAt }) => {
-        const headline = title.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '');
+      const parsed = parseRSSItems(await response.text()).flatMap(({ title, link, description, publishedAt }) => {
+        const headline = title.replace(/\s+[-–—]\s+Bloomberg(?:\.com)?\s*$/i, '').trim();
         const cleanUrl = canonicalizeBloombergUrl(link);
         const content = sanitizeRssContent(description, headline);
+        if (
+          isQuoteOrSectionStub({ title: headline, content, url: cleanUrl, source: 'bloomberg' })
+          || (isGoogleFallback && isGoogleNewsEntityStub(headline, content))
+        ) {
+          return [];
+        }
         const market = classifyBloombergMarket(headline, content ?? '', section);
-        return {
+        return [{
           source: 'bloomberg',
           externalId: cleanUrl,
           title: headline,
@@ -158,7 +165,7 @@ async function fetchFeed(url: string, section: string, isGoogleFallback = false)
           triggerType: 'news' as const,
           aiProcessed: false,
           publishedAt,
-        };
+        }];
       });
 
       if (isGoogle) {

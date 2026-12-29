@@ -4,6 +4,7 @@ import { NewsItem } from '../../../models/signal';
 import { Market } from '../../../types/market';
 import {
   canonicalizeNewsUrl,
+  isGoogleNewsEntityStub,
   normalizeRssComparableText,
   parseRSSItems,
   sanitizeRssContent,
@@ -19,8 +20,7 @@ import {
   resetGoogleNewsThrottleForTests,
   runWithGoogleNewsThrottle,
 } from '../utils/google-news-throttle';
-import { isQuoteOrSectionStub } from '../quality-filter';
-import { isBareStatFragment } from '../quality-filter';
+import { isBareStatFragment, isQuoteOrSectionStub } from '../quality-filter';
 import { GLOBAL_MEDIA_CONFIG } from './config';
 
 export type SourceTier = 'official' | 'tier1' | 'tier2';
@@ -332,6 +332,12 @@ export function parseGlobalMediaRssItems(
     if (
       isQuoteOrSectionStub({ title, content: cleanContent, url: canonicalUrl, source: feed.source })
       || isGoogleNewsProfileStub(title, cleanContent, feed)
+    ) {
+      continue;
+    }
+    if (
+      isQuoteOrSectionStub({ title, content: cleanContent, url: canonicalUrl, source: feed.source })
+      || (feed.url.includes('news.google.com') && isGoogleNewsEntityStub(title, cleanContent, feed.stripPublisherSuffix))
     ) {
       continue;
     }
