@@ -134,4 +134,68 @@ describe('Semantic event deduplication and figure conflict detection', () => {
     });
     expect(wsjSales.canonicalTokens).toContain('earnings');
   });
+
+  it('deduplicates paraphrased US Senate chip export control bill headlines across sources and restarts', async () => {
+    const yahoo = {
+      source: 'yahoo_finance_us',
+      title: '参议院通过芯片出口管制立法，向众议院发送一揽子计划',
+    };
+    const cnbc = {
+      source: 'cnbc',
+      title: '参议院批准英伟达丑闻中的芯片出口管制法案，并将其发送给众议院',
+    };
+    const reutersCn = {
+      source: 'reuters',
+      title: '美国参议院因英伟达担忧而通过出口管制立法',
+    };
+    const reutersEn = {
+      source: 'reuters',
+      title: 'US Senate passes chip export control bill over Nvidia concerns',
+    };
+
+    expect(areSemanticallyDuplicate(yahoo, cnbc)).toBe(true);
+    expect(areSemanticallyDuplicate(yahoo, reutersCn)).toBe(true);
+    expect(areSemanticallyDuplicate(yahoo, reutersEn)).toBe(true);
+
+    expect(await claimSemanticEvent('queue', yahoo)).toBe(true);
+    expect(await claimSemanticEvent('queue', cnbc)).toBe(false);
+
+    // Simulate process restart / worker handoff where in-memory window is empty and only Redis persists.
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('queue', reutersCn)).toBe(false);
+    expect(await claimSemanticEvent('queue', reutersEn)).toBe(false);
+  });
+
+  it('enforces fuzzy semantic dedup via Redis across restarts even when canonical token sets differ', async () => {
+    const wscn = {
+      source: 'wallstreetcn',
+      title: '【欧洲央行加息25个基点，符合预期】欧洲央行存款便利利率 2.75%',
+    };
+    const bloomberg = {
+      source: 'bloomberg',
+      title: '欧洲央行第三次加息以应对伊朗战争推高通胀',
+    };
+
+    expect(await claimSemanticEvent('push:u3', wscn)).toBe(true);
+    resetSemanticDedupCacheForTests();
+    expect(await claimSemanticEvent('push:u3', bloomberg)).toBe(false);
+  });
+
+  it('serializes concurrent claimSemanticEvent calls on the same scope', async () => {
+    const itemA = {
+      source: 'reuters',
+      title: 'US Senate passes chip export control bill over Nvidia concerns',
+    };
+    const itemB = {
+      source: 'yahoo_finance_us',
+      title: '参议院通过芯片出口管制立法，向众议院发送一揽子计划',
+    };
+
+    const [first, second] = await Promise.all([
+      claimSemanticEvent('push:concurrent', itemA),
+      claimSemanticEvent('push:concurrent', itemB),
+    ]);
+
+    expect([first, second].filter(Boolean)).toHaveLength(1);
+  });
 });
