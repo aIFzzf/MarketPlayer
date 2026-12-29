@@ -4,18 +4,46 @@ import { normalizeSymbol } from './symbol';
 import { Candlestick, ChartMarket, Quote, Timeframe } from './types';
 
 const CHART_URL = 'https://query1.finance.yahoo.com/v8/finance/chart/';
+const EASTMONEY_KLINE_URL = 'https://push2his.eastmoney.com/api/qt/stock/kline/get';
 const HSTECH_PROXY_SYMBOL = '3033.HK';
 const HSTECH_COOLDOWN_MS = 60 * 60 * 1000;
+const YAHOO_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
 const HISTORY: Record<Timeframe, { interval: string; range: string }> = {
   '1d': { interval: '1d', range: '2y' },
   '1w': { interval: '1wk', range: '10y' },
   '1m': { interval: '1mo', range: 'max' },
 };
+const EASTMONEY_KLT: Record<string, number> = {
+  '1d': 101,
+  '1wk': 102,
+  '1mo': 103,
+  '5m': 5,
+};
+const EASTMONEY_COMMODITY_SECIDS: Record<string, string> = {
+  'GC=F': '101.GC00Y',
+  'SI=F': '101.SI00Y',
+  'HG=F': '101.HG00Y',
+  'CL=F': '102.CL00Y',
+  'NG=F': '102.NG00Y',
+};
+const EASTMONEY_INDEX_SECIDS: Record<string, string> = {
+  '^GSPC': '100.SPX',
+  '^DJI': '100.DJIA',
+  '^NDX': '100.NDX',
+  '^HSI': '100.HSI',
+  '^HSTECH': '124.HSTECH',
+  '000001.SS': '1.000001',
+};
+const EASTMONEY_US_MARKET_PREFIXES = ['105', '106', '107'] as const;
 
 let hstechCooldownUntil = 0;
+let yahooRateLimitCooldownUntil = 0;
+const eastmoneyUsSecidCache = new Map<string, string>();
 
 export function resetPublicFallbackCooldownsForTests(): void {
   hstechCooldownUntil = 0;
+  yahooRateLimitCooldownUntil = 0;
+  eastmoneyUsSecidCache.clear();
 }
 
 interface YahooChart {
@@ -25,6 +53,15 @@ interface YahooChart {
 }
 interface YahooResponse {
   chart?: { result?: YahooChart[] | null; error?: unknown };
+}
+interface YahooFetchResult {
+  chart: YahooChart | null;
+  failed: boolean;
+}
+interface EastmoneyKlineResponse {
+  data?: {
+    klines?: unknown[];
+  } | null;
 }
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -51,25 +88,128 @@ function isHstechIndex(normalized: string, market: ChartMarket): boolean {
   return normalized === '^HSTECH' && market === 'index';
 }
 
-async function fetchChart(symbol: string, interval: string, range: string): Promise<YahooChart | null> {
+async function fetchChart(symbol: string, interval: string, range: string): Promise<YahooFetchResult> {
+  const now = Date.now();
+  if (now < yahooRateLimitCooldownUntil) {
+    return { chart: null, failed: true };
+  }
   try {
     const { data } = await axios.get<YahooResponse>(`${CHART_URL}${encodeURIComponent(symbol)}`, {
       params: { interval, range },
       timeout: 8000,
       headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MarketPlayer/1.0)', Accept: 'application/json' },
     });
-    if (data?.chart?.error || !Array.isArray(data?.chart?.result)) return null;
-    return data.chart.result[0] ?? null;
+    if (data?.chart?.error || !Array.isArray(data?.chart?.result)) return { chart: null, failed: false };
+    return { chart: data.chart.result[0] ?? null, failed: false };
   } catch (error) {
     const status = getHttpStatus(error);
     if (symbol === '^HSTECH' && (status === 404 || status === 410)) {
-      hstechCooldownUntil = Date.now() + HSTECH_COOLDOWN_MS;
+      hstechCooldownUntil = now + HSTECH_COOLDOWN_MS;
       logger.warn(`Yahoo chart unavailable for ${symbol} (HTTP ${status}); using ${HSTECH_PROXY_SYMBOL} proxy fallback for 60m`);
-      return null;
+      return { chart: null, failed: true };
+    }
+    if (status === 403 || status === 429) {
+      const newlyEntered = now >= yahooRateLimitCooldownUntil;
+      yahooRateLimitCooldownUntil = now + YAHOO_RATE_LIMIT_COOLDOWN_MS;
+      if (newlyEntered) {
+        logger.warn(`Yahoo chart rate-limited/blocked (HTTP ${status}); cooling down for ${Math.round(YAHOO_RATE_LIMIT_COOLDOWN_MS / 60000)}m and using fallback`);
+      }
+      return { chart: null, failed: true };
     }
     logger.warn(`Yahoo chart unavailable for ${symbol}: ${error instanceof Error ? error.message : 'Request failed'}`);
-    return null;
+    return { chart: null, failed: true };
   }
+}
+
+function parseEastmoneyTimestamp(rawDate: string): number {
+  const trimmed = rawDate.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return Math.floor(Date.parse(`${trimmed}T00:00:00Z`) / 1000);
+  }
+  if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(trimmed)) {
+    return Math.floor(Date.parse(`${trimmed.replace(/\s+/, 'T')}:00+08:00`) / 1000);
+  }
+  return Number.NaN;
+}
+
+function parseEastmoneyKlines(rawKlines: unknown): Candlestick[] {
+  if (!Array.isArray(rawKlines)) return [];
+  const bars = new Map<number, Candlestick>();
+  for (const entry of rawKlines) {
+    if (typeof entry !== 'string') continue;
+    const parts = entry.split(',');
+    if (parts.length < 6) continue;
+    const timestamp = parseEastmoneyTimestamp(parts[0]);
+    const open = Number(parts[1]);
+    const close = Number(parts[2]);
+    const high = Number(parts[3]);
+    const low = Number(parts[4]);
+    const volume = Number(parts[5]);
+    if (!finite(timestamp) || timestamp <= 0 || !finite(open) || !finite(high) || !finite(low) || !finite(close)
+      || !finite(volume) || volume < 0
+      || high < low || open < low || open > high || close < low || close > high) {
+      continue;
+    }
+    bars.set(timestamp, { timestamp, open, high, low, close, volume });
+  }
+  return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
+function eastmoneyCandidateSecids(normalized: string, market: ChartMarket): string[] {
+  if (market === 'hk') return [`116.${normalized.slice(0, -3).padStart(5, '0')}`];
+  if (market === 'a') return [`${normalized.endsWith('.SH') ? '1' : '0'}.${normalized.slice(0, 6)}`];
+  if (market === 'commodity') {
+    const secid = EASTMONEY_COMMODITY_SECIDS[normalized];
+    return secid ? [secid] : [];
+  }
+  if (market === 'index') {
+    const secid = EASTMONEY_INDEX_SECIDS[normalized];
+    return secid ? [secid] : [];
+  }
+  if (market === 'us') {
+    const cached = eastmoneyUsSecidCache.get(normalized);
+    if (cached) return [cached];
+    const ticker = normalized.replace(/\.US$/, '').replace(/\./g, '_');
+    return EASTMONEY_US_MARKET_PREFIXES.map(prefix => `${prefix}.${ticker}`);
+  }
+  return [];
+}
+
+async function fetchEastmoneyBars(
+  normalized: string,
+  market: ChartMarket,
+  interval: string,
+  limit = 520,
+): Promise<Candlestick[]> {
+  const klt = EASTMONEY_KLT[interval];
+  if (!klt) return [];
+  const secids = eastmoneyCandidateSecids(normalized, market);
+  for (const secid of secids) {
+    try {
+      const { data } = await axios.get<EastmoneyKlineResponse>(EASTMONEY_KLINE_URL, {
+        params: {
+          secid,
+          fields1: 'f1,f2,f3,f4,f5,f6',
+          fields2: 'f51,f52,f53,f54,f55,f56',
+          klt,
+          fqt: 1,
+          end: '20500101',
+          lmt: limit,
+        },
+        timeout: 8000,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MarketPlayer/1.0)', Accept: 'application/json' },
+      });
+      const bars = parseEastmoneyKlines(data?.data?.klines);
+      if (bars.length > 0) {
+        if (market === 'us') eastmoneyUsSecidCache.set(normalized, secid);
+        return bars;
+      }
+    } catch (error) {
+      logger.warn(`Eastmoney kline unavailable for ${normalized} (${secid}): ${error instanceof Error ? error.message : 'Request failed'}`);
+      return [];
+    }
+  }
+  return [];
 }
 
 function parseBars(chart: YahooChart | null): Candlestick[] {
@@ -117,6 +257,24 @@ function parseBars(chart: YahooChart | null): Candlestick[] {
   return [...bars.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
 
+async function quoteFromEastmoney(normalized: string, market: ChartMarket): Promise<Quote | null> {
+  const bars = await fetchEastmoneyBars(normalized, market, '1d', 2);
+  const latest = bars[bars.length - 1];
+  if (!latest) return null;
+  const prev = bars.length >= 2 ? bars[bars.length - 2] : undefined;
+  return {
+    symbol: normalized,
+    market,
+    price: latest.close,
+    timestamp: latest.timestamp,
+    prevClose: prev?.close,
+    open: latest.open,
+    high: latest.high,
+    low: latest.low,
+    volume: latest.volume,
+  };
+}
+
 async function fetchBarsWithHstechFallback(
   symbol: string,
   market: ChartMarket,
@@ -126,10 +284,15 @@ async function fetchBarsWithHstechFallback(
   const normalized = normalizeSymbol(symbol, market);
   const hstechProxy = isHstechIndex(normalized, market);
   if (!hstechProxy || Date.now() >= hstechCooldownUntil) {
-    const bars = parseBars(await fetchChart(toYahooSymbol(normalized, market), interval, range));
-    if (bars.length > 0 || !hstechProxy) return bars;
+    const primary = await fetchChart(toYahooSymbol(normalized, market), interval, range);
+    const bars = parseBars(primary.chart);
+    if (bars.length > 0) return bars;
+    if (!hstechProxy) return fetchEastmoneyBars(normalized, market, interval);
   }
-  return parseBars(await fetchChart(HSTECH_PROXY_SYMBOL, interval, range));
+  const proxy = await fetchChart(HSTECH_PROXY_SYMBOL, interval, range);
+  const proxyBars = parseBars(proxy.chart);
+  if (proxyBars.length > 0) return proxyBars;
+  return proxy.failed ? fetchEastmoneyBars(normalized, market, interval) : [];
 }
 
 export async function candlesticks(symbol: string, market: ChartMarket, timeframe: Timeframe): Promise<Candlestick[]> {
@@ -143,14 +306,17 @@ export async function quote(symbol: string, market: ChartMarket): Promise<Quote 
   const hstechProxy = isHstechIndex(normalized, market);
   if (!hstechProxy || Date.now() >= hstechCooldownUntil) {
     // A one-session chart supplies previous close relative to the current session, not a year ago.
-    const chart = await fetchChart(toYahooSymbol(normalized, market), '1d', '1d');
-    const result = parseQuote(chart, normalized, market);
-    if (result || !hstechProxy) return result;
+    const primary = await fetchChart(toYahooSymbol(normalized, market), '1d', '1d');
+    const result = parseQuote(primary.chart, normalized, market);
+    if (result) return result;
+    if (!hstechProxy) return primary.failed ? quoteFromEastmoney(normalized, market) : null;
   }
   // Yahoo does not consistently serve this index. Use the ETF's actual price and
   // previous close together, never a mixture of ETF and index levels.
-  const fallback = parseQuote(await fetchChart(HSTECH_PROXY_SYMBOL, '1d', '1d'), normalized, market);
-  return fallback ? { ...fallback, sourceSymbol: HSTECH_PROXY_SYMBOL } : null;
+  const proxy = await fetchChart(HSTECH_PROXY_SYMBOL, '1d', '1d');
+  const fallback = parseQuote(proxy.chart, normalized, market);
+  if (fallback) return { ...fallback, sourceSymbol: HSTECH_PROXY_SYMBOL };
+  return proxy.failed ? quoteFromEastmoney(normalized, market) : null;
 }
 
 function parseQuote(chart: YahooChart | null, symbol: string, market: ChartMarket): Quote | null {
