@@ -48,6 +48,22 @@
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
   const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
   const directory = /\bprofile and biography\b|简介和传记|个人简历|^Bloomberg (?:Talks|TV|Radio|Podcasts?)\b/i;
+  const nonFinancialLifestyleUrl = /(?:asia\.nikkei\.com\/(?:life-arts|spotlight\/sports)\/|\/(?:life-arts|lifestyle|wellness)\/|\/articles\/[^/]*rental-price-list)/i;
+  const sportsSectionUrl = /\/sports\//i;
+  const consumerPriceList = /\b(?:rental\s+price\s+list|price\s+list\s+20\d{2}|starts?\s+at\s+(?:rs\.?|₹)\s*\d+)\b|(?:租赁|租借|家电|手机|电视)?价目表|每月\s*\d+(?:\.\d+)?\s*(?:卢比|泰铢|比索|令吉|盾)起/iu;
+  const sportsOrLifestyleNoise = /\b(?:to\s+miss\s+(?:christmas\s+|tonight'?s\s+|upcoming\s+)?game|injury\s+report|boxing\s+gym|middleweight\s+champ|sprinter\b.{0,30}\bdies|nfl\b.{0,30}\b(?:schedule|contracts?)|nba\b.{0,30}\b(?:game|injury|roster)|box\s+score|starting\s+lineup|wellness\s+retreat|slowing\s+down\s+at\b.{0,30}\bretreat)\b|(?:将)?缺席.{0,12}(?:对阵|比赛|赛季)|中量级冠军|拳击馆|短跑运动员.{0,16}(?:去世|逝世|离世)|赛程最艰苦|健康疗养胜地|放慢脚步/iu;
+  const financialBusinessContext = /\b(?:stock|stocks|shares?|earnings|revenues?|guidance|ipo|merger|acquir(?:e[sd]?|ing)|acquisition|buyout|lawsuit|sues?|antitrust|broadcast\s+rights?|tv\s+rights?|valuation|market\s+cap|billion|million|sec|fda)\b|股价|股票|营收|财报|收购|并购|起诉|诉讼|转播权|市值|估值|亿美元|亿元/i;
+  const isNonFinancialNoise = (item, headlinesOverride) => {
+    if (!item) return false;
+    const url = (item.url || '').trim();
+    const headlines = Array.isArray(headlinesOverride) ? headlinesOverride : getHeadlines(item);
+    if (nonFinancialLifestyleUrl.test(url)) return true;
+    if (headlines.some(h => consumerPriceList.test(h))) return true;
+    const hasFinContext = headlines.some(h => financialBusinessContext.test(h));
+    if (hasFinContext) return false;
+    if (sportsSectionUrl.test(url)) return true;
+    return headlines.some(h => sportsOrLifestyleNoise.test(h));
+  };
   const quotePage = /^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|股票价格[、,，]\s*报价/iu;
   const sectionIndexPage = /^(?:latest\s+news|politics\s*(?:&|and)\s*policy|analysis|markets?\s+news|business\s+news|world\s+news|tech\s+news)$|^[a-z]+\s+news\s*:\s*(?:[a-z]+\s*,\s*){2,}[a-z]+(?:\s*(?:&|and)\s*[a-z]+)?$|^(?:最新消息|政治与政策|[\u4e00-\u9fff]{2,6}新闻\s*[:：]\s*[\u4e00-\u9fff]{2,8}(?:[、,，][\u4e00-\u9fff]{2,8}){2,})$/iu;
   const isQuoteOrSectionStub = item => {
@@ -84,6 +100,9 @@
     if (socialFluff.test(combinedHeadlines + '\n' + (item.url || ''))) {
       return { pass: false, reason: 'social_fluff', category: 'commentary' };
     }
+    if (isNonFinancialNoise(item)) {
+      return { pass: false, reason: 'non_financial_noise', category: 'commentary' };
+    }
     if (isVipNews(item)) return { pass: true, category: 'vip' };
     const base = isHighSignalNews(item);
     if (!base.pass) return base;
@@ -111,6 +130,9 @@
     const content = item.content || '';
     if (socialFluff.test(headlines.join('\n') + '\n' + (item.url || ''))) {
       return { pass: false, reason: 'social_fluff', category: 'commentary' };
+    }
+    if (isNonFinancialNoise(item, headlines)) {
+      return { pass: false, reason: 'non_financial_noise', category: 'commentary' };
     }
     if (isVipNews(item)) return { pass: true, category: 'vip' };
     if (headlines.some(title => directory.test(title)) || /\/news\/(?:videos|podcasts)\//i.test(item.url || '')) {
@@ -164,5 +186,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub, isBareStatFragment, matchNoiseStubReason };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub, isBareStatFragment, matchNoiseStubReason, isNonFinancialNoise };
 });
