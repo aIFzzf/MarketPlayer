@@ -295,6 +295,30 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
+// Require a regulator and a filing action in the same clause, including local bureaus (e.g. 上海证监局).
+const CSRC_REGULATOR = String.raw`(?:(?:中国)?证监会|(?:\p{Script=Han}{2,3})?证监局)`;
+const CSRC_FILED_RE = new RegExp(`被${CSRC_REGULATOR}(?:正式)?立案`, 'u');
+const CSRC_NOTICE_RE = new RegExp(`收到了?${CSRC_REGULATOR}(?:出具|下发|送达)?的?《?立案(?:调查)?(?:告知|通知)书》?`, 'u');
+const CSRC_DECISION_RE = /(?<!美国|香港)证监[会局](?:已)?决定对[\p{Script=Han}a-zA-Z0-9*、·()]{1,32}立案/u;
+
+const CSRC_FILING_EXCLUSIONS = [
+  // Scope denials to the filing so “未在公司任职” and “不会影响经营” remain valid.
+  /(?:未(?:曾|能)?|没有|不曾|不会|并非)(?:被|收到)[^,。;|]{0,20}立案|(?:不存在|否认|并无|尚无)[^,。;|]{0,32}立案/u,
+  /(?:不予|不再|不)立案|(?:撤销|撤回|取消)[^,。;|]{0,24}立案|立案(?:调查)?(?:决定)?已?[被遭]?撤销|撤案/u,
+  /网传|传言|猜测|疑似|未(?:经|获|得到)?(?:证实|核实)|不属实|消息不实|辟谣|(?:可能|或|将|拟|是否|若|一旦)会?(?:被|收到)|立案(?:调查)?的?(?:风险|可能性)/u,
+  // Count companies involved in filings, excluding unrelated figures in another clause.
+  /[\d一二三四五六七八九十百千两多几数余]家(?:A股)?(?:上市)?(?:公司|企业)[^,。;|]{0,32}立案/iu,
+  /立案(?:调查)?的?(?:A股)?(?:上市)?(?:公司|企业)?(?:数量|名单|统计|盘点|汇总|一览|[^,。;|]{0,8}\d+家)/iu,
+];
+
+function corporateHardEvent(isMegaCap: boolean): CoreEventMatch {
+  return {
+    category: 'corporate_catalyst',
+    baseScore: isMegaCap ? 84 : 78,
+    legacyCategory: 'catalyst',
+  };
+}
+
 function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const rawText = headlines.join(' | ');
   const text = headlines.map(stripHeadlineDecorations).join(' | ');
@@ -378,6 +402,18 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   }
 
   // 5. Mega-Cap / Major Corporate Catalysts (earnings, guidance, M&A, buyback, antitrust/SEC/FDA, bankruptcy, >=5% move)
+  const isMegaCap = MEGA_CAP_RE.test(text);
+  // Resolve filings before incidental earnings figures and the generic “立案调查” fallback.
+  if (text.includes('立案') && /证监[会局]/u.test(text)) {
+    const filing = text.replace(/\s+/gu, '');
+    if (CSRC_FILING_EXCLUSIONS.some(pattern => pattern.test(filing))) {
+      return null;
+    }
+    if (CSRC_FILED_RE.test(filing) || CSRC_NOTICE_RE.test(filing) || CSRC_DECISION_RE.test(filing)) {
+      return corporateHardEvent(isMegaCap);
+    }
+  }
+
   // Exclude macro aggregate sales releases (home/retail/auto sales), aspirational revenue-target PR, routine contract-impact disclaimers, and third-party industry shipment trackers.
   const isIndustryResearchTracker = /^(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower|dell['’]?oro|rho\s*motion|sne\s*research|wood\s*mackenzie|statista)\s*[:：]|^(?:据|根据)\s*(?:omdia|idc|gartner|counterpoint|canalys|trendforce|cinno|sigmaintell|questmobile|sensor\s*tower)/i.test(text);
   const isIndustryAggregateShipments = /(?:全球|中国|国内|欧洲|北美|亚太|全行业|行业)\s*(?:[a-z0-9\u4e00-\u9fff-]{1,20})?(?:出货量|销量|销售额|装机量)\s*(?:同比|环比|增长|下滑|下降)|\bglobal\s+(?:[a-z0-9-]+\s+){1,4}(?:shipments?|deliveries|sales)\b/i.test(text);
@@ -392,7 +428,6 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     );
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
-  const isMegaCap = MEGA_CAP_RE.test(text);
   if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
     && earningsSubject.test(corpEarningsText)
     && earningsEvidence.test(corpEarningsText)) {
@@ -412,11 +447,7 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   );
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
   if (corpHardEvent.test(corpEventText)) {
-    return {
-      category: 'corporate_catalyst',
-      baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
-      legacyCategory: 'catalyst',
-    };
+    return corporateHardEvent(isMegaCap);
   }
 
   const hasBigSize = dollarMillions >= 1000 || /\b\d+(?:\.\d+)?\s*(?:亿股|billion)\b|\d+\s*亿股/i.test(text);

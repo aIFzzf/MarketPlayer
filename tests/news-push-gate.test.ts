@@ -442,6 +442,69 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('CSRC filing announcements in the A-share push gate', () => {
+  it.each([
+    ['eastmoney', '松炀资源：控股股东、实际控制人王壮鹏因涉嫌操纵证券市场被证监会立案'],
+    ['wallstreetcn', '松炀资源：控股股东、实际控制人王壮鹏于2026年12月29日收到中国证监会《立案告知书》，因涉嫌操纵证券市场，中国证监会决定对其立案。王壮鹏未在公司担任任何职务，公司生产经营一切正常，上述事项不会对公司正常生产经营产生重大影响。'],
+    ['eastmoney', '某某股份：因涉嫌信息披露违法违规被中国证监会立案'],
+    ['wallstreetcn', '某某科技：公司及董事长收到中国证监会立案告知书'],
+    ['eastmoney', '某某集团：中国证监会决定对公司立案'],
+    ['wallstreetcn', '某某股份：收到证监局立案告知书，因涉嫌内幕交易被立案'],
+    ['eastmoney', '某某股份：广东证监局决定对董事长张某立案，公司上半年净利润同比下降12%'],
+    ['wallstreetcn', '某某股份：收到上海证监局出具的《立案告知书》，不会对公司正常生产经营产生重大影响'],
+    ['eastmoney', '某某集团：实控人被证监局立案，公司持有两家上市公司的股份'],
+  ])('pushes a confirmed filing from %s: %s', async (source, title) => {
+    const item = makeNews({ source, title, market: 'a' });
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item)).toMatchObject({ pass: true, category: 'catalyst' });
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['某某股份', 78],
+    ['宁德时代', 84],
+  ] as const)('uses the hard-event base score for %s despite earnings figures', (company, baseScore) => {
+    const scored = scoreNewsImportance({
+      source: 'eastmoney', market: 'a', title: `${company}：被中国证监会立案，上半年营收为10亿元`,
+    });
+    expect(scored.score - scored.authorityBonus).toBe(baseScore);
+  });
+
+  it.each([
+    '某某股份：公司及实控人未收到中国证监会立案告知书',
+    '某某股份：目前不存在被证监会立案的情形',
+    '某某股份：尚未收到证监会立案最终结论',
+    '某某股份：证监会决定不予立案',
+    '某某股份：证监会已撤销对实控人的立案',
+    '网传某某股份因涉嫌信披违规被证监会立案',
+    '某某股份回应疑似被证监会立案传闻：不属实',
+    '某某股份：或将被证监会立案',
+    '今年以来已有35家A股上市公司被证监会立案',
+    '证监会通报：2026年全年共对60家上市公司立案',
+    '某某股份：公司未被证监会立案调查',
+    '某某股份：证监局决定对公司不予立案',
+    '某某股份：此前被证监会立案，现已撤案',
+    '市场猜测某某股份被证监会立案',
+    '某某股份被证监会立案的消息未经证实',
+    '某某股份被证监会立案的消息尚未得到证实',
+    '今年以来被证监会立案的A股上市公司已达35家',
+    '某某股份：证监会决定对公司出具警示函，公安机关对另案立案',
+    '某某股份：收到公安机关《立案告知书》',
+  ])('does not push a denied, speculative, aggregate or unrelated filing: %s', async title => {
+    const item = makeNews({ source: 'wallstreetcn', title, market: 'a' });
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
+
 describe('GDP releases and sovereign fiscal ratios', () => {
   it.each([
     ['wallstreetcn', '巴西财政部预计，2026年中央政府基本赤字将占GDP的0.6%，到2036年将转为占GDP 1.5%的盈余。 2026年公共债务总额将占国内生产总值的83.8%。'],
