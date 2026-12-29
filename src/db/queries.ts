@@ -1,4 +1,6 @@
-import { newsIdentity, recentEventsSql, stripHeadlineDecorations } from '../services/news/event';
+import {
+  buildMarketPrefixTitleVariants, newsIdentity, recentEventsSql, stripHeadlineDecorations, stripLeadingMarketPrefix,
+} from '../services/news/event';
 import { canonicalizeNewsUrl } from '../services/news/utils/rss';
 import { query, queryOne } from '../db/postgres';
 import { User, BrokerAccount, ManualPosition, NotificationSettings, RiskSettings, WatchlistItem, TradingRule } from '../models/user';
@@ -279,7 +281,9 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
   const canonicalExternalId = data.externalId && /^https?:\/\//i.test(data.externalId)
     ? (canonicalizeNewsUrl(data.externalId) || data.externalId)
     : data.externalId;
-  const normalizedTitle = stripHeadlineDecorations(data.title ?? '').toLowerCase();
+  const titleVariants = buildMarketPrefixTitleVariants(data.title ?? '');
+  // A repost can change the assigned market, so the lock ignores any eligible board prefix.
+  const normalizedTitle = stripHeadlineDecorations(stripLeadingMarketPrefix(data.title ?? '')).toLowerCase();
   const dedupLockKey = [
     data.source ?? '',
     normalizedTitle || canonicalUrl || identity?.key || canonicalExternalId || '',
@@ -303,7 +307,11 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
         AND existing.source = $1::varchar
         AND (
           ($5::text IS NOT NULL AND existing.url = $5::text)
-          OR ($3::text IS NOT NULL AND existing.title = $3::text AND existing.created_at >= NOW() - INTERVAL '24 hours')
+          OR (
+            $3::text IS NOT NULL
+            AND (existing.title = $3::text OR existing.title = ANY($13::text[]))
+            AND existing.created_at >= NOW() - INTERVAL '24 hours'
+          )
           OR (
             $10::text IS NOT NULL
             AND existing.event_key = $10::text
@@ -320,7 +328,7 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
           OR (
             $9::timestamptz IS NOT NULL
             AND $3::text IS NOT NULL
-            AND existing.title = $3::text
+            AND (existing.title = $3::text OR existing.title = ANY($13::text[]))
             AND existing.published_at >= $9::timestamptz - INTERVAL '24 hours'
             AND existing.published_at <= $9::timestamptz + INTERVAL '24 hours'
           )
@@ -344,7 +352,7 @@ export async function createNewsItem(data: Partial<NewsItem>): Promise<NewsItem 
     data.market,
     data.symbols,
     data.triggerType,
-    data.publishedAt, identity?.key ?? null, identity?.revision ?? null, dedupLockKey,
+    data.publishedAt, identity?.key ?? null, identity?.revision ?? null, dedupLockKey, titleVariants,
   ]);
 }
 

@@ -61,6 +61,33 @@ export function stripHeadlineDecorations(rawTitle: string): string {
     .trim();
 }
 
+const MARKET_PREFIXES = [
+  { market: 'a', prefix: 'A股' },
+  { market: 'hk', prefix: '港股' },
+  { market: 'us', prefix: '美股' },
+];
+
+function splitMarketPrefix(rawTitle: string) {
+  const title = rawTitle.trim();
+  const match = MARKET_PREFIXES.find(({ prefix }) => title.startsWith(prefix));
+  const remainder = match ? title.slice(match.prefix.length).trimStart() : title;
+  return { title, remainder, prefixMarket: match?.market };
+}
+
+export function buildMarketPrefixTitleVariants(rawTitle: string): string[] {
+  const { title, remainder, prefixMarket } = splitMarketPrefix(rawTitle);
+  if (stripHeadlineDecorations(remainder).length < 8) return [title];
+  // Compare against stored titles verbatim. Never expand one explicit board into another.
+  if (prefixMarket) return [title, remainder];
+  return [title, ...MARKET_PREFIXES.map(({ prefix }) => prefix + title)];
+}
+
+export function stripLeadingMarketPrefix(rawTitle: string, market?: string): string {
+  const { title, remainder, prefixMarket } = splitMarketPrefix(rawTitle);
+  if (!prefixMarket || (market !== undefined && market !== prefixMarket)) return title;
+  return stripHeadlineDecorations(remainder).length >= 8 ? remainder : title;
+}
+
 const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   // Leaders / Officials
   ['trump', /\b(?:donald\s+)?trump\b|特朗普|川普/i],
@@ -457,7 +484,7 @@ export function newsIdentity(item: Partial<NewsItem>) {
   const time = item.publishedAt && new Date(item.publishedAt);
   if (!time || !Number.isFinite(time.getTime()) || !item.market || !item.title) return null;
   const symbols = [...new Set((item.symbols ?? []).map(s => s.trim().toUpperCase()).filter(Boolean))].sort();
-  const title = stripHeadlineDecorations(item.title).toLowerCase();
+  const title = stripHeadlineDecorations(stripLeadingMarketPrefix(item.title, item.market)).toLowerCase();
   if (title.length < 8) return null;
   const topic = title.replace(/\d+(?:\.\d+)?(?=\s*(?:%|亿元|亿美元|万美元|million\b|billion\b|bps\b))/gu, '#');
   const key = digest([item.market, symbols, time.toISOString().slice(0, 10), topic]);
