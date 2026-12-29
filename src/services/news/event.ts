@@ -126,7 +126,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['iran', /\biran(?:ian)?\b|伊朗/i],
   ['israel', /\bisrael(?:i)?\b|以色列/i],
   ['russia', /\brussia(?:n)?\b|俄罗斯|俄方/i],
-  ['ukraine', /\bukrain(?:e|ian)\b|乌克兰/i],
+  ['ukraine', /\bukrain(?:e|ian)\b|\bkyiv\b|\bkiev\b|乌克兰|基辅/i],
   ['taiwan', /\btaiwan(?:ese)?\b|台湾/i],
   ['singapore', /\bsingapore(?:an)?\b|新加坡/i],
 
@@ -223,7 +223,8 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['output_cut', /\b(?:supply\s+cuts?|output\s+cuts?|production\s+cuts?)\b|减产/i],
   ['trade_truce', /\btrade\s+(?:truce|d[eé]tente|pause)\b|贸易休战|关税休战/i],
   ['extend', /\bextend(?:s|ed|ing|sion)?\b|延长|延期|展期/i],
-  ['war', /\b(?:air\s*strikes?|missile\s+strikes?|invasion|ceasefire|(?<!trade\s+)truce|war\s+escalat)|空袭|导弹袭击|入侵|停火|战争升级/i],
+  ['ceasefire', /\b(?:ceasefire|truce)\b|停火|休战/i],
+  ['war', /\b(?:air\s*strikes?|missile\s+(?:strikes?|attacks?)|ballistic\s+missiles?|hit\s+by\s+missiles?|invasion|war\s+escalat(?:ion|(?<!trade\s+)es?)|conflict\s+escalat(?:ion|es?)|空袭|导弹袭击|入侵|停火|战争升级)\b|空袭|弹道导弹|导弹(?:袭击|打击)|遭(?:到|受)?(?:[\u4e00-\u9fff]{0,6})?导弹|军事打击|入侵|战争升级|冲突升级/i],
 ];
 
 const STOP_WORDS = new Set([
