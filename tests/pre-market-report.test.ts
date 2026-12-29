@@ -265,4 +265,52 @@ describe('pre-market market analysis report', () => {
     expect(payload.title).toContain('港股盘前市场分析');
     expect(payload.body).toContain('重点看科技股与美债利率');
   });
+
+  test('does not duplicate 前值 prefix when macro-lei indicator prev already includes it', async () => {
+    const macro = sampleMacro();
+    macro.indicators = [
+      {
+        ...macro.indicators[0],
+        id: 'nfp',
+        cat: 'labor',
+        name: '非农就业人数（NFP）',
+        value: '-6K',
+        prev: '前值 +144K',
+        badge: '就业走弱',
+      },
+      {
+        ...macro.indicators[1],
+        id: 't10y2y',
+        cat: 'market',
+        name: '10Y-2Y 美债利差',
+        value: '+0.32%',
+        prev: '0.28%',
+        badge: '正斜率',
+      },
+      {
+        ...macro.indicators[0],
+        id: 'hkma_agg',
+        cat: 'global_liquidity',
+        name: '香港银行总结余',
+        value: '450亿港元',
+        prev: '   ',
+        badge: '稳定',
+      },
+    ];
+    mockGetMacroLeiOverview.mockResolvedValueOnce(macro);
+
+    const report = await buildPreMarketReport({
+      market: 'hk',
+      now: new Date('2026-12-28T01:00:00.000Z'),
+      skipAI: true,
+    });
+
+    const macroSection = report.sections.find(sec => sec.id === 'macro');
+    expect(macroSection).toBeDefined();
+    const joined = macroSection!.items.join('\n');
+    expect(joined).not.toContain('前值 前值');
+    expect(joined).toContain('非农就业人数（NFP）：-6K（前值 +144K · 就业走弱）');
+    expect(joined).toContain('10Y-2Y 美债利差：+0.32%（前值 0.28% · 正斜率）');
+    expect(joined).toContain('香港银行总结余：450亿港元（前值 暂无 · 稳定）');
+  });
 });

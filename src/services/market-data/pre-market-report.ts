@@ -247,6 +247,12 @@ export async function collectPreMarketSnapshot(now = new Date()): Promise<PreMar
   };
 }
 
+function formatPreviousValue(prev?: string | null): string {
+  const trimmed = (prev ?? '').trim();
+  if (!trimmed) return '前值 暂无';
+  return /^前值(?:\s|：|:|$)/.test(trimmed) ? trimmed : `前值 ${trimmed}`;
+}
+
 function buildMacroItems(market: PreMarketMarket, macro: MacroLeiOverview | null): string[] {
   if (!macro) return ['宏观领先指标暂不可用，请结合大盘与利率行情判断。'];
   const r = macro.regimeSummary;
@@ -261,7 +267,7 @@ function buildMacroItems(market: PreMarketMarket, macro: MacroLeiOverview | null
   const highlights = macro.indicators
     .filter(ind => preferredCats.includes(ind.cat))
     .slice(0, 4)
-    .map(ind => `${ind.name}：${ind.value}（前值 ${ind.prev} · ${ind.badge}）— ${ind.implication}`);
+    .map(ind => `${ind.name}：${ind.value}（${formatPreviousValue(ind.prev)} · ${ind.badge}）— ${ind.implication}`);
   items.push(...highlights);
   return items;
 }
