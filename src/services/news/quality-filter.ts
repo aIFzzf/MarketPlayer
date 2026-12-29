@@ -282,9 +282,32 @@ interface CoreEventMatch {
   legacyCategory: NewsQualityResult['category'];
 }
 
+function isCorporateCriminalEvent(headline: string): boolean {
+  const filing = /(?:公安|警方|被|遭|已|决定|正式|收到)[^,。;:]{0,20}(?:立案侦查|刑事立案)/.test(headline);
+  if (!filing && !/合同诈骗|职务侵占|挪用资金/.test(headline)) return false;
+
+  // A colon alone is not an issuer disclosure (e.g. 警方通报：...).
+  const issuerNotice = /^[\p{Script=Han}A-Za-z0-9*]{1,16}(?:股份|集团|控股|科技|公司)\s*(?:公告|披露|:)/u.test(headline);
+  if (!issuerNotice && !/公司|实控人|实际控制人|控股股东|高管|董监高|董事长|总经理|财务总监|董秘/.test(headline)) return false;
+
+  // Check both paths together so a rejected filing cannot qualify via the alleged loss.
+  const unconfirmed = /被指|或(?:涉|被|遭|因)|疑似|网传|传言|未经证实|否认|不实|不属实/.test(headline);
+  const negatedOrPending = /(?:未|没有|不存在|不构成|不涉及|不予|撤销|终止|申请|拟|是否|可能)[^,。;:]{0,20}(?:立案|合同诈骗|职务侵占|挪用资金)/.test(headline)
+    || /(?:立案侦查|刑事立案).{0,16}(?:撤销|撤案|终止|申请|(?:未|尚无|暂无).{0,8}(?:结论|结果))/.test(headline);
+  if (unconfirmed || negatedOrPending) return false;
+
+  if (filing) return true;
+
+  // Without a filing, require a disclosed incident and evidence of its financial impact.
+  const disclosed = issuerNotice || /公告|披露|确认|查实|(?:被|遭[受遇]?)合同诈骗/.test(headline);
+  const materialLoss = /重大|巨额|数千万|上亿|数亿|\d[\d,.]*\s*(?:[百千]?万|亿)元/.test(headline);
+  return disclosed && materialLoss;
+}
+
 function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const rawText = headlines.join(' | ');
-  const text = headlines.map(stripHeadlineDecorations).join(' | ');
+  const cleanedHeadlines = headlines.map(stripHeadlineDecorations);
+  const text = cleanedHeadlines.join(' | ');
   const dollarMillions = parseDollarSizeMillions(text);
 
   // 1. Central Bank Rate Decisions / QT-QE / Major Policy Shifts / Chair Remarks
@@ -374,7 +397,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
   const earningsSubject = /\b(?:earnings|revenues?|guidance|\beps\b|sales|deliveries|shipments|profit)\b|营收|净利|利润|每股收益|业绩|财报|指引|销售额|交付量|出货量/i;
   const earningsEvidence = /\b(?:reports?|beats?|miss(?:es)?|raises?|cuts?|lowers?|grew|growth|rises?|falls?|drops?|warns?|tops?|surpasses?)\b|增长|下降|同比|环比|上调|下调|扭亏|亏损|超预期|超出预期|不及预期|突破|公布|发布|\d[\d,.]*\s*(?:%|％|亿|million|billion)/i;
   const isMegaCap = MEGA_CAP_RE.test(text);
-  if ((isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
+  // A quantified loss may also mention net profit. Keep the hard-event score in that case.
+  const hasCorporateCriminalEvent = cleanedHeadlines.some(isCorporateCriminalEvent);
+  if (!hasCorporateCriminalEvent
+    && (isMegaCap || (!isIndustryResearchTracker && !isIndustryAggregateShipments))
     && earningsSubject.test(corpEarningsText)
     && earningsEvidence.test(corpEarningsText)) {
     const hasGuidanceOrBigMove = /\bguidance\b|指引/i.test(corpEarningsText) || hasMajorPriceMove5Pct(text);
@@ -392,10 +418,10 @@ function matchCoreEvent(headlines: string[]): CoreEventMatch | null {
     '',
   );
   const corpHardEvent = /\b(?:files?\s+for\s+bankruptcy|trading\s+halt(?:ed)?|delisted|(?:ceo|cfo)\s+(?:resigns?|steps?\s+down)|(?:sec|fda|doj|ftc|senate|house|congress(?:ional)?)\s+(?:approves?|rejects?|sues?|charges?|opens?\s+investigation|antitrust|subpoenas?)|(?:senate|house|congress(?:ional)?).{0,32}subpoenas?|acquires?|to\s+acquire|phase\s+(?:iii|3)\s+.{0,50}(?:data|results))\b|(?:纳入|进入|剔除|调出).{0,10}(?:标普500|纳斯达克\s*100|恒生指数)|获批|立案调查|反垄断|申请破产|暂停交易|停牌|复牌|禁令生效|违约|退市|(?:参议院|众议院|国会|监管机构|委员会).{0,24}(?:传唤|立案调查)|(?:首席执行官|董事长|CEO).{0,15}(?:辞职|离职|卸任)/i;
-  if (corpHardEvent.test(corpEventText)) {
+  if (corpHardEvent.test(corpEventText) || hasCorporateCriminalEvent) {
     return {
       category: 'corporate_catalyst',
-      baseScore: MEGA_CAP_RE.test(text) ? 84 : 78,
+      baseScore: isMegaCap ? 84 : 78,
       legacyCategory: 'catalyst',
     };
   }

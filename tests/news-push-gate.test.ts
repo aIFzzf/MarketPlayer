@@ -1360,6 +1360,60 @@ describe('Small-Cap Earnings, Pundit Hypotheticals, Pending Investigations, and 
   });
 });
 
+describe('Corporate criminal investigations and financial crime disclosures', () => {
+  const disclosures: Partial<NewsItem>[] = [
+    { source: 'wallstreetcn', market: 'macro', title: '梦网科技：子公司鞍山云数被合同诈骗，公安机关已立案侦查' },
+    { source: 'eastmoney', market: 'a', title: '梦网科技：子公司遭合同诈骗 涉案预付款约2.34亿元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：实际控制人因涉嫌职务侵占被公安机关立案侦查' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：公安机关已立案侦查' },
+    { source: 'eastmoney', market: 'a', title: '某上市公司公告：董事长已被公安机关刑事立案' },
+    { source: 'eastmoney', market: 'a', title: '某某股份公告：高管涉嫌职务侵占，涉案金额达6000万元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某科技披露子公司原总经理挪用资金1.2亿元' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：子公司遭合同诈骗，预计减少净利润1.2亿元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：实控人被刑事立案，尚未收到其他通知' },
+  ];
+
+  it.each(disclosures)('pushes the corporate disclosure "$title"', async item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(scored.score).toBeGreaterThanOrEqual(75);
+    expect(priorityNews(item)).toEqual({ pass: true, category: 'catalyst' });
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  const nonEvents: Partial<NewsItem>[] = [
+    { source: 'eastmoney', market: 'a', title: '近40家机构入局 融资逾20亿元 中昊芯英被指或涉合同诈骗' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：子公司被指或涉合同诈骗，涉案金额约2亿元' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：子公司或遭合同诈骗，涉案预付款约2亿元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某科技：尚未收到公安机关立案侦查最终结论' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：公安机关决定不予立案侦查' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：公安机关决定撤销立案侦查' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：子公司遭合同诈骗涉案2亿元，公安机关决定不予刑事立案' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：实控人未被公安机关刑事立案' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：已向公安机关申请刑事立案' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：关于立案侦查事项，公司尚未收到最终结论' },
+    { source: 'wallstreetcn', market: 'a', title: '某某股份：公司否认高管挪用资金1亿元' },
+    { source: 'wallstreetcn', market: 'a', title: '某某科技：子公司不涉及2亿元合同诈骗案' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：开展防范合同诈骗与职务侵占培训' },
+    { source: 'eastmoney', market: 'a', title: '某某股份：举办职务侵占刑事立案标准培训' },
+    { source: 'wallstreetcn', market: 'macro', title: '警方通报：男子涉嫌合同诈骗50万元已被警方立案侦查' },
+    { source: 'wallstreetcn', market: 'macro', title: '警方通报：男子涉嫌合同诈骗2亿元', content: '原始标题: 某上市公司发布公告' },
+  ];
+
+  it.each(nonEvents)('blocks "$title"', async item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(makeNews(item));
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+});
+
 describe('Research Tracker, Newsletter Digest & Earnings Preview Push Guards', () => {
   const falsePositiveItems: Array<[string, Partial<NewsItem>]> = [
     [
