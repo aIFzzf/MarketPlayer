@@ -51,6 +51,7 @@ const HARD_PREFILTER_REJECT_REASONS = new Set([
   'section_or_topic_stub',
   'non_financial_weather',
   'non_financial_diplomacy',
+  'ticker_or_quote_stub',
 ]);
 
 function itemDedupKey(item: RawNewsItem): string | undefined {

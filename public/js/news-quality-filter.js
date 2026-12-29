@@ -49,6 +49,21 @@
   const isDemoNews = item => /^https?:\/\/example\.com\/news\/\d+\/?(?:[?#]|$)/i.test((item.url || '').trim());
   const isVipNews = item => Boolean(item && (item.source === 'vip_social' || /^\[VIP[·•]/.test((item.title || '').trim())));
   const directory = /\bprofile and biography\b|简介和传记|个人简历|^Bloomberg (?:Talks|TV|Radio|Podcasts?)\b/i;
+  const bareTickerToken = /^(?=.*[A-Za-z])(?:\^[A-Za-z0-9]{1,8}|[A-Za-z0-9]{1,8}\.[A-Za-z]{1,4}|[A-Z0-9]{1,6}-[A-Z0-9]{1,4})$/;
+  const quotePageStub = /\|\s*(?:stock\s+price\s*(?:&|and)\s*latest\s+news|股价及最新消息)\s*$|^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|股票价格[、,，]\s*报价|^latest\s+from\s+(?:cnbc|reuters|bloomberg|wsj|ft|marketwatch)\s*$|^(?:cnbc|reuters|bloomberg)\s*最新报道\s*$/iu;
+  const trailingStubPublisher = /\s+(?:reuters|cnbc|bloomberg(?:\.com)?|wsj|financial\s+times|nikkei\s+asia|scmp|marketwatch)\s*$/i;
+  const isBareTickerToken = text => bareTickerToken.test((text || '').trim());
+  const stripStubPublisher = text =>
+    (text || '').replace(/&nbsp;/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().replace(trailingStubPublisher, '').trim();
+  const isTickerOrQuoteStub = item => {
+    if (!item) return false;
+    if (/\/quotes?\//i.test(item.url || '')) return true;
+    const headlines = getHeadlines(item);
+    if (headlines.some(h => isBareTickerToken(h) || quotePageStub.test(h))) return true;
+    const firstLine = (item.content || '').split('\n')[0];
+    const cleanLead = stripStubPublisher(firstLine);
+    return Boolean(cleanLead && (isBareTickerToken(cleanLead) || quotePageStub.test(cleanLead)));
+  };
   const quotePage = /\|\s*(?:stock\s+price\s*(?:&|and)\s*latest\s+news|股价及最新消息)\s*$|^check\s+out\s+.{1,120}?stock\s+price\b|\bstock\s+prices?,\s*quotes?\b|^(?:实时)?查看.{1,120}的?(?:股价|股票价格)(?:\s*[（(][^）)]{1,48}[）)])?\s*$|股票价格[、,，]\s*报价/iu;
   const sectionIndexPage = /^(?:investing|economics|markets?|technology|tech|green|energy|politics|opinion|business|world|wealth|pursuits|hyperdrive|crypto|commodities|currencies|rates|fixed\s+income|bloomberg\s+professional\s+services|latest\s+news|politics\s*(?:&|and)\s*policy|analysis|markets?\s+news|business\s+news|world\s+news|tech\s+news)$|^(?:投资|经济学|绿色的|活力|彭博专业服务|最新消息|政治与政策)$|^all\s+[a-z0-9\s-]{1,48}\s+insights?$|^所有.{1,24}见解$|(?:[:：]\s*|\b)trending\s+news,\s*latest\s+updates,\s*analysis$|[:：]\s*趋势新闻[、,，]\s*最新动态[、,，]\s*分析$/iu;
   const isQuoteOrSectionStub = (item, headlinesOverride) => {
@@ -213,6 +228,9 @@
     if (isQuoteOrSectionStub(item, headlines)) {
       return { pass: false, reason: 'quote_or_section_stub' };
     }
+    if (isTickerOrQuoteStub(item)) {
+      return { pass: false, reason: 'ticker_or_quote_stub' };
+    }
     if (isRoutineDividendNotice(headlines)) {
       return { pass: false, reason: 'routine_dividend_notice', category: 'pr' };
     }
@@ -258,5 +276,5 @@
   function filterHighSignalNews(items) {
     return items.filter(item => isHighSignalNews(item).pass);
   }
-  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub, isBareStatFragment, matchNoiseStubReason, isNonFinancialNoise, classifyIncidentOrEntertainmentNoise, isQuoteOrSectionStub };
+  return { isHighSignalNews, filterHighSignalNews, isDemoNews, isVipNews, priorityNews, headlineKey, isRoutineDividendNotice, isQuoteOrSectionStub, isBareStatFragment, matchNoiseStubReason, isNonFinancialNoise, classifyIncidentOrEntertainmentNoise, isQuoteOrSectionStub, isBareTickerToken, isTickerOrQuoteStub };
 });

@@ -40,9 +40,11 @@ const qualityFilter = require('../../../public/js/news-quality-filter.js') as {
   isNonFinancialNoise(item: Partial<NewsItem>, headlinesOverride?: string[]): boolean;
   classifyIncidentOrEntertainmentNoise(item: Partial<NewsItem>, headlinesOverride?: string[]): string | null;
   isQuoteOrSectionStub(item: Partial<NewsItem>, headlinesOverride?: string[]): boolean;
+  isBareTickerToken(text: string): boolean;
+  isTickerOrQuoteStub(item: Partial<NewsItem>): boolean;
 };
 
-export const { isDemoNews, isQuoteOrSectionStub, isBareStatFragment, isQuoteOrSectionStub } = qualityFilter;
+export const { isDemoNews, isQuoteOrSectionStub, isBareStatFragment, isQuoteOrSectionStub, isBareTickerToken, isTickerOrQuoteStub } = qualityFilter;
 
 export function headlineKey(item: Partial<NewsItem>): string {
   const cleaned = stripHeadlineDecorations(item.title || '');
@@ -1030,6 +1032,9 @@ export function isHighSignalNews(item: Partial<NewsItem>): NewsQualityResult {
   if (isDemoNews(item)) return { pass: false, reason: 'demo' };
   const headlines = extractHeadlines(item);
   if (!headlines.length) return { pass: false, reason: 'missing_title' };
+  if (isTickerOrQuoteStub(item)) {
+    return { pass: false, reason: 'ticker_or_quote_stub' };
+  }
   const noiseReason = matchHardNoise(item);
   if (noiseReason) {
     return { pass: false, reason: noiseReason, category: 'commentary' };

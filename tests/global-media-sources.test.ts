@@ -829,4 +829,45 @@ describe('Bloomberg Market Classification Fix', () => {
     expect(items).toHaveLength(1);
     expect(items[0].title).toBe('Fed holds rates steady as inflation cools');
   });
+
+  it('drops bare exchange-suffixed ticker stubs, quote pages, and Google News topic stubs from RSS', () => {
+    const reutersGoogleFeed: GlobalMediaFeedConfig = {
+      id: 'reuters_markets_test',
+      source: 'reuters',
+      sourceTier: 'tier1',
+      url: 'https://news.google.com/rss/search?q=site:reuters.com',
+      format: 'rss',
+      defaultMarket: 'macro',
+      limit: 10,
+      stripPublisherSuffix: /\s+[-–—]\s+Reuters\s*$/i,
+    };
+
+    const xml = rssDoc(
+      rssItem('BKBG.D - Reuters', 'https://news.google.com/rss/articles/bkbg', {
+        description: 'BKBG.D &nbsp;&nbsp; Reuters',
+      }),
+      rssItem('JPMm.BA - Reuters', 'https://news.google.com/rss/articles/jpmm', {
+        description: 'JPMm.BA &nbsp;&nbsp; Reuters',
+      }),
+      rssItem('SKCSyF - Reuters', 'https://news.google.com/rss/articles/skcs', {
+        description: 'SKCSy.F &nbsp;&nbsp; Reuters',
+      }),
+      rssItem('Bank Pan Indonesia Tbk PT (PNBN.F) | Stock Price & Latest News - Reuters', 'https://news.google.com/rss/articles/pnbn', {
+        description: 'Bank Pan Indonesia Tbk PT (PNBN.F) | Stock Price & Latest News &nbsp;&nbsp; Reuters',
+      }),
+      rssItem('Latest from CNBC - CNBC', 'https://news.google.com/rss/articles/cnbc-latest', {
+        description: 'Latest from CNBC &nbsp;&nbsp; CNBC',
+      }),
+      rssItem('Medicaid - CNBC', 'https://news.google.com/rss/articles/medicaid', {
+        description: 'Medicaid &nbsp;&nbsp; CNBC',
+      }),
+      rssItem('Fed holds rates steady as inflation cools - Reuters', 'https://news.google.com/rss/articles/fed-hold', {
+        description: 'Fed holds rates steady as inflation cools &nbsp;&nbsp; Reuters',
+      }),
+    );
+
+    const items = parseGlobalMediaRssItems(xml, reutersGoogleFeed);
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe('Fed holds rates steady as inflation cools');
+  });
 });

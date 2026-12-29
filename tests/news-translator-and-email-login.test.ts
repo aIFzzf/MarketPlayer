@@ -38,6 +38,14 @@ it.each(['', '  \n', '中国股市上涨', '中abc', '中abcd', `中文新闻 ${
     expect(redisClient.get).not.toHaveBeenCalled();
   });
 
+it('leaves blank, sufficiently Chinese text, or bare ticker symbols unchanged without calling Google Translate: %s', async () => {
+  for (const ticker of ['BKBG.D', 'JPMm.BA', 'SKCSy.F', 'AAPL.US', '0700.HK', 'BTC-USD', '^GSPC']) {
+    expect(await translateToChinese(ticker)).toBe(ticker);
+  }
+  expect(axios.get).not.toHaveBeenCalled();
+  expect(redisClient.get).not.toHaveBeenCalled();
+});
+
 it('uses the exact 20 percent/four Han character thresholds', () => {
   expect(isChineseText('中abcd')).toBe(true);
   expect(isChineseText('中abcde')).toBe(false);
