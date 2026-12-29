@@ -382,6 +382,46 @@ describe('Strict Institutional Push Gate — Genuine Core Market-Moving Catalyst
   });
 });
 
+describe('Macro forecast revisions and actual data releases', () => {
+  it.each([
+    {
+      source: 'seekingalpha',
+      title: '美国第四季度GDP增长预期下滑至1.2%',
+      content: 'Q4 U.S. GDP growth expectations slide as forecast falls to 1.2%',
+    },
+    { source: 'reuters', title: 'Q4 U.S. GDP growth expectations slide as forecast falls to 1.2%' },
+    { source: 'bloomberg', title: 'Atlanta Fed GDPNow cuts Q4 U.S. GDP growth estimate to 1.2%' },
+    { source: 'wallstreetcn', title: '美国12月通胀预期下调至2.6%' },
+    { source: 'wsj', title: 'Economists lower U.S. Q4 GDP forecast to 1.2%' },
+    { source: 'reuters', title: 'U.S. core PCE nowcast rises to 2.9%' },
+    { source: 'reuters', title: 'Economists raised their U.S. CPI forecast to 3.2%' },
+    { source: 'bloomberg', title: 'Atlanta Fed GDPNow now sees Q4 U.S. GDP growth at 1.2%' },
+    { source: 'wallstreetcn', title: '经济学家上调美国第四季度GDP增速预期至3.1%' },
+    { source: 'wallstreetcn', title: '美国12月通胀预期由2.9%下调至2.6%' },
+  ])('blocks forecast revisions from push alerts: $title', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.coreEventCategory).toBeUndefined();
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each([
+    { source: 'wallstreetcn', title: '美国第三季度实际GDP年化季率终值2.8%，预期2.5%，前值2.8%' },
+    { source: 'wallstreetcn', title: '美国11月CPI同比2.7%，高于预期2.6%' },
+    { source: 'reuters', title: 'U.S. Q3 GDP grows 2.8%, beating expectations of 2.5%' },
+    { source: 'bloomberg', title: 'U.S. CPI rises 3.1% YoY, above estimates' },
+    { source: 'wallstreetcn', title: '美国11月非农就业人数增加22.7万人，预期20万人' },
+    { source: 'reuters', title: 'U.S. Q3 GDP grows 2.8% in advance estimate, below forecasts' },
+    { source: 'reuters', title: 'U.S. CPI comes in lower than estimates at 2.6%' },
+    { source: 'wallstreetcn', title: '美国11月CPI环比超预期下降0.2%' },
+  ])('keeps actual releases that mention expectations: $title', item => {
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('macro_data');
+    expect(priorityNews(item).pass).toBe(true);
+  });
+});
+
 describe('Cross-Source & Cross-Language Semantic Deduplication (7x Trump/Xi -> 1 Push)', () => {
   const sevenSyndicatedVariants = [
     {
