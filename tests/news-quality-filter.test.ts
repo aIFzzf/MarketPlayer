@@ -187,6 +187,60 @@ const browserFilter = require('../public/js/news-quality-filter.js') as {
   priorityNews: typeof priorityNews;
 };
 
+describe('IMF research archives and announcements', () => {
+  it.each([
+    '人工智能在挪威的传播：从采用到生产力提高；基金组织精选问题文件第 202/113 号； 2026 年 10 月 22 日 - 国际货币基金组织图书馆',
+    '挪威生产率研究 - 国际货币基金组织图书馆',
+    '基金组织精选问题文件第 202/113 号',
+    '国际货币基金组织精选问题文件：挪威的生产率增长',
+    '基金组织工作论文：通胀与利率',
+    '国际货币基金组织工作论文：全球资本流动',
+    '基金组织工作人员讨论说明：财政政策与增长',
+    '国际货币基金组织工作人员讨论说明：主权债务重组',
+    '基金组织技术援助报告：税收管理',
+    '国际货币基金组织技术援助报告：国债市场发展',
+    'Norway: IMF Selected Issues Paper No. 2026/113',
+    'Selected Issues Paper: Productivity in Norway',
+    'GDP Growth and Inflation - IMF Working Paper No. 26/113',
+    'Fiscal Policy and Growth - imf  working paper',
+    'Public Debt Management - IMF eLibrary',
+    'IMF Technical Assistance Report: Tax Administration',
+    'IMF Staff Discussion Note: Sovereign Debt Restructuring',
+  ])('rejects archived IMF publications: %s', title => {
+    const item = { source: 'imf', title };
+    const rejection = { pass: false, reason: 'academic_or_working_paper', category: 'commentary' };
+    expect(browserFilter.isHighSignalNews(item)).toEqual(rejection);
+    expect(isHighSignalNews(item)).toEqual(rejection);
+  });
+
+  it('recognizes an IMF paper label preserved only in the original headline', () => {
+    expect(isHighSignalNews({
+      source: 'imf',
+      title: '挪威的生产率增长',
+      content: '原始标题: Productivity Growth in Norway - IMF Working Paper',
+    })).toEqual({ pass: false, reason: 'academic_or_working_paper', category: 'commentary' });
+  });
+
+  it.each([
+    'IMF approves $3 billion loan program for Argentina',
+    'IMF cuts 2027 global GDP growth forecast to 2.8% in World Economic Outlook',
+    '国际货币基金组织在《世界经济展望》中下调2027年全球经济增长预期至2.8%',
+    '国际货币基金组织批准向埃及提供30亿美元紧急救助贷款',
+  ])('keeps IMF forecast revisions and loan approvals: %s', title => {
+    const item = { source: 'imf', title };
+    expect(browserFilter.isHighSignalNews(item).pass).toBe(true);
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it('keeps an IMF announcement that cites a working paper in the body', () => {
+    expect(isHighSignalNews({
+      source: 'imf',
+      title: 'IMF approves $3 billion loan program for Argentina',
+      content: 'An earlier IMF Working Paper examined Argentina’s debt sustainability.',
+    }).pass).toBe(true);
+  });
+});
+
 describe('personal finance and family advice columns', () => {
   const reason = 'personal_finance_advice';
   const marketWatchColumns = [
