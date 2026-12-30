@@ -299,8 +299,19 @@ const MINOR_PRIVATE_DEAL_RE = /(?:考虑出售|拟出售|筹划出售|mulls?\s+s
 // Sell-side bank strategists / pundits offering rate or macro commentary (not central-bank officials)
 const SELL_SIDE_BANK_PUNDIT_RE = /(?:(?:摩根大通|高盛|花旗|美银|美国银行|摩根士丹利|大摩|小摩|巴克莱|瑞银|德意志银行|德银|汇丰|野村|富国银行|三菱日联)(?:\s*\([^)]*\))?\s*的\s*[^\s，。,:：]{1,32}(?:\s*\([^)]*\))?\s*(?:表示|称|说|认为|预计|预测|指出)|\b(?:says|per|according\s+to)\s+(?:j\.?p\.?\s*morgan|jpmorgan|goldman(?:\s+sachs)?|morgan\s+stanley|bank\s+of\s+america|bofa|citigroup|citi|barclays|ubs|deutsche\s+bank|hsbc|nomura|wells\s+fargo|mufg)(?:['’]s)?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\b)/iu;
 
+const SELL_SIDE_BANK_RE = /\b(?:mufg|mitsubishi\s+ufj|goldman(?:\s+sachs)?|j\.?p\.?\s*morgan|morgan\s+stanley|bank\s+of\s+america|bofa|citigroup|citi|barclays|ubs|deutsche\s+bank|hsbc|nomura|wells\s+fargo|rbc|td\s+securities|bnp\s+paribas|socgen|societe\s+generale|ing|jefferies|evercore|piper\s+sandler|macquarie|standard\s+chartered|credit\s+agricole|scotiabank|rabobank|commerzbank)\b|三菱日联(?:金融集团)?|高盛|摩根大通|摩根士丹利|大摩|小摩|美银|美国银行|花旗|巴克莱|瑞银|德意志银行|德银|汇丰|野村|富国银行|法国巴黎银行|法巴|法国兴业银行|法兴/i;
+
+// Require a bank, research role and attribution in one clause. Allow periods
+// in desk abbreviations (U.S.) and name initials without crossing sentences.
+const BANK_RESEARCH_ROLE_RE = /策略师|分析师|经济学家|研究员|研究主管|宏观主管|\b(?:strategist|analyst|economist|researcher)\b/iu;
+const BANK_QUOTE_CUE_RE = /[:：]|表示|称|说|认为|指出|警告|预计|预测|\b(?:says|said|sees|views|warns|expects)\b/iu;
+const SELL_SIDE_BANK_WIRE_QUOTE_RE = new RegExp(
+  String.raw`(?:${SELL_SIDE_BANK_RE.source})(?:[\p{L}\d\s&'’-]|\b[a-z]\.){0,40}?(?:${BANK_RESEARCH_ROLE_RE.source})`
+  + String.raw`(?:[\p{L}\p{M}\s·'’-]|\b[a-z]\.){0,40}?(?:${BANK_QUOTE_CUE_RE.source})`,
+  'iu',
+);
+
 // Sell-side banks / brokerages issuing multi-year yield, rate-path, or index forecasts (not central-bank officials)
-const SELL_SIDE_BANK_RE = /\b(?:mufg|mitsubishi\s+ufj|goldman(?:\s+sachs)?|jpmorgan|jp\s*morgan|morgan\s+stanley|bank\s+of\s+america|bofa|citigroup|citi|barclays|ubs|deutsche\s+bank|hsbc|nomura|wells\s+fargo|rbc|td\s+securities|bnp\s+paribas|socgen|societe\s+generale|ing|jefferies|evercore|piper\s+sandler|macquarie|standard\s+chartered|credit\s+agricole|scotiabank|rabobank|commerzbank)\b|三菱日联(?:金融集团)?|高盛|摩根大通|摩根士丹利|大摩|小摩|美银|美国银行|花旗|巴克莱|瑞银|德意志银行|德银|汇丰|野村|富国银行|法国巴黎银行|法巴|法兴/i;
 const BANK_MACRO_TARGET_RE = /\b(?:yields?|rates?|treasur(?:y|ies)|s&p|nasdaq|dow|inflation|gdp|cpi|pce|gold|oil|rate\s+cuts?|rate\s+hikes?)\b|收益率|利率|降息|加息|通胀|美债|国债|股指|标普|纳指|黄金|原油/i;
 const BANK_MACRO_FORECAST_RE = new RegExp(
   `(?:${SELL_SIDE_BANK_RE.source}).{0,40}(?:\\b(?:sees?|predicts?|projects?|expects?|forecasts?)\\b|预计|预测|展望|预期).{0,60}(?:${BANK_MACRO_TARGET_RE.source})`,
@@ -1597,6 +1608,7 @@ export function scoreNewsImportance(item: Partial<NewsItem>): NewsImportanceScor
     || (G4_YIELD_SUBJECT_RE.test(h) && YIELD_FORECAST_RE.test(h))
     || FISCAL_PROJECTION_RE.test(h)
     || SELL_SIDE_BANK_PUNDIT_RE.test(h)
+    || SELL_SIDE_BANK_WIRE_QUOTE_RE.test(h)
     || ANALYST_SALES_PROJECTION_RE.test(h)
     || MACRO_COMMENTARY_SPECULATION_RE.test(h)
     || POLITICAL_CB_JAWBONING_RE.test(h)

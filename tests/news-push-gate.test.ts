@@ -3981,6 +3981,37 @@ describe('Central-Bank Preview, Scenario Forecast, and Editorial Column Push Gua
   });
 });
 
+describe('Sell-side bank wire quotes', () => {
+  it.each([
+    ['wallstreetcn', '法国兴业银行新兴市场策略师Brendan McKenna：我们将美国的“精确打击”更多地视为一次地缘政治事件……同时也是拉美各地政治裂痕的加深。'],
+    ['reuters', 'Societe Generale emerging-markets strategist Brendan McKenna: We view the U.S. precision strike more as a geopolitical event'],
+    ['wallstreetcn', '高盛首席策略师：美军空袭短期内推升油价但难以改变通胀趋势'],
+    ['wallstreetcn', '法兴外汇分析师李明指出，美联储降息25个基点的影响有限'],
+    ['wallstreetcn', '瑞银宏观主管警告，美军发动空袭将推高油价'],
+    ['reuters', 'Barclays chief economist Jane Doe said the Fed cut rates by 25 bps too soon'],
+    ['reuters', 'SocGen researcher views the precision strike as a turning point'],
+    ['reuters', 'J.P. Morgan U.S. rates analyst Alex J. Lee warns the Fed rate cut will fuel inflation'],
+  ])('rejects commentary from %s as speculation: %s', (source, title) => {
+    expect(scoreNewsImportance({ source, title })).toMatchObject({ pushEligible: false, rejectReason: 'speculation' });
+  });
+
+  it.each([
+    ['wallstreetcn', '胡塞武装称实施4次军事行动，打击沙特境内多个目标', 'geopolitics_trade'],
+    ['wallstreetcn', '美军对伊朗核设施发动精确打击', 'geopolitics_trade'],
+    ['bloomberg', 'Goldman Sachs CEO resigns', 'corporate_catalyst'],
+    ['wallstreetcn', '高盛同意支付20亿美元达成监管和解', 'corporate_catalyst'],
+    ['bloomberg', 'Goldman Sachs CEO resigns after dispute with chief economist', 'corporate_catalyst'],
+    ['bloomberg', 'Goldman Sachs CEO resigns. Analyst Jane Doe sees little impact on trading', 'corporate_catalyst'],
+  ])('keeps confirmed events from %s eligible: %s', (source, title, coreEventCategory) => {
+    expect(scoreNewsImportance({ source, title })).toMatchObject({ pushEligible: true, coreEventCategory });
+  });
+
+  it('does not mistake 兴业银行 for 法国兴业银行', () => {
+    const scored = scoreNewsImportance({ source: 'wallstreetcn', title: '兴业银行首席策略师：短期资金面保持平稳' });
+    expect(scored.rejectReason).toBe('no_core_catalyst');
+  });
+});
+
 describe('Bank Strategist Rate Speculation and Barchart Syndicated Clickbait Push Guard', () => {
   const falsePositives: Array<[string, Partial<NewsItem>]> = [
     [
