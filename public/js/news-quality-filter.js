@@ -66,6 +66,13 @@
   const opinionDebate = /(?:\bmust\s+have\s+(?:an?\s+)?[\w\s-]{1,30}\bdebate\b|必须进行.{1,20}辩论)/i;
   const policyCatalystGuard = /(?:央行|美联储|关税|制裁|利率|财报|营收|利润|并购|收购|\b(?:fed|ecb|boj|pboc|tariff|sanction|rate\s+(?:cut|hike)|earnings|revenue|merger|acquir))/i;
   const lifestyleFeature = /(?:豪华综合体|豪宅).{0,30}(?:历史|遗产|生活方式|建筑)|\bluxury\s+(?:complex(?:es)?|homes?|residences?|condos?)\b.{0,50}\b(?:history|heritage|lifestyle)\b/i;
+  const readerFamily = /\b(?:my|our)\s+(?:(?:late|ex)[ -])?(?:wife|husband|spouse|parents?|mother|father|mom|dad|siblings?|brothers?|sisters?|sons?|daughters?|kids?|children|family)\b|我(?:们)?(?:\s*\d{1,3}\s*岁)?[的和]?(?:丈夫|妻子|老公|老婆|配偶|父母|父亲|母亲|爸爸|妈妈|哥哥|弟弟|姐姐|妹妹|兄弟|姐妹|儿子|女儿|孩子)/iu;
+  const householdFinance = /\b(?:retir(?:e[ds]?|ing|ement)|pensions?|social security|iras?|401k|savings|mortgages?|inherit(?:ed|ance)?|student loans?|credit[- ]card debt|mutual funds?|tax[- ]loss harvesting|financial advis[eo]rs?)\b|\b401\(k\)|退休|养老金|存款|储蓄|房贷|按揭|遗产|助学贷款|信用卡债务|共同基金|税收损失|财务顾问/iu;
+  const readerPerspective = /(?:^|[.。?!？！—–]\s*|["'’”]\s*[:：]\s*)(?:(?:i|my|we|our|(?:should|can|could|do|would|must|will)\s+(?:i|we))\b|我(?!国|方|司))/iu;
+  // A reader's question can precede the answer or follow a quoted anecdote.
+  // Keep the personal context and the question in the same headline.
+  const isPersonalAdviceColumn = headline => /[?？]/.test(headline)
+    && (readerFamily.test(headline) || (readerPerspective.test(headline) && householdFinance.test(headline)));
   const investigativeCrimeFeature = /(?:一系列灾难与破坏活动|联系起来的线索)|\bthe\s+clue\s+linking\b.{0,50}\bsabotage\b/i;
   const featureMarketGuard = /(?:管道|油气|原油|天然气|航运|港口|电网|停产|违约|央行|制裁|关税|\b(?:pipeline|crude|oil|lng|shipping|port|grid|outage|default|sanction|tariff|earnings|revenue)\b)/i;
   const mediaEntertainmentUrl = /\/media-entertainment\//i;
@@ -89,6 +96,7 @@
     }
     if (headlines.some(h => stockAnalysisStub.test(h))) return 'stock_analysis_stub';
     if (headlines.some(h => tvPromoOrTrivia.test(h))) return 'profile_or_show';
+    if (headlines.some(isPersonalAdviceColumn)) return 'personal_finance_advice';
     if (headlines.some(h => nonFinancialIncident.test(h)) && !headlines.some(h => nonFinancialIncidentContext.test(h))) {
       return 'non_financial_incident';
     }
