@@ -181,6 +181,7 @@ describe('high-signal news quality', () => {
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const browserFilter = require('../public/js/news-quality-filter.js') as {
+  classifyIncidentOrEntertainmentNoise(item: Partial<NewsItem>): string | null;
   classifyNonFinancialNoise(item: Partial<NewsItem>): string | null;
   classifySectionOrFootageNoise(item: Partial<NewsItem>): string | null;
   isHighSignalNews: typeof isHighSignalNews;
@@ -383,6 +384,45 @@ describe('publisher-only RSS headlines', () => {
   });
 });
 
+describe('documentary coverage', () => {
+  const original = 'Documentaries in 2026: you can see everything and still learn nothing';
+
+  it.each([
+    {
+      source: 'ft',
+      title: '2026年的纪录片：你可以看到一切，但仍然一无所获',
+      content: `原始标题: ${original}`,
+      url: 'https://www.ft.com/content/cb8ee4e3-2adb-4422-a483-51e46065acb3',
+    },
+    { title: original },
+    { title: 'New documentary explores art house cinema' },
+    { title: '一部关于艺术电影的新纪录片' },
+    { title: '镜头里的2026年', content: `原始标题: ${original}` },
+  ])('rejects non-financial features at ingestion and both push gates: $title', item => {
+    const reason = 'entertainment_feature';
+    const rejection = { pass: false, reason };
+    expect(browserFilter.classifyIncidentOrEntertainmentNoise(item)).toBe(reason);
+    expect(browserFilter.isHighSignalNews(item)).toMatchObject(rejection);
+    expect(browserFilter.priorityNews(item)).toMatchObject(rejection);
+    expect(isHighSignalNews(item)).toMatchObject(rejection);
+    expect(priorityNews(item)).toMatchObject(rejection);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: reason });
+  });
+
+  it.each([
+    'Netflix documentary slate lifts quarterly revenue and stock',
+    '奈飞纪录片热播推动季度营收与股价上涨',
+    'SEC investigates firm after fraud documentary',
+    'Disney expands documentary production in Asia',
+    '传媒集团宣布收购纪录片制作公司',
+  ])('preserves financial and corporate news: %s', title => {
+    const item = { title };
+    expect(browserFilter.classifyIncidentOrEntertainmentNoise(item)).toBeNull();
+    expect(browserFilter.isHighSignalNews(item).pass).toBe(true);
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+});
+
 describe('media-entertainment section', () => {
   const section = 'https://asia.nikkei.com/business/media-entertainment/';
 
@@ -432,6 +472,7 @@ describe('media-entertainment section', () => {
     { title: 'EU opens antitrust probe into Disney streaming practices' },
     { title: '腾讯音乐因独家授权协议遭监管部门罚款' },
     { title: 'Sony expands its short dramas unit', content: 'The division reported record profits last quarter.' },
+    { title: 'Sony expands its documentary unit', content: 'The division reported record profits last quarter.' },
     { title: '索尼音乐公布新计划', content: '公司将调整业务布局。\n\n原始标题: Sony Music confirms spin-off of streaming unit' },
   ])('preserves financial catalysts in the headline, body or original title: $title', article => {
     const item = { source: 'nikkei', url: section + 'company-news', ...article };
