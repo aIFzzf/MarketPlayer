@@ -10,6 +10,7 @@
   const chineseExplainer = /^(为什么|为何|如何|深度|评论|观点|专栏|解读|科普|盘点|视频|直播)[:：]?|(?:[|｜—–-]\s*|【|\[)(?:人民锐评|人民日报评论|新华社评论|新华时评|新华网评|央视[快热锐]评|人民日报(?:评论|钟声)|环球时报社评|经济日报评论|光明日报评论|澎湃社论|证券时报评论|中国基金报(?:评论|锐评|时评)|每日经济新闻(?:评论|锐评|时评)|中新时评|第一财经评论|界面评论|求是网评|玉渊谭天|仲音|钧声|望海楼|钟声|意见|锐评|时评|热评|快评|专评|社评|社论|网评|评论|观点|专栏|观察家)(?:\s*[】\]]|\s*$)|[:：]\s*[^\n:：]{0,20}(?:如何|为何|为什么)(?:在\s*\d{4}\s*年|改变路线|改变策略|改变方向|应对|重塑|布局)|(?:新闻)?发言人就[^\n:：]{1,120}答记者问\s*$/;
   const midHeadlineExplainer = /(?:^|[.?!:;。？！：；]\s*)(?:what\s+(?:it|this)\s+(?:actually\s+)?means\s+for\b.{0,40}\b(?:stock|shares?|investors?)\b|what\s+should\s+investors\s+do\s*\??)|(?:这|此举|降级|升级)?.{0,12}对.{1,24}(?:股票|股价|投资者)(?:实际上|究竟|到底)?意味着什么|投资者(?:应该|该)(?:怎么做|如何应对|买吗|卖吗)[？?]?/iu;
   const columnPrefix = /^(?:year\s+in\s+a\s+word|年份简述)\s*[:：]/i;
+  const imfPublication = /(?:国际货币)?基金组织(?:精选问题文件|工作论文|工作人员讨论说明|技术援助报告)|国际货币基金组织图书馆|\b(?:imf\s+)?selected\s+issues\s+paper(?:\s+no\.?)?\b|\bimf\s+(?:working\s+paper(?:\s+no\.?)?|staff\s+discussion\s+note|technical\s+assistance\s+report|elibrary)\b/i;
   const questionColumn = /^(?:can|could|should|will|would|is|are|do|does|did|has|have)\b[^?!\n]{4,140}\?\s*$|^[^？?\n]{4,80}(?:能否|是否|会否|该如何|怎么办|值得吗|秘密武器)[？?]\s*$/iu;
   const lifestyleOrPopFeature = /(?:^|[?？.!！]\s*)(?:why|how)\s+(?:young\s+(?:investors|people|consumers)|retirees|gen\s*z|millennials)\b|\b(?:financial\s+freedom|early\s+retirement|\bfire\s+movement)\b|回归手写笔记本|手写笔记本|韩国流行音乐风格|\bk-?pop\b/i;
   const lifestyleFinanceGuard = /(?:营收|利润|财报|股价|市值|ipo|收购|并购|美联储|央行|降息|加息|关税|制裁|\b(?:earnings|revenue|profit|ipo|acquir(?:e|ed|es)|merger|fed|ecb|boj|pboc|tariff|sanction)\b)/i;
@@ -410,6 +411,9 @@
     const isMediaEntertainment = mediaEntertainmentUrl.test(item.url || '');
 
     // Format and intent outrank incidental catalyst words in a commentary title.
+    if (headlines.some(title => imfPublication.test(title))) {
+      return { pass: false, reason: 'academic_or_working_paper', category: 'commentary' };
+    }
     if (explainer.test(headline)
       || headlines.some(text =>
         explainer.test(text)
