@@ -114,10 +114,20 @@
     const words = cleaned.split(/\s+/).filter(Boolean);
     return words.length <= 3 && cleaned.length <= 32;
   };
+  const isSelfEchoingPublisherStub = headline => {
+    const parts = headline.split(/\s+[-–—|｜]\s+/u);
+    if (parts.length !== 2) return false;
+    const [left, right] = parts.map(title =>
+      headlineKey({ title }).replace(/^[\s·•・.,:;]+|[\s·•・.,:;]+$/gu, ''));
+    return left !== '' && left === right && [...left].length <= 40 && !stubEventSignal.test(left);
+  };
   const classifySectionOrFootageNoise = (item, headlinesOverride) => {
     if (!item) return null;
-    const headlines = Array.isArray(headlinesOverride) ? headlinesOverride : getHeadlines(item);
+    const rawHeadlines = getHeadlines(item);
+    const headlines = Array.isArray(headlinesOverride) ? headlinesOverride : rawHeadlines;
     if (!headlines.length) return null;
+    // The service strips publisher suffixes from the override before scoring.
+    if (rawHeadlines.some(isSelfEchoingPublisherStub)) return 'section_or_topic_stub';
     const firstLine = (item.content || '').split('\n')[0] || '';
     const cleanedFirst = cleanLeadLine(firstLine);
     if (headlines.some(h => bareSectionStub.test(cleanLeadLine(h))) || (cleanedFirst && bareSectionStub.test(cleanedFirst))) {
