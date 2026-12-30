@@ -179,6 +179,75 @@ describe('high-signal news quality', () => {
   });
 });
 
+describe('media-entertainment section', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const browserFilter = require('../public/js/news-quality-filter.js') as {
+    classifyNonFinancialNoise(item: Partial<NewsItem>): string | null;
+    isHighSignalNews: typeof isHighSignalNews;
+    priorityNews: typeof priorityNews;
+  };
+  const section = 'https://asia.nikkei.com/business/media-entertainment/';
+
+  it.each([
+    {
+      title: '从鸡蛋到卫生纸，日本夹娃娃机游乐场挖掘新需求',
+      content: "From eggs to toilet paper, Japan's claw machine arcades tap new demand",
+      url: section + 'from-eggs-to-toilet-paper-japan-s-claw-machine-arcades-tap-new-demand',
+    },
+    {
+      title: '2026年AI短剧吸引中国关注，BTS卷土重来',
+      content: "2026 saw short AI dramas capture China's attention, BTS make a comeback",
+      url: section + '2026-saw-short-ai-dramas-capture-china-s-attention-bts-make-a-comeback',
+    },
+    {
+      title: 'Microdramas draw a second wave of fans in Japan',
+      url: section + 'microdramas-in-japan',
+    },
+    {
+      title: 'Netflix brings classic anime to a new generation',
+      url: 'https://example.org/Media-Entertainment/netflix-anime?ref=earnings',
+    },
+    { title: 'Disney star shares her memories of filming in Japan', url: section + 'filming-in-japan' },
+    { title: 'BTS concert attracts 5 million viewers worldwide', url: section + 'bts-concert' },
+    { title: 'Tokyo festival brings fine art to cinema audiences', url: section + 'film-festival' },
+  ])('rejects features at ingestion and both push gates: $title', article => {
+    const item = { source: 'nikkei', ...article };
+    const reason = 'lifestyle_or_feature';
+    expect(browserFilter.classifyNonFinancialNoise(item)).toBe(reason);
+    expect(browserFilter.isHighSignalNews(item)).toEqual({ pass: false, reason, category: 'commentary' });
+    expect(browserFilter.priorityNews(item)).toMatchObject({ pass: false, reason });
+    expect(isHighSignalNews(item)).toEqual({ pass: false, reason, category: 'commentary' });
+    expect(priorityNews(item)).toMatchObject({ pass: false, reason });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: reason });
+  });
+
+  it.each([
+    { title: '索尼发布季度财报，游戏业务营收同比增长12%' },
+    { title: 'Netflix raises earnings guidance as streaming revenue grows' },
+    { title: 'Disney acquires independent animation studio' },
+    { title: '腾讯音乐宣布收购独立唱片公司' },
+    { title: 'Tencent Music unit files for Hong Kong IPO' },
+    { title: '腾讯音乐旗下流媒体平台申请在香港上市' },
+    { title: 'Disney agrees to pay $500 million for a film library' },
+    { title: '迪士尼股价盘中上涨8%' },
+    { title: 'K-pop label shares jump 12% in Seoul' },
+    { title: 'EU opens antitrust probe into Disney streaming practices' },
+    { title: '腾讯音乐因独家授权协议遭监管部门罚款' },
+    { title: 'Sony expands its short dramas unit', content: 'The division reported record profits last quarter.' },
+    { title: '索尼音乐公布新计划', content: '公司将调整业务布局。\n\n原始标题: Sony Music confirms spin-off of streaming unit' },
+  ])('preserves financial catalysts in the headline, body or original title: $title', article => {
+    const item = { source: 'nikkei', url: section + 'company-news', ...article };
+    expect(browserFilter.classifyNonFinancialNoise(item)).toBeNull();
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+
+  it('leaves similar section names outside the rule', () => {
+    const item = { title: 'Japan’s arcades attract new customers', url: 'https://example.org/media-entertainment-tech/arcades' };
+    expect(browserFilter.classifyNonFinancialNoise(item)).toBeNull();
+    expect(isHighSignalNews(item).pass).toBe(true);
+  });
+});
+
 describe('quality filtering before translation, persistence and delivery queueing', () => {
   const catalyst = { title: 'Company raises earnings guidance', publishedAt: new Date(), source: 'wire' };
   const commentary = { title: 'Why Fed independence matters', publishedAt: new Date(), source: 'WRAL' };
