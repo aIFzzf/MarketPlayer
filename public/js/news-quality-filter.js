@@ -68,11 +68,25 @@
   const lifestyleFeature = /(?:豪华综合体|豪宅).{0,30}(?:历史|遗产|生活方式|建筑)|\bluxury\s+(?:complex(?:es)?|homes?|residences?|condos?)\b.{0,50}\b(?:history|heritage|lifestyle)\b/i;
   const investigativeCrimeFeature = /(?:一系列灾难与破坏活动|联系起来的线索)|\bthe\s+clue\s+linking\b.{0,50}\bsabotage\b/i;
   const featureMarketGuard = /(?:管道|油气|原油|天然气|航运|港口|电网|停产|违约|央行|制裁|关税|\b(?:pipeline|crude|oil|lng|shipping|port|grid|outage|default|sanction|tariff|earnings|revenue)\b)/i;
+  const mediaEntertainmentUrl = /\/media-entertainment\//i;
+  const mediaEnforcement = /反垄断|罚款|处罚|被罚|\b(?:antitrust|fine[sd]?(?!\s+arts?\b)|penalt(?:y|ies))\b/i;
+  // Company names, audience counts and personal stories are common in entertainment coverage.
+  const mediaEntertainmentCatalysts = [
+    /财报|营收|营业收入|利润|业绩|\b(?:earnings|revenues?|profits?|eps|guidance)\b/i,
+    /股价|股票|市值|估值|首次公开发行|(?:申请|挂牌|赴港|赴美|香港|港交所|纽交所|纳斯达克)上市|\b(?:stocks?|shares(?!\s+(?:his|her|their|its)\b)|share\s+prices?|market\s+cap(?:italization)?|valuations?|ipos?)\b/i,
+    /亿(?:美|日|港|欧)?元|\b(?:billion|million)\b(?!\s+(?:fans?|views?|viewers?|followers?|streams?|likes?)\b)/i,
+    /收购|并购|合并|持股|分拆|裁员|违约|破产|回购|分红|\b(?:acquir(?:e[sd]?|ing)|acquisitions?|mergers?|buyouts?|stakes?|spin[- ]?offs?|layoffs?|defaults?|bankruptcy|buybacks?|dividends?)\b/i,
+    /监管|制裁|关税|央行|美联储|降息|加息|\b(?:sec|regulators?|regulatory|sanctions?|tariffs?|central\s+banks?|fed|ecb|boj|pboc|rate\s+(?:cuts?|hikes?))\b/i,
+    mediaEnforcement,
+  ];
   const classifyNonFinancialNoise = (item, headlinesOverride) => {
     if (!item) return null;
     const headlines = Array.isArray(headlinesOverride) ? headlinesOverride : getHeadlines(item);
     const text = [item.title, item.content].filter(Boolean).join('\n');
     const url = (item.url || '').trim();
+    if (mediaEntertainmentUrl.test(url) && !mediaEntertainmentCatalysts.some(pattern => pattern.test(text))) {
+      return 'lifestyle_or_feature';
+    }
     if (headlines.some(h => stockAnalysisStub.test(h))) return 'stock_analysis_stub';
     if (headlines.some(h => tvPromoOrTrivia.test(h))) return 'profile_or_show';
     if (headlines.some(h => nonFinancialIncident.test(h)) && !headlines.some(h => nonFinancialIncidentContext.test(h))) {
@@ -182,7 +196,9 @@
     if (headlines.some(h => disasterWeatherCasualty.test(h)) && !incidentFinancialContext.test(combined)) {
       return 'non_financial_incident';
     }
-    if (headlines.some(h => entertainmentFeature.test(h)) && !entertainmentFinancialContext.test(headlines.join('\n'))) {
+    // The section rule in classifyNonFinancialNoise also checks the body and original title.
+    if (headlines.some(h => entertainmentFeature.test(h)) && !mediaEntertainmentUrl.test(item.url || '')
+      && !entertainmentFinancialContext.test(headlines.join('\n'))) {
       return 'entertainment_feature';
     }
     return null;
@@ -365,6 +381,7 @@
     const headline = headlines.join('\n');
     const source = [item.source, item.url, headline].filter(Boolean).join(' ');
     if (!headlines.length) return { pass: false, reason: 'missing_title' };
+    const isMediaEntertainment = mediaEntertainmentUrl.test(item.url || '');
 
     // Format and intent outrank incidental catalyst words in a commentary title.
     if (explainer.test(headline)
@@ -374,7 +391,7 @@
         || midHeadlineExplainer.test(text)
         || columnPrefix.test(text)
         || questionColumn.test(text)
-        || (lifestyleOrPopFeature.test(text) && !lifestyleFinanceGuard.test(text)))
+        || (lifestyleOrPopFeature.test(text) && !isMediaEntertainment && !lifestyleFinanceGuard.test(text)))
       || midHeadlineExplainer.test(content)
       || opinion.test(headline)
       || takeawayColumn.test(headline + '\n' + (item.url || ''))) {
@@ -394,7 +411,8 @@
       || marketResearchReport.test(headline + '\n' + content) || fluff.test(headline)
       || (productPr.test(headline) && !dealSize.test(headline + '\n' + content))
       || (partnership.test(headline) && !dealSize.test(headline + '\n' + content))
-      || (licensingPr.test(headline) && !dealSize.test(headline + '\n' + content))) {
+      || (licensingPr.test(headline) && !dealSize.test(headline + '\n' + content)
+        && !(isMediaEntertainment && mediaEnforcement.test(headline)))) {
       return { pass: false, reason: 'soft_pr', category: 'pr' };
     }
 
