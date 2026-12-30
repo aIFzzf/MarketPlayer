@@ -1,0 +1,853 @@
+{
+  "schemaVersion": 1,
+  "mode": "shadow_forward_session",
+  "session": "2026-12-29",
+  "previous": "2026-12-28",
+  "anchorCutoff": "2026-12-24",
+  "trialsSpent": 0,
+  "cronEnabled": false,
+  "liveOrdersEnabled": false,
+  "inputSha256": {
+    "reports/long-term-track-a/forward-ledger.json": "94c48eac5f2d06ca451384897ad91debc39f16a6c234cb5ea0ef44e5ef635691",
+    "reports/shadow-longterm/forward-calibration-20261229.json": "4c1b2e3f9abeec14dc75d2c1c62a031e20e939bc365ef16e5452fbe90044dc1d",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-calibration-20261229.json": "2c4fab46f9a97f4b7a2707db8756e8778ce253573f1c9e7918dbd8410dbd3d0c",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-daily/2026-12-29/mark.json": "b4118813597a73281ad2f715f277c6f9a5d374748430194b4db2522b309ca47a",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-daily/2026-12-29/secondary.json": "2a4d2356fbcd287559c7c273a80f9bf0d06808ec9e9966d532fcfcea6ae09cbc",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-daily/2026-12-29/SHY-1mo.json.gz": "92b595b1e693182e7039e65475763a21d0e09005d6b0158dbeacf68109ea7ce5",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-daily/2026-12-29/SHY-3mo.json.gz": "a6c7f777c34ca8998c976cb551a040548d62e165b9daae9f1509c9669f341b85",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-daily/2026-12-29/SPY-1mo.json.gz": "929c27dee70e80ae1cb78113e37beed461e3541b1f5b63457489f364dccfa9a4",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-daily/2026-12-29/SPY-3mo.json.gz": "7afcc2a2757f6759747105b0f8988f8a17053e5ac6caaf114f7b1c938cf6a4b4",
+    "reports/shadow-longterm/forward-crosscheck-20261228.json": "65c2bcc20a5bbc26cd395022cebd8c7f66d7e5c64a2defa9bce2d0171b37e4d0",
+    "reports/shadow-longterm/forward-session-20261228.json": "a3b79d9c95bfc060fd1de0e8dcff45a56ece8aca19fcf720b3ba68cd6c55b361",
+    "reports/shadow-longterm/calibration-20261229-h15.json": "78f1d2646646a8140e75ccb69bb112693c8e5441b7a97f48cdb225ff545e38a4",
+    "data/backtest-bars/htv-forward/20261229/provenance.json": "b2b70e81396c009132fbb29330f81c5d28034515e01c3933bc2ecbc047e278dc",
+    "data/backtest-bars/htv-forward/20261229/h15.csv.gz": "4c9e293d9aee8540aad22d0fb1bab44e68139ac9329cf5d17bf76e57d6a6b4fa",
+    "data/backtest-bars/htv-forward/20261229/treasury.csv.gz": "164962323703964c43e72e328873fd3237a31180b57771316659e8156e00a008",
+    "data/backtest-bars/htv-forward/20261229/h15-3m-20261224.csv": "04d2dead85cc0ed917b9bbf2f870160385e3184c07ed3ad964b43098aa4c842d",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-first.json": "80e610e065b58bff9a6fa307037c2ac92fd0550e23c06012a3435b6cce9dfd4a",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-start.json": "e7cd5e71407fbfd36962223f82b08a6261da37082eb029562f491cf7d091dd9b",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-quotes/SHY-1mo.json.gz": "1984e6fad7606af265967166d4d67cc73a884f63bdb9dd1b9f7bc2ba6a982d23",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-quotes/SHY-3mo.json.gz": "f4217400d59d082558ba1023a3657b471d7f5fb4ab1de99e173d5a7965018bb8",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-quotes/SPY-1mo.json.gz": "e5f77d781f425942fa5b22c557d250696d79b4d8f0ac33de81ef7cfa11e3e50e",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-quotes/SPY-3mo.json.gz": "885b4966c7b79118397a3c8dba619fb52cc57d45169c9502f1989074ca6df4fb",
+    "reports/weekly-momentum/m03h-20261227-235718/benchmark-daily.csv": "aaf9887a7388951a6bb3c5072dafe56722977605a192faf496b27026550093ae",
+    "reports/weekly-momentum/m03h-20261227-235718/extension.json": "ac2d261676085ffd25f075a956dc6da352a276adf4af932b34a5285d515b6ae6",
+    "public/data/m03f-income-20261218.json": "4d3b9f2eaed8146343d1ad120b115f680a704b3e4872628c5ab5912c8bd02e04",
+    "public/data/h15-3m-20261217.csv": "cd8d02b1bf3fd5287a209470197deb16f3e6b84f5bea0356b953b7c2c87f6158",
+    "reports/backtests/weekly-momentum-htv/20261227-235719.json": "9cbd1c81f1847b9c7c9a483596a12f13a0d4685bbed49cdba14e51acb7e6a0ac",
+    "reports/backtests/weekly-momentum-htv/20261227-235831.json": "af3fb80481bd23c0c1bb25a812559eae5f3a9c44109d20adfcde2a4d44257a20",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-daily/2026-12-28/mark.json": "d89d49147de69a57d7700e2a6bdbdafce4e0cc8d4035b7fd05bd2ceb81f98dfd",
+    "reports/weekly-momentum/m03h-20261227-235718/forward-daily/2026-12-28/secondary.json": "189cfe3ab2d3d927f75957a1dd964926d095c0f3ccaa17f4e961ab9d8b746d66"
+  },
+  "externalChecks": {
+    "calibrationPath": "reports/shadow-longterm/forward-calibration-20261229.json",
+    "calibrationReplayByteMatch": true,
+    "h15Path": "reports/shadow-longterm/calibration-20261229-h15.json",
+    "externalPath": "reports/weekly-momentum/m03h-20261227-235718/forward-calibration-20261229.json",
+    "day1GeneratedAt": "2026-12-29T15:46:23.082Z",
+    "weeklyGeneratedAt": "2026-12-29T23:30:39.580Z",
+    "generatedAtDiffers": true,
+    "identicalChecks": true
+  },
+  "markAudit": {
+    "observations": 2,
+    "mode": "passive_frozen_inventory",
+    "orders": 0,
+    "newFees": 0,
+    "interest": 0,
+    "trialsSpent": 0,
+    "parentSha256": "d89d49147de69a57d7700e2a6bdbdafce4e0cc8d4035b7fd05bd2ceb81f98dfd",
+    "results": {
+      "H1": {
+        "nav": 539904.5139717743,
+        "change": -10.412223815917969,
+        "returnPct": -0.001928493418266052,
+        "cumulativePct": -0.003855441531837466
+      },
+      "HG": {
+        "nav": 563407.5766706518,
+        "change": 0,
+        "returnPct": 0,
+        "cumulativePct": 0
+      }
+    }
+  },
+  "quoteAudit": {
+    "verifiedYahooHashes": 4,
+    "quotes": [
+      {
+        "symbol": "SHY",
+        "window": "1mo",
+        "regularMarketTime": "2026-12-29T21:00:00.000Z",
+        "regularMarketPrice": 81.11,
+        "prevClose": 81.12000274658203,
+        "bar": {
+          "open": 81.12000274658203,
+          "high": 81.13999938964844,
+          "low": 81.11000061035156,
+          "close": 81.11000061035156,
+          "volume": 4446846
+        },
+        "dividendDates": [
+          "2026-12-01",
+          "2026-12-18"
+        ],
+        "splitDates": []
+      },
+      {
+        "symbol": "SHY",
+        "window": "3mo",
+        "regularMarketTime": "2026-12-29T21:00:00.000Z",
+        "regularMarketPrice": 81.11,
+        "prevClose": 81.12000274658203,
+        "bar": {
+          "open": 81.12000274658203,
+          "high": 81.13999938964844,
+          "low": 81.11000061035156,
+          "close": 81.11000061035156,
+          "volume": 4446846
+        },
+        "dividendDates": [
+          "2026-10-01",
+          "2026-11-02",
+          "2026-12-01",
+          "2026-12-18"
+        ],
+        "splitDates": []
+      },
+      {
+        "symbol": "SPY",
+        "window": "1mo",
+        "regularMarketTime": "2026-12-29T21:00:00.000Z",
+        "regularMarketPrice": 736.27,
+        "prevClose": 738.5800170898438,
+        "bar": {
+          "open": 737.6699829101562,
+          "high": 738.6699829101562,
+          "low": 734.5499877929688,
+          "close": 736.27001953125,
+          "volume": 32443527
+        },
+        "dividendDates": [
+          "2026-12-18"
+        ],
+        "splitDates": []
+      },
+      {
+        "symbol": "SPY",
+        "window": "3mo",
+        "regularMarketTime": "2026-12-29T21:00:00.000Z",
+        "regularMarketPrice": 736.27,
+        "prevClose": 738.5800170898438,
+        "bar": {
+          "open": 737.6699829101562,
+          "high": 738.6699829101562,
+          "low": 734.5499877929688,
+          "close": 736.27001953125,
+          "volume": 32443527
+        },
+        "dividendDates": [
+          "2026-12-18"
+        ],
+        "splitDates": []
+      }
+    ],
+    "windowCheck": {
+      "comparedSymbols": 2,
+      "maxAbsOhlcDiffPct": 0,
+      "maxAbsVolumeDiffPct": 0,
+      "independentProvider": false
+    },
+    "corporateActions": {
+      "afterExclusive": "2026-12-28",
+      "throughInclusive": "2026-12-29",
+      "exDividends": 0,
+      "splits": 0
+    },
+    "dualSourceCheck": {
+      "primarySource": "Yahoo",
+      "secondarySource": "S&P Global Market Intelligence",
+      "symbolsChecked": [
+        "SHY",
+        "SPY"
+      ],
+      "maxAbsDiffPct": 0.000003385825855162774,
+      "status": "verified",
+      "checkedAt": "2026-12-29T23:30:47.342+00:00"
+    },
+    "details": {
+      "independentProvider": true,
+      "maxOhlcDiffPct": 0.1,
+      "maxVolumeDiffPct": 5,
+      "failOnVolumeMismatch": true,
+      "comparedSymbols": 2,
+      "missingPrimarySymbols": [],
+      "missingSecondarySymbols": [],
+      "invalidPrimarySymbols": [],
+      "invalidSecondarySymbols": [],
+      "maxAbsOhlcDiffPct": 0.000003385825855162774,
+      "ohlcDifferences": [
+        {
+          "symbol": "SHY",
+          "primary": {
+            "open": 81.12000274658203,
+            "high": 81.13999938964844,
+            "low": 81.11000061035156,
+            "close": 81.11000061035156,
+            "volume": 4446846
+          },
+          "secondary": {
+            "open": 81.12,
+            "high": 81.14,
+            "low": 81.11,
+            "close": 81.11,
+            "volume": 4445590
+          },
+          "diffPct": {
+            "open": 0.000003385825855162774,
+            "high": 7.522203200143243e-7,
+            "low": 7.524985309771269e-7,
+            "close": 7.524985309771269e-7
+          },
+          "maxDiffPct": 0.000003385825855162774
+        },
+        {
+          "symbol": "SPY",
+          "primary": {
+            "open": 737.6699829101562,
+            "high": 738.6699829101562,
+            "low": 734.5499877929688,
+            "close": 736.27001953125,
+            "volume": 32443527
+          },
+          "secondary": {
+            "open": 737.67,
+            "high": 738.67,
+            "low": 734.55,
+            "close": 736.27,
+            "volume": 32708686
+          },
+          "diffPct": {
+            "open": 0.000002316732970704893,
+            "high": 0.0000023135966134353343,
+            "low": 0.0000016618380515126751,
+            "close": 0.0000026527292297769453
+          },
+          "maxDiffPct": 0.0000026527292297769453
+        }
+      ],
+      "ohlcMismatches": [],
+      "volumeDifferences": [
+        {
+          "symbol": "SHY",
+          "primary": 4446846,
+          "secondary": 4445590,
+          "diffPct": 0.028244737955845558
+        },
+        {
+          "symbol": "SPY",
+          "primary": 32443527,
+          "secondary": 32708686,
+          "diffPct": 0.8172940013581138
+        }
+      ],
+      "volumeMismatches": [],
+      "volumeAnyDiffSymbols": [
+        "SHY",
+        "SPY"
+      ]
+    },
+    "sourcePages": [
+      {
+        "symbol": "SHY",
+        "url": "https://stockanalysis.com/etf/shy/history/",
+        "reportedSha256": "ae46912675bc6d9cfb1c71f471eb225a24b290375b790b55c660257ac54ce228",
+        "priorBar": {
+          "open": 81.14,
+          "high": 81.16,
+          "low": 81.1,
+          "close": 81.12,
+          "volume": 3766266
+        }
+      },
+      {
+        "symbol": "SPY",
+        "url": "https://stockanalysis.com/etf/spy/history/",
+        "reportedSha256": "443f21afdc0c81d00ef842856b825664ebe89536811681dca58befe6e4ee6050",
+        "priorBar": {
+          "open": 736.55,
+          "high": 739.12,
+          "low": 734.78,
+          "close": 738.58,
+          "volume": 38207522
+        }
+      }
+    ],
+    "secondaryEvidence": "Verified the archived S&P Global extracts. Page digests are reported by the archive."
+  },
+  "cashSweep": {
+    "spreadBps": 35,
+    "formula": "(baseCash + priorAccrued) * netYieldPct * intervalDays / 36500",
+    "day1": {
+      "date": "2026-12-28",
+      "startDate": "2026-12-24",
+      "status": "pass",
+      "quoteAsOf": "2026-12-22",
+      "yieldPct": 4.45,
+      "lagDays": 2,
+      "intervalDays": 4,
+      "error": null,
+      "netYieldPct": 4.1
+    },
+    "day2": {
+      "date": "2026-12-29",
+      "startDate": "2026-12-28",
+      "status": "pass",
+      "quoteAsOf": "2026-12-23",
+      "yieldPct": 4.46,
+      "lagDays": 5,
+      "intervalDays": 1,
+      "error": null,
+      "netYieldPct": 4.11
+    }
+  },
+  "accounts": {
+    "HG": {
+      "openingNav": 563407.5766706518,
+      "previousNav": 563407.5766706518,
+      "change": 0,
+      "returnPct": 0,
+      "cumulativeChange": 0,
+      "cumulativePct": 0,
+      "day1Accrual": {
+        "accountId": "HG",
+        "baseCash": 563407.5766706518,
+        "asOfRateDate": "2026-12-22",
+        "yieldPct": 4.45,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 253.147513901334,
+        "cumulativeInterest": 253.147513901334
+      },
+      "priorAccrued": 253.147513901334,
+      "interestOnInterestUsd": 0.028505103620126704,
+      "accrual": {
+        "accountId": "HG",
+        "asOfRateDate": "2026-12-23",
+        "yieldPct": 4.46,
+        "spreadBps": 35,
+        "days": 1,
+        "baseCash": 563407.5766706518,
+        "amount": 63.46974181913736,
+        "cumulativeInterest": 316.61725572047135
+      },
+      "snapshot": {
+        "cash": 563407.5766706518,
+        "positions": {},
+        "receivables": 0,
+        "pureNav": 563407.5766706518,
+        "sweepCumulativeInterest": 316.61725572047135,
+        "sweptNav": 563724.1939263722
+      }
+    },
+    "H1": {
+      "openingNav": 539925.3304772064,
+      "previousNav": 539914.9261955902,
+      "change": -10.412223815917969,
+      "returnPct": -0.001928493418266052,
+      "cumulativeChange": -20.816505432128906,
+      "cumulativePct": -0.003855441531837466,
+      "day1Accrual": {
+        "accountId": "H1",
+        "baseCash": 455469.0033363983,
+        "asOfRateDate": "2026-12-22",
+        "yieldPct": 4.45,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 204.6490864306009,
+        "cumulativeInterest": 204.6490864306009
+      },
+      "priorAccrued": 204.6490864306009,
+      "interestOnInterestUsd": 0.023044047814515523,
+      "accrual": {
+        "accountId": "H1",
+        "asOfRateDate": "2026-12-23",
+        "yieldPct": 4.46,
+        "spreadBps": 35,
+        "days": 1,
+        "baseCash": 455469.0033363983,
+        "amount": 51.31010168377608,
+        "cumulativeInterest": 255.95918811437699
+      },
+      "snapshot": {
+        "cash": 455469.0033363983,
+        "positions": {
+          "SHY": {
+            "quantity": 1041,
+            "close": 81.11000061035156
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539904.5139717743,
+        "sweepCumulativeInterest": 255.95918811437699,
+        "sweptNav": 540160.4731598886
+      }
+    }
+  },
+  "balanced": {
+    "accountId": "balanced-20spy-80h1",
+    "spyBudget": 107985.06609544129,
+    "spyWeight": 0.2,
+    "h1Weight": 0.8,
+    "driftBandPct": 5,
+    "nextSession": "2026-12-30",
+    "isMonthEnd": false,
+    "conventionA": {
+      "name": "anchor_literal_close_entry",
+      "passive": {
+        "entryPrice": 738.5800170898438,
+        "feeBps": 0,
+        "feeUsd": 0,
+        "openingNav": 539925.3304772065,
+        "previousNav": 539917.0070519134,
+        "change": -346.0660205880413,
+        "returnPct": -0.06409615108767389,
+        "cumulativeChange": -354.38944588112645,
+        "cumulativePct": -0.0656367512092651,
+        "day1Accrual": {
+          "accountId": "balanced-20spy-80h1",
+          "baseCash": 472360.26876455994,
+          "asOfRateDate": "2026-12-22",
+          "yieldPct": 4.45,
+          "spreadBps": 35,
+          "days": 4,
+          "amount": 212.23858651339134,
+          "cumulativeInterest": 212.23858651339134
+        },
+        "priorAccrued": 212.23858651339134,
+        "interestOnInterestUsd": 0.023898646316979466,
+        "accrual": {
+          "accountId": "balanced-20spy-80h1",
+          "asOfRateDate": "2026-12-23",
+          "yieldPct": 4.46,
+          "spreadBps": 35,
+          "days": 1,
+          "baseCash": 364375.20266911865,
+          "amount": 41.053544755086236,
+          "cumulativeInterest": 253.2921312684776
+        },
+        "snapshot": {
+          "cash": 364375.20266911865,
+          "positions": {
+            "SPY.US": {
+              "quantity": 146.20631969021383,
+              "close": 736.27001953125
+            },
+            "SHY": {
+              "quantity": 832.8000000000001,
+              "close": 81.11000061035156
+            }
+          },
+          "receivables": 0,
+          "pureNav": 539570.9410313254,
+          "sweepCumulativeInterest": 253.2921312684776,
+          "sweptNav": 539824.2331625939
+        },
+        "spyValueUsd": 107647.32985390592,
+        "spyWeightPure": 0.19950542489955242,
+        "spyWeightSwept": 0.19941181451460102,
+        "maxAbsDrift": 0.0005881854853989898,
+        "rebalanceTriggeredStrict": false,
+        "rebalanceTriggeredDriftBand": false
+      },
+      "feeSensitivity": {
+        "entryPrice": 738.5800170898438,
+        "feeBps": 5,
+        "feeUsd": 53.99253304772065,
+        "openingNav": 539925.3304772065,
+        "previousNav": 539863.0145188657,
+        "change": -346.0660205881577,
+        "returnPct": -0.06410256144266098,
+        "cumulativeChange": -408.3819789289264,
+        "cumulativePct": -0.07563675120927979,
+        "day1Accrual": {
+          "accountId": "balanced-20spy-80h1",
+          "baseCash": 472360.26876455994,
+          "asOfRateDate": "2026-12-22",
+          "yieldPct": 4.45,
+          "spreadBps": 35,
+          "days": 4,
+          "amount": 212.23858651339134,
+          "cumulativeInterest": 212.23858651339134
+        },
+        "priorAccrued": 212.23858651339134,
+        "interestOnInterestUsd": 0.023898646316993677,
+        "accrual": {
+          "accountId": "balanced-20spy-80h1",
+          "asOfRateDate": "2026-12-23",
+          "yieldPct": 4.46,
+          "spreadBps": 35,
+          "days": 1,
+          "baseCash": 364321.2101360709,
+          "amount": 41.04746504794032,
+          "cumulativeInterest": 253.28605156133165
+        },
+        "snapshot": {
+          "cash": 364321.2101360709,
+          "positions": {
+            "SPY.US": {
+              "quantity": 146.20631969021383,
+              "close": 736.27001953125
+            },
+            "SHY": {
+              "quantity": 832.8000000000001,
+              "close": 81.11000061035156
+            }
+          },
+          "receivables": 0,
+          "pureNav": 539516.9484982776,
+          "sweepCumulativeInterest": 253.28605156133165,
+          "sweptNav": 539770.2345498389
+        },
+        "spyValueUsd": 107647.32985390592,
+        "spyWeightPure": 0.1995253905434068,
+        "spyWeightSwept": 0.19943176367196744,
+        "maxAbsDrift": 0.0005682363280325731,
+        "rebalanceTriggeredStrict": false,
+        "rebalanceTriggeredDriftBand": false
+      }
+    },
+    "conventionB": {
+      "name": "track_a_balanced_tr_anchor",
+      "entryPrice": 740.22998046875,
+      "feeBps": 0,
+      "feeUsd": 0,
+      "openingNav": 539925.3304772065,
+      "previousNav": 539676.3096886246,
+      "change": -345.3132107250858,
+      "returnPct": -0.06398524532683678,
+      "cumulativeChange": -594.3339993070113,
+      "cumulativePct": -0.11007707283926026,
+      "day1Accrual": {
+        "accountId": "balanced-20spy-80h1",
+        "baseCash": 364375.20266911865,
+        "asOfRateDate": "2026-12-22",
+        "yieldPct": 4.45,
+        "spreadBps": 35,
+        "days": 4,
+        "amount": 163.7192691444807,
+        "cumulativeInterest": 163.7192691444807
+      },
+      "priorAccrued": 163.7192691444807,
+      "interestOnInterestUsd": 0.018435238251612418,
+      "accrual": {
+        "accountId": "balanced-20spy-80h1",
+        "asOfRateDate": "2026-12-23",
+        "yieldPct": 4.46,
+        "spreadBps": 35,
+        "days": 1,
+        "baseCash": 364375.20266911865,
+        "amount": 41.04808134702087,
+        "cumulativeInterest": 204.7673504915016
+      },
+      "snapshot": {
+        "cash": 364375.20266911865,
+        "positions": {
+          "SPY.US": {
+            "quantity": 145.88042763015332,
+            "close": 736.27001953125
+          },
+          "SHY": {
+            "quantity": 832.8000000000001,
+            "close": 81.11000061035156
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539330.9964778995,
+        "sweepCumulativeInterest": 204.7673504915016,
+        "sweptNav": 539535.763828391
+      },
+      "spyValueUsd": 107407.38530048009,
+      "spyWeightPure": 0.19914929051343963,
+      "spyWeightSwept": 0.19907370836429472,
+      "maxAbsDrift": 0.0009262916357052897,
+      "rebalanceTriggeredStrict": false,
+      "rebalanceTriggeredDriftBand": false,
+      "curve": {
+        "pureNav": [
+          {
+            "date": "2026-12-24",
+            "equity": 539925.3304772065
+          },
+          {
+            "date": "2026-12-28",
+            "equity": 539676.3096886246
+          },
+          {
+            "date": "2026-12-29",
+            "equity": 539330.9964778995
+          }
+        ],
+        "sweptNav": [
+          {
+            "date": "2026-12-24",
+            "equity": 539925.3304772065
+          },
+          {
+            "date": "2026-12-28",
+            "equity": 539840.028957769
+          },
+          {
+            "date": "2026-12-29",
+            "equity": 539535.7638283911
+          }
+        ]
+      }
+    },
+    "aMinusB": {
+      "denominatorUsd": 539925.3304772065,
+      "basis": "Both periods use frozen opening NAV. Day-2 measures the change in the A minus B gap.",
+      "passive": {
+        "day2": {
+          "spyMoveAvoidedUsd": -0.7528098631048679,
+          "interestDiffUsd": 0.005463408065367048,
+          "feeUsd": 0,
+          "pureUsd": -0.7528098629554734,
+          "pureBps": -0.013942851362245061,
+          "sweptUsd": -0.747346454882063,
+          "sweptBps": -0.013841663146671223
+        },
+        "cumulative": {
+          "spyMoveAvoidedUsd": 239.9445534258316,
+          "interestDiffUsd": 48.524780776976,
+          "feeUsd": 0,
+          "pureUsd": 239.9445534258848,
+          "pureBps": 4.444032162999515,
+          "sweptUsd": 288.469334202935,
+          "sweptBps": 5.342763488202616
+        }
+      },
+      "feeSensitivity": {
+        "day2": {
+          "spyMoveAvoidedUsd": -0.7528098631048679,
+          "interestDiffUsd": -0.000616299080547833,
+          "feeUsd": 0,
+          "pureUsd": -0.7528098630718887,
+          "pureBps": -0.013942851364401198,
+          "sweptUsd": -0.7534261621767655,
+          "sweptBps": -0.013954265889152835
+        },
+        "cumulative": {
+          "spyMoveAvoidedUsd": 239.9445534258316,
+          "interestDiffUsd": 48.51870106983006,
+          "feeUsd": 53.99253304772065,
+          "pureUsd": 185.95202037808485,
+          "pureBps": 3.444032162998046,
+          "sweptUsd": 234.47072144795675,
+          "sweptBps": 4.342650885460822
+        }
+      }
+    }
+  },
+  "entry": {
+    "date": "2026-12-29",
+    "recordedAt": "2026-12-29T23:30:47.342+00:00",
+    "isMonthEnd": false,
+    "rebalanceTriggeredStrict": false,
+    "rebalanceTriggeredDriftBand": false,
+    "signals": [],
+    "fills": [],
+    "dividends": [],
+    "cashSweepAccruals": [
+      {
+        "accountId": "HG",
+        "asOfRateDate": "2026-12-23",
+        "yieldPct": 4.46,
+        "spreadBps": 35,
+        "days": 1,
+        "baseCash": 563407.5766706518,
+        "amount": 63.46974181913736,
+        "cumulativeInterest": 316.61725572047135
+      },
+      {
+        "accountId": "H1",
+        "asOfRateDate": "2026-12-23",
+        "yieldPct": 4.46,
+        "spreadBps": 35,
+        "days": 1,
+        "baseCash": 455469.0033363983,
+        "amount": 51.31010168377608,
+        "cumulativeInterest": 255.95918811437699
+      },
+      {
+        "accountId": "balanced-20spy-80h1",
+        "asOfRateDate": "2026-12-23",
+        "yieldPct": 4.46,
+        "spreadBps": 35,
+        "days": 1,
+        "baseCash": 364375.20266911865,
+        "amount": 41.053544755086236,
+        "cumulativeInterest": 253.2921312684776
+      }
+    ],
+    "dualSourceCheck": {
+      "primarySource": "Yahoo",
+      "secondarySource": "S&P Global Market Intelligence",
+      "symbolsChecked": [
+        "SHY",
+        "SPY"
+      ],
+      "maxAbsDiffPct": 0.000003385825855162774,
+      "status": "verified",
+      "checkedAt": "2026-12-29T23:30:47.342+00:00"
+    },
+    "snapshots": {
+      "HG": {
+        "cash": 563407.5766706518,
+        "positions": {},
+        "receivables": 0,
+        "pureNav": 563407.5766706518,
+        "sweepCumulativeInterest": 316.61725572047135,
+        "sweptNav": 563724.1939263722
+      },
+      "H1": {
+        "cash": 455469.0033363983,
+        "positions": {
+          "SHY": {
+            "quantity": 1041,
+            "close": 81.11000061035156
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539904.5139717743,
+        "sweepCumulativeInterest": 255.95918811437699,
+        "sweptNav": 540160.4731598886
+      },
+      "balanced-20spy-80h1": {
+        "cash": 364375.20266911865,
+        "positions": {
+          "SPY.US": {
+            "quantity": 146.20631969021383,
+            "close": 736.27001953125
+          },
+          "SHY": {
+            "quantity": 832.8000000000001,
+            "close": 81.11000061035156
+          }
+        },
+        "receivables": 0,
+        "pureNav": 539570.9410313254,
+        "sweepCumulativeInterest": 253.2921312684776,
+        "sweptNav": 539824.2331625939
+      }
+    },
+    "anomalies": [
+      "P1 user sign-off pending on balanced-20spy-80h1 opening convention A (first close, passive 0 bp preview, 5 bp sensitivity) vs B (Track A anchor).",
+      "P1 user sign-off pending on the SPY 2026-12-24 revision from frozen 740.21 to 740.23 confirmed by both vendors.",
+      "P1 user approval required before any production ledger append. This entry is a shadow preview only."
+    ]
+  },
+  "dryRun": {
+    "isolation": "temporary_copy",
+    "day1": {
+      "preview": {
+        "action": "would_append",
+        "mutated": false,
+        "dryRun": true,
+        "date": "2026-12-28",
+        "entryCount": 1,
+        "safety": {
+          "cronEnabled": false,
+          "liveOrdersEnabled": false
+        }
+      },
+      "saved": {
+        "action": "appended",
+        "mutated": true,
+        "dryRun": false,
+        "date": "2026-12-28",
+        "entryCount": 1,
+        "safety": {
+          "cronEnabled": false,
+          "liveOrdersEnabled": false
+        }
+      }
+    },
+    "day2": {
+      "preview": {
+        "action": "would_append",
+        "mutated": false,
+        "dryRun": true,
+        "date": "2026-12-29",
+        "entryCount": 2,
+        "safety": {
+          "cronEnabled": false,
+          "liveOrdersEnabled": false
+        }
+      },
+      "saved": {
+        "action": "appended",
+        "mutated": true,
+        "dryRun": false,
+        "date": "2026-12-29",
+        "entryCount": 2,
+        "safety": {
+          "cronEnabled": false,
+          "liveOrdersEnabled": false
+        }
+      }
+    },
+    "duplicate": {
+      "action": "skipped_duplicate",
+      "mutated": false,
+      "dryRun": false,
+      "date": "2026-12-29",
+      "entryCount": 2,
+      "safety": {
+        "cronEnabled": false,
+        "liveOrdersEnabled": false
+      },
+      "syncAction": "already_recorded_noop"
+    },
+    "backdatedConflictRejected": true,
+    "preStart": {
+      "action": "no_new_session_skip",
+      "mutated": false,
+      "dryRun": false,
+      "date": "2026-12-24",
+      "entryCount": 2,
+      "safety": {
+        "cronEnabled": false,
+        "liveOrdersEnabled": false
+      }
+    },
+    "backdatedAppendRejected": true,
+    "gapProbe": {
+      "outOfOrder": {
+        "action": "out_of_order_reject",
+        "mutated": false,
+        "dryRun": false,
+        "date": "2026-12-28",
+        "entryCount": 1,
+        "safety": {
+          "cronEnabled": false,
+          "liveOrdersEnabled": false
+        }
+      },
+      "chronologicalAppendRejected": true
+    },
+    "unchangedAfterRetries": true,
+    "entryDates": [
+      "2026-12-28",
+      "2026-12-29"
+    ],
+    "entriesSha256": "296eb1144b80e04c932facb7813399fbef98bcbe8191470f947a0826bb13fd92"
+  },
+  "ledgerAudit": {
+    "path": "reports/long-term-track-a/forward-ledger.json",
+    "beforeSha256": "94c48eac5f2d06ca451384897ad91debc39f16a6c234cb5ea0ef44e5ef635691",
+    "afterSha256": "94c48eac5f2d06ca451384897ad91debc39f16a6c234cb5ea0ef44e5ef635691",
+    "unchanged": true,
+    "entryCount": 0
+  }
+}
