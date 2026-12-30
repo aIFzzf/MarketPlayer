@@ -1,4 +1,9 @@
-import { buildMarketPrefixTitleVariants, newsIdentity, stripLeadingMarketPrefix } from '../src/services/news/event';
+import {
+  buildMarketPrefixTitleVariants,
+  buildSemanticFingerprint,
+  newsIdentity,
+  stripLeadingMarketPrefix,
+} from '../src/services/news/event';
 
 jest.mock('../src/utils/logger', () => ({ logger: {} }));
 
@@ -17,6 +22,22 @@ it.each([{ market: 'hk' as const }, { symbols: ['MSFT'] }, { title: 'Apple earni
 });
 it('leaves ambiguous short titles ungrouped', () => {
   expect(newsIdentity({ ...item, title: '快讯' })).toBeNull();
+});
+
+describe('Chinese airstrike event classification', () => {
+  it('does not interpret the overlap in 航空袭击 as war', () => {
+    const title = '阿联酋迪拜航空袭击事件副驾驶称制作视频赞扬基地组织';
+    expect(buildSemanticFingerprint({ title }).canonicalTokens).not.toContain('war');
+  });
+
+  it.each([
+    '以色列对黎巴嫩发动空袭',
+    '美军空袭伊朗军事设施',
+    '美军空袭目标',
+    '空袭击中军事设施',
+  ])('recognizes a genuine airstrike as war: %s', title => {
+    expect(buildSemanticFingerprint({ title }).canonicalTokens).toContain('war');
+  });
 });
 
 describe('market-board headline prefixes', () => {
