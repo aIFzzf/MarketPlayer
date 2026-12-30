@@ -9895,6 +9895,81 @@ describe('Calendar-Year Cumulative Move and Pre-Report Preview Push Guard', () =
   });
 });
 
+describe('Completed-period returns and intraday price moves', () => {
+  it('keeps the WallstreetCN Japan and Korea year-end recap out of push notifications', async () => {
+    const item = makeNews({
+      source: 'wallstreetcn',
+      title: '日韩股市2026年收官！日经225指数、韩国KOSPI指数全年均涨超20%',
+      content: '日经225指数全年收涨21%；韩国KOSPI指数全年收涨近23%。个股方面，三星电子股价全年收涨逾46%，SK海力士收涨逾72%。日韩股市明日、后日休市。',
+    });
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(false);
+    expect(scored.score).toBeLessThan(75);
+    expect(scored.coreEventCategory).toBeUndefined();
+    expect(priorityNews(item).pass).toBe(false);
+
+    await pushRawNewsToSubscribers(item);
+    expect(notificationRegistry.dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    '标普500指数2026年全年收涨18%',
+    '日经225指数全年收涨21%；韩国KOSPI指数全年收涨近23%',
+    '日经225指数全年收涨3%，韩国KOSPI指数收涨近23%',
+    '三星电子股价全年收涨逾46%',
+    '英伟达年度涨幅达到60%',
+    '纳指上半年收跌逾8%',
+    '上半年，标普500指数大涨12%',
+    '下半年日经225指数录得涨幅超12%',
+    '特斯拉股价下半年大涨32%',
+    '恒生指数半年度跌幅超12%',
+    '道指全季收涨7.5%',
+    '美股季度收官，纳指收涨8%',
+    '标普500指数第四季度收跌6%',
+    '沪指全月收跌近6%',
+    '沪指全月收涨11%，深成指收涨14%，创业板指收涨16%',
+    '深成指月度涨幅达8%',
+    '英伟达今日盘中涨1%但全年收涨逾46%',
+    'Nikkei 225 finished 2026 up 21% for the full year',
+    'S&P 500 closed the year up 18%',
+    'Nasdaq ended 2026 down 12%',
+    'Nvidia shares close the year up 60%',
+    'For the full year, Nvidia shares jump 60%',
+    'Nvidia shares surge 60% for the full year',
+    'Tesla stock plunges 30% for the year',
+    'Tesla shares drop 18% in the first half',
+    'Nasdaq full-year gains jump 18%',
+    'Nvidia shares drop 1% today but surge 60% for the year',
+  ])('does not promote a completed-period return in "%s"', title => {
+    const item = { source: 'reuters', title };
+    expect(scoreNewsImportance(item).pushEligible).toBe(false);
+    expect(priorityNews(item).pass).toBe(false);
+  });
+
+  it.each([
+    '三星电子今日盘中大涨8%，全年收涨逾46%',
+    '三星电子全年收涨逾46%，今日盘中大涨8%',
+    'Nvidia surges 7% today, up 60% for the full year',
+    '日经225指数今日盘中暴跌6%',
+    '日经225指数全年收涨21%，韩国KOSPI指数单日收跌6%',
+    '英伟达股价单日收涨5.2%',
+    '英伟达今日大涨8%并将全年涨幅扩大至60%',
+    '英伟达今日大涨8%并将全年累计涨幅扩大至60%',
+    '纳指全年下跌7%后今日盘中暴涨8%',
+    'Nvidia surges 7% today and jumps 60% for the year',
+    'Nvidia shares surge 7% on the year’s final trading day',
+    '英伟达年度股东大会后股价大涨7%',
+    '英伟达Q4营收超预期并上调全年业绩指引',
+    'Nvidia raises full-year guidance after Q4 earnings beat',
+  ])('preserves a single-session move or earnings catalyst in "%s"', title => {
+    const item = { source: 'reuters', title };
+    const scored = scoreNewsImportance(item);
+    expect(scored.pushEligible).toBe(true);
+    expect(scored.coreEventCategory).toBe('corporate_catalyst');
+    expect(priorityNews(item).pass).toBe(true);
+  });
+});
+
 describe('Undisclosed Commercial Licensing Deals and Retail Takeaways Push Guard', () => {
   const falsePositives: Array<[string, Partial<NewsItem>]> = [
     [
