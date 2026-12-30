@@ -61,9 +61,20 @@ const tools: Record<string, (body: any) => Promise<any>> = {
 export const app = express();
 app.use(express.json());
 
+const MCP_WRITE_TOOLS = new Set([
+  'execute_longbridge_order',
+  'cancel_longbridge_order',
+  'confirm_order',
+  'close_protection',
+]);
+
 function requireMcpAuth(req: Request, res: Response, next: NextFunction): void {
   const expectedToken = process.env.MCP_AUTH_TOKEN?.trim();
   if (!expectedToken) {
+    if (process.env.NODE_ENV !== 'test' && MCP_WRITE_TOOLS.has(req.params?.name ?? '')) {
+      res.status(401).json({ error: 'MCP_AUTH_TOKEN is required for write/trading tools' });
+      return;
+    }
     next();
     return;
   }

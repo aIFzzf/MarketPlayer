@@ -78,8 +78,16 @@ SETUP_COMPLETE.md
 __pycache__/
 *.pyc
 
+# Local SQLite databases & control-plane runtime spools
+*.db
+*.db-shm
+*.db-wal
+reports/control-plane/
+
 # Local public research snapshots
 /data/research/
 !src/db/migrations/022_research_committee.sql
 !src/db/migrations/023_decision_history.sql
 !src/db/migrations/024_pre_market_reports.sql
+!src/db/migrations/025_order_safety.sql
+!src/db/migrations/026_automation_control_plane.sql

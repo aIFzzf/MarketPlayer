@@ -2,6 +2,7 @@ import { config } from '../../config';
 import { getRecentNews } from '../../db/queries';
 import { logger } from '../../utils/logger';
 import { AIProviderFactory } from '../ai/base';
+import { isAICostBrakeActive, recordAICostAndCheckBrake } from '../ai/pricing';
 import { priorityNews } from '../news/quality-filter';
 import { getBenchmarks } from './index';
 import { getMacroLeiOverview, MacroLeiOverview } from './macro-lei';
@@ -252,6 +253,10 @@ async function generatePreMarketAIAnalysis(params: {
   ].join('\n');
 
   try {
+    if (await isAICostBrakeActive()) {
+      logger.warn(`Pre-market AI skipped for ${params.market}: hourly AI cost brake active`);
+      return { status: 'skipped' };
+    }
     const ai = AIProviderFactory.create(aiConfig.provider, aiConfig.apiKey, aiConfig.baseUrl, aiConfig.model);
     const response = await ai.sendMessage([
       { role: 'system', content: systemPrompt },
@@ -261,6 +266,14 @@ async function generatePreMarketAIAnalysis(params: {
       temperature: 0.3,
       timeoutMs: 25_000,
     });
+    if (response.usage) {
+      await recordAICostAndCheckBrake({
+        callType: `pre_market_${params.market}`,
+        model: response.model,
+        inputTokens: response.usage.inputTokens ?? 0,
+        outputTokens: response.usage.outputTokens ?? 0,
+      }).catch(() => {});
+    }
     const content = response.content.trim();
     if (!content) return { status: 'failed' };
     return { status: 'completed', content, model: response.model };

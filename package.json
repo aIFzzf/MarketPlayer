@@ -60,6 +60,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.24.0",
     "@duckdb/node-api": "2.0.1-r.1",
+    "@larksuiteoapi/node-sdk": "^1.78.0",
     "@sentry/node": "^7.0.0",
     "@types/cors": "^2.8.19",
     "@types/jsonwebtoken": "^9.0.10",

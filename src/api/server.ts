@@ -30,6 +30,14 @@ app.use(cors({
 
 app.use(express.json());
 
+// 基础安全响应头
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+
 // 请求追踪日志中间件
 app.use((req, res, next) => {
   const start = Date.now();
@@ -82,11 +90,12 @@ export const httpServer = createServer(app);
 export const webSocketHub = attachWebSocketHub(httpServer);
 
 export async function startAPIServer(): Promise<{ httpServer: typeof httpServer; webSocketHub: typeof webSocketHub }> {
+  const host = config.API_HOST || '127.0.0.1';
   return new Promise((resolve, reject) => {
     httpServer.once('error', reject);
-    httpServer.listen(config.PORT, () => {
+    httpServer.listen(config.PORT, host, () => {
       httpServer.off('error', reject);
-      logger.info(`API server listening on port ${config.PORT}`);
+      logger.info(`API server listening on ${host}:${config.PORT}`);
       resolve({ httpServer, webSocketHub });
     });
   });

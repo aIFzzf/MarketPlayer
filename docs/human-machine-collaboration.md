@@ -11,7 +11,7 @@
 | **Tier 0** 观测与实验 | `experiments/**`、`reports/**`、`docs/research/**`、`docs/proposals/**`、`docs/changelog/**` | 自由运行，禁止修改生产代码 | 不进 `main` | 仅异常告警 / 日报一行汇总 |
 | **Tier 1** 低风险常规迭代 | 明确 Bug 修复、单测、数据源兜底、配置化规则表（需在任务 `allowedPaths` 内、≤12 文件、净变动 ≤400 行且未触碰热区） | 编码 + CI + 产出 `Change Card` | 归并到当日唯一批次分支 `auto/daily-YYYY-MM-DD` | 次日早报 3 分钟确认后合入 `main`（或一键回退单条） |
 | **Tier 2** 结构/功能/热区变更 | 新增功能、核心策略逻辑、依赖变更（`package.json`）、跨边界改动、或**触发热区熔断的文件** | **禁止直接改代码**：先写提案/研究笔记（`docs/research/` 或 `docs/proposals/`） | 经人类 `approved` 后进入实现 | 事前 30 秒拍板 `Adopt / Adapt / Reject` |
-| **Tier 3** 绝对红线 | 实盘交易执行（`src/services/broker/**`、`src/services/trading/**`、`brokers/**`）、风控与止盈止损（`src/services/risk/**`、`src/services/sl-tp/**`）、DB 迁移（`src/db/migrations/**`）、鉴权/密钥（`src/auth/**`、`.env*`）、宪法与治理配置（`PRINCIPLES.md`、`GOALS.md`、`AGENTS.md`、`AUTOMATION_REGISTRY.json`、`agents/harness/permissions.json`） | **硬阻断**：禁止自动化直接提交或合并 | 人工审阅 Diff + 回滚预案后显式放行 | 强人工审批 |
+| **Tier 3** 绝对红线 | 实盘交易执行（`src/services/broker/**`、`src/services/futu/**`、`src/services/longbridge/**`、`src/services/binance/**`、`src/services/trading/**`、`src/queues/steps/order-interact.ts`、`brokers/**`）、风控与止盈止损（`src/services/risk/**`、`src/services/sl-tp/**`）、DB 迁移（`src/db/migrations/**`）、鉴权/入口/控制面/密钥（`src/auth/**`、`src/api/auth.ts`、`src/api/server.ts`、`src/api/routes/{index,account,governance}.ts`、`src/utils/encryption.ts`、`src/mcp/**`、`src/services/feishu/**`、`agents/harness/gates/**`、`.env*`）、宪法与治理配置（`PRINCIPLES.md`、`GOALS.md`、`AGENTS.md`、`AUTOMATION_REGISTRY.json`、`agents/harness/permissions.json`） | **硬阻断**：禁止自动化直接提交或合并；飞书手机端彻底禁止直接下单 | 人工审阅 Diff + 回滚预案后显式放行 | 强人工审批 |
 
 ---
 
@@ -67,8 +67,9 @@ npm run gov:cleanup-plan
 
 ---
 
-## 5. 可视化变更中心
+## 5. 可视化控制与变更中心 + 飞书手机控制面
 
-启动 MarketPlayer API 服务后，访问：
-- **变更中心**：`/dashboard/changes.html`（对应 API：`/api/governance/*`）
-- 集中展示：系统护栏 KPI、🔴 待拍板提案与热区熔断、🟡 每日人话变更卡片与一键复制回滚命令、📋 自动化唯一总表健康状态。
+- **电脑端控制与变更中心**：`/dashboard/changes.html`（需要管理员权限，API：`/api/governance/*`）
+  - 集中展示：系统护栏 KPI、🚀 需求下发与流水线（支持同步 GitHub `mp-req` Issues 与 PR 审批合入/回滚）、🧭 本周迭代方向锁（PG `iteration_focus` 单一运行态真源）、🔴 待拍板提案与热区熔断、🟡 Change Cards 与一键复制回滚、🎛 受管定时任务启停与应急急停。
+- **飞书手机控制面（零公网 IP）**：详见 [feishu-mobile-control-setup.md](./feishu-mobile-control-setup.md)
+  - 通过 `@larksuiteoapi/node-sdk` 出站 WebSocket 长连接提供 `/req`、`/reqs`、`/status`、`/digest`、`/focus`、`/pause`、`/resume`、`/stop`、`/sync-issues`、`/detail` 与 HMAC 签名交互卡片，**严格禁止飞书端直接下实盘单**。

@@ -37,6 +37,7 @@ jest.mock('../src/config', () => ({ config: {
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
 jest.mock('../src/db/migrations/validate-pre-market', () => ({ validatePreMarket: jest.fn() }));
 jest.mock('../src/db/migrations/validate-order-safety', () => ({ validateOrderSafetySchema: jest.fn() }));
+jest.mock('../src/db/migrations/validate-control-plane', () => ({ validateControlPlaneSchema: jest.fn() }));
 jest.mock('../src/db/queries', () => ({ ...jest.requireActual('../src/db/queries'), getUserById: jest.fn(), getAllUsers: jest.fn() }));
 jest.mock('../src/services/discord/bot', () => ({ sendSignalToUser: jest.fn(), editMessage: jest.fn() }));
 jest.mock('../src/services/feishu/bot', () => ({ sendMessageToUser: jest.fn(), updateMessage: jest.fn() }));

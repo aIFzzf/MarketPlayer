@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>变更中心 · MarketPlayer</title>
+  <title>控制面与变更中心 · MarketPlayer</title>
   <link rel="stylesheet" href="/dashboard/topbar.css">
   <link rel="stylesheet" href="/dashboard/changes.css">
   <script defer src="/js/auth.js"></script>
@@ -20,11 +20,13 @@
         <a href="/dashboard/quant.html">🧪 量化回测</a>
         <a href="/dashboard/macro.html">🌍 宏观看板</a>
         <a href="/dashboard/insights.html">📈 投资复盘</a>
-        <a class="active" href="/dashboard/changes.html" aria-current="page">🛡️ 变更中心</a>
+        <a href="/dashboard/dual-loop.html">🔁 双模型审计</a>
+        <a class="active" href="/dashboard/changes.html" aria-current="page">🛡️ 控制与变更中心</a>
         <a href="/dashboard/dashboard.html">🖥️ 后台监控</a>
       </nav>
     </div>
     <div class="topbar-actions">
+      <button id="emergency-btn" class="btn btn-reject" type="button">🛑 应急暂停自动化</button>
       <input id="digest-date" type="date" aria-label="选择日期">
       <button id="refresh-btn" type="button">刷新</button>
     </div>
@@ -33,13 +35,66 @@
   <main class="gov-main">
     <section class="gov-hero">
       <div>
-        <h1>🛡️ 人机协作变更中心</h1>
-        <p class="muted">每天 3 分钟掌握全部自动化迭代：待拍板事项、按子系统聚合的人话摘要、一键回滚与可维护性护栏。</p>
+        <h1>🛡️ MarketPlayer 统一控制面与变更中心</h1>
+        <p class="muted">飞书 App + 桌面控制台双入口：下发需求自动闭环、锁定本周迭代方向、一键启停定时任务、3 分钟审阅合入与安全回滚。</p>
       </div>
       <p id="status" class="status-pill" role="status">正在加载…</p>
     </section>
 
     <section id="kpi-strip" class="kpi-strip" aria-label="可维护性护栏快照"></section>
+
+    <!-- 需求下发与方向锁双栏 -->
+    <div class="gov-grid">
+      <section class="panel panel-req">
+        <div class="panel-head">
+          <h2>🚀 下发需求（自动 Dual-Loop → 验证 → PR → 飞书审批）</h2>
+          <button id="sync-github-btn" class="btn" type="button">🔄 同步 GitHub Issues</button>
+        </div>
+        <form id="req-form" class="control-form">
+          <input id="req-title" type="text" placeholder="需求标题（如：优化港股盘前简报增加南向资金净流向）" required maxlength="160">
+          <textarea id="req-desc" rows="3" placeholder="详细需求说明与验收标准（可选；Tier 3 实盘/风控/鉴权红线会被自动硬阻断）"></textarea>
+          <div class="form-row">
+            <select id="req-subsystem" aria-label="子系统">
+              <option value="">自动识别子系统</option>
+              <option value="quant">quant（量化/模拟盘）</option>
+              <option value="reporting">reporting（盘前/复盘/早报）</option>
+              <option value="governance">governance（治理/飞书控制面）</option>
+              <option value="dashboard">dashboard（看板前端）</option>
+              <option value="news">news（新闻源/规则数据化）</option>
+            </select>
+            <button type="submit" class="btn btn-approve">🚀 提交并启动自动闭环</button>
+          </div>
+        </form>
+        <div class="sub-head">
+          <h3>需求闭环流水线</h3>
+          <span id="req-count" class="badge">0</span>
+        </div>
+        <div id="req-list" class="card-stack"></div>
+      </section>
+
+      <section class="panel panel-focus">
+        <div class="panel-head">
+          <h2>🧭 本周迭代方向锁（PG 单一运行态真源）</h2>
+          <span id="focus-meta" class="badge">-</span>
+        </div>
+        <form id="focus-form" class="control-form">
+          <div class="form-row">
+            <select id="focus-mode" aria-label="运行模式">
+              <option value="build">build（正常按方向迭代）</option>
+              <option value="stabilize">stabilize（稳盘：只修 Bug）</option>
+              <option value="freeze">freeze（冻结：禁止自动化改代码）</option>
+            </select>
+            <input id="focus-budget" type="number" min="1" max="500" step="1" value="25" aria-label="周 AI 预算 USD" title="周 AI 预算 ($)">
+            <button type="submit" class="btn btn-approve">💾 更新方向锁</button>
+          </div>
+          <input id="focus-title" type="text" placeholder="本周核心北极星方向（如：完成模拟盘与飞书需求闭环稳定运行）" required>
+          <input id="focus-subsystems" type="text" placeholder="聚焦子系统（逗号分隔，如：governance,quant,trading）">
+          <input id="focus-nongoal" type="text" placeholder="显式禁碰路径（如：src/services/news/quality-filter.ts）">
+          <input id="focus-notes" type="text" placeholder="备注（可选）">
+        </form>
+        <div id="focus-preview" class="muted" style="margin-top:8px;"></div>
+      </section>
+    </div>
 
     <div class="gov-grid">
       <section class="panel panel-decisions">
@@ -65,7 +120,7 @@
 
     <section class="panel panel-registry">
       <div class="panel-head">
-        <h2>📋 自动化唯一总表（AUTOMATION_REGISTRY.json）</h2>
+        <h2>🎛 受管定时任务运行态开关与自动化总表</h2>
         <span id="automation-summary" class="muted"></span>
       </div>
       <div class="table-wrap">
@@ -75,8 +130,8 @@
               <th>ID / 名称</th>
               <th>调度源</th>
               <th>级别上限</th>
-              <th>状态</th>
-              <th>日配额</th>
+              <th>状态 / 连败</th>
+              <th>运行控制</th>
               <th>审计备注</th>
             </tr>
           </thead>

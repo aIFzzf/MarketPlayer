@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { requireTradingAuth } from '../auth';
+import { requireAdmin, requireTradingAuth } from '../auth';
 import {
   getDualLoopEvents,
   getDualLoopRoundDetail,
@@ -9,7 +9,7 @@ import {
 } from '../../services/ops/dual-loop-registry';
 
 const router = Router();
-router.use(requireTradingAuth);
+router.use(requireTradingAuth, requireAdmin);
 
 const runIdParam = z.object({ runId: z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/) });
 const roundParam = z.object({

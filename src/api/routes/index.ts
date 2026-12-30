@@ -8,7 +8,7 @@ import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import { handleFeishuEvent } from '../../services/feishu/handler';
 
-import { requireAuth, requireTradingAuth, resolveTokenUser, issueTradingToken, AuthPayload } from '../auth';
+import { requireAuth, requireAdmin, requireTradingAuth, resolveTokenUser, issueTradingToken, AuthPayload } from '../auth';
 import tradeRoutes from './trade';
 import accountRoutes from './account';
 import rulesRoutes from './rules';
@@ -28,17 +28,6 @@ router.use('/governance', governanceRoutes);
 router.use(['/technical', '/portfolio', '/sentiment', '/dashboard', '/watchlist', '/futu'], requireAuth, requireAdmin);
 router.use(legacyRoutes);
 
-// ─── JWT 认证中间件 ────────────────────────────────────────────────────────────
-
-function requireAdmin(_req: Request, res: Response, next: NextFunction): void {
-  const auth = res.locals.auth as { userId: string; role?: string } | undefined;
-  if (!auth || auth.role !== 'admin') {
-    res.status(403).json({ error: 'Admin access required' });
-    return;
-  }
-  next();
-}
-
 // ─── 公开端点 ──────────────────────────────────────────────────────────────────
 
 // 健康检查
@@ -46,16 +35,57 @@ router.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// 飞书事件回调
+const seenFeishuWebhookEvents = new Map<string, number>();
+
+function isDuplicateFeishuEvent(eventId: string | undefined): boolean {
+  if (!eventId) return false;
+  const now = Date.now();
+  if (seenFeishuWebhookEvents.size > 500) {
+    for (const [key, ts] of seenFeishuWebhookEvents) {
+      if (now - ts > 10 * 60_000) seenFeishuWebhookEvents.delete(key);
+    }
+  }
+  const prev = seenFeishuWebhookEvents.get(eventId);
+  if (prev && now - prev <= 10 * 60_000) return true;
+  seenFeishuWebhookEvents.set(eventId, now);
+  return false;
+}
+
+// 飞书事件回调（Fail-Closed：未配置 FEISHU_VERIFICATION_TOKEN 时拒绝外部请求）
 router.post('/feishu/webhook', async (req: Request, res: Response): Promise<void> => {
   try {
-    // 验证 token（可选，根据飞书配置）
-    if (config.FEISHU_VERIFICATION_TOKEN) {
-      const token = req.body?.header?.token;
-      if (token !== config.FEISHU_VERIFICATION_TOKEN) {
-        res.status(401).json({ error: 'Invalid verification token' });
+    const expectedToken = (config.FEISHU_VERIFICATION_TOKEN ?? process.env.FEISHU_VERIFICATION_TOKEN)?.trim();
+    if (!expectedToken) {
+      res.status(503).json({ error: 'Feishu webhook verification token not configured; use WS long-connection instead' });
+      return;
+    }
+
+    const token = String(req.body?.header?.token ?? req.body?.token ?? '');
+    if (!token || !timingSafeEquals(expectedToken, token)) {
+      res.status(401).json({ error: 'Invalid verification token' });
+      return;
+    }
+
+    const isUrlVerification =
+      req.body?.header?.event_type === 'url_verification' || req.body?.type === 'url_verification';
+    const createTimeRaw = req.body?.header?.create_time;
+    if (!isUrlVerification) {
+      const tsNum = Number(createTimeRaw);
+      const tsMs = tsNum > 1e12 ? tsNum : tsNum * 1000;
+      if (!createTimeRaw || !Number.isFinite(tsMs) || tsMs <= 0) {
+        res.status(401).json({ error: 'Missing or invalid Feishu event timestamp' });
         return;
       }
+      if (Math.abs(Date.now() - tsMs) > 5 * 60_000) {
+        res.status(401).json({ error: 'Stale Feishu webhook event' });
+        return;
+      }
+    }
+
+    const eventId = req.body?.header?.event_id;
+    if (isDuplicateFeishuEvent(eventId)) {
+      res.json({ code: 0, duplicate: true });
+      return;
     }
 
     const result = await handleFeishuEvent(req.body);
@@ -513,6 +543,10 @@ function tokenEndpoint(adminOnly: boolean) {
     const isAdminIdentity = isAdminEmail || isAdminDiscord;
 
     const requiredAdminSecret = (config.ADMIN_TOKEN_SECRET ?? process.env.ADMIN_TOKEN_SECRET)?.trim();
+    if (!requiredAdminSecret && config.NODE_ENV === 'production' && (adminOnly || isAdminIdentity)) {
+      res.status(503).json({ error: 'ADMIN_TOKEN_SECRET must be configured in production' });
+      return;
+    }
     if (requiredAdminSecret && (adminOnly || isAdminIdentity)) {
       const providedAdminSecret = (
         adminSecret
@@ -528,6 +562,10 @@ function tokenEndpoint(adminOnly: boolean) {
     }
 
     const requiredPasscode = (config.AUTH_PASSCODE ?? process.env.AUTH_PASSCODE)?.trim();
+    if (!requiredPasscode && config.NODE_ENV === 'production' && !adminOnly) {
+      res.status(503).json({ error: 'AUTH_PASSCODE must be configured in production' });
+      return;
+    }
     if (requiredPasscode && !adminOnly) {
       const providedPasscode = (passcode ?? req.header('x-auth-passcode') ?? '').trim();
       if (!providedPasscode || !timingSafeEquals(requiredPasscode, providedPasscode)) {

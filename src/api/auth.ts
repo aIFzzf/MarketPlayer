@@ -61,6 +61,15 @@ export async function resolveTradingAuth(auth: AuthPayload): Promise<AuthPayload
   if (!user?.isActive) throw new Error('Trading user unavailable');
   return { ...auth, userId: user.id };
 }
+export function requireAdmin(_req: Request, res: Response, next: NextFunction): void {
+  const auth = res.locals.auth as AuthPayload | undefined;
+  if (!auth || auth.role !== 'admin') {
+    res.status(403).json({ error: 'Admin access required' });
+    return;
+  }
+  next();
+}
+
 export function requireTradingAuth(req: Request, res: Response, next: NextFunction): void {
   requireAuth(req, res, () => {
     void resolveTradingAuth(res.locals.auth as AuthPayload).then(auth => {

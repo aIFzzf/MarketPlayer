@@ -68,7 +68,8 @@ function installNavigation(window, origin, shell, onError) {
 function createBackendController({
   healthUrl, entrypoint, cwd, env, execPath = process.execPath,
   spawnProcess = spawn, healthCheck = checkHealth,
-  startupTimeoutMs = 60000, pollIntervalMs = 300, shutdownTimeoutMs = 5000,
+  startupTimeoutMs = 60000, pollIntervalMs = 300, shutdownTimeoutMs = 15000,
+  externalOnly = false,
   onUnexpectedExit = () => {},
 }) {
   const abort = new AbortController();
@@ -87,6 +88,9 @@ function createBackendController({
       const running = await healthCheck(healthUrl, abort.signal);
       if (abort.signal.aborted) throw new Error('Startup cancelled');
       if (running) return;
+      if (externalOnly) {
+        throw new Error(`External MarketPlayer control-plane daemon is not reachable at ${healthUrl}`);
+      }
 
       // Electron supplies the Node runtime; no separate Node installation is needed.
       child = spawnProcess(execPath, [entrypoint], {
@@ -214,6 +218,7 @@ function createDesktopApp({ app, BrowserWindow, dialog, shell }, options = {}) {
     backend = (options.createBackend || createBackendController)({
       healthUrl: `${origin}/api/health`,
       entrypoint: path.join(root, 'dist/index.js'), cwd,
+      externalOnly: env.MARKETPLAYER_EXTERNAL_BACKEND === '1' || env.MARKETPLAYER_EXTERNAL_BACKEND === 'true',
       env: { ...env, PORT: String(port), PUBLIC_BASE_URL: env.PUBLIC_BASE_URL || origin, PROMPT_DIR: env.PROMPT_DIR || path.join(root, 'prompts') },
       onUnexpectedExit: reportError,
     });

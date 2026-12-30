@@ -1,0 +1,30 @@
+#!/bin/sh
+# MarketPlayer versioned pre-push governance hook (enable via: git config core.hooksPath .githooks)
+set -e
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+# Block pushing tracked SQLite database files or oversized raw cache artifacts
+BAD_FILES="$(git diff --cached --name-only 2>/dev/null || true)"
+for f in $BAD_FILES; do
+  case "$f" in
+    *.db|*.db-shm|*.db-wal)
+      echo "❌ Governance pre-push blocked: SQLite runtime DB file cannot be committed ($f)" >&2
+      exit 1
+      ;;
+  esac
+done
+
+# Run governance check against origin/main if available
+if git rev-parse --verify origin/main >/dev/null 2>&1; then
+  CHANGED="$(git diff --name-only origin/main..HEAD 2>/dev/null || true)"
+  if [ -n "$CHANGED" ] && [ -d "$REPO_ROOT/node_modules" ]; then
+    npx --no-install ts-node --transpile-only "$REPO_ROOT/src/scripts/governance-cli.ts" check \
+      --automation human-manual --ref origin/main..HEAD --allow-no-card || {
+      CODE=$?
+      if [ "$CODE" -eq 3 ]; then
+        echo "❌ Governance pre-push blocked (Tier 3 / invalid / direction drift). Review gov:check output above." >&2
+        exit 1
+      fi
+    }
+  fi
+fi

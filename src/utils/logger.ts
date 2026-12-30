@@ -5,7 +5,7 @@ const logFormat = winston.format.combine(
   winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
   winston.format.errors({ stack: true }),
   winston.format.splat(),
-  winston.format.json()
+  winston.format.json(),
 );
 
 const consoleFormat = winston.format.combine(
@@ -24,12 +24,19 @@ const consoleFormat = winston.format.combine(
           return v;
         })}`;
       } catch {
-        msg += ` [unserializable meta]`;
+        msg += ' [unserializable meta]';
       }
     }
     return msg;
-  })
+  }),
 );
+
+// 限制单日志文件 <= 20MB 且最多保留 7 份（<= 140MB 上限），同时去除非生产环境重复 Console 输出
+const FILE_ROTATION_OPTIONS = {
+  maxsize: 20 * 1024 * 1024,
+  maxFiles: 7,
+  tailable: true,
+};
 
 export const logger = winston.createLogger({
   level: config.LOG_LEVEL,
@@ -41,17 +48,11 @@ export const logger = winston.createLogger({
     new winston.transports.File({
       filename: 'logs/error.log',
       level: 'error',
+      ...FILE_ROTATION_OPTIONS,
     }),
     new winston.transports.File({
       filename: 'logs/combined.log',
+      ...FILE_ROTATION_OPTIONS,
     }),
   ],
 });
-
-// 在非生产环境下，也输出到控制台
-if (config.NODE_ENV !== 'production') {
-  logger.add(new winston.transports.Console({
-    format: consoleFormat,
-  }));
-}
-

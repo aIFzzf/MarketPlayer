@@ -255,3 +255,46 @@ body {
 .tag-active { background: rgba(61, 220, 151, 0.14); color: var(--green); }
 .tag-paused { background: rgba(246, 196, 83, 0.14); color: var(--yellow); }
 .tag-broken, .tag-needs_retire { background: rgba(255, 107, 107, 0.16); color: var(--red); }
+
+.control-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.control-form input,
+.control-form textarea,
+.control-form select {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 10px;
+  font: inherit;
+}
+
+.form-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.form-row select,
+.form-row input {
+  flex: 1 1 140px;
+}
+
+.sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 8px;
+}
+
+.sub-head h3 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--blue);
+}

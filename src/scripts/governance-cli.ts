@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { execFileSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import path from 'path';
@@ -17,7 +18,7 @@ import {
   parseDocumentIds,
   validateChangeCard,
 } from '../services/governance/policy';
-import type { ChangeCard, ChangeTier } from '../services/governance/types';
+import type { ChangeCard, ChangeTier, IterationFocus } from '../services/governance/types';
 
 function getFlagValue(argv: string[], flag: string): string | undefined {
   const idx = argv.indexOf(flag);
@@ -53,12 +54,12 @@ function collectDiffStats(
   refRange?: string,
   explicitFiles?: string[],
 ): { files: string[]; linesAdded: number; linesDeleted: number } {
-  if (explicitFiles && explicitFiles.length > 0) {
-    return { files: explicitFiles.map(normalizeRepoPath), linesAdded: 0, linesDeleted: 0 };
-  }
+  const pathSpec = explicitFiles && explicitFiles.length > 0
+    ? ['--', ...explicitFiles.map(normalizeRepoPath)]
+    : [];
   const args = refRange
-    ? ['diff', '--numstat', refRange]
-    : ['diff', '--numstat', '--cached'];
+    ? ['diff', '--numstat', refRange, ...pathSpec]
+    : ['diff', '--numstat', '--cached', ...pathSpec];
   let output = '';
   try {
     output = execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -67,7 +68,7 @@ function collectDiffStats(
   }
   if (!output && !refRange) {
     try {
-      output = execFileSync('git', ['diff', '--numstat'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      output = execFileSync('git', ['diff', '--numstat', ...pathSpec], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     } catch {
       output = '';
     }
@@ -86,6 +87,9 @@ function collectDiffStats(
     const deleted = Number.parseInt(delRaw, 10);
     if (Number.isFinite(added)) linesAdded += added;
     if (Number.isFinite(deleted)) linesDeleted += deleted;
+  }
+  if (explicitFiles && explicitFiles.length > 0) {
+    return { files: explicitFiles.map(normalizeRepoPath), linesAdded, linesDeleted };
   }
   return { files, linesAdded, linesDeleted };
 }
@@ -148,7 +152,12 @@ async function runCli(): Promise<void> {
     }
     console.log(`- Automations: total=${snapshot.automations.total}, active=${snapshot.automations.active}, paused=${snapshot.automations.paused}, broken=${snapshot.automations.broken}, needs_retire=${snapshot.automations.needsRetire}`);
     if (snapshot.externalAudit) {
-      console.log(`- External Probe: legacyLaunchAgents=${snapshot.externalAudit.legacyLaunchAgents.length}, failingOpenClawJobs=${snapshot.externalAudit.failingOpenClawJobs.length}`);
+      console.log(
+        `- External Probe: legacyLaunchAgents=${snapshot.externalAudit.legacyLaunchAgents.length}, ` +
+        `failingOpenClawJobs=${snapshot.externalAudit.failingOpenClawJobs.length}, ` +
+        `unregisteredSidecars=${snapshot.externalAudit.unregisteredSidecars?.length ?? 0}, ` +
+        `missingEntryPoints=${snapshot.externalAudit.missingEntryPoints?.length ?? 0}`,
+      );
     }
     return;
   }
@@ -180,6 +189,17 @@ async function runCli(): Promise<void> {
       lineCountsByFile[file] = countFileLines(cwd, file);
     }
 
+    // Load optional runtime focus snapshot (exported by FocusService from PG)
+    let focus: IterationFocus | null = null;
+    const focusSnap = path.join(cwd, 'reports', 'control-plane', 'current-focus.json');
+    if (existsSync(focusSnap)) {
+      try {
+        focus = JSON.parse(readFileSync(focusSnap, 'utf8')) as IterationFocus;
+      } catch {
+        focus = null;
+      }
+    }
+
     const result = evaluateChangeGate({
       files,
       linesAdded: diff.linesAdded || card?.linesAdded || 0,
@@ -192,6 +212,7 @@ async function runCli(): Promise<void> {
       registry,
       knownPrincipleIds: principleIds,
       knownGoalIds: goalIds,
+      focus,
     });
 
     if (jsonOutput) {
@@ -209,7 +230,7 @@ async function runCli(): Promise<void> {
     }
 
     if (result.verdict === 'escalate_tier2') process.exitCode = 2;
-    else if (result.verdict === 'block_tier3' || result.verdict === 'reject_invalid') process.exitCode = 3;
+    else if (result.verdict === 'block_tier3' || result.verdict === 'reject_invalid' || result.verdict === 'reject_drift') process.exitCode = 3;
     return;
   }
 

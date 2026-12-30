@@ -1,16 +1,10 @@
-import { spawn } from 'child_process';
 /**
- * 实盘操作跟踪服务
- * 
- * 跟踪仓位、止盈止损、持股天数
- * 与富途账户同步
- * 支持虚拟盘自动交易
+ * 实盘操作跟踪服务（安全加固：仅保留内存虚拟跟踪，已彻底移除绕过风控的硬编码富途 Python 下单脚本）
  */
 
 import { logger } from '../../utils/logger';
-import { syncFutuAccount, placeFutuOrder } from '../futu/python-api';
+import { syncFutuAccount } from '../futu/python-api';
 import { getHistoryKLine } from '../market/quote-service';
-import { execSync } from 'child_process';
 
 export interface Position {
   code: string;
@@ -68,91 +62,24 @@ async function virtualBuy(code: string, name: string, price: number, qty: number
     return false;
   }
   
-  // 虚拟资金扣减
+  // 虚拟资金扣减（严禁直接调用富途下单或硬编码解锁密码）
   virtualCash -= amount;
-  
-  // 富途模拟盘下单
-  try {
-    const symbol = code.replace('US.', '');
-    const futuCode = `US.${symbol}`;
-    
-    
-    const pythonCode = `
-from futu import *
-import sys
-trd_ctx = OpenSecTradeContext(filter_trdmarket=TrdMarket.US, host='127.0.0.1', port=11111, security_firm=SecurityFirm.FUTUSECURITIES)
-trd_ctx.unlock_trade('602602')
-ret, data = trd_ctx.place_order(${price}, ${qty}, '${futuCode}', TrdSide.BUY, order_type=OrderType.NORMAL, trd_env=TrdEnv.SIMULATE)
-print('ORDER_RESULT:', ret)
-trd_ctx.close()
-`;
-    
-    const child = spawn('python3', ['-c', pythonCode], {
-      env: { ...process.env, PYTHONPATH: '/Users/zhengzefeng/Library/Python/3.9/lib/python3.9/site-packages' }
-    });
-    
-    let stdout = '';
-    child.stdout.on('data', (d: any) => { stdout += d.toString(); });
-    
-    child.on('close', () => {
-      if (stdout.includes('ORDER_RESULT: 0')) {
-        logger.info(`[Virtual] ✅ 富途模拟盘买入成功: ${name} ${qty}股 @ ¥${price}`);
-      } else {
-        logger.warn(`[Virtual] ⚠️ 富途下单返回: ${stdout}`);
-      }
-    });
-  } catch (e) {
-    logger.error(`[Virtual] ❌ 富途下单失败:`, e);
-  }
-  
-  logger.info(`[Virtual] 🟢 买入 ${name} ${qty}股 @ ¥${price} = ¥${amount}`);
+  logger.info(`[Virtual] 🟢 模拟买入 ${name} (${code}) ${qty}股 @ ¥${price} = ¥${amount}`);
   logger.info(`[Virtual] 剩余虚拟资金: ¥${virtualCash.toFixed(2)}`);
-  
+
   return true;
 }
 
 /**
- * 虚拟盘卖出 (同步到富途模拟盘)
+ * 虚拟盘卖出（纯内存模拟跟踪，严禁直接触碰券商接口）
  */
 async function virtualSell(code: string, name: string, price: number, qty: number): Promise<boolean> {
   const amount = price * qty;
   virtualCash += amount;
-  
-  // 富途模拟盘下单
-  try {
-    const symbol = code.replace('US.', '');
-    const futuCode = `US.${symbol}`;
-    
-    
-    const pythonCode = `
-from futu import *
-import sys
-trd_ctx = OpenSecTradeContext(filter_trdmarket=TrdMarket.US, host='127.0.0.1', port=11111, security_firm=SecurityFirm.FUTUSECURITIES)
-trd_ctx.unlock_trade('602602')
-ret, data = trd_ctx.place_order(${price}, ${qty}, '${futuCode}', TrdSide.SELL, order_type=OrderType.NORMAL, trd_env=TrdEnv.SIMULATE)
-print('ORDER_RESULT:', ret)
-trd_ctx.close()
-`;
-    
-    const child = spawn('python3', ['-c', pythonCode], {
-      env: { ...process.env, PYTHONPATH: '/Users/zhengzefeng/Library/Python/3.9/lib/python3.9/site-packages' }
-    });
-    
-    let stdout = '';
-    child.stdout.on('data', (d: any) => { stdout += d.toString(); });
-    
-    child.on('close', () => {
-      if (stdout.includes('ORDER_RESULT: 0')) {
-        logger.info(`[Virtual] ✅ 富途模拟盘卖出成功: ${name} ${qty}股 @ ¥${price}`);
-      }
-    });
-  } catch (e) {
-    logger.error(`[Virtual] ❌ 富途卖出失败:`, e);
-  }
-  
-  logger.info(`[Virtual] 🔴 卖出 ${name} ${qty}股 @ ¥${price} = ¥${amount}`);
+
+  logger.info(`[Virtual] 🔴 模拟卖出 ${name} (${code}) ${qty}股 @ ¥${price} = ¥${amount}`);
   logger.info(`[Virtual] 当前虚拟资金: ¥${virtualCash.toFixed(2)}`);
-  
+
   return true;
 }
 

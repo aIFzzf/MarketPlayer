@@ -77,7 +77,8 @@ it('limits concurrent HTTP calls globally across batches and individual requests
     peak = Math.max(peak, ++active);
     await new Promise(resolve => setImmediate(resolve));
     active--;
-    return { data: [[[`译文 ${options!.params.q}`]]] };
+    const q = (options?.params as { q?: string } | undefined)?.q ?? '';
+    return { data: [[[`译文 ${q}`]]] };
   });
   const items = Array.from({ length: 15 }, (_, i) => ({ title: `Headline ${i}`, id: i }));
   const [first, second] = await Promise.all([

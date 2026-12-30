@@ -8,22 +8,74 @@ const configSchema = z.object({
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
 
-  // Discord
-  DISCORD_BOT_TOKEN: z.string().min(1),
-  DISCORD_CLIENT_ID: z.string().min(1),
+  // Discord（可选：纯飞书模式下无需配置 Discord 也能启动）
+  DISCORD_BOT_TOKEN: z.string().default(''),
+  DISCORD_CLIENT_ID: z.string().default(''),
   DISCORD_ADMIN_CHANNEL_ID: z.string().optional(),
 
   // Telegram
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   BARK_SERVER_URL: z.string().url().default('https://api.day.app'),
+  BARK_DEVICE_KEY: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().min(1).optional(),
+  ),
   NTFY_SERVER_URL: z.string().url().default('https://ntfy.sh'),
   PUBLIC_BASE_URL: z.string().url().default('http://localhost:3000'),
 
-  // 飞书 Feishu/Lark
+  // 飞书 Feishu/Lark（自建应用 + WS 长连接远程控制面）
   FEISHU_APP_ID: z.string().optional(),
   FEISHU_APP_SECRET: z.string().optional(),
   FEISHU_ENCRYPT_KEY: z.string().optional(),
   FEISHU_VERIFICATION_TOKEN: z.string().optional(),
+  FEISHU_WEBHOOK: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().url().optional(),
+  ),
+  FEISHU_ADMIN_OPEN_IDS: z.string()
+    .default('')
+    .transform(s => s.split(',').map(v => v.trim()).filter(Boolean)),
+  FEISHU_DEFAULT_CHAT_ID: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  FEISHU_CONTROL_WS_ENABLED: z.preprocess(
+    v => v === 'true' ? true : v === 'false' ? false : v,
+    z.boolean()
+  ).default(false),
+  FEISHU_CARD_SIGNING_SECRET: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().min(16).optional(),
+  ),
+
+  // 外部 Dead-Man's-Switch 心跳监控（如 Healthchecks.io / Cloudflare Worker）
+  HEARTBEAT_PING_URL: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().url().optional(),
+  ),
+  HEARTBEAT_INTERVAL_SEC: z.coerce.number().int().min(15).max(3600).default(60),
+
+  // 统一控制面与需求循环调度
+  ENABLE_TASK_RUNNER: z.preprocess(
+    v => v === 'true' ? true : v === 'false' ? false : v,
+    z.boolean()
+  ).default(true),
+  GOV_DAILY_DIGEST_CRON: z.string().default('30 8 * * *'),
+  GOV_WEEKLY_REVIEW_CRON: z.string().default('30 20 * * 0'),
+  GITHUB_ISSUE_SYNC_ENABLED: z.preprocess(
+    v => v === 'true' ? true : v === 'false' ? false : v,
+    z.boolean()
+  ).default(false),
+  GITHUB_ISSUE_LABEL: z.string().trim().min(1).default('mp-req'),
+  GITHUB_ISSUE_SYNC_CRON: z.string().default('*/10 * * * *'),
+  DUAL_LOOP_AUTO_DISPATCH: z.preprocess(
+    v => v === 'true' ? true : v === 'false' ? false : v,
+    z.boolean()
+  ).default(true),
+  GOV_EMERGENCY_OVERRIDE_SECRET: z.preprocess(
+    (v) => (v === '' || v === null ? undefined : v),
+    z.string().min(8).optional(),
+  ),
 
   // Email / Resend or SMTP
   RESEND_API_KEY: z.string().trim().optional(),
@@ -118,7 +170,7 @@ const configSchema = z.object({
   DAILY_REVIEW_CRON: z.string().default('0 8 * * *'),
   PRE_MARKET_HK_CRON: z.string().default('0 9 * * 1-5'),
   PRE_MARKET_US_CRON: z.string().default('0 9 * * 1-5'),
-  QUANT_TRAIN_CRON: z.string().default('0 * * * *'),
+  QUANT_TRAIN_CRON: z.string().default('30 16 * * 1-5'),
   DISABLE_QUANT_TRAINER: z.preprocess(
     v => v === 'true' ? true : v === 'false' ? false : v,
     z.boolean()
@@ -154,6 +206,7 @@ const configSchema = z.object({
 
   // 系统
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  API_HOST: z.string().trim().min(1).default('127.0.0.1'),
   PORT: z.coerce.number().default(3000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   ADMIN_DISCORD_USER_ID: z.string().optional(),

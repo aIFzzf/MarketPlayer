@@ -19,6 +19,7 @@ import { startDailyReviewScheduler, drainDailyReviewScheduler } from './services
 import { startPreMarketSchedulers, drainPreMarketSchedulers } from './services/scheduler/pre-market-scheduler';
 import { startWeeklyEventsScheduler, drainWeeklyEventsScheduler } from './services/scheduler/weekly-events';
 import { startQuantTrainerScheduler, drainQuantTrainerScheduler } from './services/scheduler/quant-trainer-scheduler';
+import { startGovernanceControlPlane, stopGovernanceControlPlane } from './services/scheduler/governance-scheduler';
 import { drainLoopJobs } from './services/quant/loop-job-manager';
 import { restoreDualSleeveAutoPaper, stopAllDualSleeveAutoPaper } from './services/quant/dual-sleeve-paper';
 import { logger } from './utils/logger';
@@ -47,13 +48,17 @@ export async function bootstrap() {
     await runMigrations();
     await slTpEngine.start();
     
-    // 3. 启动 Discord Bot
-    logger.info('Starting Discord Bot...');
-    try {
-      await startDiscordBot();
-    } catch (error: any) {
-      logger.warn('Discord Bot failed to start, continuing without Discord...');
-      logger.warn(`Discord error: ${error.message}`);
+    // 3. 启动 Discord Bot（若未配置 Token 则跳过，允许纯飞书模式启动）
+    if (config.DISCORD_BOT_TOKEN?.trim() || config.NODE_ENV === 'test') {
+      logger.info('Starting Discord Bot...');
+      try {
+        await startDiscordBot();
+      } catch (error: any) {
+        logger.warn('Discord Bot failed to start, continuing without Discord...');
+        logger.warn(`Discord error: ${error.message}`);
+      }
+    } else {
+      logger.info('Discord Bot token not configured; skipping Discord startup');
     }
     
     // 4. 启动 BullMQ Workers（使用 autorun: false，确保在 Postgres/Redis/迁移就绪后再开始消费）
@@ -68,20 +73,26 @@ export async function bootstrap() {
 
     // 5. 启动定时任务
     logger.info('Starting scheduled tasks...');
-    scheduledTasks.push(
-      ...startAllFetchers(),
-      startExpiryChecker(),
-      startDailyReviewScheduler(),
-      ...startPreMarketSchedulers(),
-      startWeeklyEventsScheduler(),
-    );
-    const tracking = startSignalTracking();
-    if (tracking) scheduledTasks.push(tracking);
-    const recovery = startOrderRecovery();
-    if (recovery) scheduledTasks.push(recovery);
+    const newsFetcherTasks = startAllFetchers();
+    const expiryTask = startExpiryChecker();
+    const dailyReviewTask = startDailyReviewScheduler();
+    const preMarketTasks = startPreMarketSchedulers();
+    const weeklyEventsTask = startWeeklyEventsScheduler();
+    const trackingTask = startSignalTracking();
+    const recoveryTask = startOrderRecovery();
     const equityTask = startDailyEquityScheduler();
-    if (equityTask) scheduledTasks.push(equityTask);
     const quantTrainerTask = startQuantTrainerScheduler();
+
+    scheduledTasks.push(
+      ...newsFetcherTasks,
+      expiryTask,
+      dailyReviewTask,
+      ...preMarketTasks,
+      weeklyEventsTask,
+    );
+    if (trackingTask) scheduledTasks.push(trackingTask);
+    if (recoveryTask) scheduledTasks.push(recoveryTask);
+    if (equityTask) scheduledTasks.push(equityTask);
     if (quantTrainerTask) scheduledTasks.push(quantTrainerTask);
 
     // 6. 启动富途连接
@@ -109,6 +120,28 @@ export async function bootstrap() {
     if (restoredDualSleeveUsers.length > 0) {
       logger.info(`Restored dual-sleeve auto paper for ${restoredDualSleeveUsers.length} user(s)`);
     }
+
+    // 10. 启动统一治理控制面（TaskRunner 纳管治理+业务定时任务 + 飞书 WS 长连接 + 需求闭环）
+    await startGovernanceControlPlane(process.cwd(), {
+      businessTasks: {
+        orderRecovery: [recoveryTask, expiryTask].filter((t): t is ScheduledTask => Boolean(t)),
+        newsFetcher: newsFetcherTasks,
+        quantTrainer: quantTrainerTask ? [quantTrainerTask] : [],
+        preMarketAndReview: [
+          dailyReviewTask,
+          ...preMarketTasks,
+          weeklyEventsTask,
+          trackingTask,
+          equityTask,
+        ].filter((t): t is ScheduledTask => Boolean(t)),
+        stopDualSleevePaper: () => stopAllDualSleeveAutoPaper(),
+        resumeDualSleevePaper: async () => {
+          await restoreDualSleeveAutoPaper();
+        },
+      },
+    }).catch((error: unknown) => {
+      logger.warn(`Governance control plane startup warning: ${error instanceof Error ? error.message : String(error)}`);
+    });
 
     logger.info('MarketPlayer started successfully');
     
@@ -147,6 +180,7 @@ export function shutdown(): Promise<void> {
       try { await work(); }
       catch (error) { failures.push(error); logger.error(`Failed to close ${name}`, error); }
     };
+    await close('governance control plane', () => stopGovernanceControlPlane());
     for (const task of scheduledTasks.splice(0)) await close('scheduled task', () => task.stop());
     await close('signal tracking', drainSignalTracking);
     await close('order recovery', drainOrderRecovery);
