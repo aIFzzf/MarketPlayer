@@ -368,6 +368,28 @@ describe('Public opinion poll push guard', () => {
 });
 
 describe('Airstrike headlines and product launch filtering', () => {
+  it('rejects the WSJ FlyDubai prosecution update despite the overlap in 航空袭击', () => {
+    const scored = scoreNewsImportance({
+      source: 'wsj',
+      title: '阿联酋迪拜航空袭击事件副驾驶称制作视频赞扬基地组织',
+      content: 'Prosecutors describe the airman as having claimed responsibility for the attack in footage filmed before the attempted hijack.\n\n原始标题: U.A.E. Says Co-Pilot in FlyDubai Attack Made Video Praising Al Qaeda',
+      url: 'https://www.wsj.com/world/middle-east/u-a-e-says-co-pilot-in-flydubai-attack-made-video-praising-al-qaeda-9cab3df1',
+    });
+    expect(scored).toMatchObject({ pushEligible: false, rejectReason: 'no_core_catalyst' });
+    expect(scored.coreEventCategory).not.toBe('geopolitics_trade');
+  });
+
+  it.each([
+    '以色列对黎巴嫩发动空袭',
+    '美军空袭伊朗军事设施',
+    '空袭击中目标',
+  ])('keeps a genuine airstrike eligible for push: %s', title => {
+    expect(scoreNewsImportance({ source: 'wsj', title })).toMatchObject({
+      pushEligible: true,
+      coreEventCategory: 'geopolitics_trade',
+    });
+  });
+
   it('recognizes an airstrike when the original English headline is also present', () => {
     const news = makeNews({
       title: '美军对也门军事目标发动空袭',

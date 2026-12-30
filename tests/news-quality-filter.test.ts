@@ -187,6 +187,34 @@ const browserFilter = require('../public/js/news-quality-filter.js') as {
   priorityNews: typeof priorityNews;
 };
 
+describe('Chinese airstrikes in the browser quality filter', () => {
+  it('does not prioritize the FlyDubai attack as a macro event', () => {
+    const item = { source: 'wsj', title: '阿联酋迪拜航空袭击事件副驾驶称制作视频赞扬基地组织' };
+    expect(browserFilter.priorityNews(item)).toEqual({ pass: false, reason: 'no_material_event' });
+  });
+
+  it('still requires evidence of an actual strike', () => {
+    expect(browserFilter.priorityNews({ title: '中东空袭风险降低' })).toEqual({ pass: false, reason: 'no_material_event' });
+  });
+
+  it.each([
+    ['警方调查迪拜航空袭击事件与大规模枪击案的关联', 'non_financial_incident'],
+    ['欧安组织讨论迪拜航空袭击事件', 'non_financial_diplomacy'],
+  ])('does not use 航空袭击 as market context: %s', (title, reason) => {
+    expect(browserFilter.isHighSignalNews({ title })).toMatchObject({ pass: false, reason });
+  });
+
+  it.each([
+    '以色列对黎巴嫩发动空袭',
+    '美军空袭伊朗军事设施',
+    '空袭击中目标',
+    '欧安组织证实空袭击中目标',
+    '大规模枪击案后，空袭击中武装组织据点',
+  ])('prioritizes a genuine airstrike as macro: %s', title => {
+    expect(browserFilter.priorityNews({ title })).toEqual({ pass: true, category: 'macro' });
+  });
+});
+
 describe('IMF research archives and announcements', () => {
   it.each([
     '人工智能在挪威的传播：从采用到生产力提高；基金组织精选问题文件第 202/113 号； 2026 年 10 月 22 日 - 国际货币基金组织图书馆',

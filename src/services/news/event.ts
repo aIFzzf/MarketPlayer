@@ -234,7 +234,7 @@ const BILINGUAL_CONCEPT_RULES: Array<[string, RegExp]> = [
   ['trade_truce', /\btrade\s+(?:truce|d[eé]tente|pause)\b|贸易休战|关税休战/i],
   ['extend', /\bextend(?:s|ed|ing|sion)?\b|延长|延期|展期/i],
   ['ceasefire', /\b(?:ceasefire|(?<!trade\s+)truce)\b|停火|(?<!贸易|关税)休战/i],
-  ['war', /\b(?:air\s*strikes?|missile\s+(?:strikes?|attacks?)|precision\s+strikes?|military\s+(?:strikes?|attacks?|actions?|operations?)|strikes?\s+(?:on|against)|destroy(?:s|ed)?\s+(?:military|naval|missile|weapon)|ballistic\s+missiles?|hit\s+by\s+missiles?|invasion|war\s+escalat(?:ion|(?<!trade\s+)es?)|conflict\s+escalat(?:ion|es?)|空袭|导弹袭击|入侵|停火|战争升级)\b|空袭|精确打击|军事打击|军事行动|军事攻击|弹道导弹|导弹(?:袭击|打击)|武装冲突|遭(?:到|受|美军|美国|以军|俄军)?(?:[\u4e00-\u9fff]{0,6})?(?:导弹|空袭|袭击|打击)|(?:美军|美国|以军|以色列|俄军|俄罗斯|乌克兰).{0,10}(?:发动|下令|实施|对.{1,10}(?:发动|实施)?)?(?:打击|袭击|攻击)|(?:下令|指挥|发动|实施)(?:对.{1,10})?(?:军事)?(?:打击|袭击|攻击)|摧毁.{0,14}(?:军事设施|武器|导弹|基地|造船厂)|入侵|战争升级|冲突升级/i],
+  ['war', /\b(?:air\s*strikes?|missile\s+(?:strikes?|attacks?)|precision\s+strikes?|military\s+(?:strikes?|attacks?|actions?|operations?)|strikes?\s+(?:on|against)|destroy(?:s|ed)?\s+(?:military|naval|missile|weapon)|ballistic\s+missiles?|hit\s+by\s+missiles?|invasion|war\s+escalat(?:ion|(?<!trade\s+)es?)|conflict\s+escalat(?:ion|es?)|(?<!航)空袭|导弹袭击|入侵|停火|战争升级)\b|(?<!航)空袭|精确打击|军事打击|军事行动|军事攻击|弹道导弹|导弹(?:袭击|打击)|武装冲突|遭(?:到|受|美军|美国|以军|俄军)?(?:[\u4e00-\u9fff]{0,6})?(?:导弹|(?<!航)空袭|袭击|打击)|(?:美军|美国|以军|以色列|俄军|俄罗斯|乌克兰).{0,10}(?:发动|下令|实施|对.{1,10}(?:发动|实施)?)?(?:打击|袭击|攻击)|(?:下令|指挥|发动|实施)(?:对.{1,10})?(?:军事)?(?:打击|袭击|攻击)|摧毁.{0,14}(?:军事设施|武器|导弹|基地|造船厂)|入侵|战争升级|冲突升级/i],
 ];
 
 const STOP_WORDS = new Set([
