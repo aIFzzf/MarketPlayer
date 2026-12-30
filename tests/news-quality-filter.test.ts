@@ -179,13 +179,63 @@ describe('high-signal news quality', () => {
   });
 });
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const browserFilter = require('../public/js/news-quality-filter.js') as {
+  classifyNonFinancialNoise(item: Partial<NewsItem>): string | null;
+  classifySectionOrFootageNoise(item: Partial<NewsItem>): string | null;
+  isHighSignalNews: typeof isHighSignalNews;
+  priorityNews: typeof priorityNews;
+};
+
+describe('publisher-only RSS headlines', () => {
+  const publisher = '报'.repeat(40);
+
+  it.each([
+    {
+      title: '新浪网· - 新浪网',
+      content: '<a href="https://news.google.com/rss/articles/CBMiY0" target="_blank">新浪网·</a>&nbsp;&nbsp;<font color="#6f6f6f">新浪网</font>',
+    },
+    { title: '腾讯网 - 腾讯网' },
+    { title: 'Reuters - Reuters' },
+    { title: 'Bloomberg | Bloomberg' },
+    { title: 'Yahoo Finance — Yahoo Finance' },
+    { title: '• ＹＡＨＯＯ   finance… ｜ Yahoo Finance；' },
+    { title: `・${publisher}： – ${publisher}` },
+  ])('rejects repeated publisher names at both gates: $title', article => {
+    const item = { source: 'google_news', ...article };
+    const rejection = { pass: false, reason: 'section_or_topic_stub' };
+    expect(browserFilter.isHighSignalNews(item)).toMatchObject(rejection);
+    expect(browserFilter.priorityNews(item)).toMatchObject(rejection);
+    expect(isHighSignalNews(item)).toMatchObject(rejection);
+    expect(priorityNews(item)).toMatchObject(rejection);
+  });
+
+  it.each([
+    '新浪科技：腾讯发布2026年财报营收增长15% - 新浪网',
+    'Reuters: Fed holds rates steady at 4.25%-4.50% - Reuters',
+    'Fed holds rates - Fed holds rates',
+  ])('preserves event headlines at both gates: %s', title => {
+    const item = { source: 'google_news', title };
+    expect(isHighSignalNews(item).pass).toBe(true);
+    expect(priorityNews(item).pass).toBe(true);
+  });
+
+  it.each([
+    '港股开盘|恒生指数低开0.31%；公用事业指数领涨；比亚迪(01211)涨2.15% - Moomoo',
+    'Reuters - Bloomberg',
+    'Reuters-Reuters',
+    '·· - …',
+    `${publisher}社 - ${publisher}社`,
+  ])('keeps non-stubs out of the publisher rule: %s', title => {
+    const item = { source: 'google_news', title };
+    expect(browserFilter.classifySectionOrFootageNoise(item)).toBeNull();
+    expect(browserFilter.isHighSignalNews(item).pass).toBe(true);
+    expect(isHighSignalNews(item).reason).not.toBe('section_or_topic_stub');
+    expect(priorityNews(item).reason).not.toBe('section_or_topic_stub');
+  });
+});
+
 describe('media-entertainment section', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const browserFilter = require('../public/js/news-quality-filter.js') as {
-    classifyNonFinancialNoise(item: Partial<NewsItem>): string | null;
-    isHighSignalNews: typeof isHighSignalNews;
-    priorityNews: typeof priorityNews;
-  };
   const section = 'https://asia.nikkei.com/business/media-entertainment/';
 
   it.each([
