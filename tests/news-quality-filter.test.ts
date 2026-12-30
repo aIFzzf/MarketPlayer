@@ -601,6 +601,38 @@ describe('material news alerts', () => {
   });
 
   it.each([
+    '北京发布寒潮+大风双预警 最低气温降幅可达8℃至10℃',
+    '中国气象局启动重大气象灾害（寒潮、大风）四级应急响应',
+    '12月全国降水量为1961年以来历史同期最多 气温略偏低',
+    '中央气象台发布大风蓝色预警，局地阵风可达9级',
+    '暴雪、寒潮、大风三预警齐发',
+    '中央气象台启动寒潮应急响应',
+    '全国平均气温创历史同期新高',
+    '全国降水量较常年同期偏多三成',
+  ])('rejects Chinese weather bulletins at ingestion and scoring: %s', title => {
+    const item = { title, source: 'wallstreetcn' };
+    expect(isHighSignalNews(item)).toEqual({ pass: false, reason: 'non_financial_weather' });
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, rejectReason: 'non_financial_weather' });
+  });
+
+  it.each([
+    { title: '受寒潮+大风双预警影响，华北多地电网负荷激增且部分港口暂停作业' },
+    { title: '中国气象局启动寒潮应急响应，天然气价格及原油期货跳涨超5%' },
+    { title: '12月全国降水量创历史同期新高，机构预计冬小麦及玉米产区收成承压' },
+    { title: '全国平均气温创历史同期新高，用电量大幅上升' },
+    { title: '中央气象台发布大风蓝色预警', content: '动力煤期货上涨3%。' },
+  ])('preserves Chinese weather bulletins with market impact: $title', item => {
+    expect(isHighSignalNews({ ...item, source: 'wallstreetcn' }).pass).toBe(true);
+  });
+
+  it.each([
+    '气温回升带动春运客流创历史同期新高',
+    '中国气象局启动网络安全应急响应',
+  ])('keeps non-weather statistics and emergency responses: %s', title => {
+    expect(isHighSignalNews({ title, source: 'wallstreetcn' }).pass).toBe(true);
+  });
+
+  it.each([
     {
       title: 'Tropical cyclone halts Queensland coal exports and shuts port',
       source: 'reuters',
