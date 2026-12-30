@@ -187,6 +187,72 @@ const browserFilter = require('../public/js/news-quality-filter.js') as {
   priorityNews: typeof priorityNews;
 };
 
+describe('personal finance and family advice columns', () => {
+  const reason = 'personal_finance_advice';
+  const marketWatchColumns = [
+    {
+      original: 'Should I start tax-loss harvesting and sell my mutual funds by Dec. 31? My financial adviser says yes.',
+      translated: '我是否应该在 12 月 31 日之前开始收取税收损失并出售我的共同基金？我的财务顾问说是的。',
+    },
+    {
+      original: '‘I found him researching a trip to Japan’: My husband, 62, wants to retire. Is it selfish to ask him to wait?',
+      translated: '“我发现他正在研究去日本旅行”：我 62 岁的丈夫想要退休。让他等是自私吗？',
+    },
+    {
+      original: 'My brother took in our father — now he’s evicting my sisters from our family home. What can I do?',
+      translated: '我哥哥收留了我们的父亲——现在他要把我的姐妹们赶出我们家。我能做些什么？',
+    },
+  ];
+
+  it.each([
+    ...marketWatchColumns.flatMap(({ original, translated }) => [
+      { title: original },
+      { title: translated },
+      { title: translated, source: 'marketwatch', content: `读者来信\n\n原始标题: ${original}` },
+    ]),
+    { title: '年末税务规划', content: `原始标题: ${marketWatchColumns[0].original}` },
+    { title: 'My wife and I have .5 million saved for retirement — should we pay off our mortgage?' },
+    { title: '我和妻子为退休存了150万美元。我们应该还清房贷吗？' },
+    { title: 'I’m 59 with $850,000 in my 401(k). Can I afford to retire next year? - MarketWatch' },
+    { title: '我今年58岁，有200万元存款。我能提前退休吗？' },
+    { title: 'Should we pay off our mortgage? The Fed just cut rates.' },
+    { title: '“I’m scared”: Can we afford to retire at 55?' },
+    { title: 'I inherited $300,000. Should I pay off my student loans?' },
+    { title: '我欠了10万元信用卡债务。我应该先还钱还是买房？' },
+    { title: 'My sister wants the house our parents left us. Is that fair?' },
+    { title: '我姐姐想独占父母留下的房子。这样公平吗？' },
+  ])('rejects reader questions at ingestion and both push gates: %j', item => {
+    const rejection = { pass: false, reason };
+    expect(browserFilter.classifyNonFinancialNoise(item)).toBe(reason);
+    expect(browserFilter.isHighSignalNews(item)).toEqual({ ...rejection, category: 'commentary' });
+    expect(browserFilter.priorityNews(item)).toMatchObject(rejection);
+    expect(isHighSignalNews(item)).toEqual({ ...rejection, category: 'commentary' });
+    expect(priorityNews(item)).toMatchObject(rejection);
+    expect(scoreNewsImportance(item)).toMatchObject({ pushEligible: false, tier: 'low', rejectReason: reason });
+  });
+
+  it.each([
+    { title: 'Fed Chair Powell says "I do not expect a rate cut before summer" after inflation beats estimates' },
+    { title: '"I will step down as CEO," Intel chief tells investors as quarterly revenue misses' },
+    { title: 'US Treasury updates 401(k) retirement tax rules as Congress passes spending bill' },
+    { title: 'SK Hynix to buy about  billion of equipment from ASML' },
+    { title: 'SK Hynix to buy about $8 billion of equipment from ASML' },
+    { title: '“I will retire in June,” Intel CEO tells investors after reporting earnings' },
+    { title: '英特尔首席执行官宣布：“我将在明年退休”，公司同时上调营收指引' },
+    { title: '美国财政部更新退休账户税收规定，国会通过支出法案' },
+    { title: 'Fed official asks “Should we cut rates?” as mortgage rates rise' },
+    { title: 'Bank CEO: We expect mortgage rates to fall. By how much?' },
+    { title: '美联储官员：我们为什么要降息？房贷利率继续回落' },
+    { title: 'Congress passes pension bill', content: 'A worker asked, “Should I move my retirement savings?”' },
+  ])('preserves reporting even from the same publisher: $title', article => {
+    const item = { source: 'marketwatch', ...article };
+    expect(browserFilter.classifyNonFinancialNoise(item)).toBeNull();
+    expect(browserFilter.isHighSignalNews(item).pass).toBe(true);
+    expect(isHighSignalNews(item).pass).toBe(true);
+    expect(scoreNewsImportance(item).rejectReason).not.toBe(reason);
+  });
+});
+
 describe('publisher-only RSS headlines', () => {
   const publisher = '报'.repeat(40);
 
