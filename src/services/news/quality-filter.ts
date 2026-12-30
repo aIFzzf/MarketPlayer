@@ -569,10 +569,36 @@ function isTrailingWindowMove(text: string): boolean {
   return !INTRADAY_MOVE_MARKER_RE.test(text) && CALENDAR_YEAR_MOVE_RE.test(text);
 }
 
+const PRICE_MOVE_PREFIX_RE = /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:扩大至|收窄至|达到|达|至|逾|超|近|超过|over\s+|more\s+than\s+)?/;
+const MAJOR_PRICE_MOVE_RE = new RegExp(PRICE_MOVE_PREFIX_RE.source + /(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/.source, 'i');
+
+// Bind each period to its own return. A separate move in the same clause can still clear 5%.
+const ZH_RETURN_PERIOD_RE = /(?:全年|[上下]半年|半?年度|[本全]季|季度|[本全]月|月度)/;
+const EN_RETURN_PERIOD_RE = /(?:the\s+(?:full[- ])?(?:year|quarter|month|(?:first|second)[- ]half)|20\d{2})\b(?!['’]s|-)/;
+const EN_PERIOD_CLOSE_RE = new RegExp(
+  /\b(?:close[sd]?|end(?:s|ed)?|finish(?:es|ed)?)\s+/.source + EN_RETURN_PERIOD_RE.source
+  + /\s+(?:up|down)\s+(?:over\s+|nearly\s+|more\s+than\s+)?\d+(?:\.\d+)?%/.source,
+  'gi',
+);
+const PRICE_RETURN = PRICE_MOVE_PREFIX_RE.source + /\d+(?:\.\d+)?[%％]/.source;
+const COMPLETED_PERIOD_MOVE_RE = new RegExp([
+  ZH_RETURN_PERIOD_RE.source + /\s*(?:收官|股价|指数|的)?\s*(?:均|双双|分别|累计|最终|共|录得)?(?:收盘|收)?\s*/.source + PRICE_RETURN,
+  /\b(?:full[- ]year|half[- ]year|annual|quarterly|monthly)\s+(?:(?:shares?|stocks?|gains?|losses?|returns?)\s+){0,2}/.source + PRICE_RETURN,
+  PRICE_RETURN + /\s+(?:for|over|on)\s+/.source + EN_RETURN_PERIOD_RE.source,
+  PRICE_RETURN + /\s+in\s+the\s+(?:first|second)[- ]half\b/.source,
+  EN_PERIOD_CLOSE_RE.source,
+].join('|'), 'gi');
+const PERIOD_RETURN_LEAD_RE = new RegExp([
+  /^(?:20\d{2}\s*年)?/.source + ZH_RETURN_PERIOD_RE.source + /\s*(?:$|:|(?=[^:%]{1,12}指数))/.source,
+  /[年月季]度?(?:收官|盘点)\s*(?:$|:)/.source,
+  /^(?:for|over)\s+/.source + EN_RETURN_PERIOD_RE.source + /\s*(?:$|:)/.source,
+].join('|'), 'i');
+
 function hasMajorPriceMove5Pct(text: string): boolean {
-  if (isTrailingWindowMove(text) || FORWARD_MOVE_TARGET_RE.test(text)) return false;
-  const stripped = text.replace(TRAILING_MOVE_PHRASE_RE, ' ');
-  return /(?:下跌|上涨|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|涨幅|跌幅|涨|跌|plunges?|surges?|jumps?|tumbles?|drops?|soars?|crashes?|slides?)\s*(?:扩大至|收窄至|达到|达|至|逾|超|近|超过|over\s+|more\s+than\s+)?(?:[5-9]|[1-9]\d+)(?:\.\d+)?[%％]/i.test(stripped);
+  // Remove scoped returns before a marker like 累计 can disqualify the whole clause.
+  const remaining = text.replace(COMPLETED_PERIOD_MOVE_RE, ' ');
+  if (isTrailingWindowMove(remaining) || FORWARD_MOVE_TARGET_RE.test(remaining)) return false;
+  return MAJOR_PRICE_MOVE_RE.test(remaining.replace(TRAILING_MOVE_PHRASE_RE, ' '));
 }
 
 const ACTUAL_DELISTING_DECISION_RE = /(?:决定(?:公司股票)?终止上市|收到.{0,16}终止上市(?:的)?决定|强制退市(?:决定|生效)|进入退市整理期|将被(?:强制)?(?:退市|终止上市|摘牌)|已(?:被)?(?:退市|终止上市)|正式摘牌|确定终止上市)/;
@@ -629,9 +655,9 @@ const MATERIAL_HALT_CATALYST_RE = /控制权|实控人|重组|并购|收购|退�
 const ROUTINE_SHORT_HALT_RE = /(?:继续停牌(?:\s*预计不超过\s*\d+\s*个交易日)?|(?:今日|明起|明日|自?\d{1,2}月\d{1,2}日(?:开市)?起)?停牌\s*(?:一|1|两|2|三|3)\s*个交易日)/gi;
 const CRYPTO_PROXY_EQUITY_CLAUSE_RE = /\b(?:crypto(?:-|\s+)(?:stocks?|equities|miners?|shares)|(?:bitcoin|btc|eth)\s+(?:miners?|stocks?|shares))\b|加密(?:货币)?(?:股票|概念股|矿企)/i;
 
-const PRICE_MOVE_SUBJECT_RE = /(?:股价|股票|美股|港股|A股(?:大盘|指数|市场)|中概股|大盘|指数|股指|半导体指数|纳指|纳斯达克|标普|道指|恒指|恒生|沪指|沪深|深成指|创业板指|科创50|日经)|\b(?:shares?|stocks?|etfs?|equities|nasdaq|s&p(?:\s*500)?|dow(?:\s+jones)?)\b/i;
+const PRICE_MOVE_SUBJECT_RE = /(?:股价|股票|三星电子|美股|港股|A股(?:大盘|指数|市场)|中概股|大盘|指数|股指|半导体指数|纳指|纳斯达克|标普|道指|恒指|恒生|沪指|沪深|深成指|创业板指|科创50|日经)|\b(?:shares?|stocks?|etfs?|equities|nasdaq|s&p(?:\s*500)?|dow(?:\s+jones)?)\b/i;
 const INDEX_SUBJECT_RE = /(?:美股|港股|A股(?:大盘|指数|市场)|大盘|指数|股指|半导体指数|纳指|纳斯达克|标普|道指|恒指|恒生|沪指|沪深|深成指|创业板指|科创50|日经)|\b(?:nasdaq|s&p(?:\s*500)?|dow(?:\s+jones)?)\b/i;
-const BARE_CONTINUATION_MOVE_RE = /^\s*(?:盘[前后中]?|日内|一度|再度|随后|早盘|尾盘)?(?:涨幅|跌幅|涨|跌|上涨|下跌|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|surging|jumping|plunging|dropping|falling|rising|soaring|tumbles?|jumps?|surges?|plunges?|drops?)/i;
+const BARE_CONTINUATION_MOVE_RE = /^\s*(?:今日|今天|单日)?(?:盘[前后中]?|日内|一度|再度|随后|早盘|尾盘)?(?:涨幅|跌幅|涨|跌|上涨|下跌|大涨|大跌|暴涨|暴跌|飙升|飙涨|重挫|跳水|surging|jumping|plunging|dropping|falling|rising|soaring|tumbles?|jumps?|surges?|plunges?|drops?)/i;
 
 function hasClauseMajorPriceMove(headlines: string[], appleFutures = false): boolean {
   for (const rawHeadline of headlines) {
@@ -641,8 +667,19 @@ function hasClauseMajorPriceMove(headlines: string[], appleFutures = false): boo
     const sentences = cleaned.split(/[。；;!\n|]|(?<=[^0-9])\.(?=\s|$)|\b(?:as|while)\b|随着/i);
     for (const sentence of sentences) {
       const clauses = sentence.split(/(?<!\d),|,(?!\d{3}(?!\d))/);
+      let hasPeriodLead = PERIOD_RETURN_LEAD_RE.test(clauses[0].trim());
+      let continuesPeriodClose = false;
       for (let i = 0; i < clauses.length; i += 1) {
         const clause = clauses[i];
+        // Lists can omit the period on later closes. A new session can reuse the preceding subject.
+        const previousClause = i > 0 ? clauses[i - 1] : '';
+        const prev = previousClause.replace(COMPLETED_PERIOD_MOVE_RE, ' ');
+        const isSessionMove = INTRADAY_MOVE_MARKER_RE.test(clause);
+        if (isSessionMove) hasPeriodLead = false;
+        continuesPeriodClose = !isSessionMove && /收[涨跌]/.test(clause)
+          && (continuesPeriodClose || prev !== previousClause);
+        if (hasPeriodLead || continuesPeriodClose) continue;
+
         if (MINOR_ALTCOIN_RE.test(clause)) continue;
         if (!hasMajorPriceMove5Pct(clause)) continue;
         if (SPAC_SHELL_RE.test(clause)) continue;
@@ -655,7 +692,6 @@ function hasClauseMajorPriceMove(headlines: string[], appleFutures = false): boo
           || (isConstituentClause ? INDEX_SUBJECT_RE.test(clause) : PRICE_MOVE_SUBJECT_RE.test(clause));
         if (hasDirectSubject) return true;
 
-        const prev = i > 0 ? clauses[i - 1] : '';
         if (
           prev
           && BARE_CONTINUATION_MOVE_RE.test(clause)
@@ -1480,6 +1516,8 @@ function matchCoreEvent(headlines: string[], item?: Partial<NewsItem>): CoreEven
     : text
   ).replace(NON_BINDING_ORDER_DISCLAIMER_RE, ' ');
   const dealEvidenceText = corpDealText
+    // In "shares close the year up 20%", "close" refers to the market session.
+    .replace(EN_PERIOD_CLOSE_RE, ' ')
     .replace(
       /(?:披露)?计划\s*(?:向[^，。]{1,30})?(?:下达|采购|订购|购买|签署)|\b(?:discloses?|announces?)\s+plans?\s+to\s+(?:place|order|buy|purchase|sign)\b/gi,
       ' ',
