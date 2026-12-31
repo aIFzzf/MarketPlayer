@@ -3,8 +3,10 @@ import { config } from '../../config';
 import {
   classifyChangedFilesForReport,
   formatMarkdownForFeishu,
+  type RequirementCodeChangeItem,
   type RequirementFileGroups,
   type RequirementMetricItem,
+  type RequirementNextStepItem,
 } from '../governance/requirement-report';
 import type {
   AutomationRunRecord,
@@ -280,11 +282,15 @@ interface StoredRequirementVerification {
   beforeAfterMetrics?: string[];
   codexStatus?: string | null;
   metrics?: RequirementMetricItem[];
+  whatChanged?: RequirementCodeChangeItem[];
+  nextSteps?: RequirementNextStepItem[];
   keyFindings?: string[];
   fileGroups?: RequirementFileGroups | null;
   openIssues?: string[];
   reportExcerpt?: string | null;
   reportFilePath?: string | null;
+  codeDiffPath?: string | null;
+  codeDiffExcerpt?: string | null;
   durationSec?: number;
   tokenCostUsd?: number | null;
 }
@@ -322,7 +328,12 @@ function formatFileGroupsForCard(
   return rows;
 }
 
-/** 需求闭环完成后的手机决策汇报卡片（一眼看清：结论 + 前后量化指标 + 实际迭代内容 + 风险/下一步 + 一键展开完整报告） */
+/**
+ * 需求闭环三段式决策卡片：
+ * 1️⃣ 先说结果（达标了吗 + 关键数据 Before→After）
+ * 2️⃣ 自己做了什么 & 改了什么代码（每文件人话说明 + 一键看代码 Diff）
+ * 3️⃣ 推荐下一步（2~3 个可执行方案 + 一键点击直接跑下一轮）
+ */
 export function buildRequirementApprovalCard(
   job: RequirementJob,
   card?: ChangeCard | null,
@@ -355,7 +366,7 @@ export function buildRequirementApprovalCard(
             : isQueued
               ? '⏳ 执行中'
               : isNegativeConclusion
-                ? '🔬 调研结论 · 待拍板'
+                ? '❌ 本轮未达标（建议点下方推荐跑下一轮）'
                 : '✅ 验证通过 · 待拍板';
 
   const conclusion =
@@ -363,23 +374,31 @@ export function buildRequirementApprovalCard(
     (card?.summary && card.summary.trim()) ||
     job.description.slice(0, 220);
 
+  // Part 1: Metrics
   const metricBullets: string[] = [];
   if (Array.isArray(v.metrics) && v.metrics.length > 0) {
-    for (const m of v.metrics.slice(0, 5)) {
+    for (const m of v.metrics.slice(0, 4)) {
       metricBullets.push(`- **${m.name}**：\`${m.value}\`${m.note ? `（${m.note}）` : ''}`);
     }
   }
   const beforeAfter = Array.isArray(v.beforeAfterMetrics) && v.beforeAfterMetrics.length > 0
     ? v.beforeAfterMetrics
     : (card?.beforeAfterMetrics ?? []);
-  for (const line of beforeAfter.slice(0, 5)) {
+  for (const line of beforeAfter.slice(0, 4)) {
     if (/^requirement_status:/i.test(line)) continue;
-    if (metricBullets.length >= 6) break;
+    if (metricBullets.length >= 5) break;
     if (!metricBullets.some(b => b.includes(line.slice(0, 24)))) {
       metricBullets.push(`- ${line}`);
     }
   }
 
+  // Part 2: What changed (prefer per-file human explanation over raw path list)
+  const whatChangedLines: string[] = [];
+  if (Array.isArray(v.whatChanged) && v.whatChanged.length > 0) {
+    for (const item of v.whatChanged.slice(0, 5)) {
+      whatChangedLines.push(`- **[${item.action}] \`${item.file}\`**：${item.detail}`);
+    }
+  }
   const allFiles = Array.isArray(v.files) && v.files.length > 0 ? v.files : (card?.files ?? []);
   const fileRows = formatFileGroupsForCard(
     v.fileGroups,
@@ -387,15 +406,29 @@ export function buildRequirementApprovalCard(
     v.linesAdded ?? card?.linesAdded,
     v.linesDeleted ?? card?.linesDeleted,
   );
+  if (whatChangedLines.length === 0) {
+    whatChangedLines.push(...fileRows);
+  } else if (v.linesAdded !== undefined || (v.fileGroups?.hiddenNoiseCount ?? 0) > 0) {
+    const statBits: string[] = [];
+    if (v.linesAdded !== undefined && v.linesDeleted !== undefined) {
+      statBits.push(`总代码量 +${v.linesAdded}/-${v.linesDeleted}`);
+    }
+    if (v.fileGroups?.hiddenNoiseCount) {
+      statBits.push(`另有 ${v.fileGroups.hiddenNoiseCount} 个中间数据/校验文件已折叠`);
+    }
+    if (statBits.length > 0) whatChangedLines.push(`- 📎 ${statBits.join(' ｜ ')}`);
+  }
 
+  // Part 3: Recommended Next Steps
+  const nextSteps = Array.isArray(v.nextSteps) ? v.nextSteps.slice(0, 3) : [];
+  const openIssues = Array.isArray(v.openIssues) ? v.openIssues.slice(0, 2) : [];
   const checks = Array.isArray(v.checks) && v.checks.length > 0 ? v.checks : (card?.verification ?? []);
-  const openIssues = Array.isArray(v.openIssues) ? v.openIssues.slice(0, 3) : [];
 
   const metaParts = [
-    `需求 \`${job.id}\``,
+    `\`${job.id}\``,
     badge,
-    `子系统 \`${job.subsystem}\``,
-    `Tier \`T${job.estimatedTier}\``,
+    `\`${job.subsystem}\``,
+    `\`T${job.estimatedTier}\``,
   ];
   if (v.durationSec && v.durationSec > 0) {
     const mins = v.durationSec >= 60 ? `${(v.durationSec / 60).toFixed(1)}m` : `${v.durationSec}s`;
@@ -409,24 +442,27 @@ export function buildRequirementApprovalCard(
     metaParts.join(' ｜ '),
     `**目标**：${job.title}`,
     '',
-    `**🎯 核心结论**`,
+    `**1️⃣ 先说结果**`,
     conclusion,
+    ...metricBullets,
   ];
 
-  if (metricBullets.length > 0) {
-    sections.push('', `**📊 关键结果与前后对比**`, ...metricBullets);
+  if (whatChangedLines.length > 0) {
+    sections.push('', `**2️⃣ 本轮做了什么 & 改了什么代码**`, ...whatChangedLines);
   }
 
-  if (fileRows.length > 0) {
-    sections.push('', `**🔧 本轮实际迭代内容**`, ...fileRows);
-  }
-
-  if (openIssues.length > 0) {
-    sections.push('', `**⚠️ 风险与下一轮建议**`, ...openIssues.map(item => `- ${item}`));
+  if (nextSteps.length > 0) {
+    sections.push(
+      '',
+      `**3️⃣ 推荐下一步（可直接点下方按钮继续迭代）**`,
+      ...nextSteps.map((s, idx) => `${idx + 1}. **${s.title}**：${s.rationale}`),
+    );
+  } else if (openIssues.length > 0) {
+    sections.push('', `**3️⃣ 风险与下一步建议**`, ...openIssues.map(item => `- ${item}`));
   }
 
   if (checks.length > 0) {
-    sections.push('', `**🛡 自动校验**：${checks.slice(0, 4).join(' ｜ ')}`);
+    sections.push('', `**🛡 自动校验**：${checks.slice(0, 3).join(' ｜ ')}`);
   }
 
   if (job.githubIssueUrl || job.githubPrUrl) {
@@ -434,34 +470,85 @@ export function buildRequirementApprovalCard(
       job.githubIssueUrl ? `[Issue #${job.githubIssueNumber}](${job.githubIssueUrl})` : '',
       job.githubPrUrl ? `[PR #${job.githubPrNumber}](${job.githubPrUrl})` : '',
     ].filter(Boolean);
-    sections.push(`**🔗 关联链接**：${links.join(' · ')}`);
+    sections.push(`**🔗 关联**：${links.join(' · ')}`);
   }
 
-  if (job.errorMessage) {
-    sections.push('', `**❗ 备注/原因**：${job.errorMessage}`);
+  if (job.errorMessage && job.status !== 'rejected') {
+    sections.push('', `**❗ 提示**：${job.errorMessage}`);
   }
 
-  const actions: Array<Record<string, unknown>> = [];
+  // Row 1 buttons: Code Diff + Full Report + Summary
+  const inspectActions: Array<Record<string, unknown>> = [];
   if (!isQueued) {
-    actions.push({
-      tag: 'button',
-      type: 'default',
-      text: { tag: 'plain_text', content: '📄 展开完整报告' },
-      value: signGovernanceAction({
-        actionType: 'req_view_report',
-        targetId: job.id,
-        ttlMs: 7 * 24 * 60 * 60_000,
-      }),
-    });
-  }
-  if (job.status === 'awaiting_approval' && job.estimatedTier < 3) {
-    actions.push(
+    inspectActions.push(
       {
         tag: 'button',
-        type: 'primary',
-        text: { tag: 'plain_text', content: job.githubPrNumber ? `✅ 批准并合入 PR #${job.githubPrNumber}` : '✅ 批准合入' },
+        type: 'default',
+        text: { tag: 'plain_text', content: '💻 查看代码改动' },
+        value: signGovernanceAction({
+          actionType: 'req_view_code',
+          targetId: job.id,
+          ttlMs: 7 * 24 * 60 * 60_000,
+        }),
+      },
+      {
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: '📄 完整报告' },
+        value: signGovernanceAction({
+          actionType: 'req_view_report',
+          targetId: job.id,
+          ttlMs: 7 * 24 * 60 * 60_000,
+        }),
+      },
+      {
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: '📚 累计汇总' },
+        value: signGovernanceAction({
+          actionType: 'show_summary',
+          targetId: 'all',
+          ttlMs: 7 * 24 * 60 * 60_000,
+        }),
+      },
+    );
+  }
+
+  // Row 2 buttons: Next-Step 1-tap iteration + Approve/Reject/Rollback
+  const decisionActions: Array<Record<string, unknown>> = [];
+  if (!isQueued && nextSteps.length > 0) {
+    nextSteps.slice(0, 2).forEach((step, idx) => {
+      decisionActions.push({
+        tag: 'button',
+        type: isNegativeConclusion && idx === 0 ? 'primary' : 'default',
+        text: { tag: 'plain_text', content: `🚀 ${idx + 1}. ${step.title.slice(0, 12)}` },
         confirm: {
-          title: { tag: 'plain_text', content: '确认批准合入此需求？' },
+          title: { tag: 'plain_text', content: `确认按推荐 ${idx + 1} 发起下一轮迭代？` },
+          text: { tag: 'plain_text', content: `${step.title}：${step.rationale.slice(0, 120)}` },
+        },
+        value: signGovernanceAction({
+          actionType: 'req_next_step',
+          targetId: job.id,
+          ttlMs: 7 * 24 * 60 * 60_000,
+          extra: { stepIndex: String(idx) },
+        }),
+      });
+    });
+  }
+
+  if (job.status === 'awaiting_approval' && job.estimatedTier < 3) {
+    decisionActions.push(
+      {
+        tag: 'button',
+        type: isNegativeConclusion ? 'default' : 'primary',
+        text: {
+          tag: 'plain_text',
+          content: isNegativeConclusion
+            ? '📦 仅归档实验记录'
+            : (job.githubPrNumber ? `✅ 批准并合入 PR #${job.githubPrNumber}` : '✅ 批准合入'),
+        },
+        confirm: {
+          title: { tag: 'plain_text', content: isNegativeConclusion ? '确认归档此实验记录到主分支？' : '确认批准合入此需求？' },
           text: { tag: 'plain_text', content: `将记录不可变审计日志并合入 ${job.id}（合入后仍支持一键安全回滚）。` },
         },
         value: signGovernanceAction({
@@ -483,7 +570,7 @@ export function buildRequirementApprovalCard(
     );
   }
   if (job.status === 'merged' && job.commitSha) {
-    actions.push({
+    decisionActions.push({
       tag: 'button',
       type: 'danger',
       text: { tag: 'plain_text', content: '↩️ 一键安全回滚' },
@@ -499,10 +586,10 @@ export function buildRequirementApprovalCard(
     });
   }
   if (job.githubPrUrl) {
-    actions.push({
+    decisionActions.push({
       tag: 'button',
       type: 'default',
-      text: { tag: 'plain_text', content: '🔗 在 GitHub 查看 PR' },
+      text: { tag: 'plain_text', content: '🔗 看 PR' },
       url: job.githubPrUrl,
     });
   }
@@ -510,27 +597,151 @@ export function buildRequirementApprovalCard(
   const elements: Array<Record<string, unknown>> = [
     { tag: 'div', text: { tag: 'lark_md', content: sections.join('\n') } },
   ];
-  if (actions.length > 0) {
-    elements.push({ tag: 'hr' }, { tag: 'action', actions });
+  if (inspectActions.length > 0) {
+    elements.push({ tag: 'hr' }, { tag: 'action', actions: inspectActions });
+  }
+  if (decisionActions.length > 0) {
+    elements.push({ tag: 'action', actions: decisionActions });
   }
   elements.push({
     tag: 'note',
     elements: [
       {
         tag: 'plain_text',
-        content: `点「展开完整报告」或发 /detail ${job.id} 看详细数据与实验过程 ｜ 审批有效期 2 小时`,
+        content: `点「查看代码改动」看真实源码 ｜ 发 /summary 看全部历史迭代汇总 ｜ 电脑端 http://127.0.0.1:3000/dashboard/changes.html`,
       },
     ],
   });
 
-  const headerPrefix = isQueued ? '📥 已接单' : isNegativeConclusion ? '🔬 迭代汇报' : '📊 迭代汇报';
+  const headerPrefix = isQueued ? '📥 已接单' : isNegativeConclusion ? '🔬 未达标汇报' : '📊 迭代汇报';
   return {
     config: { wide_screen_mode: true },
     header: {
-      title: { tag: 'plain_text', content: `${headerPrefix} · ${job.title.slice(0, 32)}` },
+      title: { tag: 'plain_text', content: `${headerPrefix} · ${job.title.slice(0, 30)}` },
       template,
     },
     elements,
+  };
+}
+
+/** 真实代码改动预览卡片（点击「查看代码改动」弹出：逐文件改动说明 + 核心代码 Diff 片段） */
+export function buildRequirementCodeDiffCard(
+  job: RequirementJob,
+  codeDiffText: string,
+  whatChanged?: RequirementCodeChangeItem[],
+): Record<string, unknown> {
+  const v = (job.verification ?? {}) as StoredRequirementVerification;
+  const changes = whatChanged && whatChanged.length > 0 ? whatChanged : (v.whatChanged ?? []);
+  const lines: string[] = [
+    `**需求**：\`${job.id}\` ｜ **分支**：\`${job.branchName ?? '-'}\` ｜ **提交**：\`${job.commitSha ? job.commitSha.slice(0, 8) : '-'}\``,
+  ];
+  if (changes.length > 0) {
+    lines.push(
+      '',
+      '**📂 核心代码文件改动说明**',
+      ...changes.slice(0, 8).map(c => `- **[${c.action}] \`${c.file}\`**：${c.detail}`),
+    );
+  }
+  const cleanSnippet = (codeDiffText || '（暂无代码改动内容）').trim().slice(0, 2600);
+  lines.push(
+    '',
+    '**💻 关键代码片段 / Diff**',
+    '```',
+    cleanSnippet,
+    '```',
+  );
+
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: 'plain_text', content: `💻 代码改动明细 · ${job.id}` },
+      template: 'wathet',
+    },
+    elements: [
+      { tag: 'div', text: { tag: 'lark_md', content: lines.join('\n') } },
+      {
+        tag: 'note',
+        elements: [{ tag: 'plain_text', content: `完整全量代码可在电脑浏览器打开 http://127.0.0.1:3000/dashboard/changes.html 一键展开` }],
+      },
+    ],
+  };
+}
+
+/** 累计迭代汇总卡片（/summary 或点击「累计汇总」弹出：解决“看不到全局进度和汇总”） */
+export function buildIterationSummaryCard(params: {
+  jobs: RequirementJob[];
+  focus: IterationFocus;
+}): Record<string, unknown> {
+  const { jobs, focus } = params;
+  const merged = jobs.filter(j => j.status === 'merged').length;
+  const awaiting = jobs.filter(j => j.status === 'awaiting_approval').length;
+  const running = jobs.filter(j => ['queued', 'running', 'verifying'].includes(j.status)).length;
+  const rejectedOrFailed = jobs.filter(j => ['rejected', 'failed', 'preflight_blocked'].includes(j.status)).length;
+  const totalCost = jobs.reduce((acc, j) => {
+    const c = (j.verification as StoredRequirementVerification | undefined)?.tokenCostUsd;
+    return acc + (typeof c === 'number' ? c : 0);
+  }, 0);
+
+  const lines: string[] = [
+    `**🧭 当前主线方向（${focus.weekOf} · ${focus.mode}）**：${focus.focuses.map(f => f.title).join('；')}`,
+    `**📊 累计进度**：共 ${jobs.length} 轮 ｜ 🚀 已合入 ${merged} ｜ ⏳ 待拍板 ${awaiting} ｜ 🔄 运行中 ${running} ｜ ❌ 驳回/未采纳 ${rejectedOrFailed}${totalCost > 0 ? ` ｜ AI 累计 ~$${totalCost.toFixed(2)}` : ''}`,
+    '',
+    '**📜 各轮迭代结果与代码汇总**',
+  ];
+
+  if (jobs.length === 0) {
+    lines.push('- 暂无迭代记录，直接发送 `/req 你的目标` 启动第一轮。');
+  } else {
+    for (const j of jobs.slice(0, 8)) {
+      const v = (j.verification ?? {}) as StoredRequirementVerification;
+      const icon = j.status === 'merged' ? '🚀' : j.status === 'awaiting_approval' ? '⏳' : j.status === 'running' ? '🔄' : '🔬';
+      const firstMetric = v.metrics?.[0]
+        ? `${v.metrics[0].name} ${v.metrics[0].value}`
+        : (v.beforeAfterMetrics?.[0] && !/^requirement_status:/i.test(v.beforeAfterMetrics[0]) ? v.beforeAfterMetrics[0] : '');
+      const summaryLine = (j.resultSummary || j.title).slice(0, 90);
+      lines.push(`- ${icon} **\`${j.id}\`** [${j.subsystem}/${j.status}] ${summaryLine}${firstMetric ? `\n  └ 指标：\`${firstMetric.slice(0, 80)}\`` : ''}`);
+    }
+  }
+
+  const actions: Array<Record<string, unknown>> = [];
+  if (jobs[0]) {
+    actions.push(
+      {
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: `💻 看最新代码 (${jobs[0].id.slice(-6)})` },
+        value: signGovernanceAction({ actionType: 'req_view_code', targetId: jobs[0].id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+      {
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: `📄 看最新报告` },
+        value: signGovernanceAction({ actionType: 'req_view_report', targetId: jobs[0].id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+    );
+  }
+  actions.push({
+    tag: 'button',
+    type: 'default',
+    text: { tag: 'plain_text', content: '🎛 控制面总览' },
+    value: signGovernanceAction({ actionType: 'show_status', targetId: 'all' }),
+  });
+
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: 'plain_text', content: `📚 MarketPlayer 累计迭代汇总（共 ${jobs.length} 轮）` },
+      template: 'blue',
+    },
+    elements: [
+      { tag: 'div', text: { tag: 'lark_md', content: lines.join('\n') } },
+      { tag: 'hr' },
+      { tag: 'action', actions },
+      {
+        tag: 'note',
+        elements: [{ tag: 'plain_text', content: `发 /detail <id> 看单轮报告 ｜ 电脑控制台 http://127.0.0.1:3000/dashboard/changes.html 看完整 Diff` }],
+      },
+    ],
   };
 }
 

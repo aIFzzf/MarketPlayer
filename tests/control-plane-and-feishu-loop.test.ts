@@ -955,11 +955,17 @@ describe('Requirement-to-PR Closed Loop, GitHub Issue/PR Sync & Feishu WS Mobile
               structuredResult: {
                 status: 'done',
                 summary: '不采用动态黄金规则，全期年化 9.38% 低于基准 9.55%。',
+                what_changed: [
+                  { file: 'experiments/long-term-gold/replay.ts', action: '新增', detail: '实现波动率目标黄金仓位与 4 项压力测试重放引擎' },
+                ],
                 metrics: [
                   { name: '全期净年化', value: '9.55% -> 9.38%', note: '距 10% 目标差 0.62%' },
                   { name: '最大回撤', value: '13.69% -> 13.50%', note: '收窄 0.20%' },
                 ],
                 open_issues: ['四项压力测试均未跑赢基准，建议改用多资产动量轮动方案'],
+                next_steps: [
+                  { title: '测试多资产动量轮动', rationale: '加入纳指/债市趋势轮动以突破 10% 年化', prompt: '基于 2007-2026 回测框架测试 SPY+QQQ+GLD+TLT 动量轮动，目标年化 >=10% 且回撤 <=15%' },
+                ],
                 commands_run: [{ command: 'npx jest experiments/long-term-gold/replay.test.ts', exit_code: 0, purpose: '独立回测单元测试' }],
               },
             },
@@ -1027,10 +1033,14 @@ describe('Requirement-to-PR Closed Loop, GitHub Issue/PR Sync & Feishu WS Mobile
           checks: harvested.verificationHighlights,
           beforeAfterMetrics: harvested.beforeAfterMetrics,
           metrics: harvested.metrics,
+          whatChanged: harvested.whatChanged,
+          nextSteps: harvested.nextSteps,
           fileGroups: harvested.fileGroups,
           openIssues: harvested.openIssues,
           reportExcerpt: harvested.reportExcerpt,
           reportFilePath: harvested.reportFilePath,
+          codeDiffPath: harvested.codeDiffPath,
+          codeDiffExcerpt: harvested.codeDiffExcerpt,
           durationSec: harvested.durationSec,
           tokenCostUsd: harvested.tokenCostUsd,
           linesAdded: 520,
@@ -1040,11 +1050,22 @@ describe('Requirement-to-PR Closed Loop, GitHub Issue/PR Sync & Feishu WS Mobile
         updatedAt: new Date().toISOString(),
       });
       const json = JSON.stringify(card);
-      expect(json).toContain('🎯 核心结论');
+      expect(json).toContain('1️⃣ 先说结果');
+      expect(json).toContain('2️⃣ 本轮做了什么 & 改了什么代码');
+      expect(json).toContain('3️⃣ 推荐下一步');
       expect(json).toContain('9.55% -> 9.38%');
-      expect(json).toContain('展开完整报告');
-      expect(json).toContain('另有 2 个中间数据/校验文件已折叠');
+      expect(json).toContain('查看代码改动');
+      expect(json).toContain('累计汇总');
+      expect(json).toContain('测试多资产动量轮动');
       expect(json).not.toContain('requirement_status: queued');
+
+      const summaryReply = await handleFeishuControlTextMessage({
+        openId: 'ou_owner_boss',
+        text: '/summary',
+        cwd: tmpDir,
+      });
+      expect(summaryReply.card).toBeDefined();
+      expect(JSON.stringify(summaryReply.card)).toContain('累计迭代汇总');
     } finally {
       rmSync(wt, { recursive: true, force: true });
     }

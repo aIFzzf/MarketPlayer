@@ -7,11 +7,15 @@ import { sendMessageToUser, updateMessage } from './bot';
 import {
   buildDailyBriefCard,
   buildFocusPreviewCard,
+  buildIterationSummaryCard,
   buildRequirementApprovalCard,
+  buildRequirementCodeDiffCard,
   buildRequirementFullReportCard,
   buildStatusControlCard,
   verifyGovernanceAction,
 } from './control-cards';
+import { runCommandAsync } from '../governance/github-cli';
+import type { RequirementCodeChangeItem, RequirementNextStepItem } from '../governance/requirement-report';
 import { handleCardAction, isFeishuAdminOpenId, registerGovernanceCardHandler } from './handler';
 import type { FeishuCardActionEvent } from './types';
 import {
@@ -129,6 +133,15 @@ export async function handleFeishuControlTextMessage(params: {
       await finalizeRemoteCommand(`feishu-msg:${params.messageId}`, 'succeeded', { requirementId: job.id });
     }
     return { card: buildRequirementApprovalCard(job) };
+  }
+
+  // /summary or /汇总 — full iteration progress & rollup across rounds
+  if (/^\/(?:summary|汇总|进度)\b/i.test(raw)) {
+    const [jobs, focus] = await Promise.all([
+      listRequirementJobs({ limit: 15 }),
+      getCurrentFocus(),
+    ]);
+    return { card: buildIterationSummaryCard({ jobs, focus }) };
   }
 
   // /reqs — list recent requirements
@@ -314,18 +327,51 @@ function loadRequirementFullReportMarkdown(
   return parts.join('\n');
 }
 
+async function loadRequirementCodeDiffText(
+  req: { id: string; commitSha?: string | null; verification?: Record<string, unknown> },
+  cwd: string,
+): Promise<string> {
+  const v = (req.verification ?? {}) as { codeDiffPath?: string | null; codeDiffExcerpt?: string | null; files?: string[] };
+  const candidates = [
+    v.codeDiffPath,
+    path.join(cwd, 'reports', 'control-plane', 'requirement-reports', `${req.id}.diff`),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const filePath of candidates) {
+    try {
+      if (existsSync(filePath)) {
+        const content = readFileSync(filePath, 'utf8').trim();
+        if (content) return content;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  if (v.codeDiffExcerpt && v.codeDiffExcerpt.trim()) return v.codeDiffExcerpt.trim();
+
+  if (req.commitSha && /^[0-9a-f]{7,40}$/i.test(req.commitSha)) {
+    const codeFiles = (v.files ?? []).filter(f => /\.(ts|tsx|js|jsx|mjs|cjs|py|html|css|sql|sh)$/i.test(f));
+    const args = codeFiles.length > 0
+      ? ['show', '--stat', '--patch', req.commitSha, '--', ...codeFiles.slice(0, 6)]
+      : ['show', '--stat', req.commitSha];
+    const res = await runCommandAsync('git', args, { cwd, timeoutMs: 15_000 });
+    if (res.ok && res.stdout.trim()) return res.stdout.trim();
+  }
+  return '（该轮暂无可展示的代码 Diff）';
+}
+
 function buildHelpText(): string {
   return [
     '🤖 MarketPlayer 手机控制面指令速查：',
-    '- `/req <需求描述>`：下发研发需求，自动跑完 Dual-Loop + 测试 + PR 并回推审批卡片',
-    '- `/reqs`：查看近期需求与 PR 状态',
+    '- `/req <需求描述>`：下发研发/优化目标，自动跑完编码验证并按「先说结果 → 改了什么代码 → 推荐下一步」推送卡片',
+    '- `/summary`（或 `/汇总`）：查看累计迭代进度、各轮结果与指标演进汇总',
+    '- `/reqs`：查看近期需求列表',
+    '- `/detail <reqId>`：查看某轮完整实验报告',
     '- `/status`：查看全部定时任务开关与健康度（交互卡片）',
     '- `/digest`：立即拉取 3 分钟总控早报',
     '- `/focus [本周方向]`：查看或切换本周迭代方向锁',
     '- `/pause <任务ID>` / `/resume <任务ID>` / `/run <任务ID>`：启停或触发任务',
     '- `/stop`：一键紧急暂停非生命线自动化（保留实盘订单恢复与止损告警）',
-    '- `/sync-issues`：立即同步 GitHub Issues (mp-req) 与 PR 合入状态',
-    '- `/detail <reqId|cardId>`：查看变更详情与验证证据',
     '',
     '⛔ 安全红线：飞书端严禁直接下实盘单或修改 Tier 3 风控/鉴权配置。',
   ].join('\n');
@@ -350,7 +396,11 @@ export async function handleFeishuGovernanceCardAction(
   }
 
   const payload = verified.payload;
-  const isReadOnlyAction = payload.actionType === 'req_view_report' || payload.actionType === 'show_status';
+  const isReadOnlyAction =
+    payload.actionType === 'req_view_report' ||
+    payload.actionType === 'req_view_code' ||
+    payload.actionType === 'show_summary' ||
+    payload.actionType === 'show_status';
   const idempotencyKey = `feishu:${payload.actionId}:${payload.actionType}`;
 
   if (!isReadOnlyAction) {
@@ -384,6 +434,57 @@ export async function handleFeishuGovernanceCardAction(
         const fullCard = buildRequirementFullReportCard(currentJob, fullMd);
         await sendMessageToUser(openId, { card: fullCard });
         return { toast: '📄 已发送完整分析报告到聊天窗口' };
+      }
+      case 'req_view_code': {
+        const currentJob = await getRequirementJob(payload.targetId);
+        if (!currentJob) {
+          return { toast: `❓ 未找到需求 ${payload.targetId}` };
+        }
+        const diffText = await loadRequirementCodeDiffText(currentJob, cwd);
+        const whatChanged = (currentJob.verification as { whatChanged?: RequirementCodeChangeItem[] } | undefined)?.whatChanged;
+        const codeCard = buildRequirementCodeDiffCard(currentJob, diffText, whatChanged);
+        await sendMessageToUser(openId, { card: codeCard });
+        return { toast: '💻 已发送代码改动明细到聊天窗口' };
+      }
+      case 'show_summary': {
+        const [jobs, focus] = await Promise.all([
+          listRequirementJobs({ limit: 15 }),
+          getCurrentFocus(),
+        ]);
+        const summaryCard = buildIterationSummaryCard({ jobs, focus });
+        await sendMessageToUser(openId, { card: summaryCard });
+        return { toast: '📚 已发送累计迭代汇总' };
+      }
+      case 'req_next_step': {
+        const currentJob = await getRequirementJob(payload.targetId);
+        if (!currentJob) {
+          await finalizeRemoteCommand(idempotencyKey, 'rejected', undefined, 'NOT_FOUND');
+          return { toast: `❓ 未找到上一轮需求 ${payload.targetId}` };
+        }
+        const idx = Number(payload.extra?.stepIndex ?? '0');
+        const nextSteps = (currentJob.verification as { nextSteps?: RequirementNextStepItem[] } | undefined)?.nextSteps ?? [];
+        const chosen = nextSteps[idx];
+        if (!chosen) {
+          await finalizeRemoteCommand(idempotencyKey, 'rejected', undefined, 'STEP_NOT_FOUND');
+          return { toast: '⚠️ 未找到对应的下一步推荐方案' };
+        }
+        const nextJob = await requirementPipeline.submitRequirement({
+          title: `${chosen.title}（承接 ${currentJob.id}）`,
+          description: [
+            `承接上一轮 [${currentJob.id}]「${currentJob.title}」的结论继续迭代。`,
+            `上一轮结论：${currentJob.resultSummary ?? ''}`,
+            '',
+            `本轮执行方向（${chosen.title}）：`,
+            chosen.prompt,
+          ].join('\n'),
+          source: 'feishu',
+          requester: openId,
+          subsystem: currentJob.subsystem,
+          feishuChatId: currentJob.feishuChatId ?? undefined,
+        });
+        await sendMessageToUser(openId, { card: buildRequirementApprovalCard(nextJob) });
+        toast = `🚀 已启动下一轮：${chosen.title}`;
+        break;
       }
       case 'req_approve_merge': {
         const currentJob = await getRequirementJob(payload.targetId);

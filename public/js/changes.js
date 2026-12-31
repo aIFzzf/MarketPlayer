@@ -139,6 +139,44 @@
     await loadOverview();
   }
 
+  async function toggleRequirementArtifact(jobId, mode, container) {
+    if (container.dataset.mode === mode && !container.hidden) {
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    container.dataset.mode = mode;
+    container.textContent = '正在加载真实代码与汇总…';
+    const res = await apiFetch(`/api/governance/requirements/${encodeURIComponent(jobId)}/artifacts`);
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      container.textContent = body.error || '加载失败';
+      return;
+    }
+    container.textContent = mode === 'code'
+      ? (body.codeDiff || '（该轮无代码 Diff）')
+      : (body.reportMarkdown || '（暂无完整报告）');
+  }
+
+  async function launchNextStep(parentJob, step) {
+    if (!window.confirm(`确认按推荐方案「${step.title}」发起下一轮迭代？\n\n${step.rationale || ''}`)) return;
+    const res = await apiFetch('/api/governance/requirements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: `${step.title}（承接 ${parentJob.id}）`,
+        description: step.prompt || `${step.title}：${step.rationale || ''}`,
+        subsystem: parentJob.subsystem,
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(body.error || '发起下一轮失败');
+      return;
+    }
+    await loadOverview();
+  }
+
   function renderRequirements(list) {
     reqList.innerHTML = '';
     reqCount.textContent = String(list.length);
@@ -146,6 +184,12 @@
       reqList.appendChild(el('p', 'muted', '暂无需求记录。可在上方提交、在飞书发 `/req 需求`，或在 GitHub 提带 `mp-req` 标签的 Issue。'));
       return;
     }
+    const mergedN = list.filter(j => j.status === 'merged').length;
+    const waitingN = list.filter(j => j.status === 'awaiting_approval').length;
+    const rejectedN = list.filter(j => ['rejected', 'failed', 'preflight_blocked'].includes(j.status)).length;
+    reqList.appendChild(
+      el('div', 'item-meta', `📚 累计汇总：共 ${list.length} 轮 ｜ 🚀 已合入 ${mergedN} ｜ ⏳ 待拍板 ${waitingN} ｜ 🔬 驳回/未采纳 ${rejectedN}`),
+    );
     for (const job of list.slice(0, 12)) {
       const sev = job.status === 'merged' ? 'ok'
         : job.status === 'failed' || job.status === 'preflight_blocked' || job.status === 'rejected' ? 'red'
@@ -153,18 +197,38 @@
       const card = el('div', `item-card sev-${sev}`);
       card.appendChild(el('div', 'item-title', `[${job.status} · T${job.estimatedTier}] ${job.title}`));
       card.appendChild(el('div', 'item-meta', `ID: ${job.id} ｜ 来源: ${job.source} (${job.requester}) ｜ 子系统: ${job.subsystem}`));
-      if (job.resultSummary) card.appendChild(el('div', 'item-meta', `🎯 结论: ${job.resultSummary}`));
+      if (job.resultSummary) card.appendChild(el('div', 'item-meta', `1️⃣ 结果: ${job.resultSummary}`));
       const metrics = Array.isArray(job.verification?.beforeAfterMetrics) ? job.verification.beforeAfterMetrics : [];
       if (metrics.length > 0) {
         card.appendChild(el('div', 'item-meta', `📊 指标: ${metrics.slice(0, 3).join(' ｜ ')}`));
       }
-      const issues = Array.isArray(job.verification?.openIssues) ? job.verification.openIssues : [];
-      if (issues.length > 0) {
-        card.appendChild(el('div', 'item-meta', `⚠️ 建议/风险: ${issues.slice(0, 2).join('；')}`));
+      const whatChanged = Array.isArray(job.verification?.whatChanged) ? job.verification.whatChanged : [];
+      if (whatChanged.length > 0) {
+        card.appendChild(el('div', 'item-meta', `2️⃣ 改了什么: ${whatChanged.slice(0, 3).map(c => `[${c.action}] ${c.file}: ${c.detail}`).join(' ； ')}`));
+      }
+      const nextSteps = Array.isArray(job.verification?.nextSteps) ? job.verification.nextSteps : [];
+      if (nextSteps.length > 0) {
+        card.appendChild(el('div', 'item-meta', `3️⃣ 下一步推荐: ${nextSteps.map((s, i) => `${i + 1}.${s.title}`).join(' ｜ ')}`));
       }
       if (job.errorMessage) card.appendChild(el('div', 'item-meta', `提示: ${job.errorMessage}`));
 
+      const artifactBox = document.createElement('pre');
+      artifactBox.className = 'artifact-preview';
+      artifactBox.hidden = true;
+      artifactBox.style.cssText = 'white-space:pre-wrap;max-height:360px;overflow:auto;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px;font-size:12px;margin-top:8px;';
+
       const actions = el('div', 'action-row');
+      const codeBtn = el('button', 'btn', '💻 查看代码改动');
+      codeBtn.addEventListener('click', () => void toggleRequirementArtifact(job.id, 'code', artifactBox));
+      const repBtn = el('button', 'btn', '📄 完整报告');
+      repBtn.addEventListener('click', () => void toggleRequirementArtifact(job.id, 'report', artifactBox));
+      actions.append(codeBtn, repBtn);
+
+      for (const step of nextSteps.slice(0, 2)) {
+        const nextBtn = el('button', 'btn', `🚀 ${step.title}`);
+        nextBtn.addEventListener('click', () => void launchNextStep(job, step));
+        actions.appendChild(nextBtn);
+      }
       if (job.githubPrUrl && /^https?:\/\//i.test(job.githubPrUrl)) {
         const a = el('a', 'btn', `🔗 PR #${job.githubPrNumber || ''}`);
         a.href = job.githubPrUrl;
@@ -184,7 +248,8 @@
         rbBtn.addEventListener('click', () => void reqAction(job.id, 'rollback'));
         actions.appendChild(rbBtn);
       }
-      if (actions.children.length > 0) card.appendChild(actions);
+      card.appendChild(actions);
+      card.appendChild(artifactBox);
       reqList.appendChild(card);
     }
   }

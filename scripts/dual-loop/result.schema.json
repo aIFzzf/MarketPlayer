@@ -5,11 +5,13 @@
   "required": [
     "status",
     "summary",
+    "what_changed",
     "commands_run",
     "files_modified",
     "artifacts",
     "metrics",
     "open_issues",
+    "next_steps",
     "verification",
     "ready_for_review",
     "did_commit_or_push"
@@ -21,6 +23,19 @@
     },
     "summary": {
       "type": "string"
+    },
+    "what_changed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "action", "detail"],
+        "properties": {
+          "file": { "type": "string" },
+          "action": { "type": "string" },
+          "detail": { "type": "string" }
+        }
+      }
     },
     "commands_run": {
       "type": "array",
@@ -59,6 +74,19 @@
     "open_issues": {
       "type": "array",
       "items": { "type": "string" }
+    },
+    "next_steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "rationale", "prompt"],
+        "properties": {
+          "title": { "type": "string" },
+          "rationale": { "type": "string" },
+          "prompt": { "type": "string" }
+        }
+      }
     },
     "verification": {
       "type": "string"

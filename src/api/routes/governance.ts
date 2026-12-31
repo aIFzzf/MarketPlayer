@@ -1,7 +1,10 @@
+import { existsSync, readFileSync } from 'fs';
+import path from 'path';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { requireAdmin, requireTradingAuth, type AuthPayload } from '../auth';
 import {
+  getRequirementJob,
   isGlobalEmergencyPaused,
   listAuditDecisions,
   listAutomationRuns,
@@ -9,6 +12,7 @@ import {
   recordAuditDecision,
   upsertAutomationRun,
 } from '../../services/governance/control-plane-store';
+import { runCommandAsync } from '../../services/governance/github-cli';
 import { buildDailyDigest, buildWeeklyRoiReview } from '../../services/governance/digest';
 import {
   evaluateDirectionAlignment,
@@ -384,6 +388,60 @@ export function createGovernanceRouter(getCwd: () => string = () => process.cwd(
       autoExecute: body.autoExecute,
     });
     res.status(201).json({ requirement: job });
+  }));
+
+  govRouter.get('/requirements/:id/artifacts', wrap(async (req, res) => {
+    const cwd = getCwd();
+    const { id } = requirementIdParam.parse(req.params);
+    const job = await getRequirementJob(id);
+    if (!job) {
+      res.status(404).json({ error: `Requirement not found: ${id}` });
+      return;
+    }
+    const v = (job.verification ?? {}) as {
+      reportFilePath?: string | null;
+      reportExcerpt?: string | null;
+      codeDiffPath?: string | null;
+      codeDiffExcerpt?: string | null;
+      files?: string[];
+      whatChanged?: unknown[];
+      nextSteps?: unknown[];
+    };
+
+    let reportMarkdown = v.reportExcerpt || job.resultSummary || '';
+    const repPath = v.reportFilePath || path.join(cwd, 'reports', 'control-plane', 'requirement-reports', `${job.id}.md`);
+    if (existsSync(repPath)) {
+      try {
+        reportMarkdown = readFileSync(repPath, 'utf8');
+      } catch {
+        // fallback to excerpt
+      }
+    }
+
+    let codeDiff = v.codeDiffExcerpt || '';
+    const diffPath = v.codeDiffPath || path.join(cwd, 'reports', 'control-plane', 'requirement-reports', `${job.id}.diff`);
+    if (existsSync(diffPath)) {
+      try {
+        codeDiff = readFileSync(diffPath, 'utf8');
+      } catch {
+        // fallback
+      }
+    } else if (!codeDiff && job.commitSha && /^[0-9a-f]{7,40}$/i.test(job.commitSha)) {
+      const codeFiles = (v.files ?? []).filter(f => /\.(ts|tsx|js|jsx|mjs|cjs|py|html|css|sql|sh)$/i.test(f));
+      const args = codeFiles.length > 0
+        ? ['show', '--stat', '--patch', job.commitSha, '--', ...codeFiles.slice(0, 8)]
+        : ['show', '--stat', job.commitSha];
+      const gitRes = await runCommandAsync('git', args, { cwd, timeoutMs: 15_000 });
+      if (gitRes.ok) codeDiff = gitRes.stdout;
+    }
+
+    res.json({
+      job,
+      reportMarkdown,
+      codeDiff,
+      whatChanged: v.whatChanged ?? [],
+      nextSteps: v.nextSteps ?? [],
+    });
   }));
 
   govRouter.post('/requirements/:id/approve-merge', wrap(async (req, res) => {
