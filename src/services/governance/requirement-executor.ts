@@ -4,6 +4,7 @@ import path from 'path';
 import { runCommandAsync } from './github-cli';
 import { countFileLines } from './ledger';
 import { classifyPathTier } from './policy';
+import { harvestWorktreeReport, type RequirementReportData } from './requirement-report';
 import type { ChangeTier, RequirementJob } from './types';
 
 export interface RequirementExecutionOutcome {
@@ -27,6 +28,7 @@ export interface RequirementExecutionOutcome {
   githubPrNumber?: number;
   githubPrUrl?: string;
   errorMessage?: string;
+  reportData?: RequirementReportData;
 }
 
 export type RequirementExecutor = (
@@ -211,6 +213,11 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
       '- 严禁修改任何 Tier 3 红线文件（实盘交易、风控引擎、券商适配、鉴权、治理门禁、DB 迁移、PRINCIPLES/GOALS/AUTOMATION_REGISTRY）',
       '- 严禁直接执行 git commit 或 git push',
       '- 完成后必须运行 `npx tsc --noEmit` 与相关 Jest 单元测试并报告真实结果',
+      '',
+      '手机端汇报格式要求（非常重要，最终结果会直接推送到用户手机飞书）：',
+      '- JSON `summary` 必须用通俗中文在 2~4 句话内写清：【结论：是否达标/完成了什么】+【本轮具体改了什么算法或代码】+【关键前后数据对比】',
+      '- JSON `metrics` 必须填写至少 2 条真实量化前后对比指标（如全期年化、最大回撤、夏普、留出段收益、测试通过数等），每条含 `name`、`value`、`note`',
+      '- JSON `open_issues` 必须用中文写清风险边界、未达标原因及下一轮建议迭代方向',
     ].join('\n');
 
     const roundRes = await runCommandAsync(
@@ -276,10 +283,23 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
 
     const tscRes = await runCommandAsync('npx', ['tsc', '--noEmit'], { cwd: worktreePath, timeoutMs: 120_000 });
     const verificationPassed = tscRes.ok;
-    const verification = [`npx tsc --noEmit: ${verificationPassed ? 'PASS' : 'FAIL'}`];
+
+    // Harvest Codex structured results, metrics, and report Markdown BEFORE worktree cleanup
+    const reportData = harvestWorktreeReport({
+      worktreePath,
+      hostCwd: cwd,
+      jobId: job.id,
+      jobTitle: job.title,
+      runId,
+      changedFiles,
+      linesAdded,
+      linesDeleted,
+      tscPassed: verificationPassed,
+    });
+    const verification = [...reportData.verificationHighlights];
 
     if (changedFiles.length > 0) {
-      const reviewRes = await runCommandAsync(
+      await runCommandAsync(
         'node',
         [
           cliPath,
@@ -287,15 +307,12 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
           '--cwd', worktreePath,
           '--run-id', runId,
           '--verdict', verificationPassed ? 'approved' : 'changes_requested',
-          '--summary', verificationPassed
-            ? `Automated control-plane verification passed (${changedFiles.length} files)`
-            : 'Automated tsc verification failed',
+          '--summary', reportData.headline.slice(0, 240),
           '--command', 'npx tsc --noEmit',
           '--evidence', `tsc=${verificationPassed ? 'PASS' : 'FAIL'}; files=${changedFiles.length}`,
         ],
         { cwd: worktreePath, timeoutMs: 30_000 },
       );
-      verification.push(`dual-loop review: ${reviewRes.ok ? 'RECORDED' : 'SKIPPED'}`);
     }
 
     let commitSha: string | undefined;
@@ -323,7 +340,6 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
           { cwd: worktreePath, timeoutMs: 30_000 },
         );
         pushedToRemote = pushRes.ok;
-        verification.push(`git push origin ${branchName}: ${pushedToRemote ? 'OK' : 'LOCAL_ONLY'}`);
       }
     }
 
@@ -337,16 +353,16 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
       lineCountsByFile,
       commitSha,
       pushedToRemote,
-      summary:
-        changedFiles.length > 0
-          ? `已完成需求「${job.title}」，改动 ${changedFiles.length} 个文件 (+${linesAdded}/-${linesDeleted})`
-          : '执行完成但未产生代码改动（可能无需修改或需补充说明）',
-      beforeAfterMetrics: [
-        `requirement_status: queued -> awaiting_approval (files=${changedFiles.length}, tsc=${verificationPassed ? 'pass' : 'fail'})`,
-      ],
+      summary: reportData.headline,
+      beforeAfterMetrics: reportData.beforeAfterMetrics,
       verification,
       verificationPassed,
+      tokenInput: reportData.tokenInput,
+      tokenCachedInput: reportData.tokenCachedInput,
+      tokenOutput: reportData.tokenOutput,
+      tokenCostUsd: reportData.tokenCostUsd,
       errorMessage: verificationPassed ? undefined : (tscRes.stderr || tscRes.stdout || 'tsc failed').slice(0, 400),
+      reportData,
     };
   } finally {
     await cleanupWorktree();

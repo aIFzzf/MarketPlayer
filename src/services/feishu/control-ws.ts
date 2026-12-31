@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'fs';
+import path from 'path';
 import * as lark from '@larksuiteoapi/node-sdk';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
@@ -6,6 +8,7 @@ import {
   buildDailyBriefCard,
   buildFocusPreviewCard,
   buildRequirementApprovalCard,
+  buildRequirementFullReportCard,
   buildStatusControlCard,
   verifyGovernanceAction,
 } from './control-cards';
@@ -256,7 +259,8 @@ export async function handleFeishuControlTextMessage(params: {
     const target = detailMatch[1];
     const req = await getRequirementJob(target);
     if (req) {
-      return { card: buildRequirementApprovalCard(req) };
+      const fullMd = loadRequirementFullReportMarkdown(req, cwd);
+      return { card: buildRequirementFullReportCard(req, fullMd) };
     }
     const cards = listChangeCards(cwd);
     const card = cards.find(c => c.id === target || `${c.date}/${c.id}` === target);
@@ -276,6 +280,38 @@ export async function handleFeishuControlTextMessage(params: {
   }
 
   return { text: buildHelpText() };
+}
+
+function loadRequirementFullReportMarkdown(
+  req: { id: string; title: string; resultSummary?: string | null; description: string; verification?: Record<string, unknown> },
+  cwd: string,
+): string {
+  const v = (req.verification ?? {}) as { reportFilePath?: string | null; reportExcerpt?: string | null; beforeAfterMetrics?: string[]; openIssues?: string[] };
+  const candidates = [
+    v.reportFilePath,
+    path.join(cwd, 'reports', 'control-plane', 'requirement-reports', `${req.id}.md`),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const filePath of candidates) {
+    try {
+      if (existsSync(filePath)) {
+        const content = readFileSync(filePath, 'utf8').trim();
+        if (content) return content;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  if (v.reportExcerpt && v.reportExcerpt.trim()) return v.reportExcerpt.trim();
+
+  const parts = [`**核心结论**：${req.resultSummary || req.description}`];
+  if (Array.isArray(v.beforeAfterMetrics) && v.beforeAfterMetrics.length > 0) {
+    parts.push('', '**关键指标**', ...v.beforeAfterMetrics.map(m => `- ${m}`));
+  }
+  if (Array.isArray(v.openIssues) && v.openIssues.length > 0) {
+    parts.push('', '**风险与建议**', ...v.openIssues.map(i => `- ${i}`));
+  }
+  return parts.join('\n');
 }
 
 function buildHelpText(): string {
@@ -314,21 +350,24 @@ export async function handleFeishuGovernanceCardAction(
   }
 
   const payload = verified.payload;
+  const isReadOnlyAction = payload.actionType === 'req_view_report' || payload.actionType === 'show_status';
   const idempotencyKey = `feishu:${payload.actionId}:${payload.actionType}`;
 
-  const claim = await claimRemoteCommand({
-    idempotencyKey,
-    actionId: payload.actionId,
-    actionType: payload.actionType,
-    actor: openId,
-    channel: 'feishu_ws',
-    targetId: payload.targetId,
-    targetHash: payload.targetHash,
-    expiresAt: new Date(payload.expiresAt).toISOString(),
-  });
+  if (!isReadOnlyAction) {
+    const claim = await claimRemoteCommand({
+      idempotencyKey,
+      actionId: payload.actionId,
+      actionType: payload.actionType,
+      actor: openId,
+      channel: 'feishu_ws',
+      targetId: payload.targetId,
+      targetHash: payload.targetHash,
+      expiresAt: new Date(payload.expiresAt).toISOString(),
+    });
 
-  if (!claim.claimed) {
-    return { toast: `ℹ️ 该操作已处理过（状态：${claim.existing?.status ?? 'done'}），自动防重忽略` };
+    if (!claim.claimed) {
+      return { toast: `ℹ️ 该操作已处理过（状态：${claim.existing?.status ?? 'done'}），自动防重忽略` };
+    }
   }
 
   try {
@@ -336,6 +375,16 @@ export async function handleFeishuGovernanceCardAction(
     let toast = '✅ 操作成功';
 
     switch (payload.actionType) {
+      case 'req_view_report': {
+        const currentJob = await getRequirementJob(payload.targetId);
+        if (!currentJob) {
+          return { toast: `❓ 未找到需求 ${payload.targetId}` };
+        }
+        const fullMd = loadRequirementFullReportMarkdown(currentJob, cwd);
+        const fullCard = buildRequirementFullReportCard(currentJob, fullMd);
+        await sendMessageToUser(openId, { card: fullCard });
+        return { toast: '📄 已发送完整分析报告到聊天窗口' };
+      }
       case 'req_approve_merge': {
         const currentJob = await getRequirementJob(payload.targetId);
         if (!currentJob) {
@@ -455,14 +504,18 @@ export async function handleFeishuGovernanceCardAction(
         toast = `⚠️ 未知控制面动作：${payload.actionType}`;
     }
 
-    await finalizeRemoteCommand(idempotencyKey, 'succeeded', { toast });
+    if (!isReadOnlyAction) {
+      await finalizeRemoteCommand(idempotencyKey, 'succeeded', { toast });
+    }
     if (resultCard && eventData.open_message_id) {
       await updateMessage(eventData.open_message_id, resultCard).catch(() => {});
     }
     return { toast, card: resultCard };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    await finalizeRemoteCommand(idempotencyKey, 'failed', undefined, msg);
+    if (!isReadOnlyAction) {
+      await finalizeRemoteCommand(idempotencyKey, 'failed', undefined, msg);
+    }
     return { toast: `❌ 执行失败：${msg.slice(0, 120)}` };
   }
 }

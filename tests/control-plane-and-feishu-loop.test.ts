@@ -41,9 +41,15 @@ import { query, queryOne } from '../src/db/postgres';
 import { redisClient } from '../src/db/redis';
 import {
   buildDailyBriefCard,
+  buildRequirementApprovalCard,
   signGovernanceAction,
   verifyGovernanceAction,
 } from '../src/services/feishu/control-cards';
+import {
+  classifyChangedFilesForReport,
+  formatMarkdownForFeishu,
+  harvestWorktreeReport,
+} from '../src/services/governance/requirement-report';
 import {
   dispatchFeishuWsCardAction,
   dispatchFeishuWsTextMessage,
@@ -929,5 +935,118 @@ describe('Requirement-to-PR Closed Loop, GitHub Issue/PR Sync & Feishu WS Mobile
 
     jest.mocked(queryOne).mockResolvedValueOnce({ decisionId: 'dec-camel-2' });
     expect(await verifyDecisionIdExists('dec-camel-2')).toBe(true);
+  });
+
+  test('harvests Codex structured metrics & README tables into clear Feishu report cards and supports req_view_report', async () => {
+    const wt = mkdtempSync(path.join(os.tmpdir(), 'mp-report-wt-'));
+    try {
+      mkdirSync(path.join(wt, 'reports/dual-loop/runs/req-demo/rounds/round-01'), { recursive: true });
+      mkdirSync(path.join(wt, 'reports/req-demo/round-01'), { recursive: true });
+      mkdirSync(path.join(wt, 'experiments/long-term-gold'), { recursive: true });
+
+      writeFileSync(
+        path.join(wt, 'reports/dual-loop/runs/req-demo/run.json'),
+        JSON.stringify({
+          model: 'gpt-6.3-astra',
+          rounds: [
+            {
+              durationMs: 615000,
+              usage: { input_tokens: 100000, cached_input_tokens: 80000, output_tokens: 4000 },
+              structuredResult: {
+                status: 'done',
+                summary: '不采用动态黄金规则，全期年化 9.38% 低于基准 9.55%。',
+                metrics: [
+                  { name: '全期净年化', value: '9.55% -> 9.38%', note: '距 10% 目标差 0.62%' },
+                  { name: '最大回撤', value: '13.69% -> 13.50%', note: '收窄 0.20%' },
+                ],
+                open_issues: ['四项压力测试均未跑赢基准，建议改用多资产动量轮动方案'],
+                commands_run: [{ command: 'npx jest experiments/long-term-gold/replay.test.ts', exit_code: 0, purpose: '独立回测单元测试' }],
+              },
+            },
+          ],
+        }),
+      );
+      writeFileSync(
+        path.join(wt, 'reports/req-demo/round-01/README.md'),
+        [
+          '# 长线组合动态黄金回测',
+          '',
+          '**Reject｜本轮不采用动态黄金规则。** 2007–2026 扣除成本后年化 9.38%，低于基准 9.55%。',
+          '',
+          '| 组合 | 全期年化 | 最大回撤 |',
+          '|---|---:|---:|',
+          '| 平衡基准 | 9.55% | 13.69% |',
+          '| 动态黄金 | 9.38% | 13.50% |',
+        ].join('\n'),
+      );
+
+      const harvested = harvestWorktreeReport({
+        worktreePath: wt,
+        hostCwd: tmpDir,
+        jobId: 'req-demo',
+        jobTitle: '长线量化年化10%优化',
+        runId: 'req-demo',
+        changedFiles: [
+          'experiments/long-term-gold/replay.ts',
+          'experiments/long-term-gold/replay.test.ts',
+          'reports/req-demo/round-01/README.md',
+          'reports/req-demo/round-01/daily.csv',
+          'reports/req-demo/round-01/protocol.sha256',
+        ],
+        linesAdded: 520,
+        linesDeleted: 0,
+        tscPassed: true,
+      });
+
+      expect(harvested.headline).toContain('不采用动态黄金规则');
+      expect(harvested.metrics).toHaveLength(2);
+      expect(harvested.fileGroups.experiments).toEqual(['experiments/long-term-gold/replay.ts']);
+      expect(harvested.fileGroups.tests).toEqual(['experiments/long-term-gold/replay.test.ts']);
+      expect(harvested.fileGroups.hiddenNoiseCount).toBe(2);
+      expect(harvested.reportExcerpt).toContain('**平衡基准**：全期年化 9.55% ｜ 最大回撤 13.69%');
+
+      const groups = classifyChangedFilesForReport(['src/a.ts', 'reports/x/y.sha256']);
+      expect(groups.prod).toEqual(['src/a.ts']);
+      expect(groups.hiddenNoiseCount).toBe(1);
+      expect(formatMarkdownForFeishu('| A | B |\n|---|---|\n| Row1 | 10% |')).toContain('- **Row1**：B 10%');
+
+      const card = buildRequirementApprovalCard({
+        id: 'req-demo',
+        title: '长线量化年化10%优化',
+        description: '目标年化10%',
+        source: 'feishu',
+        requester: 'ou_owner_boss',
+        subsystem: 'quant',
+        estimatedTier: 0,
+        status: 'awaiting_approval',
+        allowedPaths: ['experiments/**'],
+        acceptanceCriteria: [],
+        resultSummary: harvested.headline,
+        verification: {
+          passed: true,
+          checks: harvested.verificationHighlights,
+          beforeAfterMetrics: harvested.beforeAfterMetrics,
+          metrics: harvested.metrics,
+          fileGroups: harvested.fileGroups,
+          openIssues: harvested.openIssues,
+          reportExcerpt: harvested.reportExcerpt,
+          reportFilePath: harvested.reportFilePath,
+          durationSec: harvested.durationSec,
+          tokenCostUsd: harvested.tokenCostUsd,
+          linesAdded: 520,
+          linesDeleted: 0,
+        },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      const json = JSON.stringify(card);
+      expect(json).toContain('🎯 核心结论');
+      expect(json).toContain('9.55% -> 9.38%');
+      expect(json).toContain('展开完整报告');
+      expect(json).toContain('另有 2 个中间数据/校验文件已折叠');
+      expect(json).not.toContain('requirement_status: queued');
+    } finally {
+      rmSync(wt, { recursive: true, force: true });
+    }
   });
 });

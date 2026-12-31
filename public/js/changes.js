@@ -153,7 +153,15 @@
       const card = el('div', `item-card sev-${sev}`);
       card.appendChild(el('div', 'item-title', `[${job.status} · T${job.estimatedTier}] ${job.title}`));
       card.appendChild(el('div', 'item-meta', `ID: ${job.id} ｜ 来源: ${job.source} (${job.requester}) ｜ 子系统: ${job.subsystem}`));
-      if (job.resultSummary) card.appendChild(el('div', 'item-meta', `摘要: ${job.resultSummary}`));
+      if (job.resultSummary) card.appendChild(el('div', 'item-meta', `🎯 结论: ${job.resultSummary}`));
+      const metrics = Array.isArray(job.verification?.beforeAfterMetrics) ? job.verification.beforeAfterMetrics : [];
+      if (metrics.length > 0) {
+        card.appendChild(el('div', 'item-meta', `📊 指标: ${metrics.slice(0, 3).join(' ｜ ')}`));
+      }
+      const issues = Array.isArray(job.verification?.openIssues) ? job.verification.openIssues : [];
+      if (issues.length > 0) {
+        card.appendChild(el('div', 'item-meta', `⚠️ 建议/风险: ${issues.slice(0, 2).join('；')}`));
+      }
       if (job.errorMessage) card.appendChild(el('div', 'item-meta', `提示: ${job.errorMessage}`));
 
       const actions = el('div', 'action-row');

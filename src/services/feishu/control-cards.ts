@@ -1,5 +1,11 @@
 import crypto from 'crypto';
 import { config } from '../../config';
+import {
+  classifyChangedFilesForReport,
+  formatMarkdownForFeishu,
+  type RequirementFileGroups,
+  type RequirementMetricItem,
+} from '../governance/requirement-report';
 import type {
   AutomationRunRecord,
   ChangeCard,
@@ -265,31 +271,189 @@ export function buildDailyBriefCard(params: {
   };
 }
 
-/** 需求闭环完成后的手机一键审批卡片（附 PR 链接、验证摘要、批准合入/驳回/回滚按钮） */
+interface StoredRequirementVerification {
+  passed?: boolean;
+  checks?: string[];
+  files?: string[];
+  linesAdded?: number;
+  linesDeleted?: number;
+  beforeAfterMetrics?: string[];
+  codexStatus?: string | null;
+  metrics?: RequirementMetricItem[];
+  keyFindings?: string[];
+  fileGroups?: RequirementFileGroups | null;
+  openIssues?: string[];
+  reportExcerpt?: string | null;
+  reportFilePath?: string | null;
+  durationSec?: number;
+  tokenCostUsd?: number | null;
+}
+
+function formatFileGroupsForCard(
+  groups: RequirementFileGroups | null | undefined,
+  fallbackFiles: string[],
+  linesAdded?: number,
+  linesDeleted?: number,
+): string[] {
+  const g = groups ?? (fallbackFiles.length > 0 ? classifyChangedFilesForReport(fallbackFiles) : null);
+  if (!g) return [];
+  const rows: string[] = [];
+  const addRow = (icon: string, label: string, list: string[]) => {
+    if (list.length === 0) return;
+    const shown = list.slice(0, 3).map(f => `\`${f}\``).join('、');
+    const more = list.length > 3 ? ` 等 ${list.length} 个` : '';
+    rows.push(`- ${icon} **${label}**（${list.length}）：${shown}${more}`);
+  };
+  addRow('💻', '生产代码', g.prod);
+  addRow('🧪', '实验/回测代码', g.experiments);
+  addRow('✅', '单元测试', g.tests);
+  addRow('📄', '分析报告', g.reports);
+  addRow('📦', '其他变更', g.other);
+  if (g.hiddenNoiseCount > 0 || linesAdded !== undefined) {
+    const statBits: string[] = [];
+    if (linesAdded !== undefined && linesDeleted !== undefined) {
+      statBits.push(`代码量 +${linesAdded}/-${linesDeleted}`);
+    }
+    if (g.hiddenNoiseCount > 0) {
+      statBits.push(`另有 ${g.hiddenNoiseCount} 个中间数据/校验文件已折叠`);
+    }
+    if (statBits.length > 0) rows.push(`- 📎 ${statBits.join(' ｜ ')}`);
+  }
+  return rows;
+}
+
+/** 需求闭环完成后的手机决策汇报卡片（一眼看清：结论 + 前后量化指标 + 实际迭代内容 + 风险/下一步 + 一键展开完整报告） */
 export function buildRequirementApprovalCard(
   job: RequirementJob,
   card?: ChangeCard | null,
 ): Record<string, unknown> {
+  const isQueued = job.status === 'queued' || job.status === 'running' || job.status === 'verifying';
   const isMerged = job.status === 'merged';
   const isBlocked = job.status === 'preflight_blocked' || job.status === 'failed' || job.status === 'rejected';
-  const template = isMerged ? 'green' : isBlocked ? 'red' : 'blue';
-  const badge = isMerged ? '🚀 已合入' : job.status === 'rolled_back' ? '↩️ 已回滚' : isBlocked ? '⛔ 已拦截/失败' : '✅ 待你拍板合入';
+  const v = (job.verification ?? {}) as StoredRequirementVerification;
 
-  const checks = Array.isArray((job.verification as { checks?: string[] })?.checks)
-    ? ((job.verification as { checks: string[] }).checks)
-    : (card?.verification ?? []);
+  const isNegativeConclusion = /^reject|不采用|未达标|未通过/i.test(job.resultSummary ?? '');
+  const template = isMerged
+    ? 'green'
+    : isBlocked
+      ? 'red'
+      : isQueued
+        ? 'indigo'
+        : isNegativeConclusion
+          ? 'orange'
+          : 'blue';
+  const badge = isMerged
+    ? '🚀 已合入'
+    : job.status === 'rolled_back'
+      ? '↩️ 已回滚'
+      : job.status === 'rejected'
+        ? '❌ 已驳回'
+        : job.status === 'preflight_blocked'
+          ? '⛔ 门禁拦截'
+          : job.status === 'failed'
+            ? '❌ 执行失败'
+            : isQueued
+              ? '⏳ 执行中'
+              : isNegativeConclusion
+                ? '🔬 调研结论 · 待拍板'
+                : '✅ 验证通过 · 待拍板';
 
-  const bodyLines = [
-    `**需求 ID**：\`${job.id}\` ｜ **状态**：${badge} ｜ **Tier**：\`T${job.estimatedTier}\``,
-    `**标题**：${job.title}`,
-    `**来源**：\`${job.source}\`${job.githubIssueUrl ? ` · [Issue #${job.githubIssueNumber}](${job.githubIssueUrl})` : ''}${job.githubPrUrl ? ` · [PR #${job.githubPrNumber}](${job.githubPrUrl})` : ''}`,
-    `**摘要**：${job.resultSummary ?? card?.summary ?? job.description.slice(0, 160)}`,
-    checks.length > 0 ? `**验证证据**：${checks.join('；')}` : '',
-    card ? `**改动文件**（+${card.linesAdded}/-${card.linesDeleted}）：${card.files.slice(0, 6).map(f => `\`${f}\``).join(', ')}` : '',
-    job.errorMessage ? `**提示/原因**：${job.errorMessage}` : '',
-  ].filter(Boolean);
+  const conclusion =
+    (job.resultSummary && job.resultSummary.trim()) ||
+    (card?.summary && card.summary.trim()) ||
+    job.description.slice(0, 220);
+
+  const metricBullets: string[] = [];
+  if (Array.isArray(v.metrics) && v.metrics.length > 0) {
+    for (const m of v.metrics.slice(0, 5)) {
+      metricBullets.push(`- **${m.name}**：\`${m.value}\`${m.note ? `（${m.note}）` : ''}`);
+    }
+  }
+  const beforeAfter = Array.isArray(v.beforeAfterMetrics) && v.beforeAfterMetrics.length > 0
+    ? v.beforeAfterMetrics
+    : (card?.beforeAfterMetrics ?? []);
+  for (const line of beforeAfter.slice(0, 5)) {
+    if (/^requirement_status:/i.test(line)) continue;
+    if (metricBullets.length >= 6) break;
+    if (!metricBullets.some(b => b.includes(line.slice(0, 24)))) {
+      metricBullets.push(`- ${line}`);
+    }
+  }
+
+  const allFiles = Array.isArray(v.files) && v.files.length > 0 ? v.files : (card?.files ?? []);
+  const fileRows = formatFileGroupsForCard(
+    v.fileGroups,
+    allFiles,
+    v.linesAdded ?? card?.linesAdded,
+    v.linesDeleted ?? card?.linesDeleted,
+  );
+
+  const checks = Array.isArray(v.checks) && v.checks.length > 0 ? v.checks : (card?.verification ?? []);
+  const openIssues = Array.isArray(v.openIssues) ? v.openIssues.slice(0, 3) : [];
+
+  const metaParts = [
+    `需求 \`${job.id}\``,
+    badge,
+    `子系统 \`${job.subsystem}\``,
+    `Tier \`T${job.estimatedTier}\``,
+  ];
+  if (v.durationSec && v.durationSec > 0) {
+    const mins = v.durationSec >= 60 ? `${(v.durationSec / 60).toFixed(1)}m` : `${v.durationSec}s`;
+    metaParts.push(`耗时 ${mins}`);
+  }
+  if (typeof v.tokenCostUsd === 'number' && v.tokenCostUsd > 0) {
+    metaParts.push(`AI ~$${v.tokenCostUsd.toFixed(2)}`);
+  }
+
+  const sections: string[] = [
+    metaParts.join(' ｜ '),
+    `**目标**：${job.title}`,
+    '',
+    `**🎯 核心结论**`,
+    conclusion,
+  ];
+
+  if (metricBullets.length > 0) {
+    sections.push('', `**📊 关键结果与前后对比**`, ...metricBullets);
+  }
+
+  if (fileRows.length > 0) {
+    sections.push('', `**🔧 本轮实际迭代内容**`, ...fileRows);
+  }
+
+  if (openIssues.length > 0) {
+    sections.push('', `**⚠️ 风险与下一轮建议**`, ...openIssues.map(item => `- ${item}`));
+  }
+
+  if (checks.length > 0) {
+    sections.push('', `**🛡 自动校验**：${checks.slice(0, 4).join(' ｜ ')}`);
+  }
+
+  if (job.githubIssueUrl || job.githubPrUrl) {
+    const links = [
+      job.githubIssueUrl ? `[Issue #${job.githubIssueNumber}](${job.githubIssueUrl})` : '',
+      job.githubPrUrl ? `[PR #${job.githubPrNumber}](${job.githubPrUrl})` : '',
+    ].filter(Boolean);
+    sections.push(`**🔗 关联链接**：${links.join(' · ')}`);
+  }
+
+  if (job.errorMessage) {
+    sections.push('', `**❗ 备注/原因**：${job.errorMessage}`);
+  }
 
   const actions: Array<Record<string, unknown>> = [];
+  if (!isQueued) {
+    actions.push({
+      tag: 'button',
+      type: 'default',
+      text: { tag: 'plain_text', content: '📄 展开完整报告' },
+      value: signGovernanceAction({
+        actionType: 'req_view_report',
+        targetId: job.id,
+        ttlMs: 7 * 24 * 60 * 60_000,
+      }),
+    });
+  }
   if (job.status === 'awaiting_approval' && job.estimatedTier < 3) {
     actions.push(
       {
@@ -344,21 +508,73 @@ export function buildRequirementApprovalCard(
   }
 
   const elements: Array<Record<string, unknown>> = [
-    { tag: 'div', text: { tag: 'lark_md', content: bodyLines.join('\n') } },
+    { tag: 'div', text: { tag: 'lark_md', content: sections.join('\n') } },
   ];
   if (actions.length > 0) {
     elements.push({ tag: 'hr' }, { tag: 'action', actions });
   }
   elements.push({
     tag: 'note',
-    elements: [{ tag: 'plain_text', content: `决策有效期 2 小时（分支变动自动作废）｜ Tier 3 永不开放手机直批` }],
+    elements: [
+      {
+        tag: 'plain_text',
+        content: `点「展开完整报告」或发 /detail ${job.id} 看详细数据与实验过程 ｜ 审批有效期 2 小时`,
+      },
+    ],
+  });
+
+  const headerPrefix = isQueued ? '📥 已接单' : isNegativeConclusion ? '🔬 迭代汇报' : '📊 迭代汇报';
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: 'plain_text', content: `${headerPrefix} · ${job.title.slice(0, 32)}` },
+      template,
+    },
+    elements,
+  };
+}
+
+/** 完整可读分析报告卡片（点击「展开完整报告」或发 /detail <reqId> 弹出） */
+export function buildRequirementFullReportCard(
+  job: RequirementJob,
+  fullReportMarkdown: string,
+  card?: ChangeCard | null,
+): Record<string, unknown> {
+  const formatted = formatMarkdownForFeishu(fullReportMarkdown, 3400);
+  const v = (job.verification ?? {}) as StoredRequirementVerification;
+  const allFiles = Array.isArray(v.files) && v.files.length > 0 ? v.files : (card?.files ?? []);
+  const fileRows = formatFileGroupsForCard(
+    v.fileGroups,
+    allFiles,
+    v.linesAdded ?? card?.linesAdded,
+    v.linesDeleted ?? card?.linesDeleted,
+  );
+
+  const elements: Array<Record<string, unknown>> = [
+    {
+      tag: 'div',
+      text: {
+        tag: 'lark_md',
+        content: `**需求 ID**：\`${job.id}\` ｜ **分支**：\`${job.branchName ?? '-'}\` ｜ **提交**：\`${job.commitSha ? job.commitSha.slice(0, 8) : '-'}\`\n\n${formatted}`,
+      },
+    },
+  ];
+  if (fileRows.length > 0) {
+    elements.push(
+      { tag: 'hr' },
+      { tag: 'div', text: { tag: 'lark_md', content: ['**📂 涉及改动清单**', ...fileRows].join('\n') } },
+    );
+  }
+  elements.push({
+    tag: 'note',
+    elements: [{ tag: 'plain_text', content: `发 /req <下一轮优化要求> 可直接基于本轮结论继续迭代` }],
   });
 
   return {
     config: { wide_screen_mode: true },
     header: {
-      title: { tag: 'plain_text', content: `🤖 需求闭环 · ${job.title.slice(0, 36)}` },
-      template,
+      title: { tag: 'plain_text', content: `📄 完整迭代报告 · ${job.id}` },
+      template: 'indigo',
     },
     elements,
   };
