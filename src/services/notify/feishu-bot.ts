@@ -6,30 +6,47 @@
 
 import { logger } from '../../utils/logger';
 
-const FEISHU_WEBHOOK = process.env.FEISHU_WEBHOOK || '';
-
 /**
  * 飞书消息类型
  */
 export type FeishuMsgType = 'text' | 'post' | 'interactive';
 
+function getFeishuWebhookUrl(): string {
+  return (process.env.FEISHU_WEBHOOK || '').trim();
+}
+
+async function isFeishuWebhookResponseOk(response: Response): Promise<boolean> {
+  if (!response.ok) return false;
+  if (typeof response.json === 'function') {
+    try {
+      const body = (await response.json()) as { code?: number; StatusCode?: number };
+      if (typeof body?.code === 'number' && body.code !== 0) return false;
+      if (typeof body?.StatusCode === 'number' && body.StatusCode !== 0) return false;
+    } catch {
+      // Treat non-JSON 200 response as ok
+    }
+  }
+  return true;
+}
+
 /**
  * 发送文本消息
  */
 export async function sendTextMessage(content: string): Promise<boolean> {
-  if (!FEISHU_WEBHOOK) {
+  const webhookUrl = getFeishuWebhookUrl();
+  if (!webhookUrl) {
     logger.warn('[Feishu] 未配置WEBHOOK');
     return false;
   }
-  
+
   try {
-    const response = await fetch(FEISHU_WEBHOOK, {
+    const response = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ msg_type: 'text', content: { text: content } }),
     });
-    
-    return response.ok;
+
+    return await isFeishuWebhookResponseOk(response);
   } catch (error) {
     logger.error('[Feishu] 发送失败:', error);
     return false;
@@ -40,23 +57,29 @@ export async function sendTextMessage(content: string): Promise<boolean> {
  * 发送富文本卡片
  */
 export async function sendCardMessage(title: string, content: string, color: string = 'blue'): Promise<boolean> {
+  const webhookUrl = getFeishuWebhookUrl();
+  if (!webhookUrl) {
+    logger.warn('[Feishu] 未配置WEBHOOK');
+    return false;
+  }
+
   const card = {
     config: { wide_screen_mode: true },
     elements: [
       { tag: 'div', text: { tag: 'lark_md', content: `**${title}**` } },
       { tag: 'div', text: { tag: 'lark_md', content } },
     ],
-    header: { title: { tag: 'plain_text', content: title }, color },
+    header: { title: { tag: 'plain_text', content: title }, template: color },
   };
-  
+
   try {
-    const response = await fetch(FEISHU_WEBHOOK, {
+    const response = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ msg_type: 'interactive', card: JSON.stringify(card) }),
+      body: JSON.stringify({ msg_type: 'interactive', card }),
     });
-    
-    return response.ok;
+
+    return await isFeishuWebhookResponseOk(response);
   } catch (error) {
     logger.error('[Feishu] 卡片发送失败:', error);
     return false;

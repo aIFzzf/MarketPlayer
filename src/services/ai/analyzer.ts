@@ -2,8 +2,8 @@ import { createHash } from 'crypto';
 import { config } from '../../config';
 import { logger } from '../../utils/logger';
 import { redisClient } from '../../db/redis';
-import { query } from '../../db/postgres';
 import { AIProviderFactory, AIProvider } from './base';
+import { isAICostBrakeActive, recordAICostAndCheckBrake } from './pricing';
 import { loadPrompt, renderPrompt } from './prompts';
 import { NewsItem, SignalResearch } from '../../models/signal';
 import { getMarketAnalysis } from '../market-data/analysis';
@@ -84,23 +84,26 @@ export interface SignalResult {
   takeProfitPct?: number;
 }
 
-// 检查并增加成本计数器
+// 检查并增加成本计数器（含小时级硬刹车检查）
 async function checkAndIncrementCostCounter(_callType: string): Promise<void> {
+  if (await isAICostBrakeActive()) {
+    throw new Error('Hourly AI cost brake is active');
+  }
   const today = new Date().toISOString().split('T')[0];
   const key = `ai:daily:calls:${today}`;
-  
+
   const count = await redisClient.get(key);
   const currentCount = count ? parseInt(count) : 0;
-  
+
   if (currentCount >= config.AI_DAILY_CALL_LIMIT) {
     throw new Error('Daily AI call limit reached');
   }
-  
+
   await redisClient.incr(key);
   await redisClient.expire(key, 86400); // 24小时过期
 }
 
-// 记录AI成本
+// 记录AI成本（按模型真实单价折算并触发 $5/$10 费用告警与硬刹车）
 async function logAICost(params: {
   callType: string;
   model: string;
@@ -109,30 +112,8 @@ async function logAICost(params: {
   newsItemId?: string;
   userId?: string;
 }): Promise<void> {
-  // Claude Sonnet 4 定价（示例）
-  const inputCostPer1M = 3.0;  // $3 per 1M input tokens
-  const outputCostPer1M = 15.0; // $15 per 1M output tokens
-  
-  const estimatedCost = 
-    (params.inputTokens / 1000000) * inputCostPer1M +
-    (params.outputTokens / 1000000) * outputCostPer1M;
-  
-  await query(`
-    INSERT INTO ai_cost_logs (
-      call_type, model, input_tokens, output_tokens, 
-      estimated_cost_usd, news_item_id, user_id
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-  `, [
-    params.callType,
-    params.model,
-    params.inputTokens,
-    params.outputTokens,
-    estimatedCost,
-    params.newsItemId || null,
-    params.userId || null,
-  ]);
-  
-  logger.info(`AI cost logged: ${params.callType}, $${estimatedCost.toFixed(4)}`);
+  const { estimatedCostUsd } = await recordAICostAndCheckBrake(params);
+  logger.info(`AI cost logged: ${params.callType}, $${estimatedCostUsd.toFixed(4)}`);
 }
 
 // 调用1：摘要 + 影响分析

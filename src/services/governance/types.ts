@@ -4,7 +4,30 @@ export type AutomationStatus = 'active' | 'paused' | 'needs_retire' | 'broken';
 
 export type ChangeCardStatus = 'pending_review' | 'approved' | 'rejected' | 'reverted' | 'auto_merged';
 
-export type GateVerdict = 'pass' | 'escalate_tier2' | 'block_tier3' | 'reject_invalid';
+export type GateVerdict = 'pass' | 'escalate_tier2' | 'block_tier3' | 'reject_invalid' | 'reject_drift';
+
+export type LifecycleStage = 'proposed' | 'pilot' | 'active' | 'review' | 'paused' | 'retired';
+
+export type ControlMode = 'native' | 'gate' | 'passive' | 'retired';
+
+export type MisfirePolicy = 'skip' | 'coalesce';
+
+export type FocusMode = 'build' | 'stabilize' | 'freeze';
+
+export type RequirementSource = 'feishu' | 'web' | 'github_issue' | 'cli';
+
+export type RequirementStatus =
+  | 'queued'
+  | 'preflight_blocked'
+  | 'running'
+  | 'verifying'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'merging'
+  | 'merged'
+  | 'rejected'
+  | 'failed'
+  | 'rolled_back';
 
 export interface GovernanceDefaults {
   dailyBatchBranchPattern: string;
@@ -33,6 +56,13 @@ export interface AutomationEntry {
   owner: string;
   entryPoint: string;
   auditNotes?: string;
+  critical?: boolean;
+  controlMode?: ControlMode;
+  goalIds?: string[];
+  expectedMaxIntervalMin?: number;
+  misfirePolicy?: MisfirePolicy;
+  idleDaysToDegrade?: number;
+  lifecycleStage?: LifecycleStage;
 }
 
 export interface AutomationRegistry {
@@ -64,7 +94,11 @@ export interface ChangeCard {
   batchBranch?: string;
   status: ChangeCardStatus;
   decidedAt?: string;
+  decidedBy?: string;
+  decisionId?: string;
   decisionNote?: string;
+  requirementId?: string;
+  githubPrUrl?: string;
 }
 
 export interface HotspotAlert {
@@ -96,6 +130,143 @@ export interface ChangeGateInput {
   registry: AutomationRegistry;
   knownPrincipleIds: Set<string>;
   knownGoalIds: Set<string>;
+  focus?: IterationFocus | null;
+  requireVerifiedDecision?: boolean;
+}
+
+export interface FocusItem {
+  id: string;
+  title: string;
+  weight: number;
+  subsystems: string[];
+  goalIds: string[];
+}
+
+export interface NonGoalRule {
+  pattern?: string;
+  description: string;
+}
+
+export interface IterationFocus {
+  id?: number;
+  weekOf: string;
+  mode: FocusMode;
+  focuses: FocusItem[];
+  nonGoals: NonGoalRule[];
+  weeklyBudgetUsd: number;
+  dailyBatchLimit: number;
+  notes?: string;
+  updatedBy: string;
+  sourceChannel: string;
+  createdAt: string;
+}
+
+export interface AutomationTaskState {
+  taskId: string;
+  desiredState: 'active' | 'paused' | 'retired';
+  lifecycleStage: LifecycleStage;
+  critical: boolean;
+  pausedReason?: string | null;
+  pausedBy?: string | null;
+  pausedAt?: string | null;
+  consecutiveFailures: number;
+  circuitOpen: boolean;
+  circuitOpenedAt?: string | null;
+  lastRunId?: string | null;
+  lastRunAt?: string | null;
+  lastStatus?: string | null;
+  lastError?: string | null;
+  lastSummary?: string | null;
+  zeroOutputStreak: number;
+  pilotStartedAt?: string | null;
+  updatedAt: string;
+}
+
+export interface AutomationRunRecord {
+  runId: string;
+  taskId: string;
+  schedulerType: 'in-app-cron' | 'dual-loop' | 'cli' | 'github-sync' | 'manual';
+  triggerSource: 'schedule' | 'manual' | 'feishu' | 'web' | 'github_issue' | 'requirement';
+  status: 'running' | 'success' | 'skipped' | 'failed' | 'timeout' | 'blocked';
+  startedAt: string;
+  finishedAt?: string | null;
+  durationMs?: number | null;
+  tokenInput?: number;
+  tokenCachedInput?: number;
+  tokenOutput?: number;
+  tokenCostUsd?: number;
+  filesChanged?: number;
+  outputCount?: number;
+  isZeroOutput?: boolean;
+  changeCardId?: string | null;
+  focusId?: string | null;
+  requirementId?: string | null;
+  summary?: string | null;
+  errorClass?: string | null;
+  errorMessage?: string | null;
+  artifactUri?: string | null;
+  metrics?: Record<string, unknown>;
+}
+
+export interface RequirementJob {
+  id: string;
+  title: string;
+  description: string;
+  source: RequirementSource;
+  requester: string;
+  feishuChatId?: string | null;
+  feishuMessageId?: string | null;
+  githubIssueNumber?: number | null;
+  githubIssueUrl?: string | null;
+  githubPrNumber?: number | null;
+  githubPrUrl?: string | null;
+  focusId?: string | null;
+  subsystem: string;
+  estimatedTier: ChangeTier;
+  status: RequirementStatus;
+  branchName?: string | null;
+  dualLoopRunId?: string | null;
+  changeCardRef?: string | null;
+  commitSha?: string | null;
+  rollbackSha?: string | null;
+  allowedPaths: string[];
+  acceptanceCriteria: string[];
+  resultSummary?: string | null;
+  errorMessage?: string | null;
+  verification?: Record<string, unknown>;
+  createdAt: string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+  updatedAt: string;
+}
+
+export interface RemoteCommandRecord {
+  idempotencyKey: string;
+  actionId: string;
+  actionType: string;
+  actor: string;
+  channel: string;
+  targetId?: string | null;
+  targetHash?: string | null;
+  expiresAt: string;
+  status: 'processing' | 'succeeded' | 'failed' | 'expired_while_offline' | 'rejected';
+  result?: Record<string, unknown> | null;
+  errorMessage?: string | null;
+  createdAt: string;
+  finishedAt?: string | null;
+}
+
+export interface AuditDecisionRecord {
+  decisionId: string;
+  eventType: string;
+  actor: string;
+  channel: string;
+  targetType: string;
+  targetId: string;
+  decision: string;
+  note?: string | null;
+  payload?: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface ChangeGateResult {
@@ -124,6 +295,8 @@ export interface ChurnHotspotEntry {
 export interface ExternalSchedulerAudit {
   legacyLaunchAgents: string[];
   failingOpenClawJobs: Array<{ name: string; consecutiveErrors: number; schedule?: string }>;
+  unregisteredSidecars?: string[];
+  missingEntryPoints?: Array<{ id: string; entryPoint: string }>;
 }
 
 export interface RepoHealthSnapshot {

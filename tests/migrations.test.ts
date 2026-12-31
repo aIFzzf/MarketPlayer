@@ -8,12 +8,14 @@ import { getPool } from '../src/db/postgres';
 import { migrationFiles, runMigrations } from '../src/db/migrations/runner';
 import { validatePreMarket } from '../src/db/migrations/validate-pre-market';
 import { validateOrderSafetySchema } from '../src/db/migrations/validate-order-safety';
+import { validateControlPlaneSchema } from '../src/db/migrations/validate-control-plane';
 
 const { checkAgents, checkMigrations } = require('../scripts/check-manifests.cjs');
 
 jest.mock('../src/db/postgres', () => ({ getPool: jest.fn() }));
 jest.mock('../src/db/migrations/validate-pre-market', () => ({ validatePreMarket: jest.fn() }));
 jest.mock('../src/db/migrations/validate-order-safety', () => ({ validateOrderSafetySchema: jest.fn() }));
+jest.mock('../src/db/migrations/validate-control-plane', () => ({ validateControlPlaneSchema: jest.fn() }));
 jest.mock('../src/utils/logger', () => ({ logger: { info: jest.fn(), error: jest.fn() } }));
 
 const root = path.join(__dirname, '..');
@@ -36,7 +38,7 @@ describe('migration runner', () => {
     expect(migrationFiles).toEqual(files);
     expect(statements().filter(sql => scripts.includes(sql))).toEqual(scripts);
     expect(client.release).toHaveBeenCalledTimes(files.length);
-    for (const [i, validate] of [validatePreMarket, validateOrderSafetySchema].entries()) {
+    for (const [i, validate] of [validatePreMarket, validateOrderSafetySchema, validateControlPlaneSchema].entries()) {
       const file = files[i + 23];
       const statement = client.query.mock.calls.findIndex(([, params]) => params?.[1] === file);
       expect(client.query.mock.calls[statement]).toEqual([expect.stringContaining('INSERT INTO marketplayer_migrations'),
@@ -70,13 +72,14 @@ describe('migration runner', () => {
     expect(client.release).toHaveBeenCalledTimes(1);
   });
 
-  it.each([24, 25])('revalidates version %i without repeating checked backfills and fails on drift', async version => {
+  it.each([24, 25, 26])('revalidates version %i without repeating checked backfills and fails on drift', async version => {
     client.query.mockImplementation(async (sql, args) => {
       if (!sql.startsWith('SELECT filename, sha256')) return { rows: [] };
       const i = args[0] - 1;
       return { rows: [{ filename: files[i], sha256: digest(scripts[i]) }] };
     });
-    jest.mocked(version === 24 ? validatePreMarket : validateOrderSafetySchema).mockRejectedValueOnce(new Error('schema drift'));
+    const validator = version === 24 ? validatePreMarket : version === 25 ? validateOrderSafetySchema : validateControlPlaneSchema;
+    jest.mocked(validator).mockRejectedValueOnce(new Error('schema drift'));
     await expect(runMigrations()).rejects.toThrow('schema drift');
     expect(statements().filter(sql => scripts.includes(sql))).toEqual(scripts.slice(0, 23));
     expect(statements().at(-1)).toBe('ROLLBACK');

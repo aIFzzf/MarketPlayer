@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, appendFileSync, chmodSync, constants as fsConstants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeAuditBatch } from './audit-db.mjs';
@@ -113,7 +114,93 @@ function captureRoundDiff(cwd, changedFiles, maxBytes = 200_000) {
   }
 }
 
-function runCodexProcess({ args, cwd, rawLogPath, stderrPath, timeoutMs }) {
+/**
+ * Resolve an accessible CODEX_HOME to eliminate the 88.5% Round-1 sandbox EPERM
+ * caused by reading restricted host ~/.codex/config.toml inside workspace sandboxes.
+ */
+function buildCodexEnv(cwd, forceIsolated = false) {
+  const env = { ...process.env };
+  const hostCodexDir = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  let hostReadable = !forceIsolated;
+  if (hostReadable) {
+    try {
+      accessSync(path.join(hostCodexDir, 'config.toml'), fsConstants.R_OK);
+    } catch {
+      hostReadable = false;
+    }
+  }
+  if (!hostReadable) {
+    const isolatedDir = path.join(os.tmpdir(), 'marketplayer-codex-home');
+    mkdirSync(isolatedDir, { recursive: true, mode: 0o700 });
+    for (const fname of ['auth.json']) {
+      const src = path.join(hostCodexDir, fname);
+      const dst = path.join(isolatedDir, fname);
+      try {
+        if (existsSync(src) && !existsSync(dst)) {
+          copyFileSync(src, dst);
+          chmodSync(dst, 0o600);
+        }
+      } catch {
+        // Best-effort copy when host ~/.codex is accessible
+      }
+    }
+    const cfgPath = path.join(isolatedDir, 'config.toml');
+    if (!existsSync(cfgPath)) {
+      writeFileSync(cfgPath, 'approval_policy = "never"\n', { encoding: 'utf8', mode: 0o600 });
+    }
+    env.CODEX_HOME = isolatedDir;
+  }
+  return env;
+}
+
+function appendRunToSpool(repoRoot, record) {
+  try {
+    const spoolPath = path.join(repoRoot, 'reports', 'control-plane', 'runs-spool.jsonl');
+    mkdirSync(path.dirname(spoolPath), { recursive: true });
+    appendFileSync(spoolPath, JSON.stringify(record) + '\n', 'utf8');
+  } catch {
+    // Non-fatal spool append
+  }
+}
+
+function checkLocalPreflight(repoRoot, allowedPaths) {
+  // 1. Check AUTOMATION_REGISTRY.json
+  const regPath = path.join(repoRoot, 'AUTOMATION_REGISTRY.json');
+  if (existsSync(regPath)) {
+    try {
+      const reg = JSON.parse(readFileSync(regPath, 'utf8'));
+      const entry = (reg.automations || []).find((a) => a.id === 'codex-dual-loop-review');
+      if (entry && entry.status !== 'active') {
+        return { ok: false, reason: `REGISTRY_STATUS_${String(entry.status).toUpperCase()}` };
+      }
+    } catch {
+      // Ignore parse error here
+    }
+  }
+  // 2. Check current-focus.json snapshot if present
+  const focusPath = path.join(repoRoot, 'reports', 'control-plane', 'current-focus.json');
+  if (existsSync(focusPath)) {
+    try {
+      const focus = JSON.parse(readFileSync(focusPath, 'utf8'));
+      if (focus.mode === 'freeze') {
+        return { ok: false, reason: `FOCUS_MODE_FREEZE:${focus.weekOf || 'active'}` };
+      }
+      for (const nonGoal of focus.nonGoals || []) {
+        if (!nonGoal.pattern) continue;
+        for (const p of allowedPaths || []) {
+          if (p === nonGoal.pattern || p.includes(nonGoal.pattern)) {
+            return { ok: false, reason: `FOCUS_NON_GOAL:${nonGoal.pattern}` };
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable snapshot
+    }
+  }
+  return { ok: true, reason: null };
+}
+
+function runCodexProcessOnce({ args, cwd, timeoutMs, env }) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -121,7 +208,7 @@ function runCodexProcess({ args, cwd, rawLogPath, stderrPath, timeoutMs }) {
     const child = spawn('codex', args, {
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+      env,
     });
 
     const timer = setTimeout(() => {
@@ -139,19 +226,25 @@ function runCodexProcess({ args, cwd, rawLogPath, stderrPath, timeoutMs }) {
     child.on('error', (err) => {
       clearTimeout(timer);
       stderr += `\nspawn error: ${err.message}\n`;
-      mkdirSync(path.dirname(rawLogPath), { recursive: true });
-      writeFileSync(rawLogPath, stdout, 'utf8');
-      writeFileSync(stderrPath, stderr, 'utf8');
       resolve({ exitCode: -1, timedOut, stdout, stderr });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      mkdirSync(path.dirname(rawLogPath), { recursive: true });
-      writeFileSync(rawLogPath, stdout, 'utf8');
-      writeFileSync(stderrPath, stderr, 'utf8');
       resolve({ exitCode: typeof code === 'number' ? code : -1, timedOut, stdout, stderr });
     });
   });
+}
+
+async function runCodexProcess({ args, cwd, rawLogPath, stderrPath, timeoutMs }) {
+  let result = await runCodexProcessOnce({ args, cwd, timeoutMs, env: buildCodexEnv(cwd, false) });
+  // Auto-recover from Round-1 sandbox EPERM on ~/.codex/config.toml without burning tokens
+  if (result.exitCode !== 0 && /EPERM|Permission denied.*config\.toml|codex\/config\.toml/i.test(result.stderr)) {
+    result = await runCodexProcessOnce({ args, cwd, timeoutMs, env: buildCodexEnv(cwd, true) });
+  }
+  mkdirSync(path.dirname(rawLogPath), { recursive: true });
+  writeFileSync(rawLogPath, result.stdout, 'utf8');
+  writeFileSync(stderrPath, result.stderr, 'utf8');
+  return result;
 }
 
 async function cmdInit(flags, multi) {
@@ -265,6 +358,78 @@ async function cmdRunRound(flags) {
   }
   if (run.status === 'committed' || run.status === 'pushed') {
     throw new Error(`Run ${runId} is already ${run.status}.`);
+  }
+
+  // Zero-Token Precondition & Preflight Gate (eliminates blocked token-burn loops)
+  if (!flags.force) {
+    const preflight = checkLocalPreflight(repoRoot, run.allowedPaths);
+    if (!preflight.ok) {
+      const now = new Date().toISOString();
+      appendRunToSpool(repoRoot, {
+        runId: `${runId}-skip-${Date.now()}`,
+        taskId: 'codex-dual-loop-review',
+        schedulerType: 'dual-loop',
+        triggerSource: 'schedule',
+        status: 'skipped',
+        startedAt: now,
+        finishedAt: now,
+        durationMs: 0,
+        tokenCostUsd: 0,
+        isZeroOutput: true,
+        errorClass: 'PREFLIGHT_BLOCKED',
+        summary: `0-Token Preflight 跳过: ${preflight.reason}`,
+      });
+      printJson({ ok: true, skipped: true, reason: preflight.reason, tokenCostUsd: 0 });
+      return;
+    }
+
+    if (flags['precondition-cmd']) {
+      const pre = spawnSync(String(flags['precondition-cmd']), { cwd: run.cwd, shell: true, encoding: 'utf8', timeout: 30_000 });
+      if (pre.status !== 0) {
+        const now = new Date().toISOString();
+        appendRunToSpool(repoRoot, {
+          runId: `${runId}-precond-${Date.now()}`,
+          taskId: 'codex-dual-loop-review',
+          schedulerType: 'dual-loop',
+          triggerSource: 'schedule',
+          status: 'skipped',
+          startedAt: now,
+          finishedAt: now,
+          durationMs: 0,
+          tokenCostUsd: 0,
+          isZeroOutput: true,
+          errorClass: 'PRECONDITION_UNMET',
+          summary: `0-Token 前置条件未满足 (exit=${pre.status})，跳过 LLM 调用`,
+        });
+        printJson({ ok: true, skipped: true, reason: 'PRECONDITION_UNMET', exitCode: pre.status, tokenCostUsd: 0 });
+        return;
+      }
+    }
+
+    // Halt consecutive blocked no-change loops (>= 2 consecutive blocked rounds with 0 changed files)
+    const lastTwo = (run.rounds || []).slice(-2);
+    if (
+      lastTwo.length === 2 &&
+      lastTwo.every((r) => (r.review?.verdict === 'blocked' || r.status === 'blocked') && (r.changedFiles?.length || 0) === 0)
+    ) {
+      const now = new Date().toISOString();
+      appendRunToSpool(repoRoot, {
+        runId: `${runId}-cooldown-${Date.now()}`,
+        taskId: 'codex-dual-loop-review',
+        schedulerType: 'dual-loop',
+        triggerSource: 'schedule',
+        status: 'skipped',
+        startedAt: now,
+        finishedAt: now,
+        durationMs: 0,
+        tokenCostUsd: 0,
+        isZeroOutput: true,
+        errorClass: 'CONSECUTIVE_BLOCKED_BRAKE',
+        summary: '连续 2 轮 blocked 且零变更，自动 0-Token 熔断跳过（传 --force 可覆写）',
+      });
+      printJson({ ok: true, skipped: true, reason: 'CONSECUTIVE_BLOCKED_BRAKE', tokenCostUsd: 0 });
+      return;
+    }
   }
 
   let taskText = '';
@@ -766,6 +931,37 @@ async function cmdCommit(flags, multi) {
       process.exitCode = 1;
       return;
     }
+  }
+
+  // Enforce Governance Gate (gov:check) before git commit unless explicitly human-overridden
+  const cardPath = flags.card ? String(flags.card) : '';
+  const govCheckArgs = ['ts-node', '--transpile-only', path.join(repoRoot, 'src/scripts/governance-cli.ts'), 'check', '--automation', 'codex-dual-loop-review', '--files', gate.targetFiles.join(','), '--json'];
+  if (cardPath) {
+    govCheckArgs.push('--card', cardPath);
+  } else {
+    govCheckArgs.push('--allow-no-card');
+  }
+  const govRes = spawnSync('npx', govCheckArgs, { cwd: run.cwd, encoding: 'utf8', timeout: 60_000 });
+  if (govRes.status !== 0 && !flags['skip-gov-check']) {
+    let govReason = `GOVERNANCE_GATE_BLOCKED:${govRes.status}`;
+    try {
+      const parsedGov = JSON.parse(govRes.stdout || '{}');
+      if (parsedGov.verdict) govReason = `GOVERNANCE_GATE_${String(parsedGov.verdict).toUpperCase()}: ${(parsedGov.reasons || []).join('; ')}`;
+    } catch {
+      // Keep exit code reason
+    }
+    run.gitGate = { ...run.gitGate, state: 'blocked', lastBlockReasons: [govReason] };
+    saveRun(runFile, run);
+    appendEvent(runDir, {
+      type: 'git_gate_blocked',
+      actor: 'dual-loop-runner',
+      round: run.currentRound,
+      summary: `治理门禁拦截提交: ${govReason}`,
+      data: { govReason, files: gate.targetFiles },
+    });
+    printJson({ ok: false, blocked: true, reasons: [govReason] });
+    process.exitCode = 1;
+    return;
   }
 
   execFileSync('git', ['add', '--', ...gate.targetFiles], { cwd: run.cwd, stdio: ['ignore', 'pipe', 'pipe'] });

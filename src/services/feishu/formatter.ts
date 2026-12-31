@@ -47,7 +47,7 @@ export function buildNormalSignalCard(
       elements: [
         {
           tag: 'plain_text',
-          content: '免责声明：本内容仅供信息参考，不构成投资建议，盈亏自负',
+          content: '⛔ 安全护栏：飞书端已禁用直接下单，仅供信息参考，请前往桌面交易台或券商 App 人工核对执行（盈亏自负）',
         },
       ],
     },
@@ -81,32 +81,19 @@ export function buildNormalSignalCard(
 }
 
 /**
- * 构建正常信号的按钮组
+ * 构建正常信号的按钮组（严格只读/提醒/忽略/复制，禁止飞书端直接下单）
  */
-function buildNormalActions(delivery: SignalDelivery, market: string): FeishuCardAction[] {
-  const actions: FeishuCardAction[] = [
+function buildNormalActions(delivery: SignalDelivery, _market: string): FeishuCardAction[] {
+  return [
     {
       tag: 'button',
       text: {
         tag: 'plain_text',
-        content: '✅ 确认下单',
-      },
-      type: 'primary',
-      value: {
-        action: 'confirm',
-        deliveryId: delivery.id,
-        orderToken: delivery.orderToken,
-      },
-    },
-    {
-      tag: 'button',
-      text: {
-        tag: 'plain_text',
-        content: '✏️ 调整仓位',
+        content: '📋 复制交易信息',
       },
       type: 'default',
       value: {
-        action: 'adjust',
+        action: 'copy_trade',
         deliveryId: delivery.id,
         orderToken: delivery.orderToken,
       },
@@ -138,25 +125,6 @@ function buildNormalActions(delivery: SignalDelivery, market: string): FeishuCar
       },
     },
   ];
-
-  // A股仅支持手动执行，补充一键复制交易信息入口
-  if (market === 'a') {
-    actions.push({
-      tag: 'button',
-      text: {
-        tag: 'plain_text',
-        content: '📋 复制交易信息',
-      },
-      type: 'default',
-      value: {
-        action: 'copy_trade',
-        deliveryId: delivery.id,
-        orderToken: delivery.orderToken,
-      },
-    });
-  }
-
-  return actions;
 }
 
 /**
@@ -175,11 +143,11 @@ export function buildWarningSignalCard(
       tag: 'button',
       text: {
         tag: 'plain_text',
-        content: '⚠️ 仍然确认（将记录日志）',
+        content: '📋 复制交易信息',
       },
-      type: 'danger',
+      type: 'default',
       value: {
-        action: 'confirm_warn',
+        action: 'copy_trade',
         deliveryId: delivery.id,
         orderToken: delivery.orderToken,
       },
@@ -198,22 +166,6 @@ export function buildWarningSignalCard(
       },
     },
   ];
-
-  if (signal.market === 'a') {
-    actions.push({
-      tag: 'button',
-      text: {
-        tag: 'plain_text',
-        content: '📋 复制交易信息',
-      },
-      type: 'default',
-      value: {
-        action: 'copy_trade',
-        deliveryId: delivery.id,
-        orderToken: delivery.orderToken,
-      },
-    });
-  }
 
   return {
     config: {

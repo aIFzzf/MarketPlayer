@@ -244,28 +244,23 @@ function actionEvent(action: string, extra: Record<string, unknown> = {}, option
       value: { action, deliveryId: delivery.id, orderToken: delivery.orderToken, ...extra } } } };
 }
 
-it('offers Feishu position adjustment, previews the choice and confirms only on an explicit click', async () => {
-  await handleFeishuEvent(actionEvent('adjust'));
-  const selector = jest.mocked(updateMessage).mock.calls[1][1];
-  expect(selector.elements[1].actions[0]).toMatchObject({ tag: 'select_static', options: expect.any(Array) });
-  expect(stepAdjustAndConfirm).not.toHaveBeenCalled();
-  await handleFeishuEvent(actionEvent('adjust', {}, '7'));
-  const preview = jest.mocked(updateMessage).mock.calls[3][1];
-  expect(preview.elements[1].actions[0].value).toMatchObject({ action: 'adjust_confirm', positionPct: 7 });
-  expect(stepAdjustAndConfirm).not.toHaveBeenCalled();
-  await handleFeishuEvent(actionEvent('adjust_confirm', { positionPct: 7 }));
-  expect(stepAdjustAndConfirm).toHaveBeenCalledWith(delivery.id, delivery.orderToken, 7);
-  expect(JSON.stringify(jest.mocked(updateMessage).mock.calls.at(-1))).toContain('正在执行下单');
+it('never renders direct order or risk-override buttons on Feishu signal cards', () => {
+  const normalJson = JSON.stringify(buildNormalSignalCard(signal, delivery, risk, account, 101.25));
+  const warningJson = JSON.stringify(buildWarningSignalCard(signal, delivery, risk, 101.25));
+  for (const json of [normalJson, warningJson]) {
+    expect(json).not.toMatch(/"action":"(confirm|confirm_warn|adjust|adjust_confirm|retry_order)"/);
+    expect(json).toContain('"action":"copy_trade"');
+    expect(json).toContain('"action":"ignore"');
+  }
 });
 
-it('rejects expired Feishu adjustment tokens and preserves a retry after validation errors', async () => {
-  await handleFeishuEvent(actionEvent('adjust', { orderToken: 'stale' }));
-  expect(JSON.stringify(jest.mocked(updateMessage).mock.calls.at(-1))).toContain('已失效');
-  expect(stepAdjustAndConfirm).not.toHaveBeenCalled();
-  jest.mocked(stepAdjustAndConfirm).mockResolvedValue({ kind: 'validation_error', message: 'invalid position' });
-  await handleFeishuEvent(actionEvent('adjust_confirm', { positionPct: 0 }));
-  expect(JSON.stringify(jest.mocked(updateMessage).mock.calls.at(-1))).toContain('invalid position');
-  expect(JSON.stringify(jest.mocked(updateMessage).mock.calls.at(-1))).toContain('select_static');
+it('hard-blocks all Feishu direct order and risk-override card actions', async () => {
+  for (const blockedAction of ['confirm', 'retry_order', 'confirm_warn', 'adjust', 'adjust_confirm']) {
+    jest.mocked(updateMessage).mockClear();
+    await handleFeishuEvent(actionEvent(blockedAction, { positionPct: 7 }));
+    expect(stepAdjustAndConfirm).not.toHaveBeenCalled();
+    expect(JSON.stringify(jest.mocked(updateMessage).mock.calls.at(-1))).toContain('已禁用直接下单');
+  }
 });
 
 it('queues Feishu reminders with their own recipient and channel-specific job ID', async () => {

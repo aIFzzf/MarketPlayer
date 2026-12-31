@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [v2-refactor, main]
+    branches: [v2-refactor, main, 'codex/**', 'auto/**', 'fix/**']
 
 permissions:
   contents: read
@@ -51,6 +51,11 @@ jobs:
           echo "MP_VERIFY_DIR=$RUNNER_TEMP/mp-verification" >> "$GITHUB_ENV"
       - name: Verify build and required suites
         run: npm run verify:phase1
+      - name: Governance Tier & Hotspot Gate Check
+        run: |
+          BASE_REF="${{ github.base_ref || 'main' }}"
+          git fetch origin "$BASE_REF" --depth=1 || true
+          npx ts-node --transpile-only src/scripts/governance-cli.ts check --automation human-manual --ref "origin/${BASE_REF}..HEAD" --allow-no-card || [ $? -eq 2 ]
       - name: Store unsigned test evidence and the matching build
         uses: actions/upload-artifact@v4
         with:

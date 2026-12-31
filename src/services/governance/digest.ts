@@ -1,8 +1,8 @@
-import { mkdirSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs';
 import path from 'path';
 import { collectRepoHealth, listChangeCards, listRecentCommits } from './ledger';
 import { loadAutomationRegistry } from './policy';
-import type { DailyDigestReport, SubsystemDigestGroup } from './types';
+import type { AutomationRunRecord, DailyDigestReport, IterationFocus, SubsystemDigestGroup } from './types';
 
 export interface BuildDigestOptions {
   date?: string;
@@ -69,6 +69,27 @@ export function buildDailyDigest(cwd: string, options: BuildDigestOptions = {}):
       actionHint: '下周架构保洁日安排拆分',
       refId: oversized.file,
     });
+  }
+
+  const proposalsDir = path.join(cwd, 'docs', 'proposals');
+  if (existsSync(proposalsDir)) {
+    try {
+      for (const file of readdirSync(proposalsDir).sort()) {
+        if (!file.endsWith('.md')) continue;
+        const raw = readFileSync(path.join(proposalsDir, file), 'utf8');
+        const heading = raw.match(/^#\s+(.+)$/m)?.[1]?.trim() || file;
+        needsDecision.push({
+          kind: 'card',
+          severity: 'yellow',
+          title: `[待拍板提案] ${heading}`,
+          detail: `文件：docs/proposals/${file}`,
+          actionHint: '审阅提案后决定 Adopt / Defer / Reject',
+          refId: `proposal/${file}`,
+        });
+      }
+    } catch {
+      // Ignore unreadable proposals directory
+    }
   }
 
   for (const item of health.automations.attentionItems) {
@@ -202,31 +223,112 @@ export function writeDailyDigest(cwd: string, report: DailyDigestReport): string
 
 export async function sendDailyDigestToFeishu(
   report: DailyDigestReport,
-  options: { webhookUrl?: string; fetchImpl?: typeof fetch } = {},
+  options: { webhookUrl?: string; fetchImpl?: typeof fetch; cardOverride?: Record<string, unknown> } = {},
 ): Promise<boolean> {
-  const webhookUrl = (options.webhookUrl ?? process.env.FEISHU_WEBHOOK ?? '').trim();
-  if (!webhookUrl) return false;
-
   const hasRed = report.needsDecision.some(item => item.severity === 'red');
-  const color = hasRed ? 'red' : report.needsDecision.length > 0 ? 'yellow' : 'green';
-  const card = {
+  const template = hasRed ? 'red' : report.needsDecision.length > 0 ? 'orange' : 'green';
+  const card = options.cardOverride ?? {
     config: { wide_screen_mode: true },
+    header: { title: { tag: 'plain_text', content: report.feishuTitle }, template },
     elements: [
-      { tag: 'div', text: { tag: 'lark_md', content: `**${report.feishuTitle}**` } },
       { tag: 'div', text: { tag: 'lark_md', content: report.feishuMarkdown } },
     ],
-    header: { title: { tag: 'plain_text', content: report.feishuTitle }, color },
   };
 
-  try {
-    const fetchFn = options.fetchImpl ?? fetch;
-    const response = await fetchFn(webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ msg_type: 'interactive', card: JSON.stringify(card) }),
-    });
-    return response.ok;
-  } catch {
-    return false;
+  // Preserve direct explicit webhook test behavior (with fixed Feishu schema: card as object + header.template)
+  if (options.webhookUrl !== undefined) {
+    const webhookUrl = options.webhookUrl.trim();
+    if (!webhookUrl) return false;
+    try {
+      const fetchFn = options.fetchImpl ?? fetch;
+      const response = await fetchFn(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ msg_type: 'interactive', card }),
+      });
+      if (!response.ok) return false;
+      if (typeof response.json === 'function') {
+        try {
+          const data = (await response.json()) as { code?: number; StatusCode?: number };
+          if (typeof data?.code === 'number' && data.code !== 0) return false;
+          if (typeof data?.StatusCode === 'number' && data.StatusCode !== 0) return false;
+        } catch {
+          // Allow non-JSON 200 mocks
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
+
+  // Lazy import alerting only when actually delivering so CLI health/check works in CI without .env
+  const { deliverGovernanceCard } = await import('./alerting');
+  const res = await deliverGovernanceCard({
+    title: report.feishuTitle,
+    markdownFallback: report.feishuMarkdown,
+    card,
+    severity: hasRed ? 'P1' : 'info',
+    fetchImpl: options.fetchImpl,
+  });
+  return res.delivered;
+}
+
+/** 层 3：每周《迭代方向与任务 ROI 复盘》（含 7 天零产出/高故障任务自动建议砍掉清单） */
+export function buildWeeklyRoiReview(
+  cwd: string,
+  runs7d: AutomationRunRecord[],
+  focus: IterationFocus,
+): { title: string; markdown: string; lowRoiTasks: Array<{ taskId: string; runs: number; failRate: number; zeroOutputRate: number; costUsd: number; recommendation: string }> } {
+  const health = collectRepoHealth(cwd, { includeExternalProbe: false });
+  const byTask = new Map<string, { runs: number; failed: number; zeroOutput: number; costUsd: number }>();
+  let totalCostUsd = 0;
+
+  for (const r of runs7d) {
+    const cur = byTask.get(r.taskId) ?? { runs: 0, failed: 0, zeroOutput: 0, costUsd: 0 };
+    cur.runs++;
+    if (r.status === 'failed' || r.status === 'timeout') cur.failed++;
+    if (r.isZeroOutput) cur.zeroOutput++;
+    const c = Number(r.tokenCostUsd ?? 0);
+    cur.costUsd += c;
+    totalCostUsd += c;
+    byTask.set(r.taskId, cur);
+  }
+
+  const lowRoiTasks: Array<{ taskId: string; runs: number; failRate: number; zeroOutputRate: number; costUsd: number; recommendation: string }> = [];
+  for (const [taskId, stats] of byTask.entries()) {
+    const failRate = stats.runs > 0 ? stats.failed / stats.runs : 0;
+    const zeroOutputRate = stats.runs > 0 ? stats.zeroOutput / stats.runs : 0;
+    if (stats.runs >= 5 && (zeroOutputRate >= 0.85 || failRate > 0.3)) {
+      lowRoiTasks.push({
+        taskId,
+        runs: stats.runs,
+        failRate,
+        zeroOutputRate,
+        costUsd: stats.costUsd,
+        recommendation: failRate > 0.3 ? '高故障率：建议暂停排查或退役' : '连续 7 天零有效产出：建议降频或暂停',
+      });
+    }
+  }
+
+  const title = `📊 MarketPlayer 周度迭代方向与 ROI 复盘 · ${focus.weekOf}`;
+  const lines = [
+    `**1. 🎯 GOALS.md 护栏现状**`,
+    `- 本地分支：\`${health.localBranches}\`（${health.guardrails.localBranchesOk ? '✅' : '⚠️'}）｜ Worktree：\`${health.worktrees}\`（${health.guardrails.worktreesOk ? '✅' : '⚠️'}）`,
+    `- 超大生产文件 (>1200行)：\`${health.oversizedFiles.filter(f => f.level === 'block').length}\` ｜ 7 日热区：\`${health.hotspots7d.length}\``,
+    '',
+    `**2. 💰 本周算力与 AI 成本**`,
+    `- 7 天总执行：\`${runs7d.length}\` 次 ｜ 总 AI 成本：\`$${totalCostUsd.toFixed(2)}\`（周预算 \`$${focus.weeklyBudgetUsd.toFixed(2)}\`）`,
+    '',
+    `**3. ✂️ 建议砍掉 / 降频的低效任务（${lowRoiTasks.length} 项）**`,
+    ...(lowRoiTasks.length === 0
+      ? ['- ✅ 本周无触发零产出/高故障降级线的低效任务']
+      : lowRoiTasks.map(t => `- \`${t.taskId}\`（${t.runs} 次，零产出 ${(t.zeroOutputRate * 100).toFixed(0)}%，失败 ${(t.failRate * 100).toFixed(0)}%，$${t.costUsd.toFixed(2)}）→ ${t.recommendation}`)),
+    '',
+    `**4. 🧭 当前方向锁（${focus.mode}）**`,
+    ...focus.focuses.map(f => `- ${f.id}（${f.weight}%）：${f.title}`),
+    '- 回复 `/focus <下周方向>` 或点击卡片按钮即可锁定下周北极星。',
+  ];
+
+  return { title, markdown: lines.join('\n'), lowRoiTasks };
 }

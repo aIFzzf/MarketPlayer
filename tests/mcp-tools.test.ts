@@ -81,6 +81,25 @@ it('enforces Bearer token auth on /tools endpoints when MCP_AUTH_TOKEN is config
   }
 });
 
+it('fails closed on write/trading tools outside test env when MCP_AUTH_TOKEN is unset', async () => {
+  const originalToken = process.env.MCP_AUTH_TOKEN;
+  const originalEnv = process.env.NODE_ENV;
+  delete process.env.MCP_AUTH_TOKEN;
+  process.env.NODE_ENV = 'development';
+  try {
+    const res = await fetch(`${base}/tools/execute_longbridge_order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, symbol: 'AAPL', market: 'us', direction: 'buy', quantity: 1 }),
+    });
+    expect(res.status).toBe(401);
+  } finally {
+    if (originalToken === undefined) delete process.env.MCP_AUTH_TOKEN;
+    else process.env.MCP_AUTH_TOKEN = originalToken;
+    process.env.NODE_ENV = originalEnv;
+  }
+});
+
 async function tool<T = Record<string, unknown>>(name: string, params: unknown = {}) {
   const response = await fetch(`${base}/tools/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) });
   return { status: response.status, body: await response.json() as T };

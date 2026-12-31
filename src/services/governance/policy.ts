@@ -34,10 +34,30 @@ const TIER3_PATTERNS: Array<{ pattern: string; reason: string }> = [
   { pattern: 'src/db/migrations/**', reason: 'Database schema migrations are irreversible Tier 3 changes (P6)' },
   { pattern: 'src/services/risk/**', reason: 'Risk engine is a blocking-gate Tier 3 boundary (P6)' },
   { pattern: 'src/services/broker/**', reason: 'Broker integration affects live order execution (P6)' },
+  { pattern: 'src/services/futu/**', reason: 'Futu broker adapter affects live order execution (P6)' },
+  { pattern: 'src/services/longbridge/**', reason: 'Longbridge broker adapter affects live order execution (P6)' },
+  { pattern: 'src/services/binance/**', reason: 'Binance broker adapter affects live order execution (P6)' },
   { pattern: 'src/services/trading/**', reason: 'Trading execution layer is a Tier 3 boundary (P6)' },
   { pattern: 'src/services/sl-tp/**', reason: 'Stop-loss / take-profit execution is a Tier 3 boundary (P6)' },
+  { pattern: 'src/queues/steps/order-interact.ts', reason: 'Live order confirmation step is a Tier 3 boundary (P6)' },
   { pattern: 'brokers/**', reason: 'Broker adapter affects live order execution (P6)' },
   { pattern: 'src/auth/**', reason: 'Authentication & authorization are Tier 3 security boundaries (P6)' },
+  { pattern: 'src/api/auth.ts', reason: 'JWT authentication middleware is a Tier 3 security boundary (P6)' },
+  { pattern: 'src/api/server.ts', reason: 'HTTP server binding & CORS policy is a Tier 3 security boundary (P6)' },
+  { pattern: 'src/api/routes/index.ts', reason: 'Core auth & webhook ingress routes are Tier 3 security boundaries (P6)' },
+  { pattern: 'src/api/routes/account.ts', reason: 'Account & broker credential routes are Tier 3 security boundaries (P6)' },
+  { pattern: 'src/api/routes/trade.ts', reason: 'Live trading order route is a Tier 3 boundary (P6)' },
+  { pattern: 'src/api/routes/governance.ts', reason: 'Control plane API routes are Tier 3 security boundaries (P6)' },
+  { pattern: 'src/api/routes/dual-loop.ts', reason: 'Dual-loop audit API route is a Tier 3 security boundary (P6)' },
+  { pattern: 'src/api/ws.ts', reason: 'WebSocket auth & real-time push gateway is a Tier 3 security boundary (P6)' },
+  { pattern: 'src/config/index.ts', reason: 'Core runtime configuration & security defaults are a Tier 3 boundary (P6)' },
+  { pattern: 'src/utils/encryption.ts', reason: 'Credential encryption module is a Tier 3 security boundary (P6)' },
+  { pattern: 'src/mcp/**', reason: 'MCP execution server exposes broker actions and is a Tier 3 boundary (P6)' },
+  { pattern: 'src/services/feishu/**', reason: 'Feishu control plane ingress & auth is a Tier 3 security boundary (P6)' },
+  { pattern: 'src/services/governance/**', reason: 'Governance control plane & gate policy cannot be self-modified by automation (P6)' },
+  { pattern: 'scripts/dual-loop/**', reason: 'Dual-loop verification & commit gate cannot be self-modified by automation (P6)' },
+  { pattern: '.githooks/**', reason: 'Git pre-push safety hooks cannot be weakened by automation (P6)' },
+  { pattern: 'agents/harness/gates/**', reason: 'Execution gate policies are Tier 3 security boundaries (P6)' },
   { pattern: '.env*', reason: 'Environment/secret configuration is a Tier 3 boundary (P6)' },
 ];
 
@@ -346,7 +366,44 @@ export function evaluateChangeGate(input: ChangeGateInput): ChangeGateResult {
     reasons.push(...cardErrors);
   }
 
-  const hasHumanApproval = Boolean(input.card && input.card.status === 'approved');
+  if (input.focus) {
+    if (input.focus.mode === 'freeze' && requiredTier >= 1) {
+      reasons.push(`Iteration focus is in "freeze" mode (${input.focus.weekOf}); automated code changes are blocked.`);
+      return {
+        verdict: 'reject_drift',
+        requiredTier,
+        automationId: input.automationId ?? null,
+        automationTierCap: automation ? automation.tierCap : null,
+        reasons,
+        warnings,
+        hotspotAlerts,
+        fileBreakdown,
+      };
+    }
+    for (const file of normalizedFiles) {
+      for (const nonGoal of input.focus.nonGoals ?? []) {
+        if (nonGoal.pattern && matchesGlob(file, nonGoal.pattern)) {
+          reasons.push(`Direction drift blocked: ${file} violates active nonGoal (${nonGoal.description}).`);
+          return {
+            verdict: 'reject_drift',
+            requiredTier,
+            automationId: input.automationId ?? null,
+            automationTierCap: automation ? automation.tierCap : null,
+            reasons,
+            warnings,
+            hotspotAlerts,
+            fileBreakdown,
+          };
+        }
+      }
+    }
+  }
+
+  const hasHumanApproval = Boolean(
+    input.card &&
+      input.card.status === 'approved' &&
+      (!input.requireVerifiedDecision || Boolean(input.card.decidedBy && input.card.decisionId)),
+  );
   const hasInvalidAutomationOrCard =
     cardErrors.length > 0 ||
     Boolean(input.automationId && input.automationId !== 'human-manual' && (!automation || automation.status !== 'active'));

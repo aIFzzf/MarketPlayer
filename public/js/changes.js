@@ -4,6 +4,7 @@
   const statusEl = document.getElementById('status');
   const dateInput = document.getElementById('digest-date');
   const refreshBtn = document.getElementById('refresh-btn');
+  const emergencyBtn = document.getElementById('emergency-btn');
   const kpiStrip = document.getElementById('kpi-strip');
   const decisionList = document.getElementById('decision-list');
   const decisionCount = document.getElementById('decision-count');
@@ -13,6 +14,27 @@
   const uncardedList = document.getElementById('uncarded-list');
   const automationSummary = document.getElementById('automation-summary');
   const automationTbody = document.getElementById('automation-tbody');
+
+  // Requirement pipeline & Focus controls
+  const reqForm = document.getElementById('req-form');
+  const reqTitle = document.getElementById('req-title');
+  const reqDesc = document.getElementById('req-desc');
+  const reqSubsystem = document.getElementById('req-subsystem');
+  const reqList = document.getElementById('req-list');
+  const reqCount = document.getElementById('req-count');
+  const syncGithubBtn = document.getElementById('sync-github-btn');
+
+  const focusForm = document.getElementById('focus-form');
+  const focusMeta = document.getElementById('focus-meta');
+  const focusMode = document.getElementById('focus-mode');
+  const focusBudget = document.getElementById('focus-budget');
+  const focusTitle = document.getElementById('focus-title');
+  const focusSubsystems = document.getElementById('focus-subsystems');
+  const focusNonGoal = document.getElementById('focus-nongoal');
+  const focusNotes = document.getElementById('focus-notes');
+  const focusPreview = document.getElementById('focus-preview');
+
+  let currentEmergencyPaused = false;
 
   function todayStr() {
     return new Date().toISOString().slice(0, 10);
@@ -30,11 +52,27 @@
     return fn(url, options);
   }
 
+  function renderEmergencyState(paused) {
+    currentEmergencyPaused = Boolean(paused);
+    if (!emergencyBtn) return;
+    if (currentEmergencyPaused) {
+      emergencyBtn.textContent = '▶️ 解除自动化急停';
+      emergencyBtn.className = 'btn btn-approve';
+    } else {
+      emergencyBtn.textContent = '🛑 应急暂停自动化';
+      emergencyBtn.className = 'btn btn-reject';
+    }
+  }
+
   function renderKpis(data) {
     kpiStrip.innerHTML = '';
     const h = data.health;
     const d = data.defaults;
     const hardOversized = h.oversizedFiles.filter(f => f.level === 'block').length;
+    const runs = data.recentRuns || [];
+    const cost24h = runs.reduce((s, r) => s + Number(r.tokenCostUsd || 0), 0);
+    const awaitingReqs = (data.requirements || []).filter(r => r.status === 'awaiting_approval').length;
+
     const cards = [
       {
         label: '本地分支数 / 上限',
@@ -55,10 +93,10 @@
         cls: h.hotspots7d.length > 0 || hardOversized > 0 ? 'danger' : 'ok',
       },
       {
-        label: '自动化总表健康度',
-        value: `${h.automations.active} / ${h.automations.total}`,
-        sub: `异常 ${h.automations.broken} · 待下线 ${h.automations.needsRetire} · 暂停 ${h.automations.paused}`,
-        cls: h.guardrails.automationsHealthy ? 'ok' : 'danger',
+        label: '24h 自动化执行 / AI 成本',
+        value: `${runs.length} 次 / $${cost24h.toFixed(2)}`,
+        sub: `待审批需求 ${awaitingReqs} · 急停 ${data.runtime?.emergencyPaused ? 'ON' : 'OFF'}`,
+        cls: data.runtime?.emergencyPaused ? 'danger' : awaitingReqs > 0 ? 'warn' : 'ok',
       },
     ];
 
@@ -68,6 +106,78 @@
       box.appendChild(el('div', 'kpi-value', item.value));
       box.appendChild(el('div', 'kpi-sub', item.sub));
       kpiStrip.appendChild(box);
+    }
+  }
+
+  function renderFocus(focus) {
+    if (!focus) return;
+    focusMeta.textContent = `${focus.weekOf} · ${focus.mode}`;
+    focusMode.value = focus.mode || 'build';
+    focusBudget.value = String(focus.weeklyBudgetUsd || 25);
+    const primary = (focus.focuses && focus.focuses[0]) || {};
+    focusTitle.value = primary.title || '';
+    focusSubsystems.value = (primary.subsystems || []).join(',');
+    focusNonGoal.value = (focus.nonGoals || []).map(n => n.pattern).filter(Boolean).join(',');
+    focusNotes.value = focus.notes || '';
+    focusPreview.textContent = `最近更新：${focus.updatedBy} (${focus.sourceChannel}) · 禁碰规则 ${(focus.nonGoals || []).length} 条`;
+  }
+
+  async function reqAction(id, action) {
+    const label = action === 'approve-merge' ? '批准合入' : action === 'rollback' ? '执行 git revert 安全回滚' : '驳回';
+    const note = window.prompt(`确认对需求 ${id} 执行「${label}」？可填写说明：`, '');
+    if (note === null) return;
+    const res = await apiFetch(`/api/governance/requirements/${encodeURIComponent(id)}/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(body.error || '操作失败');
+      return;
+    }
+    await loadOverview();
+  }
+
+  function renderRequirements(list) {
+    reqList.innerHTML = '';
+    reqCount.textContent = String(list.length);
+    if (list.length === 0) {
+      reqList.appendChild(el('p', 'muted', '暂无需求记录。可在上方提交、在飞书发 `/req 需求`，或在 GitHub 提带 `mp-req` 标签的 Issue。'));
+      return;
+    }
+    for (const job of list.slice(0, 12)) {
+      const sev = job.status === 'merged' ? 'ok'
+        : job.status === 'failed' || job.status === 'preflight_blocked' || job.status === 'rejected' ? 'red'
+          : 'yellow';
+      const card = el('div', `item-card sev-${sev}`);
+      card.appendChild(el('div', 'item-title', `[${job.status} · T${job.estimatedTier}] ${job.title}`));
+      card.appendChild(el('div', 'item-meta', `ID: ${job.id} ｜ 来源: ${job.source} (${job.requester}) ｜ 子系统: ${job.subsystem}`));
+      if (job.resultSummary) card.appendChild(el('div', 'item-meta', `摘要: ${job.resultSummary}`));
+      if (job.errorMessage) card.appendChild(el('div', 'item-meta', `提示: ${job.errorMessage}`));
+
+      const actions = el('div', 'action-row');
+      if (job.githubPrUrl && /^https?:\/\//i.test(job.githubPrUrl)) {
+        const a = el('a', 'btn', `🔗 PR #${job.githubPrNumber || ''}`);
+        a.href = job.githubPrUrl;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        actions.appendChild(a);
+      }
+      if (job.status === 'awaiting_approval' && job.estimatedTier < 3) {
+        const okBtn = el('button', 'btn btn-approve', '✅ 批准合入');
+        okBtn.addEventListener('click', () => void reqAction(job.id, 'approve-merge'));
+        const noBtn = el('button', 'btn btn-reject', '❌ 驳回');
+        noBtn.addEventListener('click', () => void reqAction(job.id, 'reject'));
+        actions.append(okBtn, noBtn);
+      }
+      if (job.status === 'merged' && job.commitSha) {
+        const rbBtn = el('button', 'btn btn-reject', '↩️ 安全回滚');
+        rbBtn.addEventListener('click', () => void reqAction(job.id, 'rollback'));
+        actions.appendChild(rbBtn);
+      }
+      if (actions.children.length > 0) card.appendChild(actions);
+      reqList.appendChild(card);
     }
   }
 
@@ -98,7 +208,7 @@
       card.appendChild(el('div', 'item-title', item.title));
       card.appendChild(el('div', 'item-meta', item.detail));
       card.appendChild(el('div', 'item-meta', `建议：${item.actionHint}`));
-      if (item.kind === 'card' && item.refId && item.refId.includes('/')) {
+      if (item.kind === 'card' && item.refId && item.refId.includes('/') && !item.refId.startsWith('proposal/')) {
         const [cardDate, cardId] = item.refId.split('/');
         const actions = el('div', 'action-row');
         const approveBtn = el('button', 'btn btn-approve', '✅ 批准');
@@ -116,7 +226,7 @@
     changeList.innerHTML = '';
     cardCount.textContent = String(cards.length);
     if (cards.length === 0) {
-      changeList.appendChild(el('p', 'muted', '暂无已登记的 Change Card。可通过 `npm run gov:card` 写入。'));
+      changeList.appendChild(el('p', 'muted', '暂无已登记的 Change Card。可通过需求闭环或 `npm run gov:card` 生成。'));
     } else {
       for (const card of cards) {
         const sev = card.status === 'approved' || card.status === 'auto_merged' ? 'ok' : card.tier >= 2 ? 'yellow' : 'ok';
@@ -133,8 +243,7 @@
         if (card.beforeAfterMetrics && card.beforeAfterMetrics.length > 0) {
           node.appendChild(el('div', 'item-meta', `指标与护栏：${card.beforeAfterMetrics.join('；')}`));
         }
-        const rollback = el('span', 'item-code', card.rollbackCmd);
-        node.appendChild(rollback);
+        node.appendChild(el('span', 'item-code', card.rollbackCmd));
 
         const actions = el('div', 'action-row');
         const copyBtn = el('button', 'btn', '复制回滚命令');
@@ -168,46 +277,180 @@
     }
   }
 
-  function renderAutomations(list) {
+  async function controlTask(id, action) {
+    const res = await apiFetch(`/api/governance/tasks/${encodeURIComponent(id)}/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(body.error || '控制任务失败');
+      return;
+    }
+    await loadOverview();
+  }
+
+  function renderAutomations(list, runtime) {
     automationTbody.innerHTML = '';
-    automationSummary.textContent = `共 ${list.length} 项受管/审计任务`;
+    const rtMap = new Map((runtime?.tasks || []).map(t => [t.id, t]));
+    automationSummary.textContent = `总表 ${list.length} 项 · 运行态受管 ${rtMap.size} 项`;
     for (const item of list) {
+      const rt = rtMap.get(item.id);
+      const effectiveStatus = rt?.state?.circuitOpen ? 'broken' : (rt?.state?.desiredState || item.status);
       const tr = document.createElement('tr');
       const tdName = document.createElement('td');
       tdName.appendChild(el('div', '', item.name));
       tdName.appendChild(el('span', 'item-code', item.id));
       tr.appendChild(tdName);
       tr.appendChild(el('td', '', `${item.scheduler} (${item.schedule})`));
-      tr.appendChild(el('td', '', `Tier ${item.tierCap}`));
+      tr.appendChild(el('td', '', `Tier ${item.tierCap}${item.critical ? ' · 生命线' : ''}`));
+
       const tdStatus = document.createElement('td');
-      tdStatus.appendChild(el('span', `tag tag-${item.status}`, item.status));
+      tdStatus.appendChild(el('span', `tag tag-${effectiveStatus}`, effectiveStatus));
+      if (rt?.state?.consecutiveFailures) {
+        tdStatus.appendChild(el('div', 'item-meta', `连败 ${rt.state.consecutiveFailures}`));
+      }
       tr.appendChild(tdStatus);
-      tr.appendChild(el('td', '', `${item.dailyChangeBudget}/天`));
+
+      const tdCtrl = document.createElement('td');
+      if (rt) {
+        const row = el('div', 'action-row');
+        row.style.marginTop = '0';
+        if (!rt.critical) {
+          const isPaused = effectiveStatus === 'paused' || effectiveStatus === 'broken';
+          const toggleBtn = el('button', `btn ${isPaused ? 'btn-approve' : 'btn-reject'}`, isPaused ? '▶️ 恢复' : '⏸ 暂停');
+          toggleBtn.addEventListener('click', () => void controlTask(item.id, isPaused ? 'resume' : 'pause'));
+          row.appendChild(toggleBtn);
+        }
+        if (rt.canTrigger !== false) {
+          const runBtn = el('button', 'btn', '⚡ 立即跑');
+          runBtn.addEventListener('click', () => void controlTask(item.id, 'trigger'));
+          row.appendChild(runBtn);
+        }
+        tdCtrl.appendChild(row);
+      } else {
+        tdCtrl.appendChild(el('span', 'muted', item.controlMode || 'registry-only'));
+      }
+      tr.appendChild(tdCtrl);
+
       tr.appendChild(el('td', '', item.auditNotes || '-'));
       automationTbody.appendChild(tr);
     }
   }
 
   async function loadOverview() {
-    statusEl.textContent = '正在加载变更账本…';
+    statusEl.textContent = '正在加载控制面与变更账本…';
     const date = dateInput.value || todayStr();
     try {
       const res = await apiFetch(`/api/governance/overview?date=${encodeURIComponent(date)}`);
-      if (res.status === 401) {
-        statusEl.textContent = '请先在主控制台登录后刷新本页';
+      if (res.status === 401 || res.status === 403) {
+        statusEl.textContent = '需要管理员登录（请先在后台监控页用管理员身份登录）';
         return;
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      renderEmergencyState(data.runtime?.emergencyPaused);
       renderKpis(data);
+      renderFocus(data.focus);
+      renderRequirements(data.requirements || []);
       renderDecisions(data.needsDecision || []);
       renderChangeCards(data.recentCards || [], data.uncardedCommits || []);
-      renderAutomations(data.automations || []);
-      statusEl.textContent = `分支 ${data.health.branch} · 原则 ${data.constitution.principleIds.join(',')} · 更新于 ${new Date().toLocaleTimeString('zh-CN')}`;
+      renderAutomations(data.automations || [], data.runtime);
+      statusEl.textContent = `分支 ${data.health.branch} · 方向 ${data.focus?.weekOf || '-'} (${data.focus?.mode || '-'}) · 更新于 ${new Date().toLocaleTimeString('zh-CN')}`;
     } catch (error) {
       statusEl.textContent = `加载失败：${error.message}`;
     }
   }
+
+  reqForm?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const title = reqTitle.value.trim();
+    if (title.length < 3) return;
+    const res = await apiFetch('/api/governance/requirements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        description: reqDesc.value.trim() || title,
+        subsystem: reqSubsystem.value || undefined,
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(body.error || '提交需求失败');
+      return;
+    }
+    reqTitle.value = '';
+    reqDesc.value = '';
+    await loadOverview();
+  });
+
+  syncGithubBtn?.addEventListener('click', async () => {
+    syncGithubBtn.disabled = true;
+    try {
+      const res = await apiFetch('/api/governance/requirements/sync-github', { method: 'POST' });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) window.alert(body.error || '同步失败');
+      else window.alert(`同步完成：新接单 ${(body.ingestedIssues || []).length} 个 Issue，更新 ${(body.syncedPrs || []).length} 个 PR`);
+      await loadOverview();
+    } finally {
+      syncGithubBtn.disabled = false;
+    }
+  });
+
+  focusForm?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const subs = focusSubsystems.value.split(',').map(s => s.trim()).filter(Boolean);
+    const nonGoalPatterns = focusNonGoal.value.split(',').map(s => s.trim()).filter(Boolean);
+    const res = await apiFetch('/api/governance/focus', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: focusMode.value,
+        weeklyBudgetUsd: Number(focusBudget.value) || 25,
+        focuses: [{
+          id: 'F1-primary',
+          title: focusTitle.value.trim(),
+          weight: 100,
+          subsystems: subs.length ? subs : ['governance', 'quant'],
+          goalIds: ['G1'],
+        }],
+        nonGoals: nonGoalPatterns.map(pattern => ({
+          pattern,
+          description: `控制台方向锁禁止自动化修改 ${pattern}`,
+        })),
+        notes: focusNotes.value.trim() || undefined,
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(body.error || '保存方向锁失败');
+      return;
+    }
+    await loadOverview();
+  });
+
+  emergencyBtn?.addEventListener('click', async () => {
+    const nextPaused = !currentEmergencyPaused;
+    const ok = window.confirm(
+      nextPaused
+        ? '确认开启全局自动化急停？（将暂停所有非生命线任务与需求执行，保留 order-recovery 与 slTpEngine）'
+        : '确认解除全局自动化急停？',
+    );
+    if (!ok) return;
+    const res = await apiFetch('/api/governance/emergency-pause', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paused: nextPaused }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      window.alert(body.error || '急停切换失败');
+      return;
+    }
+    await loadOverview();
+  });
 
   dateInput.value = todayStr();
   refreshBtn.addEventListener('click', () => void loadOverview());

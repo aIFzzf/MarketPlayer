@@ -19,6 +19,10 @@ jest.mock('../src/services/scheduler/daily-review-scheduler', () => ({ startDail
 jest.mock('../src/services/scheduler/pre-market-scheduler', () => ({ startPreMarketSchedulers: jest.fn(() => []), drainPreMarketSchedulers: jest.fn() }));
 jest.mock('../src/services/scheduler/weekly-events', () => ({ startWeeklyEventsScheduler: jest.fn(() => ({ stop: jest.fn() })), drainWeeklyEventsScheduler: jest.fn() }));
 jest.mock('../src/services/scheduler/quant-trainer-scheduler', () => ({ startQuantTrainerScheduler: jest.fn(), drainQuantTrainerScheduler: jest.fn() }));
+jest.mock('../src/services/scheduler/governance-scheduler', () => ({
+  startGovernanceControlPlane: jest.fn().mockResolvedValue(undefined),
+  stopGovernanceControlPlane: jest.fn().mockResolvedValue(undefined),
+}));
 jest.mock('../src/services/quant/loop-job-manager', () => ({ drainLoopJobs: jest.fn() }));
 jest.mock('../src/services/quant/dual-sleeve-paper', () => ({
   restoreDualSleeveAutoPaper: jest.fn().mockResolvedValue([]),

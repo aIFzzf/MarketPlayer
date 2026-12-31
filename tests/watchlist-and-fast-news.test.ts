@@ -34,6 +34,7 @@ jest.mock('../src/config', () => ({ config: {
 jest.mock('../src/db/postgres', () => ({ query: jest.fn(), queryOne: jest.fn(), getPool: jest.fn() }));
 jest.mock('../src/db/migrations/validate-pre-market', () => ({ validatePreMarket: jest.fn() }));
 jest.mock('../src/db/migrations/validate-order-safety', () => ({ validateOrderSafetySchema: jest.fn() }));
+jest.mock('../src/db/migrations/validate-control-plane', () => ({ validateControlPlaneSchema: jest.fn() }));
 jest.mock('axios');
 jest.mock('../src/services/market-data', () => ({
   normalizeSymbol: jest.requireActual('../src/services/market-data/symbol').normalizeSymbol,

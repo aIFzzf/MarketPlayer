@@ -143,6 +143,7 @@ export function updateCardDecision(
   id: string,
   status: Extract<ChangeCardStatus, 'approved' | 'rejected' | 'reverted'>,
   decisionNote?: string,
+  meta?: { decidedBy?: string; decisionId?: string },
 ): ChangeCard | null {
   if (!DATE_RE.test(date) || !CARD_ID_RE.test(id)) {
     throw new RangeError('Invalid card date or id');
@@ -155,6 +156,8 @@ export function updateCardDecision(
     ...existing,
     status,
     decidedAt: new Date().toISOString(),
+    decidedBy: meta?.decidedBy ?? existing.decidedBy,
+    decisionId: meta?.decisionId ?? existing.decisionId,
     decisionNote: decisionNote?.trim() || existing.decisionNote,
   };
   saveChangeCard(cwd, updated);
@@ -208,16 +211,17 @@ function walkProductionFiles(cwd: string, relDir: string, acc: string[]): void {
   }
 }
 
-export function probeExternalSchedulers(homeDir = os.homedir()): ExternalSchedulerAudit {
+export function probeExternalSchedulers(homeDir = os.homedir(), cwd?: string): ExternalSchedulerAudit {
   const legacyLaunchAgents: string[] = [];
   const launchAgentsDir = path.join(homeDir, 'Library', 'LaunchAgents');
   if (existsSync(launchAgentsDir)) {
     try {
       for (const file of readdirSync(launchAgentsDir)) {
-        if (!file.startsWith('com.marketplayer.') || !file.endsWith('.plist')) continue;
+        if (!file.endsWith('.plist')) continue;
+        if (!file.startsWith('com.marketplayer.') && file !== 'ai.openclaw.gateway.plist') continue;
         const full = path.join(launchAgentsDir, file);
         const content = readFileSync(full, 'utf8');
-        if (content.includes('.openclaw/workspace/MarketPlayer')) {
+        if (file === 'ai.openclaw.gateway.plist' || content.includes('.openclaw/workspace/MarketPlayer')) {
           legacyLaunchAgents.push(full);
         }
       }
@@ -253,7 +257,48 @@ export function probeExternalSchedulers(homeDir = os.homedir()): ExternalSchedul
     }
   }
 
-  return { legacyLaunchAgents, failingOpenClawJobs };
+  // Probe unregistered Antigravity sidecars that target MarketPlayer
+  const unregisteredSidecars: string[] = [];
+  const sidecarsDir = path.join(homeDir, '.gemini', 'config', 'sidecars');
+  const registry = cwd ? loadAutomationRegistry(cwd) : null;
+  if (existsSync(sidecarsDir)) {
+    try {
+      for (const entry of readdirSync(sidecarsDir)) {
+        const sidecarFile = path.join(sidecarsDir, entry, 'sidecar.json');
+        if (!existsSync(sidecarFile)) continue;
+        const content = readFileSync(sidecarFile, 'utf8');
+        if (!/marketplayer/i.test(entry) && !/marketplayer/i.test(content)) continue;
+        const registered = registry?.automations.some(
+          a => a.id === entry || a.entryPoint.includes(entry),
+        );
+        if (!registered) {
+          unregisteredSidecars.push(entry);
+        }
+      }
+    } catch {
+      // Ignore restricted filesystem
+    }
+  }
+
+  // Check active registry entries whose local/home file entryPoints are missing
+  const missingEntryPoints: Array<{ id: string; entryPoint: string }> = [];
+  if (registry && cwd) {
+    for (const auto of registry.automations) {
+      if (auto.status !== 'active') continue;
+      const ep = auto.entryPoint.trim();
+      if (!ep || ep.startsWith('npm ') || ep.includes('(')) continue;
+      const resolved = ep.startsWith('~/')
+        ? path.join(homeDir, ep.slice(2))
+        : path.isAbsolute(ep)
+          ? ep
+          : path.join(cwd, ep);
+      if (!existsSync(resolved)) {
+        missingEntryPoints.push({ id: auto.id, entryPoint: ep });
+      }
+    }
+  }
+
+  return { legacyLaunchAgents, failingOpenClawJobs, unregisteredSidecars, missingEntryPoints };
 }
 
 export function collectRepoHealth(
@@ -274,7 +319,7 @@ export function collectRepoHealth(
   const worktreeLines = safeGit(['worktree', 'list', '--porcelain'], cwd)
     .split(/\r?\n/)
     .filter(line => line.startsWith('worktree '));
-  const statusLines = safeGit(['status', '--porcelain'], cwd)
+  const statusLines = safeGit(['status', '--porcelain', '-uall'], cwd)
     .split(/\r?\n/)
     .filter(Boolean);
 
@@ -324,7 +369,7 @@ export function collectRepoHealth(
     .filter(a => a.status !== 'active')
     .map(a => ({ id: a.id, name: a.name, status: a.status, auditNotes: a.auditNotes }));
 
-  const externalAudit = options.includeExternalProbe ? probeExternalSchedulers(options.homeDir) : undefined;
+  const externalAudit = options.includeExternalProbe ? probeExternalSchedulers(options.homeDir, cwd) : undefined;
 
   return {
     collectedAt: new Date().toISOString(),
