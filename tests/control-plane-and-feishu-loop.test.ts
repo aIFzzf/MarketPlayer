@@ -37,7 +37,7 @@ jest.mock('../src/utils/logger', () => ({
 import { config } from '../src/config';
 import { createGovernanceRouter } from '../src/api/routes/governance';
 import { estimateModelCostUsd, recordAICostAndCheckBrake, registerAICostAlertCallback } from '../src/services/ai/pricing';
-import { queryOne } from '../src/db/postgres';
+import { query, queryOne } from '../src/db/postgres';
 import { redisClient } from '../src/db/redis';
 import {
   buildDailyBriefCard,
@@ -60,7 +60,13 @@ import {
   sendGovernanceAlert,
 } from '../src/services/governance/alerting';
 import {
+  getActiveIterationFocus,
+  getRequirementJob,
+  getTaskState,
+  listAuditDecisions,
+  listAutomationRuns,
   resetMemoryControlPlaneForTests,
+  verifyDecisionIdExists,
 } from '../src/services/governance/control-plane-store';
 import { buildDailyDigest, buildWeeklyRoiReview, sendDailyDigestToFeishu } from '../src/services/governance/digest';
 import { getCurrentFocus, updateCurrentFocus } from '../src/services/governance/focus-service';
@@ -827,5 +833,101 @@ describe('Requirement-to-PR Closed Loop, GitHub Issue/PR Sync & Feishu WS Mobile
     expect(parsed.skipped).toBe(true);
     expect(parsed.reason).toBe('PRECONDITION_UNMET');
     expect(parsed.tokenCostUsd).toBe(0);
+  });
+
+  test('maps camelCase rows returned by postgres.ts toCamelCaseKeys cleanly across all control-plane tables', async () => {
+    const now = new Date('2027-01-01T02:38:41.627Z');
+    jest.mocked(queryOne).mockResolvedValueOnce({
+      id: 'req-camel-1',
+      title: 'CamelCase PG Row',
+      description: 'desc',
+      source: 'feishu',
+      requester: 'ou_1',
+      subsystem: 'quant',
+      estimatedTier: 1,
+      status: 'running',
+      branchName: 'auto/req-camel-1',
+      allowedPaths: ['src/services/quant/**'],
+      acceptanceCriteria: ['tsc'],
+      verificationJson: { passed: true },
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      updatedAt: now,
+    });
+    const req = await getRequirementJob('req-camel-1');
+    expect(req?.branchName).toBe('auto/req-camel-1');
+    expect(req?.createdAt).toBe(now.toISOString());
+    expect(req?.allowedPaths).toEqual(['src/services/quant/**']);
+
+    jest.mocked(queryOne).mockResolvedValueOnce({
+      taskId: 'gov-daily-digest',
+      desiredState: 'paused',
+      lifecycleStage: 'paused',
+      critical: false,
+      consecutiveFailures: 2,
+      circuitOpen: false,
+      zeroOutputStreak: 0,
+      updatedAt: now,
+    });
+    const task = await getTaskState('gov-daily-digest');
+    expect(task?.taskId).toBe('gov-daily-digest');
+    expect(task?.desiredState).toBe('paused');
+    expect(task?.consecutiveFailures).toBe(2);
+
+    jest.mocked(query).mockResolvedValueOnce([
+      {
+        runId: 'run-1',
+        taskId: 'gov-daily-digest',
+        schedulerType: 'in-app-cron',
+        triggerSource: 'schedule',
+        status: 'success',
+        startedAt: now,
+        finishedAt: now,
+        durationMs: 120,
+        tokenCostUsd: 0.05,
+        isZeroOutput: false,
+        metricsJson: { ok: 1 },
+      },
+    ]);
+    const runs = await listAutomationRuns({ limit: 5 });
+    expect(runs[0]?.runId).toBe('run-1');
+    expect(runs[0]?.tokenCostUsd).toBe(0.05);
+
+    jest.mocked(queryOne).mockResolvedValueOnce({
+      id: 1,
+      weekOf: '2027-W01',
+      mode: 'build',
+      focuses: [{ id: 'F1', title: 'Quant', weight: 100, subsystems: ['quant'], goalIds: ['G1'] }],
+      nonGoals: [],
+      weeklyBudgetUsd: 25,
+      dailyBatchLimit: 1,
+      updatedBy: 'ou_1',
+      sourceChannel: 'feishu_ws',
+      createdAt: now,
+    });
+    const focus = await getActiveIterationFocus();
+    expect(focus?.weekOf).toBe('2027-W01');
+    expect(focus?.updatedBy).toBe('ou_1');
+
+    jest.mocked(query).mockResolvedValueOnce([
+      {
+        decisionId: 'dec-camel-1',
+        eventType: 'task_paused',
+        actor: 'ou_1',
+        channel: 'feishu_ws',
+        targetType: 'automation',
+        targetId: 'gov-daily-digest',
+        decision: 'paused',
+        note: 'ok',
+        payloadJson: { a: 1 },
+        createdAt: now,
+      },
+    ]);
+    const audits = await listAuditDecisions(5);
+    expect(audits[0]?.decisionId).toBe('dec-camel-1');
+
+    jest.mocked(queryOne).mockResolvedValueOnce({ decisionId: 'dec-camel-2' });
+    expect(await verifyDecisionIdExists('dec-camel-2')).toBe(true);
   });
 });

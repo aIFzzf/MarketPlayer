@@ -77,28 +77,57 @@ export async function flushOfflineRunSpool(cwd = process.cwd()): Promise<number>
   return flushed;
 }
 
+function pickCol(r: Record<string, unknown>, camel: string, snake: string): unknown {
+  return r[camel] !== undefined ? r[camel] : r[snake];
+}
+
+function toIsoRequired(val: unknown): string {
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString();
+  if (typeof val === 'string' || typeof val === 'number') {
+    const d = new Date(val);
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+  return new Date().toISOString();
+}
+
+function toIsoOptional(val: unknown): string | null {
+  if (val === null || val === undefined || val === '') return null;
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString();
+  if (typeof val === 'string' || typeof val === 'number') {
+    const d = new Date(val);
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  }
+  return null;
+}
+
 // ─── automation_task_states ──────────────────────────────────────────────────
 
 function mapTaskStateRow(r: Record<string, unknown>): AutomationTaskState {
+  const pausedReason = pickCol(r, 'pausedReason', 'paused_reason');
+  const pausedBy = pickCol(r, 'pausedBy', 'paused_by');
+  const lastRunId = pickCol(r, 'lastRunId', 'last_run_id');
+  const lastStatus = pickCol(r, 'lastStatus', 'last_status');
+  const lastError = pickCol(r, 'lastError', 'last_error');
+  const lastSummary = pickCol(r, 'lastSummary', 'last_summary');
   return {
-    taskId: String(r.task_id),
-    desiredState: (r.desired_state as AutomationTaskState['desiredState']) ?? 'active',
-    lifecycleStage: (r.lifecycle_stage as LifecycleStage) ?? 'active',
+    taskId: String(pickCol(r, 'taskId', 'task_id')),
+    desiredState: (pickCol(r, 'desiredState', 'desired_state') as AutomationTaskState['desiredState']) ?? 'active',
+    lifecycleStage: (pickCol(r, 'lifecycleStage', 'lifecycle_stage') as LifecycleStage) ?? 'active',
     critical: Boolean(r.critical),
-    pausedReason: r.paused_reason ? String(r.paused_reason) : null,
-    pausedBy: r.paused_by ? String(r.paused_by) : null,
-    pausedAt: r.paused_at ? new Date(String(r.paused_at)).toISOString() : null,
-    consecutiveFailures: Number(r.consecutive_failures ?? 0),
-    circuitOpen: Boolean(r.circuit_open),
-    circuitOpenedAt: r.circuit_opened_at ? new Date(String(r.circuit_opened_at)).toISOString() : null,
-    lastRunId: r.last_run_id ? String(r.last_run_id) : null,
-    lastRunAt: r.last_run_at ? new Date(String(r.last_run_at)).toISOString() : null,
-    lastStatus: r.last_status ? String(r.last_status) : null,
-    lastError: r.last_error ? String(r.last_error) : null,
-    lastSummary: r.last_summary ? String(r.last_summary) : null,
-    zeroOutputStreak: Number(r.zero_output_streak ?? 0),
-    pilotStartedAt: r.pilot_started_at ? new Date(String(r.pilot_started_at)).toISOString() : null,
-    updatedAt: r.updated_at ? new Date(String(r.updated_at)).toISOString() : new Date().toISOString(),
+    pausedReason: pausedReason ? String(pausedReason) : null,
+    pausedBy: pausedBy ? String(pausedBy) : null,
+    pausedAt: toIsoOptional(pickCol(r, 'pausedAt', 'paused_at')),
+    consecutiveFailures: Number(pickCol(r, 'consecutiveFailures', 'consecutive_failures') ?? 0),
+    circuitOpen: Boolean(pickCol(r, 'circuitOpen', 'circuit_open')),
+    circuitOpenedAt: toIsoOptional(pickCol(r, 'circuitOpenedAt', 'circuit_opened_at')),
+    lastRunId: lastRunId ? String(lastRunId) : null,
+    lastRunAt: toIsoOptional(pickCol(r, 'lastRunAt', 'last_run_at')),
+    lastStatus: lastStatus ? String(lastStatus) : null,
+    lastError: lastError ? String(lastError) : null,
+    lastSummary: lastSummary ? String(lastSummary) : null,
+    zeroOutputStreak: Number(pickCol(r, 'zeroOutputStreak', 'zero_output_streak') ?? 0),
+    pilotStartedAt: toIsoOptional(pickCol(r, 'pilotStartedAt', 'pilot_started_at')),
+    updatedAt: toIsoRequired(pickCol(r, 'updatedAt', 'updated_at')),
   };
 }
 
@@ -236,30 +265,38 @@ export async function setGlobalEmergencyPause(
 // ─── automation_runs ─────────────────────────────────────────────────────────
 
 function mapRunRow(r: Record<string, unknown>): AutomationRunRecord {
+  const durationMs = pickCol(r, 'durationMs', 'duration_ms');
+  const changeCardId = pickCol(r, 'changeCardId', 'change_card_id');
+  const focusId = pickCol(r, 'focusId', 'focus_id');
+  const requirementId = pickCol(r, 'requirementId', 'requirement_id');
+  const errorClass = pickCol(r, 'errorClass', 'error_class');
+  const errorMessage = pickCol(r, 'errorMessage', 'error_message');
+  const artifactUri = pickCol(r, 'artifactUri', 'artifact_uri');
+  const metricsJson = pickCol(r, 'metricsJson', 'metrics_json');
   return {
-    runId: String(r.run_id),
-    taskId: String(r.task_id),
-    schedulerType: r.scheduler_type as AutomationRunRecord['schedulerType'],
-    triggerSource: r.trigger_source as AutomationRunRecord['triggerSource'],
+    runId: String(pickCol(r, 'runId', 'run_id')),
+    taskId: String(pickCol(r, 'taskId', 'task_id')),
+    schedulerType: pickCol(r, 'schedulerType', 'scheduler_type') as AutomationRunRecord['schedulerType'],
+    triggerSource: pickCol(r, 'triggerSource', 'trigger_source') as AutomationRunRecord['triggerSource'],
     status: r.status as AutomationRunRecord['status'],
-    startedAt: new Date(String(r.started_at)).toISOString(),
-    finishedAt: r.finished_at ? new Date(String(r.finished_at)).toISOString() : null,
-    durationMs: r.duration_ms != null ? Number(r.duration_ms) : null,
-    tokenInput: Number(r.token_input ?? 0),
-    tokenCachedInput: Number(r.token_cached_input ?? 0),
-    tokenOutput: Number(r.token_output ?? 0),
-    tokenCostUsd: Number(r.token_cost_usd ?? 0),
-    filesChanged: Number(r.files_changed ?? 0),
-    outputCount: Number(r.output_count ?? 0),
-    isZeroOutput: Boolean(r.is_zero_output),
-    changeCardId: r.change_card_id ? String(r.change_card_id) : null,
-    focusId: r.focus_id ? String(r.focus_id) : null,
-    requirementId: r.requirement_id ? String(r.requirement_id) : null,
+    startedAt: toIsoRequired(pickCol(r, 'startedAt', 'started_at')),
+    finishedAt: toIsoOptional(pickCol(r, 'finishedAt', 'finished_at')),
+    durationMs: durationMs != null ? Number(durationMs) : null,
+    tokenInput: Number(pickCol(r, 'tokenInput', 'token_input') ?? 0),
+    tokenCachedInput: Number(pickCol(r, 'tokenCachedInput', 'token_cached_input') ?? 0),
+    tokenOutput: Number(pickCol(r, 'tokenOutput', 'token_output') ?? 0),
+    tokenCostUsd: Number(pickCol(r, 'tokenCostUsd', 'token_cost_usd') ?? 0),
+    filesChanged: Number(pickCol(r, 'filesChanged', 'files_changed') ?? 0),
+    outputCount: Number(pickCol(r, 'outputCount', 'output_count') ?? 0),
+    isZeroOutput: Boolean(pickCol(r, 'isZeroOutput', 'is_zero_output')),
+    changeCardId: changeCardId ? String(changeCardId) : null,
+    focusId: focusId ? String(focusId) : null,
+    requirementId: requirementId ? String(requirementId) : null,
     summary: r.summary ? String(r.summary) : null,
-    errorClass: r.error_class ? String(r.error_class) : null,
-    errorMessage: r.error_message ? String(r.error_message) : null,
-    artifactUri: r.artifact_uri ? String(r.artifact_uri) : null,
-    metrics: (r.metrics_json as Record<string, unknown>) ?? {},
+    errorClass: errorClass ? String(errorClass) : null,
+    errorMessage: errorMessage ? String(errorMessage) : null,
+    artifactUri: artifactUri ? String(artifactUri) : null,
+    metrics: (metricsJson as Record<string, unknown>) ?? {},
   };
 }
 
@@ -392,18 +429,19 @@ export async function listAutomationRuns(filters: {
 // ─── iteration_focus ─────────────────────────────────────────────────────────
 
 function mapFocusRow(r: Record<string, unknown>): IterationFocus {
+  const nonGoals = pickCol(r, 'nonGoals', 'non_goals');
   return {
     id: r.id != null ? Number(r.id) : undefined,
-    weekOf: String(r.week_of),
+    weekOf: String(pickCol(r, 'weekOf', 'week_of')),
     mode: (r.mode as IterationFocus['mode']) ?? 'build',
     focuses: Array.isArray(r.focuses) ? (r.focuses as IterationFocus['focuses']) : [],
-    nonGoals: Array.isArray(r.non_goals) ? (r.non_goals as IterationFocus['nonGoals']) : [],
-    weeklyBudgetUsd: Number(r.weekly_budget_usd ?? 25),
-    dailyBatchLimit: Number(r.daily_batch_limit ?? 1),
+    nonGoals: Array.isArray(nonGoals) ? (nonGoals as IterationFocus['nonGoals']) : [],
+    weeklyBudgetUsd: Number(pickCol(r, 'weeklyBudgetUsd', 'weekly_budget_usd') ?? 25),
+    dailyBatchLimit: Number(pickCol(r, 'dailyBatchLimit', 'daily_batch_limit') ?? 1),
     notes: r.notes ? String(r.notes) : undefined,
-    updatedBy: String(r.updated_by ?? 'system'),
-    sourceChannel: String(r.source_channel ?? 'cli'),
-    createdAt: r.created_at ? new Date(String(r.created_at)).toISOString() : new Date().toISOString(),
+    updatedBy: String(pickCol(r, 'updatedBy', 'updated_by') ?? 'system'),
+    sourceChannel: String(pickCol(r, 'sourceChannel', 'source_channel') ?? 'cli'),
+    createdAt: toIsoRequired(pickCol(r, 'createdAt', 'created_at')),
   };
 }
 
@@ -464,36 +502,53 @@ export async function saveIterationFocus(focus: Omit<IterationFocus, 'id' | 'cre
 // ─── requirement_jobs ────────────────────────────────────────────────────────
 
 function mapRequirementRow(r: Record<string, unknown>): RequirementJob {
+  const feishuChatId = pickCol(r, 'feishuChatId', 'feishu_chat_id');
+  const feishuMessageId = pickCol(r, 'feishuMessageId', 'feishu_message_id');
+  const githubIssueNumber = pickCol(r, 'githubIssueNumber', 'github_issue_number');
+  const githubIssueUrl = pickCol(r, 'githubIssueUrl', 'github_issue_url');
+  const githubPrNumber = pickCol(r, 'githubPrNumber', 'github_pr_number');
+  const githubPrUrl = pickCol(r, 'githubPrUrl', 'github_pr_url');
+  const focusId = pickCol(r, 'focusId', 'focus_id');
+  const branchName = pickCol(r, 'branchName', 'branch_name');
+  const dualLoopRunId = pickCol(r, 'dualLoopRunId', 'dual_loop_run_id');
+  const changeCardRef = pickCol(r, 'changeCardRef', 'change_card_ref');
+  const commitSha = pickCol(r, 'commitSha', 'commit_sha');
+  const rollbackSha = pickCol(r, 'rollbackSha', 'rollback_sha');
+  const allowedPaths = pickCol(r, 'allowedPaths', 'allowed_paths');
+  const acceptanceCriteria = pickCol(r, 'acceptanceCriteria', 'acceptance_criteria');
+  const resultSummary = pickCol(r, 'resultSummary', 'result_summary');
+  const errorMessage = pickCol(r, 'errorMessage', 'error_message');
+  const verificationJson = pickCol(r, 'verificationJson', 'verification_json');
   return {
     id: String(r.id),
     title: String(r.title),
     description: String(r.description),
     source: r.source as RequirementJob['source'],
     requester: String(r.requester),
-    feishuChatId: r.feishu_chat_id ? String(r.feishu_chat_id) : null,
-    feishuMessageId: r.feishu_message_id ? String(r.feishu_message_id) : null,
-    githubIssueNumber: r.github_issue_number != null ? Number(r.github_issue_number) : null,
-    githubIssueUrl: r.github_issue_url ? String(r.github_issue_url) : null,
-    githubPrNumber: r.github_pr_number != null ? Number(r.github_pr_number) : null,
-    githubPrUrl: r.github_pr_url ? String(r.github_pr_url) : null,
-    focusId: r.focus_id ? String(r.focus_id) : null,
+    feishuChatId: feishuChatId ? String(feishuChatId) : null,
+    feishuMessageId: feishuMessageId ? String(feishuMessageId) : null,
+    githubIssueNumber: githubIssueNumber != null ? Number(githubIssueNumber) : null,
+    githubIssueUrl: githubIssueUrl ? String(githubIssueUrl) : null,
+    githubPrNumber: githubPrNumber != null ? Number(githubPrNumber) : null,
+    githubPrUrl: githubPrUrl ? String(githubPrUrl) : null,
+    focusId: focusId ? String(focusId) : null,
     subsystem: String(r.subsystem ?? 'general'),
-    estimatedTier: Number(r.estimated_tier ?? 1) as RequirementJob['estimatedTier'],
+    estimatedTier: Number(pickCol(r, 'estimatedTier', 'estimated_tier') ?? 1) as RequirementJob['estimatedTier'],
     status: r.status as RequirementStatus,
-    branchName: r.branch_name ? String(r.branch_name) : null,
-    dualLoopRunId: r.dual_loop_run_id ? String(r.dual_loop_run_id) : null,
-    changeCardRef: r.change_card_ref ? String(r.change_card_ref) : null,
-    commitSha: r.commit_sha ? String(r.commit_sha) : null,
-    rollbackSha: r.rollback_sha ? String(r.rollback_sha) : null,
-    allowedPaths: Array.isArray(r.allowed_paths) ? (r.allowed_paths as string[]) : [],
-    acceptanceCriteria: Array.isArray(r.acceptance_criteria) ? (r.acceptance_criteria as string[]) : [],
-    resultSummary: r.result_summary ? String(r.result_summary) : null,
-    errorMessage: r.error_message ? String(r.error_message) : null,
-    verification: (r.verification_json as Record<string, unknown>) ?? {},
-    createdAt: new Date(String(r.created_at)).toISOString(),
-    startedAt: r.started_at ? new Date(String(r.started_at)).toISOString() : null,
-    finishedAt: r.finished_at ? new Date(String(r.finished_at)).toISOString() : null,
-    updatedAt: new Date(String(r.updated_at)).toISOString(),
+    branchName: branchName ? String(branchName) : null,
+    dualLoopRunId: dualLoopRunId ? String(dualLoopRunId) : null,
+    changeCardRef: changeCardRef ? String(changeCardRef) : null,
+    commitSha: commitSha ? String(commitSha) : null,
+    rollbackSha: rollbackSha ? String(rollbackSha) : null,
+    allowedPaths: Array.isArray(allowedPaths) ? (allowedPaths as string[]) : [],
+    acceptanceCriteria: Array.isArray(acceptanceCriteria) ? (acceptanceCriteria as string[]) : [],
+    resultSummary: resultSummary ? String(resultSummary) : null,
+    errorMessage: errorMessage ? String(errorMessage) : null,
+    verification: (verificationJson as Record<string, unknown>) ?? {},
+    createdAt: toIsoRequired(pickCol(r, 'createdAt', 'created_at')),
+    startedAt: toIsoOptional(pickCol(r, 'startedAt', 'started_at')),
+    finishedAt: toIsoOptional(pickCol(r, 'finishedAt', 'finished_at')),
+    updatedAt: toIsoRequired(pickCol(r, 'updatedAt', 'updated_at')),
   };
 }
 
@@ -740,22 +795,26 @@ export async function claimRemoteCommand(input: {
       [input.idempotencyKey],
     );
     if (existingRow) {
+      const targetId = pickCol(existingRow, 'targetId', 'target_id');
+      const targetHash = pickCol(existingRow, 'targetHash', 'target_hash');
+      const resultJson = pickCol(existingRow, 'resultJson', 'result_json');
+      const errorMessage = pickCol(existingRow, 'errorMessage', 'error_message');
       return {
         claimed: false,
         existing: {
-          idempotencyKey: String(existingRow.idempotency_key),
-          actionId: String(existingRow.action_id),
-          actionType: String(existingRow.action_type),
+          idempotencyKey: String(pickCol(existingRow, 'idempotencyKey', 'idempotency_key')),
+          actionId: String(pickCol(existingRow, 'actionId', 'action_id')),
+          actionType: String(pickCol(existingRow, 'actionType', 'action_type')),
           actor: String(existingRow.actor),
           channel: String(existingRow.channel),
-          targetId: existingRow.target_id ? String(existingRow.target_id) : null,
-          targetHash: existingRow.target_hash ? String(existingRow.target_hash) : null,
-          expiresAt: new Date(String(existingRow.expires_at)).toISOString(),
+          targetId: targetId ? String(targetId) : null,
+          targetHash: targetHash ? String(targetHash) : null,
+          expiresAt: toIsoRequired(pickCol(existingRow, 'expiresAt', 'expires_at')),
           status: existingRow.status as RemoteCommandRecord['status'],
-          result: (existingRow.result_json as Record<string, unknown>) ?? null,
-          errorMessage: existingRow.error_message ? String(existingRow.error_message) : null,
-          createdAt: new Date(String(existingRow.created_at)).toISOString(),
-          finishedAt: existingRow.finished_at ? new Date(String(existingRow.finished_at)).toISOString() : null,
+          result: (resultJson as Record<string, unknown>) ?? null,
+          errorMessage: errorMessage ? String(errorMessage) : null,
+          createdAt: toIsoRequired(pickCol(existingRow, 'createdAt', 'created_at')),
+          finishedAt: toIsoOptional(pickCol(existingRow, 'finishedAt', 'finished_at')),
         },
       };
     }
@@ -852,16 +911,16 @@ export async function listAuditDecisions(limit = 50): Promise<AuditDecisionRecor
       [Math.min(Math.max(limit, 1), 200)],
     );
     return rows.map(r => ({
-      decisionId: String(r.decision_id),
-      eventType: String(r.event_type),
+      decisionId: String(pickCol(r, 'decisionId', 'decision_id')),
+      eventType: String(pickCol(r, 'eventType', 'event_type')),
       actor: String(r.actor),
       channel: String(r.channel),
-      targetType: String(r.target_type),
-      targetId: String(r.target_id),
+      targetType: String(pickCol(r, 'targetType', 'target_type')),
+      targetId: String(pickCol(r, 'targetId', 'target_id')),
       decision: String(r.decision),
       note: r.note ? String(r.note) : null,
-      payload: (r.payload_json as Record<string, unknown>) ?? {},
-      createdAt: new Date(String(r.created_at)).toISOString(),
+      payload: (pickCol(r, 'payloadJson', 'payload_json') as Record<string, unknown>) ?? {},
+      createdAt: toIsoRequired(pickCol(r, 'createdAt', 'created_at')),
     }));
   } catch {
     return memoryAuditLog.slice(0, limit);
@@ -872,11 +931,11 @@ export async function verifyDecisionIdExists(decisionId: string): Promise<boolea
   if (!decisionId) return false;
   if (memoryAuditLog.some(d => d.decisionId === decisionId)) return true;
   try {
-    const row = await queryOne<{ decision_id: string }>(
+    const row = await queryOne<Record<string, unknown>>(
       'SELECT decision_id FROM governance_audit_log WHERE decision_id = $1 LIMIT 1',
       [decisionId],
     );
-    return Boolean(row?.decision_id);
+    return Boolean(row && pickCol(row, 'decisionId', 'decision_id'));
   } catch {
     return false;
   }
