@@ -214,10 +214,10 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
       '- 严禁直接执行 git commit 或 git push',
       '- 完成后必须运行 `npx tsc --noEmit` 与相关 Jest 单元测试并报告真实结果',
       '',
-      '手机端汇报格式要求（非常重要，最终结果会直接推送到用户手机飞书）：',
-      '- JSON `summary` 必须用通俗中文在 2~4 句话内写清：【结论：是否达标/完成了什么】+【本轮具体改了什么算法或代码】+【关键前后数据对比】',
-      '- JSON `metrics` 必须填写至少 2 条真实量化前后对比指标（如全期年化、最大回撤、夏普、留出段收益、测试通过数等），每条含 `name`、`value`、`note`',
-      '- JSON `open_issues` 必须用中文写清风险边界、未达标原因及下一轮建议迭代方向',
+      '手机端汇报格式要求（非常重要，最终结果会直接推送到用户手机飞书，必须严格遵守三段式）：',
+      '- 1. 先说结果：JSON `summary` 用通俗中文 2~3 句话先给结论（是否达标 / 建议采用还是不采用 / 关键数字），并在 `metrics` 填至少 2 条 Before → After 量化指标；',
+      '- 2. 说清自己做了什么、改了什么代码：JSON `what_changed` 逐条列出每个核心代码/实验/测试文件的 `file`、`action`（新增/修改）和人话说明 `detail`（不要列 .sha256/.csv/.log）；',
+      '- 3. 推荐下一步：JSON `next_steps` 必须给出 2~3 个具体可执行的下一轮迭代方案，每条含短标题 `title`（<=14字，做飞书按钮文案）、推荐理由 `rationale`、以及可直接自动跑下一轮的完整任务指令 `prompt`。',
     ].join('\n');
 
     const roundRes = await runCommandAsync(
@@ -284,7 +284,13 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
     const tscRes = await runCommandAsync('npx', ['tsc', '--noEmit'], { cwd: worktreePath, timeoutMs: 120_000 });
     const verificationPassed = tscRes.ok;
 
-    // Harvest Codex structured results, metrics, and report Markdown BEFORE worktree cleanup
+    // Capture real tracked code diff BEFORE commit/worktree cleanup
+    const codeDiffFiles = changedFiles.filter(f => /\.(ts|tsx|js|jsx|mjs|cjs|py|html|css|sql|sh)$/i.test(f) && !untrackedSet.has(f));
+    const gitDiffRes = codeDiffFiles.length > 0
+      ? await runCommandAsync('git', ['diff', '--', ...codeDiffFiles], { cwd: worktreePath, timeoutMs: 20_000 })
+      : { stdout: '' };
+
+    // Harvest Codex structured results, metrics, code diff, whatChanged & nextSteps BEFORE worktree cleanup
     const reportData = harvestWorktreeReport({
       worktreePath,
       hostCwd: cwd,
@@ -292,6 +298,9 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
       jobTitle: job.title,
       runId,
       changedFiles,
+      untrackedFiles,
+      lineCountsByFile,
+      gitDiffText: gitDiffRes.stdout,
       linesAdded,
       linesDeleted,
       tscPassed: verificationPassed,
