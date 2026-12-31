@@ -1066,6 +1066,15 @@ describe('Requirement-to-PR Closed Loop, GitHub Issue/PR Sync & Feishu WS Mobile
       });
       expect(summaryReply.card).toBeDefined();
       expect(JSON.stringify(summaryReply.card)).toContain('累计迭代汇总');
+
+      const helpReply = await handleFeishuControlTextMessage({
+        openId: 'ou_owner_boss',
+        text: '/help',
+        cwd: tmpDir,
+      });
+      expect(helpReply.card).toBeDefined();
+      expect(JSON.stringify(helpReply.card)).toContain('飞书指令速查菜单');
+      expect(JSON.stringify(helpReply.card)).toContain('/code');
     } finally {
       rmSync(wt, { recursive: true, force: true });
     }

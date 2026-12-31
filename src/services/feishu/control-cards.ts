@@ -951,3 +951,71 @@ export function buildAlertCard(params: {
     ],
   };
 }
+
+/** /help 交互式指令菜单卡片（含一键快捷按钮） */
+export function buildHelpControlCard(): Record<string, unknown> {
+  const content = [
+    '**🚀 下任务与连续迭代**',
+    '- `/req <需求或目标>`：下发研发/策略优化任务，自动开发验证并按「先说结果 → 改了什么代码 → 推荐下一步」推送卡片',
+    '- `/focus [本周方向]`：查看或切换本周迭代方向锁（可指定别碰哪些文件）',
+    '',
+    '**📊 看汇总、报告与真实代码**',
+    '- `/summary`（或 `/汇总`）：查看累计迭代进度、各轮结论与关键指标汇总',
+    '- `/reqs`：查看近期需求任务 ID 与状态列表',
+    '- `/code <需求ID>`（或 `/代码 <ID>`）：查看某一轮真实代码 Diff 与逐文件改动说明',
+    '- `/detail <需求ID>`（或 `/详情 <ID>`）：查看某一轮完整实验/分析报告',
+    '- `/digest`（或 `/早报`）：立即拉取 3 分钟总控早报',
+    '',
+    '**🎛 管定时任务与安全急停**',
+    '- `/status`（或 `/状态`）：查看全部定时任务开关与健康度卡片',
+    '- `/pause <任务ID>` / `/resume <任务ID>`：单独暂停或恢复某个定时任务',
+    '- `/run <任务ID>`：手动触发一次治理任务',
+    '- `/stop`（或 `/急停`）：一键暂停所有非生命线自动化（实盘订单恢复与止损继续保护）',
+    '- `/sync-issues`：同步 GitHub `mp-req` Issues 与 PR 状态',
+    '- `/help`（或 `帮助` / `菜单`）：随时呼出本指令菜单',
+  ].join('\n');
+
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: 'plain_text', content: '📖 MarketPlayer 飞书指令速查菜单' },
+      template: 'indigo',
+    },
+    elements: [
+      { tag: 'div', text: { tag: 'lark_md', content } },
+      { tag: 'hr' },
+      {
+        tag: 'action',
+        actions: [
+          {
+            tag: 'button',
+            type: 'primary',
+            text: { tag: 'plain_text', content: '📚 累计迭代汇总' },
+            value: signGovernanceAction({ actionType: 'show_summary', targetId: 'all', ttlMs: 7 * 24 * 60 * 60_000 }),
+          },
+          {
+            tag: 'button',
+            type: 'default',
+            text: { tag: 'plain_text', content: '🎛 状态与开关' },
+            value: signGovernanceAction({ actionType: 'show_status', targetId: 'all', ttlMs: 7 * 24 * 60 * 60_000 }),
+          },
+          {
+            tag: 'button',
+            type: 'default',
+            text: { tag: 'plain_text', content: '📰 拉取总控早报' },
+            value: signGovernanceAction({ actionType: 'show_digest', targetId: 'today', ttlMs: 7 * 24 * 60 * 60_000 }),
+          },
+        ],
+      },
+      {
+        tag: 'note',
+        elements: [
+          {
+            tag: 'plain_text',
+            content: '⛔ 安全红线：飞书端严禁直接下实盘单或修改 Tier 3 实盘/风控/鉴权配置',
+          },
+        ],
+      },
+    ],
+  };
+}

@@ -7,6 +7,7 @@ import { sendMessageToUser, updateMessage } from './bot';
 import {
   buildDailyBriefCard,
   buildFocusPreviewCard,
+  buildHelpControlCard,
   buildIterationSummaryCard,
   buildRequirementApprovalCard,
   buildRequirementCodeDiffCard,
@@ -97,7 +98,9 @@ export async function handleFeishuControlTextMessage(params: {
 
   // Strip @mention prefixes in group chats
   const raw = params.text.replace(/@_user_\d+/g, '').trim();
-  if (!raw) return { text: buildHelpText() };
+  if (!raw || /^(?:\/?(?:help|帮助|menu|菜单|指令)|\?)$/i.test(raw)) {
+    return { card: buildHelpControlCard() };
+  }
 
   // /req <title + description> or /需求 <内容>
   const reqMatch = raw.match(/^\/(?:req|需求)\s+([\s\S]+)$/i);
@@ -266,6 +269,19 @@ export async function handleFeishuControlTextMessage(params: {
     };
   }
 
+  // /code <reqId> or /代码 <reqId> — inspect real code diff & per-file summary directly in Feishu
+  const codeMatch = raw.match(/^\/(?:code|代码|diff)\s+([a-zA-Z0-9/_-]+)$/i);
+  if (codeMatch) {
+    const target = codeMatch[1];
+    const req = await getRequirementJob(target);
+    if (!req) {
+      return { text: `❓ 未找到需求：\`${target}\`，可发 \`/reqs\` 查看近期任务 ID。` };
+    }
+    const diffText = await loadRequirementCodeDiffText(req, cwd);
+    const whatChanged = (req.verification as { whatChanged?: RequirementCodeChangeItem[] } | undefined)?.whatChanged;
+    return { card: buildRequirementCodeDiffCard(req, diffText, whatChanged) };
+  }
+
   // /detail <id> — zero-VPN detail inspection right inside Feishu
   const detailMatch = raw.match(/^\/(?:detail|详情)\s+([a-zA-Z0-9/_-]+)$/i);
   if (detailMatch) {
@@ -292,7 +308,7 @@ export async function handleFeishuControlTextMessage(params: {
     return { text: `❓ 未找到需求或 Change Card：\`${target}\`` };
   }
 
-  return { text: buildHelpText() };
+  return { card: buildHelpControlCard() };
 }
 
 function loadRequirementFullReportMarkdown(
@@ -360,23 +376,6 @@ async function loadRequirementCodeDiffText(
   return '（该轮暂无可展示的代码 Diff）';
 }
 
-function buildHelpText(): string {
-  return [
-    '🤖 MarketPlayer 手机控制面指令速查：',
-    '- `/req <需求描述>`：下发研发/优化目标，自动跑完编码验证并按「先说结果 → 改了什么代码 → 推荐下一步」推送卡片',
-    '- `/summary`（或 `/汇总`）：查看累计迭代进度、各轮结果与指标演进汇总',
-    '- `/reqs`：查看近期需求列表',
-    '- `/detail <reqId>`：查看某轮完整实验报告',
-    '- `/status`：查看全部定时任务开关与健康度（交互卡片）',
-    '- `/digest`：立即拉取 3 分钟总控早报',
-    '- `/focus [本周方向]`：查看或切换本周迭代方向锁',
-    '- `/pause <任务ID>` / `/resume <任务ID>` / `/run <任务ID>`：启停或触发任务',
-    '- `/stop`：一键紧急暂停非生命线自动化（保留实盘订单恢复与止损告警）',
-    '',
-    '⛔ 安全红线：飞书端严禁直接下实盘单或修改 Tier 3 风控/鉴权配置。',
-  ].join('\n');
-}
-
 /** 处理飞书治理控制面卡片按钮回调（HMAC 验签 + TTL + Drop-on-Wake + PG 幂等占坑） */
 export async function handleFeishuGovernanceCardAction(
   eventData: FeishuCardActionEvent,
@@ -400,6 +399,7 @@ export async function handleFeishuGovernanceCardAction(
     payload.actionType === 'req_view_report' ||
     payload.actionType === 'req_view_code' ||
     payload.actionType === 'show_summary' ||
+    payload.actionType === 'show_digest' ||
     payload.actionType === 'show_status';
   const idempotencyKey = `feishu:${payload.actionId}:${payload.actionType}`;
 
@@ -454,6 +454,24 @@ export async function handleFeishuGovernanceCardAction(
         const summaryCard = buildIterationSummaryCard({ jobs, focus });
         await sendMessageToUser(openId, { card: summaryCard });
         return { toast: '📚 已发送累计迭代汇总' };
+      }
+      case 'show_digest': {
+        const [focus, runs24h, awaiting, emergencyPaused] = await Promise.all([
+          getCurrentFocus(),
+          listAutomationRuns({ sinceHours: 24, limit: 100 }),
+          listRequirementJobs({ status: 'awaiting_approval', limit: 10 }),
+          isGlobalEmergencyPaused(),
+        ]);
+        const digest = buildDailyDigest(cwd, { includeExternalProbe: true });
+        const briefCard = buildDailyBriefCard({
+          digest,
+          focus,
+          runs24h,
+          awaitingRequirements: awaiting,
+          emergencyPaused,
+        });
+        await sendMessageToUser(openId, { card: briefCard });
+        return { toast: '📰 已发送今日总控早报' };
       }
       case 'req_next_step': {
         const currentJob = await getRequirementJob(payload.targetId);
