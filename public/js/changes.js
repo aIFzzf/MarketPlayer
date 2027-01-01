@@ -521,7 +521,7 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title,
-        intervalMinutes: Number(goalInterval.value || 120),
+        intervalMinutes: Number(goalInterval.value || 60),
         maxRounds: Number(goalRounds.value || 6),
         budgetUsd: Number(goalBudget.value || 8),
         runImmediately: true,

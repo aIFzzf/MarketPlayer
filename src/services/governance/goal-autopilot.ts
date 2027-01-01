@@ -44,7 +44,7 @@ export type GoalNotifyCallback = (event: {
   message: string;
 }) => Promise<void> | void;
 
-const DEFAULT_INTERVAL_MIN = 120;
+const DEFAULT_INTERVAL_MIN = 60;
 const DEFAULT_MAX_ROUNDS = 6;
 const DEFAULT_BUDGET_USD = 8.0;
 const DEFAULT_MAX_NO_PROGRESS = 3;

@@ -957,7 +957,7 @@ export function buildAlertCard(params: {
 export function buildHelpControlCard(): Record<string, unknown> {
   const content = [
     '**🎯 长期目标（定时巡检自动持续迭代，直到达标）**',
-    '- `/goal <目标>`（或 `/目标 <目标>`）：下达目标立即跑第 1 轮，之后**每 2 小时自动巡检推进下一轮**（默认最多 6 轮 / 预算 $8，可写 `/goal [每30分钟 最多8轮] ...` 自定义）',
+    '- `/goal <目标>`（或 `/目标 <目标>`）：下达目标立即跑第 1 轮，之后**每 1 小时自动巡检推进下一轮**（默认最多 6 轮 / 预算 $8，可写 `/goal [每30分钟 最多8轮] ...` 自定义）',
     '- `/goals`（或 `/目标列表`）：查看所有目标进度、最佳成绩、下次自动运行时间与开关',
     '- `/goal-steer <目标ID> <新思路>`（或 `/纠偏 <ID> <思路>`）：随时手机插话改方向，下一轮自动按新思路执行',
     '- `/goal-run` / `/goal-pause` / `/goal-resume` / `/goal-stop <目标ID>`：立即推进、暂停、恢复或终止目标',
@@ -1300,7 +1300,7 @@ export function buildGoalListCard(params: {
       { tag: 'action', actions },
       {
         tag: 'note',
-        elements: [{ tag: 'plain_text', content: `发 /goal [每2小时 最多6轮] 目标内容 新建持续推进目标 ｜ 发 /goal-steer <ID> 新思路 随时纠偏` }],
+        elements: [{ tag: 'plain_text', content: `发 /goal [每1小时 最多6轮] 目标内容 新建持续推进目标 ｜ 发 /goal-steer <ID> 新思路 随时纠偏` }],
       },
     ],
   };

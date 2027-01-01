@@ -110,7 +110,7 @@ function mapGoalRow(r: Record<string, unknown>): IterationGoal {
     subsystem: String(r.subsystem ?? 'general'),
     allowedPaths: Array.isArray(allowedPaths) ? (allowedPaths as string[]) : [],
     status: (r.status as IterationGoalStatus) ?? 'active',
-    intervalMinutes: Number(pickCol(r, 'intervalMinutes', 'interval_minutes') ?? 120),
+    intervalMinutes: Number(pickCol(r, 'intervalMinutes', 'interval_minutes') ?? 60),
     maxRounds: Number(pickCol(r, 'maxRounds', 'max_rounds') ?? 6),
     currentRound: Number(pickCol(r, 'currentRound', 'current_round') ?? 0),
     budgetUsd: Number(pickCol(r, 'budgetUsd', 'budget_usd') ?? 8.0),
