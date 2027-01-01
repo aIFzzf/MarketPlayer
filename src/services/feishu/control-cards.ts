@@ -8,6 +8,7 @@ import {
   type RequirementMetricItem,
   type RequirementNextStepItem,
 } from '../governance/requirement-report';
+import type { IterationGoal } from '../governance/goal-store';
 import type {
   AutomationRunRecord,
   ChangeCard,
@@ -955,24 +956,26 @@ export function buildAlertCard(params: {
 /** /help 交互式指令菜单卡片（含一键快捷按钮） */
 export function buildHelpControlCard(): Record<string, unknown> {
   const content = [
-    '**🚀 下任务与连续迭代**',
-    '- `/req <需求或目标>`：下发研发/策略优化任务，自动开发验证并按「先说结果 → 改了什么代码 → 推荐下一步」推送卡片',
-    '- `/focus [本周方向]`：查看或切换本周迭代方向锁（可指定别碰哪些文件）',
+    '**🎯 长期目标（定时巡检自动持续迭代，直到达标）**',
+    '- `/goal <目标>`（或 `/目标 <目标>`）：下达目标立即跑第 1 轮，之后**每 2 小时自动巡检推进下一轮**（默认最多 6 轮 / 预算 $8，可写 `/goal [每30分钟 最多8轮] ...` 自定义）',
+    '- `/goals`（或 `/目标列表`）：查看所有目标进度、最佳成绩、下次自动运行时间与开关',
+    '- `/goal-steer <目标ID> <新思路>`（或 `/纠偏 <ID> <思路>`）：随时手机插话改方向，下一轮自动按新思路执行',
+    '- `/goal-run` / `/goal-pause` / `/goal-resume` / `/goal-stop <目标ID>`：立即推进、暂停、恢复或终止目标',
+    '',
+    '**🚀 单次需求与方向锁**',
+    '- `/req <需求描述>`：单次研发任务，自动编码验证并推送三段式审批卡',
+    '- `/focus [本周方向]`：查看或切换本周迭代方向锁',
     '',
     '**📊 看汇总、报告与真实代码**',
-    '- `/summary`（或 `/汇总`）：查看累计迭代进度、各轮结论与关键指标汇总',
-    '- `/reqs`：查看近期需求任务 ID 与状态列表',
-    '- `/code <需求ID>`（或 `/代码 <ID>`）：查看某一轮真实代码 Diff 与逐文件改动说明',
-    '- `/detail <需求ID>`（或 `/详情 <ID>`）：查看某一轮完整实验/分析报告',
-    '- `/digest`（或 `/早报`）：立即拉取 3 分钟总控早报',
+    '- `/summary`（或 `/汇总`）：查看累计迭代进度与指标汇总',
+    '- `/code <需求ID>`（或 `/代码 <ID>`）：查看真实代码 Diff 与改动说明',
+    '- `/detail <需求ID>`（或 `/详情 <ID>`）：查看完整实验/分析报告',
+    '- `/digest`（或 `/早报`）：拉取 3 分钟总控早报',
     '',
     '**🎛 管定时任务与安全急停**',
-    '- `/status`（或 `/状态`）：查看全部定时任务开关与健康度卡片',
-    '- `/pause <任务ID>` / `/resume <任务ID>`：单独暂停或恢复某个定时任务',
-    '- `/run <任务ID>`：手动触发一次治理任务',
+    '- `/status`（或 `/状态`）：查看全部定时任务开关与健康度',
+    '- `/pause <任务ID>` / `/resume <任务ID>`：单独启停定时任务',
     '- `/stop`（或 `/急停`）：一键暂停所有非生命线自动化（实盘订单恢复与止损继续保护）',
-    '- `/sync-issues`：同步 GitHub `mp-req` Issues 与 PR 状态',
-    '- `/help`（或 `帮助` / `菜单`）：随时呼出本指令菜单',
   ].join('\n');
 
   return {
@@ -990,6 +993,12 @@ export function buildHelpControlCard(): Record<string, unknown> {
           {
             tag: 'button',
             type: 'primary',
+            text: { tag: 'plain_text', content: '🎯 长期目标进度' },
+            value: signGovernanceAction({ actionType: 'show_goals', targetId: 'all', ttlMs: 7 * 24 * 60 * 60_000 }),
+          },
+          {
+            tag: 'button',
+            type: 'default',
             text: { tag: 'plain_text', content: '📚 累计迭代汇总' },
             value: signGovernanceAction({ actionType: 'show_summary', targetId: 'all', ttlMs: 7 * 24 * 60 * 60_000 }),
           },
@@ -1015,6 +1024,283 @@ export function buildHelpControlCard(): Record<string, unknown> {
             content: '⛔ 安全红线：飞书端严禁直接下实盘单或修改 Tier 3 实盘/风控/鉴权配置',
           },
         ],
+      },
+    ],
+  };
+}
+
+function formatShanghaiTimeShort(iso: string | null | undefined): string {
+  if (!iso) return '未排期';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '未排期';
+  return new Intl.DateTimeFormat('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'Asia/Shanghai',
+  }).format(d);
+}
+
+/** 长期持续推进目标的每轮进度 / 达标交付 / 需拍板卡片（严格三段式 + 定时计划 + 一键控制） */
+export function buildGoalProgressCard(
+  goal: IterationGoal,
+  latestJob?: RequirementJob | null,
+): Record<string, unknown> {
+  const isAchieved = goal.status === 'achieved';
+  const isNeedsHuman = goal.status === 'needs_human';
+  const isStopped = goal.status === 'stopped' || goal.status === 'paused';
+  const template = isAchieved ? 'green' : isNeedsHuman ? 'orange' : isStopped ? 'grey' : 'blue';
+  const badge = isAchieved
+    ? '🏆 目标已达标'
+    : isNeedsHuman
+      ? '⚠️ 已暂停 · 需你拍板'
+      : goal.status === 'paused'
+        ? '⏸️ 已手动暂停'
+        : goal.status === 'stopped'
+          ? '🛑 已终止'
+          : goal.currentRound === 0
+            ? '🚀 已启动 · 第1轮运行中'
+            : `🔄 定时推进中 (${goal.currentRound}/${goal.maxRounds}轮)`;
+
+  const v = (latestJob?.verification ?? {}) as StoredRequirementVerification;
+  const planHeadline = goal.nextStepPlan?.split('||PROMPT||')[0]?.trim();
+
+  const lines: string[] = [
+    `\`${goal.id}\` ｜ ${badge} ｜ 节奏：每 ${goal.intervalMinutes} 分钟 ｜ 预算：\`$${goal.spentUsd.toFixed(2)} / $${goal.budgetUsd.toFixed(2)}\``,
+    `**总目标**：${goal.title}`,
+    '',
+    `**1️⃣ 进度与本轮结果**`,
+    `- **当前最佳成绩**：${goal.bestMetricSummary || '第 1 轮建立基线中…'}`,
+  ];
+  if (goal.lastOutcomeSummary) {
+    lines.push(`- **本轮结论**：${goal.lastOutcomeSummary}`);
+  }
+  if (Array.isArray(v.metrics) && v.metrics.length > 0) {
+    for (const m of v.metrics.slice(0, 3)) {
+      lines.push(`- **${m.name}**：\`${m.value}\`${m.note ? `（${m.note}）` : ''}`);
+    }
+  }
+
+  if (Array.isArray(v.whatChanged) && v.whatChanged.length > 0) {
+    lines.push(
+      '',
+      `**2️⃣ 本轮做了什么 & 改了什么代码**`,
+      ...v.whatChanged.slice(0, 4).map(c => `- **[${c.action}] \`${c.file}\`**：${c.detail}`),
+    );
+  }
+
+  if (goal.roundHistory.length > 0) {
+    lines.push(
+      '',
+      `**📜 历史轮次轨迹（最近 ${Math.min(goal.roundHistory.length, 4)} 轮）**`,
+      ...goal.roundHistory.slice(-4).map(r => {
+        const mark = r.achieved ? '🏆达标' : r.improved ? '📈有提升' : '🧪未达标';
+        return `- 第${r.round}轮 [${mark}] ${r.keyMetric || r.headline.slice(0, 60)}`;
+      }),
+    );
+  }
+
+  lines.push('', `**3️⃣ 下一步定时自动计划**`);
+  if (isAchieved) {
+    lines.push(`- ✅ 目标已达成并自动停止迭代！最佳分支：\`${goal.bestBranchName ?? '-'}\`，可直接点下方按钮批准合入 \`main\`。`);
+  } else if (isNeedsHuman) {
+    lines.push(`- ⏸️ ${goal.pausedReason ?? '已触发安全保护暂停'}。可点下方「追加3轮继续」，或发 \`/goal-steer ${goal.id} 你的新思路\` 纠偏后继续。`);
+  } else if (goal.status === 'active') {
+    lines.push(`- ⏰ 下次自动巡检：**${formatShanghaiTimeShort(goal.nextRunAt)}**（无需你手动操作，系统将自动继续推进）`);
+    if (planHeadline) lines.push(`- 🧭 下一轮计划方向：${planHeadline.slice(0, 160)}`);
+    if (goal.steeringNote) lines.push(`- 🎯 已记录你的纠偏指示：${goal.steeringNote.slice(0, 140)}`);
+  } else {
+    lines.push(`- 当前状态：${goal.status}${goal.pausedReason ? `（${goal.pausedReason}）` : ''}`);
+  }
+
+  const inspectActions: Array<Record<string, unknown>> = [];
+  const targetReqId = latestJob?.id || goal.lastRequirementId || goal.bestRequirementId;
+  if (targetReqId) {
+    inspectActions.push(
+      {
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: '💻 查看本轮代码' },
+        value: signGovernanceAction({ actionType: 'req_view_code', targetId: targetReqId, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+      {
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: '📄 完整报告' },
+        value: signGovernanceAction({ actionType: 'req_view_report', targetId: targetReqId, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+    );
+  }
+  inspectActions.push({
+    tag: 'button',
+    type: 'default',
+    text: { tag: 'plain_text', content: '🎯 全部目标' },
+    value: signGovernanceAction({ actionType: 'show_goals', targetId: 'all', ttlMs: 7 * 24 * 60 * 60_000 }),
+  });
+
+  const controlActions: Array<Record<string, unknown>> = [];
+  if (isAchieved && goal.bestRequirementId) {
+    controlActions.push({
+      tag: 'button',
+      type: 'primary',
+      text: { tag: 'plain_text', content: '✅ 批准合入最终成果' },
+      confirm: {
+        title: { tag: 'plain_text', content: '确认将目标最佳成果合入 main？' },
+        text: { tag: 'plain_text', content: `将合入 ${goal.bestRequirementId}（支持一键安全回滚）。` },
+      },
+      value: signGovernanceAction({
+        actionType: 'req_approve_merge',
+        targetId: goal.bestRequirementId,
+        targetHash: goal.bestCommitSha ?? goal.updatedAt,
+      }),
+    });
+  } else if (goal.status === 'active') {
+    controlActions.push(
+      {
+        tag: 'button',
+        type: 'primary',
+        text: { tag: 'plain_text', content: '⚡ 立刻跑下一轮' },
+        value: signGovernanceAction({ actionType: 'goal_run_now', targetId: goal.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+      {
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: '⏸ 暂停此目标' },
+        value: signGovernanceAction({ actionType: 'goal_pause', targetId: goal.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+      {
+        tag: 'button',
+        type: 'danger',
+        text: { tag: 'plain_text', content: '🛑 终止' },
+        value: signGovernanceAction({ actionType: 'goal_stop', targetId: goal.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+    );
+  } else if (isNeedsHuman) {
+    controlActions.push(
+      {
+        tag: 'button',
+        type: 'primary',
+        text: { tag: 'plain_text', content: '▶️ 追加3轮继续跑' },
+        value: signGovernanceAction({ actionType: 'goal_extend', targetId: goal.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+      {
+        tag: 'button',
+        type: 'danger',
+        text: { tag: 'plain_text', content: '🛑 结束目标' },
+        value: signGovernanceAction({ actionType: 'goal_stop', targetId: goal.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+    );
+  } else if (goal.status === 'paused') {
+    controlActions.push(
+      {
+        tag: 'button',
+        type: 'primary',
+        text: { tag: 'plain_text', content: '▶️ 恢复定时推进' },
+        value: signGovernanceAction({ actionType: 'goal_resume', targetId: goal.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+      {
+        tag: 'button',
+        type: 'danger',
+        text: { tag: 'plain_text', content: '🛑 终止' },
+        value: signGovernanceAction({ actionType: 'goal_stop', targetId: goal.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+    );
+  }
+
+  const elements: Array<Record<string, unknown>> = [
+    { tag: 'div', text: { tag: 'lark_md', content: lines.join('\n') } },
+    { tag: 'hr' },
+    { tag: 'action', actions: inspectActions },
+  ];
+  if (controlActions.length > 0) {
+    elements.push({ tag: 'action', actions: controlActions });
+  }
+  elements.push({
+    tag: 'note',
+    elements: [
+      {
+        tag: 'plain_text',
+        content: `随时发 /goal-steer ${goal.id} 你的新思路 可直接插话改方向 ｜ 全局急停 /stop 立即生效`,
+      },
+    ],
+  });
+
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: 'plain_text', content: `🎯 目标自动推进 · ${goal.title.slice(0, 28)}` },
+      template,
+    },
+    elements,
+  };
+}
+
+/** /goals 全部长期目标总进度卡片 */
+export function buildGoalListCard(params: {
+  goals: IterationGoal[];
+  focus: IterationFocus;
+}): Record<string, unknown> {
+  const { goals, focus } = params;
+  const activeCount = goals.filter(g => g.status === 'active').length;
+  const achievedCount = goals.filter(g => g.status === 'achieved').length;
+  const lines: string[] = [
+    `**🧭 当前方向锁**：${focus.focuses.map(f => f.title).join('；')}（模式 \`${focus.mode}\`）`,
+    `**📊 目标统计**：共 ${goals.length} 个 ｜ 🔄 自动推进中 ${activeCount} ｜ 🏆 已达标 ${achievedCount}`,
+    '',
+  ];
+
+  if (goals.length === 0) {
+    lines.push('暂无长期自动目标。直接发 `/goal 长线量化优化做到年化10%` 即可开启定时持续推进！');
+  } else {
+    for (const g of goals.slice(0, 8)) {
+      const icon = g.status === 'achieved' ? '🏆' : g.status === 'active' ? '🔄' : g.status === 'needs_human' ? '⚠️' : '⏸️';
+      const nextStr = g.status === 'active' ? ` ｜ 下次 ${formatShanghaiTimeShort(g.nextRunAt)}` : '';
+      lines.push(
+        `- ${icon} **\`${g.id}\`** [${g.currentRound}/${g.maxRounds}轮 · $${g.spentUsd.toFixed(2)}/$${g.budgetUsd}] ${g.title.slice(0, 48)}${nextStr}\n  └ 最佳：${(g.bestMetricSummary || g.lastOutcomeSummary || '准备中').slice(0, 75)}`,
+      );
+    }
+  }
+
+  const actions: Array<Record<string, unknown>> = [];
+  const topActive = goals.find(g => g.status === 'active');
+  if (topActive) {
+    actions.push(
+      {
+        tag: 'button',
+        type: 'primary',
+        text: { tag: 'plain_text', content: `⚡ 立刻推进 ${topActive.id.slice(-6)}` },
+        value: signGovernanceAction({ actionType: 'goal_run_now', targetId: topActive.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+      {
+        tag: 'button',
+        type: 'default',
+        text: { tag: 'plain_text', content: `⏸ 暂停 ${topActive.id.slice(-6)}` },
+        value: signGovernanceAction({ actionType: 'goal_pause', targetId: topActive.id, ttlMs: 7 * 24 * 60 * 60_000 }),
+      },
+    );
+  }
+  actions.push({
+    tag: 'button',
+    type: 'default',
+    text: { tag: 'plain_text', content: '📚 累计迭代汇总' },
+    value: signGovernanceAction({ actionType: 'show_summary', targetId: 'all', ttlMs: 7 * 24 * 60 * 60_000 }),
+  });
+
+  return {
+    config: { wide_screen_mode: true },
+    header: {
+      title: { tag: 'plain_text', content: `🎯 长期目标自动推进列表（活跃 ${activeCount}）` },
+      template: 'blue',
+    },
+    elements: [
+      { tag: 'div', text: { tag: 'lark_md', content: lines.join('\n') } },
+      { tag: 'hr' },
+      { tag: 'action', actions },
+      {
+        tag: 'note',
+        elements: [{ tag: 'plain_text', content: `发 /goal [每2小时 最多6轮] 目标内容 新建持续推进目标 ｜ 发 /goal-steer <ID> 新思路 随时纠偏` }],
       },
     ],
   };

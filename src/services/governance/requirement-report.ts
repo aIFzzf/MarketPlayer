@@ -20,6 +20,13 @@ export interface RequirementNextStepItem {
   prompt: string;
 }
 
+export interface RequirementGoalProgress {
+  achieved: boolean;
+  improved: boolean;
+  bestMetricSummary: string;
+  reason: string;
+}
+
 export interface RequirementFileGroups {
   prod: string[];
   experiments: string[];
@@ -36,6 +43,7 @@ export interface RequirementReportData {
   beforeAfterMetrics: string[];
   whatChanged: RequirementCodeChangeItem[];
   nextSteps: RequirementNextStepItem[];
+  goalProgress: RequirementGoalProgress | null;
   keyFindings: string[];
   fileGroups: RequirementFileGroups;
   openIssues: string[];
@@ -272,6 +280,7 @@ interface DualLoopStructuredResult {
   metrics?: Array<{ name?: string; value?: string; note?: string }>;
   open_issues?: string[];
   next_steps?: Array<{ title?: string; rationale?: string; prompt?: string }>;
+  goal_progress?: { achieved?: boolean; improved?: boolean; best_metric_summary?: string; reason?: string };
   verification?: string;
 }
 
@@ -470,6 +479,16 @@ export function harvestWorktreeReport(params: {
         .slice(0, 3)
     : deriveFallbackNextSteps(jobTitle, openIssues);
 
+  const rawGoalProgress = structured?.goal_progress;
+  const goalProgress: RequirementGoalProgress | null = rawGoalProgress
+    ? {
+        achieved: Boolean(rawGoalProgress.achieved),
+        improved: Boolean(rawGoalProgress.improved),
+        bestMetricSummary: String(rawGoalProgress.best_metric_summary || '').trim().slice(0, 200),
+        reason: String(rawGoalProgress.reason || '').trim().slice(0, 260),
+      }
+    : null;
+
   const keyFindings: string[] = [];
   if (structured?.summary?.trim() && structured.summary.trim() !== headline) {
     keyFindings.push(structured.summary.trim().slice(0, 260));
@@ -558,6 +577,7 @@ export function harvestWorktreeReport(params: {
     beforeAfterMetrics: beforeAfterMetrics.slice(0, 8),
     whatChanged,
     nextSteps,
+    goalProgress,
     keyFindings: keyFindings.slice(0, 5),
     fileGroups,
     openIssues,

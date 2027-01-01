@@ -27,6 +27,8 @@ import {
 } from '../../services/governance/ledger';
 import { loadAutomationRegistry, parseDocumentIds } from '../../services/governance/policy';
 import type { RequirementStatus } from '../../services/governance/types';
+import { goalAutopilot } from '../../services/governance/goal-autopilot';
+import { listIterationGoals, type IterationGoalStatus } from '../../services/governance/goal-store';
 import { requirementPipeline } from '../../services/governance/requirement-pipeline';
 import { taskRunner } from '../../services/governance/task-runner';
 
@@ -97,6 +99,31 @@ const requirementNoteBody = z.object({
   note: z.string().trim().max(500).optional(),
 });
 
+const goalIdParam = z.object({
+  id: z.string().regex(/^goal-[a-z0-9-]{4,60}$/),
+});
+
+const goalCreateBody = z.object({
+  title: z.string().trim().min(3).max(160),
+  description: z.string().trim().max(4000).optional(),
+  targetCriteria: z.string().trim().max(1000).optional(),
+  subsystem: z.string().trim().max(40).optional(),
+  intervalMinutes: z.number().int().min(15).max(1440).optional(),
+  maxRounds: z.number().int().min(1).max(20).optional(),
+  budgetUsd: z.number().min(1).max(50).optional(),
+  runImmediately: z.boolean().optional(),
+}).strict();
+
+const goalSteerBody = z.object({
+  note: z.string().trim().min(2).max(1000),
+  runNow: z.boolean().optional(),
+}).strict();
+
+const goalExtendBody = z.object({
+  extraRounds: z.number().int().min(1).max(10).optional(),
+  extraBudgetUsd: z.number().min(1).max(30).optional(),
+}).strict();
+
 const runIngestBody = z.object({
   runId: z.string().trim().min(3).max(120),
   taskId: z.string().trim().min(2).max(80),
@@ -160,10 +187,11 @@ export function createGovernanceRouter(getCwd: () => string = () => process.cwd(
       includeExternalProbe,
     });
     const recentCards = listChangeCards(cwd).slice(0, 50);
-    const [focus, runtimeTasks, requirements, recentRuns] = await Promise.all([
+    const [focus, runtimeTasks, requirements, goals, recentRuns] = await Promise.all([
       getCurrentFocus(),
       taskRunner.getSnapshot(),
       listRequirementJobs({ limit: 20 }),
+      listIterationGoals({ limit: 20 }),
       listAutomationRuns({ sinceHours: 24, limit: 30 }),
     ]);
 
@@ -185,6 +213,7 @@ export function createGovernanceRouter(getCwd: () => string = () => process.cwd(
       focus,
       runtime: runtimeTasks,
       requirements,
+      goals,
       recentRuns,
     });
   }));
@@ -468,6 +497,72 @@ export function createGovernanceRouter(getCwd: () => string = () => process.cwd(
   govRouter.post('/requirements/sync-github', wrap(async (_req, res) => {
     const synced = await requirementPipeline.syncGithubIssuesAndPrs();
     res.json(synced);
+  }));
+
+  // ─── Long-Running Scheduled Goal Autopilot ───────────────────────────────
+
+  govRouter.get('/goals', wrap(async (req, res) => {
+    const status = typeof req.query.status === 'string' ? (req.query.status as IterationGoalStatus) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : 20;
+    const goals = await listIterationGoals({ status, limit });
+    res.json({ goals });
+  }));
+
+  govRouter.post('/goals', wrap(async (req, res) => {
+    const body = goalCreateBody.parse(req.body);
+    const goal = await goalAutopilot.createGoal({
+      title: body.title,
+      description: body.description ?? body.title,
+      targetCriteria: body.targetCriteria,
+      source: 'web',
+      requester: actorOf(res),
+      subsystem: body.subsystem,
+      intervalMinutes: body.intervalMinutes,
+      maxRounds: body.maxRounds,
+      budgetUsd: body.budgetUsd,
+      runImmediately: body.runImmediately,
+    });
+    res.status(201).json({ goal });
+  }));
+
+  govRouter.post('/goals/:id/run-now', wrap(async (req, res) => {
+    const { id } = goalIdParam.parse(req.params);
+    void goalAutopilot.advanceGoalOnce(id, 'manual').catch(() => {});
+    res.json({ queued: true, goalId: id });
+  }));
+
+  govRouter.post('/goals/:id/pause', wrap(async (req, res) => {
+    const { id } = goalIdParam.parse(req.params);
+    const body = requirementNoteBody.parse(req.body ?? {});
+    const goal = await goalAutopilot.pauseGoal(id, actorOf(res), body.note || '控制台暂停', 'web_api');
+    res.json({ goal });
+  }));
+
+  govRouter.post('/goals/:id/resume', wrap(async (req, res) => {
+    const { id } = goalIdParam.parse(req.params);
+    const goal = await goalAutopilot.resumeGoal(id, actorOf(res), 'web_api', false);
+    res.json({ goal });
+  }));
+
+  govRouter.post('/goals/:id/stop', wrap(async (req, res) => {
+    const { id } = goalIdParam.parse(req.params);
+    const body = requirementNoteBody.parse(req.body ?? {});
+    const goal = await goalAutopilot.stopGoal(id, actorOf(res), body.note || '控制台终止', 'web_api');
+    res.json({ goal });
+  }));
+
+  govRouter.post('/goals/:id/steer', wrap(async (req, res) => {
+    const { id } = goalIdParam.parse(req.params);
+    const body = goalSteerBody.parse(req.body);
+    const goal = await goalAutopilot.steerGoal(id, body.note, actorOf(res), 'web_api', Boolean(body.runNow));
+    res.json({ goal });
+  }));
+
+  govRouter.post('/goals/:id/extend', wrap(async (req, res) => {
+    const { id } = goalIdParam.parse(req.params);
+    const body = goalExtendBody.parse(req.body ?? {});
+    const goal = await goalAutopilot.extendGoalQuota(id, actorOf(res), body.extraRounds ?? 3, body.extraBudgetUsd ?? 5, 'web_api');
+    res.json({ goal });
   }));
 
   govRouter.get('/audit', wrap(async (req, res) => {

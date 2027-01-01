@@ -75,6 +75,26 @@
       "auditNotes": "每 10 分钟检查活跃任务心跳新鲜度，配合外置 60s Dead-Man's-Switch 彻底消除静默停跑盲区。"
     },
     {
+      "id": "gov-goal-autopilot",
+      "name": "长期目标定时巡检与持续推进引擎",
+      "scheduler": "in-app-cron",
+      "schedule": "*/5 * * * *",
+      "subsystem": "governance",
+      "tierCap": 0,
+      "status": "active",
+      "critical": false,
+      "controlMode": "native",
+      "goalIds": ["G1", "G4"],
+      "expectedMaxIntervalMin": 30,
+      "misfirePolicy": "skip",
+      "allowedPaths": [],
+      "dailyChangeBudget": 0,
+      "consecutiveFailureLimit": 3,
+      "owner": "commander",
+      "entryPoint": "src/services/governance/goal-autopilot.ts",
+      "auditNotes": "每 5 分钟检查所有活跃 /goal 长期目标是否到期；到期后自动基于历史最佳提交推进下一轮，每轮三段式汇报进展与代码，达标或触达轮数/预算/连卡上限自动收口。"
+    },
+    {
       "id": "github-issue-sync",
       "name": "GitHub Issue / PR 需求双向同步",
       "scheduler": "in-app-cron",

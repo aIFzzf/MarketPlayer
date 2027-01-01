@@ -4,8 +4,10 @@ import { logger } from '../../utils/logger';
 import { registerAICostAlertCallback } from '../ai/pricing';
 import {
   buildDailyBriefCard,
+  buildGoalProgressCard,
   buildRequirementApprovalCard,
 } from '../feishu/control-cards';
+import { goalAutopilot } from '../governance/goal-autopilot';
 import { startFeishuControlWs, stopFeishuControlWs } from '../feishu/control-ws';
 import {
   deliverGovernanceCard,
@@ -103,6 +105,17 @@ export async function startGovernanceControlPlane(
     });
   });
 
+  // 4b. Wire Goal Autopilot multi-round progress / achieved / needs_human events -> Feishu cards
+  goalAutopilot.setNotifyCallback(async event => {
+    const card = buildGoalProgressCard(event.goal, event.latestJob);
+    await deliverGovernanceCard({
+      title: `[目标自动推进] ${event.goal.id} · ${event.goal.title}`,
+      markdownFallback: event.message,
+      card,
+      severity: event.kind === 'needs_human' || event.kind === 'blocked' ? 'P1' : 'info',
+    });
+  });
+
   // 5. Register unified managed governance tasks (opt-out via ENABLE_TASK_RUNNER=false)
   if (config.ENABLE_TASK_RUNNER) {
     try {
@@ -193,6 +206,24 @@ export async function startGovernanceControlPlane(
           return {
             summary: stale.length > 0 ? `发现 ${stale.length} 个心跳超时任务: ${stale.join(', ')}` : '全部受管任务心跳正常',
             outputCount: stale.length,
+          };
+        },
+      });
+
+      taskRunner.register({
+        id: 'gov-goal-autopilot',
+        name: '长期目标定时巡检与持续推进引擎',
+        subsystem: 'governance',
+        schedule: '*/5 * * * *',
+        critical: false,
+        misfirePolicy: 'skip',
+        expectedMaxIntervalMin: 30,
+        consecutiveFailureLimit: 3,
+        run: async () => {
+          const res = await goalAutopilot.runScheduledTick();
+          return {
+            summary: res.summary,
+            outputCount: res.advancedGoalId ? 1 : 0,
           };
         },
       });

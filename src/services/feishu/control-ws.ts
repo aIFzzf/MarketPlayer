@@ -7,6 +7,8 @@ import { sendMessageToUser, updateMessage } from './bot';
 import {
   buildDailyBriefCard,
   buildFocusPreviewCard,
+  buildGoalListCard,
+  buildGoalProgressCard,
   buildHelpControlCard,
   buildIterationSummaryCard,
   buildRequirementApprovalCard,
@@ -15,6 +17,8 @@ import {
   buildStatusControlCard,
   verifyGovernanceAction,
 } from './control-cards';
+import { goalAutopilot, parseGoalCommandText } from '../governance/goal-autopilot';
+import { getIterationGoal, listIterationGoals } from '../governance/goal-store';
 import { runCommandAsync } from '../governance/github-cli';
 import type { RequirementCodeChangeItem, RequirementNextStepItem } from '../governance/requirement-report';
 import { handleCardAction, isFeishuAdminOpenId, registerGovernanceCardHandler } from './handler';
@@ -100,6 +104,93 @@ export async function handleFeishuControlTextMessage(params: {
   const raw = params.text.replace(/@_user_\d+/g, '').trim();
   if (!raw || /^(?:\/?(?:help|帮助|menu|菜单|指令)|\?)$/i.test(raw)) {
     return { card: buildHelpControlCard() };
+  }
+
+  // /goal <description> or /目标 <描述> — start autonomous scheduled multi-round goal autopilot
+  const goalMatch = raw.match(/^\/(?:goal|目标)\s+([\s\S]+)$/i);
+  if (goalMatch) {
+    if (params.messageId) {
+      const msgKey = `feishu-goal-msg:${params.messageId}`;
+      const claim = await claimRemoteCommand({
+        idempotencyKey: msgKey,
+        actionId: params.messageId,
+        actionType: 'goal_create',
+        actor: params.openId,
+        channel: 'feishu_ws',
+        targetId: params.chatId ?? params.openId,
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      });
+      if (!claim.claimed) {
+        return { text: 'ℹ️ 该目标消息已处理过，已自动防重忽略。' };
+      }
+    }
+    try {
+      const parsed = parseGoalCommandText(goalMatch[1]);
+      const goal = await goalAutopilot.createGoal({
+        title: parsed.title,
+        description: parsed.description,
+        source: 'feishu',
+        requester: params.openId,
+        feishuChatId: params.chatId,
+        intervalMinutes: parsed.intervalMinutes,
+        maxRounds: parsed.maxRounds,
+        budgetUsd: parsed.budgetUsd,
+        runImmediately: true,
+      });
+      if (params.messageId) {
+        await finalizeRemoteCommand(`feishu-goal-msg:${params.messageId}`, 'succeeded', { goalId: goal.id });
+      }
+      return { card: buildGoalProgressCard(goal) };
+    } catch (err) {
+      return { text: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  // /goals or /目标列表
+  if (/^\/(?:goals|目标列表)\b/i.test(raw)) {
+    const [goals, focus] = await Promise.all([
+      listIterationGoals({ limit: 15 }),
+      getCurrentFocus(),
+    ]);
+    return { card: buildGoalListCard({ goals, focus }) };
+  }
+
+  // /goal-steer <goalId> <note> or /纠偏 <goalId> <新思路>
+  const steerMatch = raw.match(/^\/(?:goal-steer|纠偏)\s+([a-z0-9-]+)\s+([\s\S]+)$/i);
+  if (steerMatch) {
+    try {
+      const updated = await goalAutopilot.steerGoal(steerMatch[1], steerMatch[2].trim(), params.openId, 'feishu_ws', false);
+      return { card: buildGoalProgressCard(updated) };
+    } catch (err) {
+      return { text: `❌ 纠偏失败：${err instanceof Error ? err.message : String(err)}` };
+    }
+  }
+
+  const goalCtrlMatch = raw.match(/^\/goal-(pause|resume|stop|run)\s+([a-z0-9-]+)$/i);
+  if (goalCtrlMatch) {
+    const [, action, goalId] = goalCtrlMatch;
+    try {
+      if (action === 'pause') {
+        const g = await goalAutopilot.pauseGoal(goalId, params.openId, '飞书指令暂停', 'feishu_ws');
+        return { card: buildGoalProgressCard(g) };
+      }
+      if (action === 'resume') {
+        const g = await goalAutopilot.resumeGoal(goalId, params.openId, 'feishu_ws', false);
+        return { card: buildGoalProgressCard(g) };
+      }
+      if (action === 'stop') {
+        const g = await goalAutopilot.stopGoal(goalId, params.openId, '飞书指令终止', 'feishu_ws');
+        return { card: buildGoalProgressCard(g) };
+      }
+      const g = await getIterationGoal(goalId);
+      if (!g) return { text: `❓ 未找到目标 \`${goalId}\`` };
+      void goalAutopilot.advanceGoalOnce(goalId, 'manual').catch(err => {
+        logger.error(`Manual /goal-run failed for ${goalId}:`, err);
+      });
+      return { text: `⚡ 已立即启动目标 \`${goalId}\` 的下一轮迭代，完成后自动推送三段式汇报卡片。` };
+    } catch (err) {
+      return { text: `❌ 操作失败：${err instanceof Error ? err.message : String(err)}` };
+    }
   }
 
   // /req <title + description> or /需求 <内容>
@@ -399,6 +490,7 @@ export async function handleFeishuGovernanceCardAction(
     payload.actionType === 'req_view_report' ||
     payload.actionType === 'req_view_code' ||
     payload.actionType === 'show_summary' ||
+    payload.actionType === 'show_goals' ||
     payload.actionType === 'show_digest' ||
     payload.actionType === 'show_status';
   const idempotencyKey = `feishu:${payload.actionId}:${payload.actionType}`;
@@ -445,6 +537,50 @@ export async function handleFeishuGovernanceCardAction(
         const codeCard = buildRequirementCodeDiffCard(currentJob, diffText, whatChanged);
         await sendMessageToUser(openId, { card: codeCard });
         return { toast: '💻 已发送代码改动明细到聊天窗口' };
+      }
+      case 'show_goals': {
+        const [goals, focus] = await Promise.all([
+          listIterationGoals({ limit: 15 }),
+          getCurrentFocus(),
+        ]);
+        await sendMessageToUser(openId, { card: buildGoalListCard({ goals, focus }) });
+        return { toast: '🎯 已发送长期目标总进度' };
+      }
+      case 'goal_run_now': {
+        const g = await getIterationGoal(payload.targetId);
+        if (!g) {
+          await finalizeRemoteCommand(idempotencyKey, 'rejected', undefined, 'NOT_FOUND');
+          return { toast: `❓ 未找到目标 ${payload.targetId}` };
+        }
+        void goalAutopilot.advanceGoalOnce(payload.targetId, 'manual').catch(err => {
+          logger.error(`Feishu button goal_run_now failed for ${payload.targetId}:`, err);
+        });
+        toast = `⚡ 已立即启动 ${payload.targetId} 下一轮迭代`;
+        break;
+      }
+      case 'goal_pause': {
+        const g = await goalAutopilot.pauseGoal(payload.targetId, openId, '飞书卡片暂停', 'feishu_ws');
+        resultCard = buildGoalProgressCard(g);
+        toast = `⏸️ 已暂停目标 ${g.id}`;
+        break;
+      }
+      case 'goal_resume': {
+        const g = await goalAutopilot.resumeGoal(payload.targetId, openId, 'feishu_ws', false);
+        resultCard = buildGoalProgressCard(g);
+        toast = `▶️ 已恢复定时推进 ${g.id}`;
+        break;
+      }
+      case 'goal_stop': {
+        const g = await goalAutopilot.stopGoal(payload.targetId, openId, '飞书卡片终止', 'feishu_ws');
+        resultCard = buildGoalProgressCard(g);
+        toast = `🛑 已终止目标 ${g.id}`;
+        break;
+      }
+      case 'goal_extend': {
+        const g = await goalAutopilot.extendGoalQuota(payload.targetId, openId, 3, 5, 'feishu_ws');
+        resultCard = buildGoalProgressCard(g);
+        toast = `▶️ 已追加 3 轮 / $5 预算并立即继续推进`;
+        break;
       }
       case 'show_summary': {
         const [jobs, focus] = await Promise.all([

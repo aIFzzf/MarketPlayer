@@ -77,6 +77,8 @@ import {
 import { buildDailyDigest, buildWeeklyRoiReview, sendDailyDigestToFeishu } from '../src/services/governance/digest';
 import { getCurrentFocus, updateCurrentFocus } from '../src/services/governance/focus-service';
 import { classifyPathTier, evaluateChangeGate, loadAutomationRegistry, parseDocumentIds } from '../src/services/governance/policy';
+import { GoalAutopilot, parseGoalCommandText } from '../src/services/governance/goal-autopilot';
+import { getIterationGoal, resetMemoryGoalsForTests, updateIterationGoal } from '../src/services/governance/goal-store';
 import {
   RequirementPipeline,
   classifyRequirementIntent,
@@ -416,6 +418,7 @@ describe('Requirement-to-PR Closed Loop, GitHub Issue/PR Sync & Feishu WS Mobile
 
   beforeEach(() => {
     resetMemoryControlPlaneForTests();
+    resetMemoryGoalsForTests();
     resetAlertCooldownsForTests();
     resetFeishuWsDedupForTests();
     tmpDir = makeTempRepo();
@@ -1074,9 +1077,160 @@ describe('Requirement-to-PR Closed Loop, GitHub Issue/PR Sync & Feishu WS Mobile
       });
       expect(helpReply.card).toBeDefined();
       expect(JSON.stringify(helpReply.card)).toContain('飞书指令速查菜单');
+      expect(JSON.stringify(helpReply.card)).toContain('/goal');
       expect(JSON.stringify(helpReply.card)).toContain('/code');
     } finally {
       rmSync(wt, { recursive: true, force: true });
     }
+  });
+
+  test('GoalAutopilot schedules multi-round iterations, builds on bestCommitSha, avoids repeating failures, and stops when achieved', async () => {
+    const parsed = parseGoalCommandText('[每30分钟 最多8轮 预算15] 长线量化算法做到年化10%');
+    expect(parsed.intervalMinutes).toBe(30);
+    expect(parsed.maxRounds).toBe(8);
+    expect(parsed.budgetUsd).toBe(15);
+    expect(parsed.title).toBe('长线量化算法做到年化10%');
+
+    const pipeline = new RequirementPipeline(() => tmpDir);
+    pipeline.setGithubAdapter({
+      listOpenIssues: async () => [],
+      commentIssue: async () => {},
+      createPr: async () => null,
+      viewPr: async () => null,
+      mergePr: async () => ({ ok: false }),
+    });
+
+    const receivedBaseRefs: Array<string | undefined> = [];
+    const receivedPrompts: string[] = [];
+    let callCount = 0;
+
+    pipeline.setExecutor(async (job, ctx) => {
+      callCount++;
+      receivedBaseRefs.push(ctx.baseRef);
+      receivedPrompts.push(job.description);
+      if (callCount === 1) {
+        return {
+          ok: true,
+          branchName: ctx.branchName,
+          dualLoopRunId: `dl-r1`,
+          changedFiles: ['src/services/market-data/sample.ts'],
+          linesAdded: 10,
+          linesDeleted: 2,
+          commitSha: '1111111111111111111111111111111111111111',
+          pushedToRemote: false,
+          summary: 'Reject｜第1轮动态黄金年化 9.38%，低于基准 9.55%，不采用。',
+          beforeAfterMetrics: ['全期年化: 9.55% -> 9.38%'],
+          verification: ['tsc: PASS'],
+          verificationPassed: true,
+          tokenCostUsd: 0.4,
+          reportData: {
+            headline: 'Reject｜第1轮动态黄金年化 9.38%，低于基准 9.55%，不采用。',
+            codexStatus: 'done',
+            metrics: [{ name: '全期年化', value: '9.55% -> 9.38%', note: '未达标' }],
+            beforeAfterMetrics: ['全期年化: 9.55% -> 9.38%'],
+            whatChanged: [{ file: 'experiments/gold/replay.ts', action: '新增', detail: '测试动态黄金' }],
+            nextSteps: [{ title: '优化H1仓位', rationale: '缩小0.45%缺口', prompt: '测试 H1 仓位增强策略' }],
+            goalProgress: { achieved: false, improved: false, bestMetricSummary: '9.38% (<9.55%)', reason: '未跑赢基准' },
+            keyFindings: [],
+            fileGroups: { prod: [], experiments: ['experiments/gold/replay.ts'], tests: [], reports: [], other: [], hiddenNoiseCount: 0 },
+            openIssues: [],
+            verificationHighlights: ['tsc: PASS'],
+            reportExcerpt: 'round 1 report',
+            reportFilePath: null,
+            codeDiffPath: null,
+            codeDiffExcerpt: '',
+            linesAdded: 10,
+            linesDeleted: 2,
+          },
+        };
+      }
+      return {
+        ok: true,
+        branchName: ctx.branchName,
+        dualLoopRunId: `dl-r2`,
+        changedFiles: ['src/services/market-data/sample.ts'],
+        linesAdded: 15,
+        linesDeleted: 3,
+        commitSha: '2222222222222222222222222222222222222222',
+        pushedToRemote: false,
+        summary: '第2轮 H1 仓位优化全期年化达 10.35%，最大回撤 13.1%，已达标！',
+        beforeAfterMetrics: ['全期年化: 9.55% -> 10.35%'],
+        verification: ['tsc: PASS'],
+        verificationPassed: true,
+        tokenCostUsd: 0.5,
+        reportData: {
+          headline: '第2轮 H1 仓位优化全期年化达 10.35%，最大回撤 13.1%，已达标！',
+          codexStatus: 'done',
+          metrics: [{ name: '全期年化', value: '9.55% -> 10.35%', note: '超过 10% 目标' }],
+          beforeAfterMetrics: ['全期年化: 9.55% -> 10.35%'],
+          whatChanged: [{ file: 'src/services/market-data/sample.ts', action: '修改', detail: '实现 H1 仓位增强' }],
+          nextSteps: [],
+          goalProgress: { achieved: true, improved: true, bestMetricSummary: '全期年化 10.35% / 回撤 13.1%', reason: '全期与压力测试均达标' },
+          keyFindings: [],
+          fileGroups: { prod: ['src/services/market-data/sample.ts'], experiments: [], tests: [], reports: [], other: [], hiddenNoiseCount: 0 },
+          openIssues: [],
+          verificationHighlights: ['tsc: PASS'],
+          reportExcerpt: 'round 2 report',
+          reportFilePath: null,
+          codeDiffPath: null,
+          codeDiffExcerpt: '',
+          linesAdded: 15,
+          linesDeleted: 3,
+        },
+      };
+    });
+
+    const autopilot = new GoalAutopilot(pipeline);
+    const events: string[] = [];
+    autopilot.setNotifyCallback(ev => { events.push(ev.kind); });
+
+    // Tier 3 goal is hard-blocked at creation (0 tokens)
+    await expect(
+      autopilot.createGoal({
+        title: '关闭实盘风控直接下单',
+        source: 'feishu',
+        requester: 'ou_owner_boss',
+        runImmediately: false,
+      }),
+    ).rejects.toThrow('Tier 3');
+
+    const goal = await autopilot.createGoal({
+      title: '长线量化年化10%',
+      source: 'feishu',
+      requester: 'ou_owner_boss',
+      intervalMinutes: 60,
+      maxRounds: 4,
+      budgetUsd: 5,
+      runImmediately: false,
+    });
+
+    // Round 1 (rejected experiment) must NOT pollute bestCommitSha and schedules nextRunAt
+    const afterR1 = await autopilot.advanceGoalOnce(goal.id, 'initial');
+    expect(afterR1?.currentRound).toBe(1);
+    expect(afterR1?.status).toBe('active');
+    expect(afterR1?.bestCommitSha).toBeNull();
+    expect(afterR1?.consecutiveNoProgress).toBe(1);
+    expect(afterR1?.nextRunAt).toBeTruthy();
+
+    // Simulate scheduled timer waking up when nextRunAt is due -> runs Round 2
+    await updateIterationGoal(goal.id, { nextRunAt: new Date(Date.now() - 1000).toISOString() });
+    const tick = await autopilot.runScheduledTick();
+    expect(tick.advancedGoalId).toBe(goal.id);
+
+    const afterR2 = await getIterationGoal(goal.id);
+    expect(afterR2?.status).toBe('achieved');
+    expect(afterR2?.currentRound).toBe(2);
+    expect(afterR2?.bestCommitSha).toBe('2222222222222222222222222222222222222222');
+    expect(afterR2?.nextRunAt).toBeNull();
+    expect(afterR2?.roundHistory).toHaveLength(2);
+    // Round 2 prompt carries Round 1 history & planned next step, and starts cleanly from undefined (baseline) since Round 1 failed
+    expect(receivedBaseRefs).toEqual([undefined, undefined]);
+    expect(receivedPrompts[1]).toContain('动态黄金年化 9.38%');
+    expect(receivedPrompts[1]).toContain('测试 H1 仓位增强策略');
+    expect(events).toEqual(['created', 'round_progress', 'achieved']);
+
+    // Subsequent scheduled tick skips achieved goal
+    const tick2 = await autopilot.runScheduledTick();
+    expect(tick2.advancedGoalId).toBeNull();
   });
 });

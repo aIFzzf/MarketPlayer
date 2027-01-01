@@ -12,6 +12,7 @@
     "metrics",
     "open_issues",
     "next_steps",
+    "goal_progress",
     "verification",
     "ready_for_review",
     "did_commit_or_push"
@@ -86,6 +87,17 @@
           "rationale": { "type": "string" },
           "prompt": { "type": "string" }
         }
+      }
+    },
+    "goal_progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["achieved", "improved", "best_metric_summary", "reason"],
+      "properties": {
+        "achieved": { "type": "boolean" },
+        "improved": { "type": "boolean" },
+        "best_metric_summary": { "type": "string" },
+        "reason": { "type": "string" }
       }
     },
     "verification": {

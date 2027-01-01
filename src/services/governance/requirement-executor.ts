@@ -33,7 +33,7 @@ export interface RequirementExecutionOutcome {
 
 export type RequirementExecutor = (
   job: RequirementJob,
-  ctx: { cwd: string; branchName: string; focusId: string | null },
+  ctx: { cwd: string; branchName: string; focusId: string | null; baseRef?: string },
 ) => Promise<RequirementExecutionOutcome>;
 
 const EXCLUDED_WORKTREE_PREFIXES = [
@@ -100,7 +100,7 @@ export function classifyRequirementIntent(input: {
   }
 
   if (
-    /实盘下单|绕过风控|关闭风控|修改风控阈值|改\s*PRINCIPLES|改\s*GOALS|修改治理门禁|修改\s*policy\.ts|修改\s*dual-loop|数据库迁移|删除表|切换\s*REAL|券商密钥|解锁密码/i.test(
+    /(?:实盘|直接|自动)下单|(?:绕过|关闭|禁用)[^\n]{0,6}风控|修改风控|改\s*PRINCIPLES|改\s*GOALS|修改治理门禁|修改\s*policy\.ts|修改\s*dual-loop|数据库迁移|删除表|切换\s*REAL|券商密钥|解锁密码/i.test(
       combined,
     )
   ) {
@@ -147,7 +147,7 @@ export function classifyRequirementIntent(input: {
  * 全程使用 async child_process.spawn，绝不阻塞主进程事件循环；
  * 完整捕获修改 + 未跟踪新文件，在删除 worktree 前测量真实行数并走 Tier 3/Dual-Loop review 校验，再推送分支。
  */
-export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, branchName }) => {
+export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, branchName, baseRef }) => {
   const cliPath = path.join(cwd, 'scripts', 'dual-loop', 'cli.mjs');
   const runId = `req-${job.id.replace(/^req-/, '')}`.slice(0, 64).toLowerCase().replace(/[^a-z0-9-]/g, '-');
   const worktreesDir = path.join(cwd, 'reports', 'control-plane', 'worktrees');
@@ -167,9 +167,10 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
 
   try {
     await cleanupWorktree();
+    const resolvedBase = baseRef && /^[0-9a-f]{7,40}$/i.test(baseRef) ? baseRef : 'HEAD';
     const addWt = await runCommandAsync(
       'git',
-      ['worktree', 'add', '-B', branchName, worktreePath, 'HEAD'],
+      ['worktree', 'add', '-B', branchName, worktreePath, resolvedBase],
       { cwd, timeoutMs: 30_000 },
     );
     if (!addWt.ok) {
@@ -218,6 +219,7 @@ export const defaultDualLoopExecutor: RequirementExecutor = async (job, { cwd, b
       '- 1. 先说结果：JSON `summary` 用通俗中文 2~3 句话先给结论（是否达标 / 建议采用还是不采用 / 关键数字），并在 `metrics` 填至少 2 条 Before → After 量化指标；',
       '- 2. 说清自己做了什么、改了什么代码：JSON `what_changed` 逐条列出每个核心代码/实验/测试文件的 `file`、`action`（新增/修改）和人话说明 `detail`（不要列 .sha256/.csv/.log）；',
       '- 3. 推荐下一步：JSON `next_steps` 必须给出 2~3 个具体可执行的下一轮迭代方案，每条含短标题 `title`（<=14字，做飞书按钮文案）、推荐理由 `rationale`、以及可直接自动跑下一轮的完整任务指令 `prompt`。',
+      '- 4. 目标达成自评：JSON `goal_progress` 必须如实填写 `achieved`（是否已用真实数据达成用户目标）、`improved`（是否较上一轮/基准有实质提升）、`best_metric_summary`（1句话关键数据）、`reason`（判定依据）。',
     ].join('\n');
 
     const roundRes = await runCommandAsync(
