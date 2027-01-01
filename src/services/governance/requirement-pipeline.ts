@@ -53,6 +53,7 @@ export interface SubmitRequirementInput {
   feishuChatId?: string;
   feishuMessageId?: string;
   autoExecute?: boolean;
+  suppressNotify?: boolean;
 }
 
 export type RequirementNotifyCallback = (event: {
@@ -185,11 +186,13 @@ export class RequirementPipeline {
       return job;
     }
 
-    await this.notify(
-      'submitted',
-      job,
-      `📥 已接收需求 [${job.id}]「${job.title}」（子系统: ${job.subsystem}，来源: ${job.source}），正在进入自动执行闭环…`,
-    );
+    if (!input.suppressNotify) {
+      await this.notify(
+        'submitted',
+        job,
+        `📥 已接收需求 [${job.id}]「${job.title}」（子系统: ${job.subsystem}，来源: ${job.source}），正在进入自动执行闭环…`,
+      );
+    }
 
     const shouldDispatch = input.autoExecute ?? config.DUAL_LOOP_AUTO_DISPATCH;
     if (shouldDispatch) {
@@ -202,18 +205,24 @@ export class RequirementPipeline {
   }
 
   /** 执行单个需求的完整自动化闭环：Preflight → Dual-Loop 编码验证 → Change Card → GitHub PR → 推送飞书审批卡 */
-  async executeRequirementJob(jobId: string): Promise<RequirementJob> {
+  async executeRequirementJob(
+    jobId: string,
+    options: { baseRef?: string; suppressNotify?: boolean } = {},
+  ): Promise<RequirementJob> {
     const existingPromise = this.inflight.get(jobId);
     if (existingPromise) return existingPromise;
 
-    const promise = this.runJobInternal(jobId).finally(() => {
+    const promise = this.runJobInternal(jobId, options).finally(() => {
       this.inflight.delete(jobId);
     });
     this.inflight.set(jobId, promise);
     return promise;
   }
 
-  private async runJobInternal(jobId: string): Promise<RequirementJob> {
+  private async runJobInternal(
+    jobId: string,
+    options: { baseRef?: string; suppressNotify?: boolean } = {},
+  ): Promise<RequirementJob> {
     const cwd = this.getCwd();
     const job = await getRequirementJob(jobId);
     if (!job) throw new RangeError(`Requirement not found: ${jobId}`);
@@ -279,7 +288,12 @@ export class RequirementPipeline {
     });
 
     try {
-      const outcome = await this.executor(job, { cwd, branchName, focusId: job.focusId ?? null });
+      const outcome = await this.executor(job, {
+        cwd,
+        branchName,
+        focusId: job.focusId ?? null,
+        baseRef: options.baseRef,
+      });
 
       await updateRequirementJob(job.id, { status: 'verifying', dualLoopRunId: outcome.dualLoopRunId });
 
@@ -458,6 +472,7 @@ export class RequirementPipeline {
           metrics: outcome.reportData?.metrics ?? [],
           whatChanged: outcome.reportData?.whatChanged ?? [],
           nextSteps: outcome.reportData?.nextSteps ?? [],
+          goalProgress: outcome.reportData?.goalProgress ?? null,
           keyFindings: outcome.reportData?.keyFindings ?? [],
           fileGroups: outcome.reportData?.fileGroups ?? null,
           openIssues: outcome.reportData?.openIssues ?? [],
@@ -501,12 +516,14 @@ export class RequirementPipeline {
         );
       }
 
-      await this.notify(
-        'awaiting_approval',
-        readyJob,
-        `✅ 需求 [${job.id}] 已完成验证，等待你在飞书或 GitHub 拍板合入：${outcome.summary}`,
-        draftCard,
-      );
+      if (!options.suppressNotify) {
+        await this.notify(
+          'awaiting_approval',
+          readyJob,
+          `✅ 需求 [${job.id}] 已完成验证，等待你在飞书或 GitHub 拍板合入：${outcome.summary}`,
+          draftCard,
+        );
+      }
       return readyJob;
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);

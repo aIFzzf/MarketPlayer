@@ -6,6 +6,7 @@ import { closePostgres, getPool, initPostgres } from '../postgres';
 import { validatePreMarket } from './validate-pre-market';
 import { validateOrderSafetySchema } from './validate-order-safety';
 import { validateControlPlaneSchema } from './validate-control-plane';
+import { validateIterationGoalsSchema } from './validate-iteration-goals';
 import { logger } from '../../utils/logger';
 
 export const migrationFiles = [
@@ -35,6 +36,7 @@ export const migrationFiles = [
   '024_pre_market_reports.sql',
   '025_order_safety.sql',
   '026_automation_control_plane.sql',
+  '027_iteration_goals.sql',
 ] as const;
 
 type Migration = typeof migrationFiles[number];
@@ -42,6 +44,7 @@ const validators: Partial<Record<Migration, (client: PoolClient) => Promise<void
   '024_pre_market_reports.sql': validatePreMarket,
   '025_order_safety.sql': validateOrderSafetySchema,
   '026_automation_control_plane.sql': validateControlPlaneSchema,
+  '027_iteration_goals.sql': validateIterationGoalsSchema,
 };
 
 // Starting with 024, record the version and SQL digest in the same transaction

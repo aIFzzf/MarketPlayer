@@ -15,6 +15,15 @@
   const automationSummary = document.getElementById('automation-summary');
   const automationTbody = document.getElementById('automation-tbody');
 
+  // Goal Autopilot controls
+  const goalForm = document.getElementById('goal-form');
+  const goalTitle = document.getElementById('goal-title');
+  const goalInterval = document.getElementById('goal-interval');
+  const goalRounds = document.getElementById('goal-rounds');
+  const goalBudget = document.getElementById('goal-budget');
+  const goalList = document.getElementById('goal-list');
+  const goalCount = document.getElementById('goal-count');
+
   // Requirement pipeline & Focus controls
   const reqForm = document.getElementById('req-form');
   const reqTitle = document.getElementById('req-title');
@@ -175,6 +184,72 @@
       return;
     }
     await loadOverview();
+  }
+
+  async function goalAction(id, action, payload) {
+    const res = await apiFetch(`/api/governance/goals/${encodeURIComponent(id)}/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {}),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(body.error || '目标操作失败');
+      return;
+    }
+    await loadOverview();
+  }
+
+  function renderGoals(list) {
+    if (!goalList || !goalCount) return;
+    goalList.innerHTML = '';
+    goalCount.textContent = String(list.length);
+    if (list.length === 0) {
+      goalList.appendChild(el('p', 'muted', '暂无长期自动推进目标。可在上方创建，或在手机飞书发 `/goal 你的长期目标`。'));
+      return;
+    }
+    for (const g of list.slice(0, 10)) {
+      const sev = g.status === 'achieved' ? 'ok' : g.status === 'needs_human' ? 'red' : 'yellow';
+      const card = el('div', `item-card sev-${sev}`);
+      card.appendChild(el('div', 'item-title', `[${g.status} · ${g.currentRound}/${g.maxRounds}轮 · 每${g.intervalMinutes}分] ${g.title}`));
+      card.appendChild(el('div', 'item-meta', `ID: ${g.id} ｜ 预算: $${Number(g.spentUsd || 0).toFixed(2)}/$${g.budgetUsd} ｜ 最佳成绩: ${g.bestMetricSummary || '建立基线中'}`));
+      if (g.lastOutcomeSummary) card.appendChild(el('div', 'item-meta', `最新结论: ${g.lastOutcomeSummary}`));
+      if (g.nextRunAt && g.status === 'active') {
+        card.appendChild(el('div', 'item-meta', `⏰ 下次定时自动巡检: ${new Date(g.nextRunAt).toLocaleString('zh-CN')}`));
+      }
+      if (g.pausedReason) card.appendChild(el('div', 'item-meta', `⏸️ 原因: ${g.pausedReason}`));
+
+      const actions = el('div', 'action-row');
+      if (g.status === 'active') {
+        const runBtn = el('button', 'btn btn-approve', '⚡ 立刻跑下一轮');
+        runBtn.addEventListener('click', () => void goalAction(g.id, 'run-now'));
+        const pauseBtn = el('button', 'btn', '⏸ 暂停');
+        pauseBtn.addEventListener('click', () => void goalAction(g.id, 'pause'));
+        actions.append(runBtn, pauseBtn);
+      } else if (g.status === 'paused') {
+        const resBtn = el('button', 'btn btn-approve', '▶️ 恢复定时');
+        resBtn.addEventListener('click', () => void goalAction(g.id, 'resume'));
+        actions.appendChild(resBtn);
+      } else if (g.status === 'needs_human') {
+        const extBtn = el('button', 'btn btn-approve', '▶️ 追加3轮继续');
+        extBtn.addEventListener('click', () => void goalAction(g.id, 'extend', { extraRounds: 3, extraBudgetUsd: 5 }));
+        actions.appendChild(extBtn);
+      }
+      if (g.status !== 'stopped' && g.status !== 'achieved') {
+        const steerBtn = el('button', 'btn', '🔀 插话纠偏');
+        steerBtn.addEventListener('click', () => {
+          const note = window.prompt(`给目标 ${g.id} 下达下一轮纠偏方向：`, '');
+          if (note && note.trim().length >= 2) void goalAction(g.id, 'steer', { note: note.trim(), runNow: true });
+        });
+        const stopBtn = el('button', 'btn btn-reject', '🛑 终止');
+        stopBtn.addEventListener('click', () => {
+          if (window.confirm(`确认终止目标 ${g.id}？`)) void goalAction(g.id, 'stop');
+        });
+        actions.append(steerBtn, stopBtn);
+      }
+      if (actions.children.length > 0) card.appendChild(actions);
+      goalList.appendChild(card);
+    }
   }
 
   function renderRequirements(list) {
@@ -426,6 +501,7 @@
       renderEmergencyState(data.runtime?.emergencyPaused);
       renderKpis(data);
       renderFocus(data.focus);
+      renderGoals(data.goals || []);
       renderRequirements(data.requirements || []);
       renderDecisions(data.needsDecision || []);
       renderChangeCards(data.recentCards || [], data.uncardedCommits || []);
@@ -435,6 +511,30 @@
       statusEl.textContent = `加载失败：${error.message}`;
     }
   }
+
+  goalForm?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const title = goalTitle.value.trim();
+    if (title.length < 3) return;
+    const res = await apiFetch('/api/governance/goals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title,
+        intervalMinutes: Number(goalInterval.value || 120),
+        maxRounds: Number(goalRounds.value || 6),
+        budgetUsd: Number(goalBudget.value || 8),
+        runImmediately: true,
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      window.alert(body.error || '创建目标失败');
+      return;
+    }
+    goalTitle.value = '';
+    await loadOverview();
+  });
 
   reqForm?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
