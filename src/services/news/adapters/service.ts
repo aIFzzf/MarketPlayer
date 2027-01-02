@@ -375,9 +375,8 @@ function getDefaultAdapters(): NewsServiceConfig['adapters'] {
       config: {
         name: 'hk-stock-builtin',
         fetchFunction: async (_params: NewsFetchParams): Promise<NewsResult> => {
-          const { fetchHKStockNews } = await import('../sources/hk-stock');
-          const items = await fetchHKStockNews();
-          return { items, source: 'yahoo_finance_hk', fetchedAt: new Date() };
+          const { fetchHKStockNewsResilient } = await import('./hk-stock-resilient');
+          return fetchHKStockNewsResilient();
         },
       },
       markets: ['hk'],
